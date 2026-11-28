@@ -1088,23 +1088,28 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 		reverseProxy["transport"] = transport
 	}
 
+	// max_conns_per_host is a field of the http transport itself, not of
+	// keep_alive (Caddy rejects keep_alive.max_conns_per_host as an unknown
+	// field, which fails validation of the whole server config).
 	if p.MaxConnsPerHost > 0 {
 		transport, _ := reverseProxy["transport"].(map[string]any)
 		if transport == nil {
 			transport = map[string]any{"protocol": "http"}
 		}
-		keepAlive, _ := transport["keep_alive"].(map[string]any)
-		if keepAlive == nil {
-			keepAlive = map[string]any{"enabled": true}
-		}
-		keepAlive["max_conns_per_host"] = p.MaxConnsPerHost
-		transport["keep_alive"] = keepAlive
+		transport["max_conns_per_host"] = p.MaxConnsPerHost
 		reverseProxy["transport"] = transport
 	}
 
 	// v2.9.50/51: upstream keepalive pool — max total idle conns and probe interval.
-	// v2.9.115: upstream_keepalive_probes — TCP keepalive probe count.
-	if p.UpstreamMaxIdleConns > 0 || p.UpstreamKeepAliveProbeIntervalSec > 0 || p.UpstreamKeepaliveProbes > 0 || p.UpstreamKeepaliveMaxLifetimeSec > 0 {
+	//
+	// UpstreamKeepaliveProbes (v2.9.115) and UpstreamKeepaliveMaxLifetimeSec
+	// (v2.9.158) are NOT written: Caddy's http transport has no TCP probe
+	// count and no connection lifetime option, and the keys this used to
+	// write (keep_alive.probes, keep_alive.maximum_connection_lifetime) are
+	// unknown fields that made Caddy refuse the whole config. The stored
+	// values are kept so nothing is lost, and the form says they have no
+	// effect.
+	if p.UpstreamMaxIdleConns > 0 || p.UpstreamKeepAliveProbeIntervalSec > 0 {
 		transport, _ := reverseProxy["transport"].(map[string]any)
 		if transport == nil {
 			transport = map[string]any{"protocol": "http"}
@@ -1118,13 +1123,6 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 		}
 		if p.UpstreamKeepAliveProbeIntervalSec > 0 {
 			keepAlive["probe_interval"] = fmt.Sprintf("%ds", p.UpstreamKeepAliveProbeIntervalSec)
-		}
-		if p.UpstreamKeepaliveProbes > 0 {
-			keepAlive["probes"] = p.UpstreamKeepaliveProbes
-		}
-		// v2.9.158: upstream_keepalive_max_lifetime_sec — max duration before a keepalive connection is recycled.
-		if p.UpstreamKeepaliveMaxLifetimeSec > 0 {
-			keepAlive["maximum_connection_lifetime"] = fmt.Sprintf("%ds", p.UpstreamKeepaliveMaxLifetimeSec)
 		}
 		transport["keep_alive"] = keepAlive
 		reverseProxy["transport"] = transport
