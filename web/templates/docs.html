@@ -1,36 +1,36 @@
-{{define "title"}}Docs & Tutorial · CaddyUI{{end}}
+{{define "title"}}{{t $ "page.settings.docs_tutorial"}} · CaddyUI{{end}}
 {{define "content"}}
 <div class="mb-8">
-  <h1 class="text-2xl font-semibold tracking-tight text-ink-900">Docs & Tutorial</h1>
-  <p class="text-sm text-ink-500 mt-1">A quick-start guide to every part of CaddyUI. Skim it end-to-end the first time — later you can jump straight to the section you need.</p>
+  <h1 class="text-2xl font-semibold tracking-tight text-ink-900">{{t $ "page.settings.docs_tutorial"}}</h1>
+  <p class="text-sm text-ink-500 mt-1">{{t $ "page.docs.a_quick_start_guide_to_every_part_of_caddyui_ski"}}</p>
 </div>
 
 {{/* ── Table of contents ── */}}
 <nav class="bg-white border border-ink-200 rounded-xl shadow-card p-5 mb-8 max-w-3xl">
-  <div class="text-xs uppercase tracking-wider text-ink-500 font-medium mb-3">On this page</div>
+  <div class="text-xs uppercase tracking-wider text-ink-500 font-medium mb-3">{{t $ "page.api_docs.on_this_page"}}</div>
   <ul class="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1.5 text-sm">
-    <li><a href="#what-is" class="text-brand-600 hover:text-brand-700 hover:underline">What is CaddyUI?</a></li>
-    <li><a href="#first-time" class="text-brand-600 hover:text-brand-700 hover:underline">First-time setup</a></li>
-    <li><a href="#proxy-hosts" class="text-brand-600 hover:text-brand-700 hover:underline">Proxy Hosts</a></li>
-    <li><a href="#caddyfile-mapping" class="text-brand-600 hover:text-brand-700 hover:underline">Caddyfile ↔ form mapping</a></li>
+    <li><a href="#what-is" class="text-brand-600 hover:text-brand-700 hover:underline">{{t $ "page.settings.what_is_caddyui"}}</a></li>
+    <li><a href="#first-time" class="text-brand-600 hover:text-brand-700 hover:underline">{{t $ "page.settings.first_time_setup"}}</a></li>
+    <li><a href="#proxy-hosts" class="text-brand-600 hover:text-brand-700 hover:underline">{{t $ "nav.proxy_hosts"}}</a></li>
+    <li><a href="#caddyfile-mapping" class="text-brand-600 hover:text-brand-700 hover:underline">{{t $ "page.docs.caddyfile_form_mapping"}}</a></li>
     <li><a href="#redirections" class="text-brand-600 hover:text-brand-700 hover:underline">Redirections</a></li>
-    <li><a href="#advanced" class="text-brand-600 hover:text-brand-700 hover:underline">Advanced Routes</a></li>
-    <li><a href="#certificates" class="text-brand-600 hover:text-brand-700 hover:underline">Certificates</a></li>
-    <li><a href="#cloudflare" class="text-brand-600 hover:text-brand-700 hover:underline">Cloudflare DNS</a></li>
-    <li><a href="#porkbun" class="text-brand-600 hover:text-brand-700 hover:underline">Porkbun DNS</a></li>
-    <li><a href="#namecheap" class="text-brand-600 hover:text-brand-700 hover:underline">Namecheap DNS</a></li>
-    <li><a href="#godaddy" class="text-brand-600 hover:text-brand-700 hover:underline">GoDaddy DNS</a></li>
-    <li><a href="#digitalocean" class="text-brand-600 hover:text-brand-700 hover:underline">DigitalOcean DNS</a></li>
-    <li><a href="#hetzner" class="text-brand-600 hover:text-brand-700 hover:underline">Hetzner DNS</a></li>
-    <li><a href="#route53" class="text-brand-600 hover:text-brand-700 hover:underline">Amazon Route 53 DNS</a></li>
-    <li><a href="#gandi" class="text-brand-600 hover:text-brand-700 hover:underline">Gandi DNS</a></li>
-    <li><a href="#import" class="text-brand-600 hover:text-brand-700 hover:underline">Import from Caddy</a></li>
-    <li><a href="#snapshots" class="text-brand-600 hover:text-brand-700 hover:underline">Snapshots & Backup</a></li>
-    <li><a href="#multiserver" class="text-brand-600 hover:text-brand-700 hover:underline">Multi-server</a></li>
-    <li><a href="#prometheus" class="text-brand-600 hover:text-brand-700 hover:underline">Prometheus metrics</a></li>
-    <li><a href="#users" class="text-brand-600 hover:text-brand-700 hover:underline">Users & 2FA</a></li>
-    <li><a href="#docker-networking" class="text-brand-600 hover:text-brand-700 hover:underline">Docker networking</a></li>
-    <li><a href="#faq" class="text-brand-600 hover:text-brand-700 hover:underline">FAQ & Troubleshooting</a></li>
+    <li><a href="#advanced" class="text-brand-600 hover:text-brand-700 hover:underline">{{t $ "nav.advanced_routes"}}</a></li>
+    <li><a href="#certificates" class="text-brand-600 hover:text-brand-700 hover:underline">{{t $ "nav.certificates"}}</a></li>
+    <li><a href="#cloudflare" class="text-brand-600 hover:text-brand-700 hover:underline">{{t $ "page.docs.cloudflare_dns"}}</a></li>
+    <li><a href="#porkbun" class="text-brand-600 hover:text-brand-700 hover:underline">{{t $ "page.docs.porkbun_dns"}}</a></li>
+    <li><a href="#namecheap" class="text-brand-600 hover:text-brand-700 hover:underline">{{t $ "page.docs.namecheap_dns"}}</a></li>
+    <li><a href="#godaddy" class="text-brand-600 hover:text-brand-700 hover:underline">{{t $ "page.docs.godaddy_dns"}}</a></li>
+    <li><a href="#digitalocean" class="text-brand-600 hover:text-brand-700 hover:underline">{{t $ "page.docs.digitalocean_dns"}}</a></li>
+    <li><a href="#hetzner" class="text-brand-600 hover:text-brand-700 hover:underline">{{t $ "page.docs.hetzner_dns"}}</a></li>
+    <li><a href="#route53" class="text-brand-600 hover:text-brand-700 hover:underline">{{t $ "page.docs.amazon_route_53_dns"}}</a></li>
+    <li><a href="#gandi" class="text-brand-600 hover:text-brand-700 hover:underline">{{t $ "page.docs.gandi_dns"}}</a></li>
+    <li><a href="#import" class="text-brand-600 hover:text-brand-700 hover:underline">{{t $ "nav.import_from_caddy"}}</a></li>
+    <li><a href="#snapshots" class="text-brand-600 hover:text-brand-700 hover:underline">{{t $ "page.docs.snapshots_backup"}}</a></li>
+    <li><a href="#multiserver" class="text-brand-600 hover:text-brand-700 hover:underline">{{t $ "page.docs.multi_server"}}</a></li>
+    <li><a href="#prometheus" class="text-brand-600 hover:text-brand-700 hover:underline">{{t $ "page.settings.prometheus_metrics"}}</a></li>
+    <li><a href="#users" class="text-brand-600 hover:text-brand-700 hover:underline">{{t $ "page.docs.users_2fa"}}</a></li>
+    <li><a href="#docker-networking" class="text-brand-600 hover:text-brand-700 hover:underline">{{t $ "page.docs.docker_networking"}}</a></li>
+    <li><a href="#faq" class="text-brand-600 hover:text-brand-700 hover:underline">{{t $ "page.docs.faq_troubleshooting"}}</a></li>
   </ul>
 </nav>
 
@@ -42,13 +42,13 @@
     <span class="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-brand-50 text-brand-600">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
     </span>
-    What is CaddyUI?
+    {{t $ "page.settings.what_is_caddyui"}}
   </h2>
   <div class="bg-white border border-ink-200 rounded-xl shadow-card p-5 text-sm text-ink-700 leading-relaxed space-y-3">
-    <p>CaddyUI is a web interface for managing <a href="https://caddyserver.com" target="_blank" rel="noopener" class="text-brand-600 hover:text-brand-700">Caddy</a>, the modern HTTPS web server. Instead of editing <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">Caddyfile</code> by hand, you click through a UI to manage reverse-proxy rules, redirects, certificates, and more.</p>
-    <p>Everything you do in the UI is pushed to Caddy's admin API in real time — no restarts, no re-reads.</p>
+    <p>{{t $ "page.docs.caddyui_is_a_web_interface_for_managing"}} <a href="https://caddyserver.com" target="_blank" rel="noopener" class="text-brand-600 hover:text-brand-700">Caddy</a>{{t $ "page.docs.the_modern_https_web_server_instead_of_editing"}} <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">Caddyfile</code> {{t $ "page.docs.by_hand_you_click_through_a_ui_to_manage_reverse"}}</p>
+    <p>{{t $ "page.docs.everything_you_do_in_the_ui_is_pushed_to_caddy_s"}}</p>
     <div class="bg-brand-50 border border-brand-100 rounded-lg px-4 py-3 text-xs text-ink-700">
-      <strong class="text-brand-700">Who this is for:</strong> home-lab users, small teams, anyone with 1 – 20 Caddy servers who wants a faster workflow than editing config files.
+      <strong class="text-brand-700">{{t $ "page.docs.who_this_is_for"}}</strong> {{t $ "page.docs.home_lab_users_small_teams_anyone_with_1_20_cadd"}}
     </div>
   </div>
 </section>
@@ -59,19 +59,19 @@
     <span class="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-brand-50 text-brand-600">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4"><polyline points="20 6 9 17 4 12"/></svg>
     </span>
-    First-time setup
+    {{t $ "page.settings.first_time_setup"}}
   </h2>
   <div class="bg-white border border-ink-200 rounded-xl shadow-card p-5 text-sm text-ink-700 leading-relaxed space-y-3">
-    <p>If you're reading this, you're already logged in. CaddyUI keeps the setup journey available under <a href="/onboarding" class="text-brand-600 hover:text-brand-700">Getting Started</a>, where progress is calculated from the active environment instead of a one-time tutorial checkbox.</p>
+    <p>{{t $ "page.docs.if_you_re_reading_this_you_re_already_logged_in_c"}} <a href="/onboarding" class="text-brand-600 hover:text-brand-700">{{t $ "nav.getting_started"}}</a>{{t $ "page.docs.where_progress_is_calculated_from_the_active_env"}}</p>
     <ol class="list-decimal ml-5 space-y-1.5">
-      <li>Start Caddy with its admin API exposed on <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">:2019</code> (Docker or bare metal — both work).</li>
-      <li>Start CaddyUI with <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">CADDY_ADMIN_URL</code> pointed at that address (the sample <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">docker-compose.yml</code> does this automatically).</li>
-      <li>Visit <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">/setup</code> and create the first administrator. The account wizard only appears while the database is empty.</li>
-      <li>Follow <strong>Getting Started</strong> to verify Caddy connectivity, enable TOTP, and publish the first service.</li>
-      <li>Optional: save a DNS provider profile when you need managed records, DNS-01, or wildcard certificates. DNS is not required for ordinary HTTP-01 proxy hosts.</li>
+      <li>{{t $ "page.docs.start_caddy_with_its_admin_api_exposed_on"}} <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">:2019</code> {{t $ "page.docs.docker_or_bare_metal_both_work"}}</li>
+      <li>{{t $ "page.docs.start_caddyui_with"}} <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">CADDY_ADMIN_URL</code> {{t $ "page.docs.pointed_at_that_address_the_sample"}} <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">docker-compose.yml</code> {{t $ "page.docs.does_this_automatically"}}</li>
+      <li>{{t $ "page.docs.visit"}} <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">/setup</code> {{t $ "page.docs.and_create_the_first_administrator_the_account_w"}}</li>
+      <li>{{t $ "page.docs.follow"}} <strong>{{t $ "nav.getting_started"}}</strong> {{t $ "page.docs.to_verify_caddy_connectivity_enable_totp_and_pub"}}</li>
+      <li>{{t $ "page.docs.optional_save_a_dns_provider_profile_when_you_ne"}}</li>
     </ol>
     <div class="bg-amber-50 border border-amber-200 rounded-lg px-4 py-3 text-xs text-amber-900">
-      <strong>Don't expose port 2019</strong> to the internet. It has full control over Caddy. Keep it on <code class="px-1 bg-amber-100 rounded font-mono">localhost</code>, a Docker network, or a WireGuard VPN.
+      <strong>{{t $ "page.docs.don_t_expose_port_2019"}}</strong> {{t $ "page.docs.to_the_internet_it_has_full_control_over_caddy_k"}} <code class="px-1 bg-amber-100 rounded font-mono">localhost</code>{{t $ "page.docs.a_docker_network_or_a_wireguard_vpn"}}
     </div>
   </div>
 </section>
@@ -82,21 +82,21 @@
     <span class="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-brand-50 text-brand-600">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
     </span>
-    Proxy Hosts
+    {{t $ "nav.proxy_hosts"}}
   </h2>
   <div class="bg-white border border-ink-200 rounded-xl shadow-card p-5 text-sm text-ink-700 leading-relaxed space-y-3">
-    <p>A <strong>proxy host</strong> says: <em>"requests for <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">my.domain.com</code> should be forwarded to this internal service."</em></p>
-    <p>Choose <a href="/proxy-hosts/new" class="text-brand-600 hover:text-brand-700">Publish a service</a>. New hosts use a four-stage workflow:</p>
+    <p>{{t $ "page.docs.a_file_path_certificate"}} <strong>{{t $ "page.docs.proxy_host"}}</strong> {{t $ "page.docs.says"}} <em>{{t $ "page.docs.requests_for"}} <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">my.domain.com</code> {{t $ "page.docs.should_be_forwarded_to_this_internal_service"}}</em></p>
+    <p>{{t $ "page.docs.choose"}} <a href="/proxy-hosts/new" class="text-brand-600 hover:text-brand-700">{{t $ "create.publish_service"}}</a>{{t $ "page.docs.new_hosts_use_a_four_stage_workflow"}}</p>
     <ol class="list-decimal ml-5 space-y-1.5">
-      <li><strong>Hostname</strong> — enter one or more public names and choose any canonical redirect behavior.</li>
-      <li><strong>Upstream</strong> — select the scheme, host, and port for the backend (for example <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">http://192.168.1.50:3000</code>), then optionally test reachability.</li>
-      <li><strong>Policy</strong> — confirm whether the host is enabled, choose automatic HTTPS or a custom certificate, and configure DNS automation when needed.</li>
-      <li><strong>Review</strong> — inspect the effective hostname, upstream, HTTPS/DNS policy, deployment scope, and initial state before selecting <strong>Deploy service</strong>.</li>
+      <li><strong>{{t $ "page.docs.hostname"}}</strong> {{t $ "page.docs.enter_one_or_more_public_names_and_choose_any_ca"}}</li>
+      <li><strong>{{t $ "page.layer4_proxies.upstream"}}</strong> {{t $ "page.docs.select_the_scheme_host_and_port_for_the_backend_f"}} <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">http://192.168.1.50:3000</code>{{t $ "page.docs.then_optionally_test_reachability"}}</li>
+      <li><strong>{{t $ "page.docs.policy"}}</strong> {{t $ "page.docs.confirm_whether_the_host_is_enabled_choose_autom"}}</li>
+      <li><strong>{{t $ "page.docs.review"}}</strong> {{t $ "page.docs.inspect_the_effective_hostname_upstream_https_dn"}} <strong>{{t $ "page.docs.deploy_service"}}</strong>.</li>
     </ol>
-    <p>The guided flow uses the same underlying form and safe defaults as the complete editor. Choose <strong>Use advanced editor</strong> when you need request headers, access control, path-based upstreams, health checks, transport tuning, or the rest of CaddyUI's detailed proxy policy.</p>
-    <p>After deployment, the source-domain pill on the list page opens the service in a new tab for verification.</p>
+    <p>{{t $ "page.docs.the_guided_flow_uses_the_same_underlying_form_an"}} <strong>{{t $ "page.docs.use_advanced_editor"}}</strong> {{t $ "page.docs.when_you_need_request_headers_access_control_pat"}}</p>
+    <p>{{t $ "page.docs.after_deployment_the_source_domain_pill_on_the_l"}}</p>
     <div class="bg-ink-50 border border-ink-200 rounded-lg px-4 py-3 text-xs text-ink-600">
-      <strong class="text-ink-800">Tip:</strong> use the <strong>Enabled</strong> toggle to temporarily turn a rule off without deleting it. Great for maintenance windows.
+      <strong class="text-ink-800">{{t $ "page.docs.tip"}}</strong> {{t $ "page.docs.use_the"}} <strong>{{t $ "ui.enabled"}}</strong> {{t $ "page.docs.toggle_to_temporarily_turn_a_rule_off_without_de"}}
     </div>
   </div>
 </section>
@@ -107,78 +107,78 @@
     <span class="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-brand-50 text-brand-600">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
     </span>
-    Caddyfile ↔ form mapping
+    {{t $ "page.docs.caddyfile_form_mapping"}}
   </h2>
   <div class="bg-white border border-ink-200 rounded-xl shadow-card p-5 text-sm text-ink-700 leading-relaxed space-y-4">
 
-    <p>If you've used Caddy before, you've probably written a <strong>Caddyfile</strong> — Caddy's friendly text format. The proxy-host form covers the same ground, just point-and-click. This section translates between them so you can move existing configs into the form (or read what the form actually generates).</p>
+    <p>{{t $ "page.docs.if_you_ve_used_caddy_before_you_ve_probably_writ"}} <strong>Caddyfile</strong> {{t $ "page.docs.caddy_s_friendly_text_format_the_proxy_host_form"}}</p>
 
-    <h3 class="text-base font-semibold text-ink-900 pt-2">A minimal Caddyfile, broken down</h3>
+    <h3 class="text-base font-semibold text-ink-900 pt-2">{{t $ "page.docs.a_minimal_caddyfile_broken_down"}}</h3>
 
 <pre class="bg-ink-50 border border-ink-200 rounded-lg p-3 font-mono text-xs overflow-x-auto"><code>example.com {
     reverse_proxy backend:8080
 }</code></pre>
 
-    <p>Three things happen here:</p>
+    <p>{{t $ "page.docs.three_things_happen_here"}}</p>
     <ol class="list-decimal ml-5 space-y-1">
-      <li><code class="px-1 bg-ink-100 rounded font-mono text-xs">example.com</code> — the <strong>site address</strong> (your public hostname). Caddy auto-provisions an HTTPS cert via Let's Encrypt for it.</li>
-      <li><code class="px-1 bg-ink-100 rounded font-mono text-xs">reverse_proxy backend:8080</code> — forward all requests to <code class="px-1 bg-ink-100 rounded font-mono text-xs">backend:8080</code>. The hostname can be a Docker container name, an internal LAN host, or an IP.</li>
-      <li>Everything else is implicit defaults: HTTPS only, auto-cert, X-Forwarded-For added, Host header preserved.</li>
+      <li><code class="px-1 bg-ink-100 rounded font-mono text-xs">example.com</code> {{t $ "page.docs.the_4b4c2eda"}} <strong>{{t $ "page.docs.site_address"}}</strong> {{t $ "page.docs.your_public_hostname_caddy_auto_provisions_an_ht"}}</li>
+      <li><code class="px-1 bg-ink-100 rounded font-mono text-xs">reverse_proxy backend:8080</code> {{t $ "page.docs.forward_all_requests_to"}} <code class="px-1 bg-ink-100 rounded font-mono text-xs">backend:8080</code>{{t $ "page.docs.the_hostname_can_be_a_docker_container_name_an_i"}}</li>
+      <li>{{t $ "page.docs.everything_else_is_implicit_defaults_https_only_a"}}</li>
     </ol>
 
-    <p class="mt-3">In the proxy-host form, that's:</p>
+    <p class="mt-3">{{t $ "page.docs.in_the_proxy_host_form_that_s"}}</p>
 
     <table class="w-full text-xs border border-ink-200 rounded-lg overflow-hidden">
       <thead class="bg-ink-50 text-left">
         <tr>
-          <th class="px-3 py-2 font-medium">Caddyfile bit</th>
-          <th class="px-3 py-2 font-medium">Form field</th>
-          <th class="px-3 py-2 font-medium">Value</th>
+          <th class="px-3 py-2 font-medium">{{t $ "page.docs.caddyfile_bit"}}</th>
+          <th class="px-3 py-2 font-medium">{{t $ "page.docs.form_field"}}</th>
+          <th class="px-3 py-2 font-medium">{{t $ "page.docs.value"}}</th>
         </tr>
       </thead>
       <tbody class="font-mono">
-        <tr class="border-t border-ink-200"><td class="px-3 py-1.5">example.com {</td><td class="px-3 py-1.5">Domains</td><td class="px-3 py-1.5">example.com</td></tr>
-        <tr class="border-t border-ink-200"><td class="px-3 py-1.5">reverse_proxy</td><td class="px-3 py-1.5">Forward Scheme</td><td class="px-3 py-1.5">http (default)</td></tr>
-        <tr class="border-t border-ink-200"><td class="px-3 py-1.5">backend</td><td class="px-3 py-1.5">Forward Host</td><td class="px-3 py-1.5">backend</td></tr>
-        <tr class="border-t border-ink-200"><td class="px-3 py-1.5">:8080</td><td class="px-3 py-1.5">Forward Port</td><td class="px-3 py-1.5">8080</td></tr>
-        <tr class="border-t border-ink-200"><td class="px-3 py-1.5">(implicit HTTPS)</td><td class="px-3 py-1.5">Auto SSL + Force SSL</td><td class="px-3 py-1.5">both ticked</td></tr>
+        <tr class="border-t border-ink-200"><td class="px-3 py-1.5">example.com {</td><td class="px-3 py-1.5">{{t $ "ui.domains"}}</td><td class="px-3 py-1.5">example.com</td></tr>
+        <tr class="border-t border-ink-200"><td class="px-3 py-1.5">reverse_proxy</td><td class="px-3 py-1.5">{{t $ "page.docs.forward_scheme"}}</td><td class="px-3 py-1.5">{{t $ "page.docs.http_default"}}</td></tr>
+        <tr class="border-t border-ink-200"><td class="px-3 py-1.5">{{t $ "page.docs.backend"}}</td><td class="px-3 py-1.5">{{t $ "page.docs.forward_host"}}</td><td class="px-3 py-1.5">{{t $ "page.docs.backend"}}</td></tr>
+        <tr class="border-t border-ink-200"><td class="px-3 py-1.5">:8080</td><td class="px-3 py-1.5">{{t $ "page.docs.forward_port"}}</td><td class="px-3 py-1.5">8080</td></tr>
+        <tr class="border-t border-ink-200"><td class="px-3 py-1.5">{{t $ "page.docs.implicit_https"}}</td><td class="px-3 py-1.5">{{t $ "page.docs.auto_ssl_force_ssl"}}</td><td class="px-3 py-1.5">{{t $ "page.docs.both_ticked"}}</td></tr>
       </tbody>
     </table>
 
-    <h3 class="text-base font-semibold text-ink-900 pt-4">Common Caddyfile directives → form fields</h3>
+    <h3 class="text-base font-semibold text-ink-900 pt-4">{{t $ "page.docs.common_caddyfile_directives_form_fields"}}</h3>
 
     <table class="w-full text-xs border border-ink-200 rounded-lg overflow-hidden">
       <thead class="bg-ink-50 text-left">
         <tr>
           <th class="px-3 py-2 font-medium">Caddyfile</th>
-          <th class="px-3 py-2 font-medium">Form field</th>
+          <th class="px-3 py-2 font-medium">{{t $ "page.docs.form_field"}}</th>
           <th class="px-3 py-2 font-medium">Notes</th>
         </tr>
       </thead>
       <tbody class="font-mono">
-        <tr class="border-t border-ink-200"><td class="px-3 py-1.5">reverse_proxy https://...</td><td class="px-3 py-1.5">Forward Scheme = https</td><td class="px-3 py-1.5 font-sans text-ink-500">use when upstream serves TLS itself</td></tr>
-        <tr class="border-t border-ink-200"><td class="px-3 py-1.5">tls_server_name name</td><td class="px-3 py-1.5">Upstream SNI</td><td class="px-3 py-1.5 font-sans text-ink-500">override SNI for self-signed / shared-cert backends</td></tr>
-        <tr class="border-t border-ink-200"><td class="px-3 py-1.5">tls_insecure_skip_verify</td><td class="px-3 py-1.5">Verify Upstream TLS Certificate = off</td><td class="px-3 py-1.5 font-sans text-ink-500">in Options &amp; Forwarded Headers; only applies when Forward Scheme = https</td></tr>
-        <tr class="border-t border-ink-200"><td class="px-3 py-1.5">tls { client_auth { mode … } }</td><td class="px-3 py-1.5">Client certificate authentication → mode</td><td class="px-3 py-1.5 font-sans text-ink-500">in Security &amp; Performance; mTLS — asks the visitor for a certificate</td></tr>
-        <tr class="border-t border-ink-200"><td class="px-3 py-1.5">trust_pool file /path/ca.pem</td><td class="px-3 py-1.5">Trusted CA certificate files</td><td class="px-3 py-1.5 font-sans text-ink-500">one path per line, as seen inside the Caddy container</td></tr>
-        <tr class="border-t border-ink-200"><td class="px-3 py-1.5">header_up Host {host}</td><td class="px-3 py-1.5">(default — no field)</td><td class="px-3 py-1.5 font-sans text-ink-500">Caddy passes the original Host by default</td></tr>
-        <tr class="border-t border-ink-200"><td class="px-3 py-1.5">header_up X-Real-IP {remote_host}</td><td class="px-3 py-1.5">Add X-Real-IP Header (checkbox)</td><td class="px-3 py-1.5 font-sans text-ink-500"></td></tr>
-        <tr class="border-t border-ink-200"><td class="px-3 py-1.5">header_up X-Forwarded-Host {host}</td><td class="px-3 py-1.5">Add X-Forwarded-Host (checkbox)</td><td class="px-3 py-1.5 font-sans text-ink-500"></td></tr>
-        <tr class="border-t border-ink-200"><td class="px-3 py-1.5">header_up X-Forwarded-Proto {scheme}</td><td class="px-3 py-1.5">(default — Caddy adds it)</td><td class="px-3 py-1.5 font-sans text-ink-500">explicit only if you want to be sure</td></tr>
-        <tr class="border-t border-ink-200"><td class="px-3 py-1.5">encode gzip zstd</td><td class="px-3 py-1.5">Enable compression (checkbox)</td><td class="px-3 py-1.5 font-sans text-ink-500">in Security &amp; Performance details</td></tr>
-        <tr class="border-t border-ink-200"><td class="px-3 py-1.5">header X-Frame-Options DENY</td><td class="px-3 py-1.5">Custom Response Headers</td><td class="px-3 py-1.5 font-sans text-ink-500">or use Security headers bundle for a curated set</td></tr>
-        <tr class="border-t border-ink-200"><td class="px-3 py-1.5">@root path /</td><td class="px-3 py-1.5">Path redirects table</td><td class="px-3 py-1.5 font-sans text-ink-500">add a row with Path = /</td></tr>
-        <tr class="border-t border-ink-200"><td class="px-3 py-1.5">redir @root /webmail 302</td><td class="px-3 py-1.5">Path redirects table</td><td class="px-3 py-1.5 font-sans text-ink-500">Code = 302, Destination = /webmail</td></tr>
-        <tr class="border-t border-ink-200"><td class="px-3 py-1.5">handle /push/* {…}</td><td class="px-3 py-1.5">Path-based upstream overrides</td><td class="px-3 py-1.5 font-sans text-ink-500">add a rule with that path + upstream</td></tr>
-        <tr class="border-t border-ink-200"><td class="px-3 py-1.5">handle_path /push/* {…}</td><td class="px-3 py-1.5">Same + tick "Strip Prefix"</td><td class="px-3 py-1.5 font-sans text-ink-500">handle_path drops the matched prefix from the upstream URI</td></tr>
-        <tr class="border-t border-ink-200"><td class="px-3 py-1.5">:7070 { respond /healthz 200 }</td><td class="px-3 py-1.5">Advanced route → Listen on = :7070</td><td class="px-3 py-1.5 font-sans text-ink-500">gets its own listener on that port (filled in automatically from the block); 80/443 always mean the normal listeners</td></tr>
-        <tr class="border-t border-ink-200"><td class="px-3 py-1.5">basicauth /admin {…}</td><td class="px-3 py-1.5">Basic Auth fields</td><td class="px-3 py-1.5 font-sans text-ink-500">in Security details</td></tr>
-        <tr class="border-t border-ink-200"><td class="px-3 py-1.5">request_body { max_size 100MB }</td><td class="px-3 py-1.5">Max Request Body (MB)</td><td class="px-3 py-1.5 font-sans text-ink-500"></td></tr>
-        <tr class="border-t border-ink-200"><td class="px-3 py-1.5">@bots header User-Agent *Bot* / abort</td><td class="px-3 py-1.5">Block Common Bots (checkbox)</td><td class="px-3 py-1.5 font-sans text-ink-500">built-in regex covers AhrefsBot, SemrushBot, etc.</td></tr>
+        <tr class="border-t border-ink-200"><td class="px-3 py-1.5">reverse_proxy https://...</td><td class="px-3 py-1.5">{{t $ "page.docs.forward_scheme_https"}}</td><td class="px-3 py-1.5 font-sans text-ink-500">{{t $ "page.docs.use_when_upstream_serves_tls_itself"}}</td></tr>
+        <tr class="border-t border-ink-200"><td class="px-3 py-1.5">tls_server_name name</td><td class="px-3 py-1.5">{{t $ "page.docs.upstream_sni"}}</td><td class="px-3 py-1.5 font-sans text-ink-500">{{t $ "page.docs.override_sni_for_self_signed_shared_cert_backend"}}</td></tr>
+        <tr class="border-t border-ink-200"><td class="px-3 py-1.5">tls_insecure_skip_verify</td><td class="px-3 py-1.5">{{t $ "page.docs.verify_upstream_tls_certificate_off"}}</td><td class="px-3 py-1.5 font-sans text-ink-500">{{t $ "page.docs.in_options_forwarded_headers_only_applies_when_f"}}</td></tr>
+        <tr class="border-t border-ink-200"><td class="px-3 py-1.5">tls { client_auth { mode … } }</td><td class="px-3 py-1.5">{{t $ "page.docs.client_certificate_authentication_mode"}}</td><td class="px-3 py-1.5 font-sans text-ink-500">{{t $ "page.docs.in_security_performance_mtls_asks_the_visitor_fo"}}</td></tr>
+        <tr class="border-t border-ink-200"><td class="px-3 py-1.5">trust_pool file /path/ca.pem</td><td class="px-3 py-1.5">{{t $ "page.docs.trusted_ca_certificate_files"}}</td><td class="px-3 py-1.5 font-sans text-ink-500">{{t $ "page.docs.one_path_per_line_as_seen_inside_the_caddy_conta"}}</td></tr>
+        <tr class="border-t border-ink-200"><td class="px-3 py-1.5">header_up Host {host}</td><td class="px-3 py-1.5">{{t $ "page.docs.default_no_field"}}</td><td class="px-3 py-1.5 font-sans text-ink-500">{{t $ "page.docs.caddy_passes_the_original_host_by_default"}}</td></tr>
+        <tr class="border-t border-ink-200"><td class="px-3 py-1.5">header_up X-Real-IP {remote_host}</td><td class="px-3 py-1.5">{{t $ "page.docs.add_x_real_ip_header_checkbox"}}</td><td class="px-3 py-1.5 font-sans text-ink-500"></td></tr>
+        <tr class="border-t border-ink-200"><td class="px-3 py-1.5">header_up X-Forwarded-Host {host}</td><td class="px-3 py-1.5">{{t $ "page.docs.add_x_forwarded_host_checkbox"}}</td><td class="px-3 py-1.5 font-sans text-ink-500"></td></tr>
+        <tr class="border-t border-ink-200"><td class="px-3 py-1.5">header_up X-Forwarded-Proto {scheme}</td><td class="px-3 py-1.5">{{t $ "page.docs.default_caddy_adds_it"}}</td><td class="px-3 py-1.5 font-sans text-ink-500">{{t $ "page.docs.explicit_only_if_you_want_to_be_sure"}}</td></tr>
+        <tr class="border-t border-ink-200"><td class="px-3 py-1.5">encode gzip zstd</td><td class="px-3 py-1.5">{{t $ "page.docs.enable_compression_checkbox"}}</td><td class="px-3 py-1.5 font-sans text-ink-500">{{t $ "page.docs.in_security_performance_details"}}</td></tr>
+        <tr class="border-t border-ink-200"><td class="px-3 py-1.5">header X-Frame-Options DENY</td><td class="px-3 py-1.5">{{t $ "page.docs.custom_response_headers"}}</td><td class="px-3 py-1.5 font-sans text-ink-500">{{t $ "page.docs.or_use_security_headers_bundle_for_a_curated_set"}}</td></tr>
+        <tr class="border-t border-ink-200"><td class="px-3 py-1.5">@root path /</td><td class="px-3 py-1.5">{{t $ "page.docs.path_redirects_table"}}</td><td class="px-3 py-1.5 font-sans text-ink-500">{{t $ "page.docs.add_a_row_with_path"}}</td></tr>
+        <tr class="border-t border-ink-200"><td class="px-3 py-1.5">redir @root /webmail 302</td><td class="px-3 py-1.5">{{t $ "page.docs.path_redirects_table"}}</td><td class="px-3 py-1.5 font-sans text-ink-500">Code = 302, Destination = /webmail</td></tr>
+        <tr class="border-t border-ink-200"><td class="px-3 py-1.5">handle /push/* {…}</td><td class="px-3 py-1.5">{{t $ "page.docs.path_based_upstream_overrides"}}</td><td class="px-3 py-1.5 font-sans text-ink-500">{{t $ "page.docs.add_a_rule_with_that_path_upstream"}}</td></tr>
+        <tr class="border-t border-ink-200"><td class="px-3 py-1.5">handle_path /push/* {…}</td><td class="px-3 py-1.5">{{t $ "page.docs.same_tick_strip_prefix"}}</td><td class="px-3 py-1.5 font-sans text-ink-500">{{t $ "page.docs.handle_path_drops_the_matched_prefix_from_the_up"}}</td></tr>
+        <tr class="border-t border-ink-200"><td class="px-3 py-1.5">:7070 { respond /healthz 200 }</td><td class="px-3 py-1.5">{{t $ "page.docs.advanced_route_listen_on_7070"}}</td><td class="px-3 py-1.5 font-sans text-ink-500">{{t $ "page.docs.gets_its_own_listener_on_that_port_filled_in_aut"}}</td></tr>
+        <tr class="border-t border-ink-200"><td class="px-3 py-1.5">basicauth /admin {…}</td><td class="px-3 py-1.5">{{t $ "page.docs.basic_auth_fields"}}</td><td class="px-3 py-1.5 font-sans text-ink-500">{{t $ "page.docs.in_security_details"}}</td></tr>
+        <tr class="border-t border-ink-200"><td class="px-3 py-1.5">request_body { max_size 100MB }</td><td class="px-3 py-1.5">{{t $ "page.docs.max_request_body_mb"}}</td><td class="px-3 py-1.5 font-sans text-ink-500"></td></tr>
+        <tr class="border-t border-ink-200"><td class="px-3 py-1.5">@bots header User-Agent *Bot* / abort</td><td class="px-3 py-1.5">{{t $ "page.docs.block_common_bots_checkbox"}}</td><td class="px-3 py-1.5 font-sans text-ink-500">{{t $ "page.docs.built_in_regex_covers_ahrefsbot_semrushbot_etc"}}</td></tr>
       </tbody>
     </table>
 
-    <h3 class="text-base font-semibold text-ink-900 pt-4">Worked example — a Nextcloud Caddyfile</h3>
+    <h3 class="text-base font-semibold text-ink-900 pt-4">{{t $ "page.docs.worked_example_a_nextcloud_caddyfile"}}</h3>
 
 <pre class="bg-ink-50 border border-ink-200 rounded-lg p-3 font-mono text-xs overflow-x-auto"><code>cloud.example.com {
     redir /.well-known/carddav /remote.php/dav 301
@@ -197,52 +197,52 @@
     }
 }</code></pre>
 
-    <p>Same thing in the proxy-host form — <em>one</em> proxy host:</p>
+    <p>{{t $ "page.docs.same_thing_in_the_proxy_host_form"}} <em>{{t $ "page.docs.one"}}</em> {{t $ "page.docs.proxy_host_0f086a47"}}</p>
     <ul class="list-disc ml-5 space-y-1">
-      <li><strong>Domains</strong>: <code class="px-1 bg-ink-100 rounded font-mono text-xs">cloud.example.com</code></li>
-      <li><strong>Forward Host / Port</strong>: <code class="px-1 bg-ink-100 rounded font-mono text-xs">nextcloud</code> / <code class="px-1 bg-ink-100 rounded font-mono text-xs">80</code> (the <em>catch-all</em> upstream — `handle { reverse_proxy nextcloud:80 }`)</li>
-      <li><strong>Path redirects</strong> — two rows: <code class="px-1 bg-ink-100 rounded font-mono text-xs">/.well-known/carddav</code> → 301 → <code class="px-1 bg-ink-100 rounded font-mono text-xs">/remote.php/dav</code>, and the same for <code class="px-1 bg-ink-100 rounded font-mono text-xs">/.well-known/caldav</code></li>
-      <li><strong>Path-based upstream overrides</strong> — two rows:
+      <li><strong>{{t $ "ui.domains"}}</strong>: <code class="px-1 bg-ink-100 rounded font-mono text-xs">cloud.example.com</code></li>
+      <li><strong>{{t $ "page.docs.forward_host_port"}}</strong>: <code class="px-1 bg-ink-100 rounded font-mono text-xs">nextcloud</code> / <code class="px-1 bg-ink-100 rounded font-mono text-xs">80</code> {{t $ "page.docs.the_86c4f49b"}} <em>{{t $ "page.docs.catch_all"}}</em> upstream — `handle { reverse_proxy nextcloud:80 }`)</li>
+      <li><strong>{{t $ "page.docs.path_redirects"}}</strong> {{t $ "page.docs.two_rows"}} <code class="px-1 bg-ink-100 rounded font-mono text-xs">/.well-known/carddav</code> → 301 → <code class="px-1 bg-ink-100 rounded font-mono text-xs">/remote.php/dav</code>{{t $ "page.docs.and_the_same_for"}} <code class="px-1 bg-ink-100 rounded font-mono text-xs">/.well-known/caldav</code></li>
+      <li><strong>{{t $ "page.docs.path_based_upstream_overrides"}}</strong> {{t $ "page.docs.two_rows"}}
         <ul class="list-disc ml-5 mt-1">
-          <li><code class="px-1 bg-ink-100 rounded font-mono text-xs">/push/*</code> → <code class="px-1 bg-ink-100 rounded font-mono text-xs">notify_push:7867</code> + <strong>Strip Prefix</strong> ticked (because Caddyfile uses <code class="px-1 bg-ink-100 rounded font-mono text-xs">handle_path</code>)</li>
-          <li><code class="px-1 bg-ink-100 rounded font-mono text-xs">/exapps/*</code> → <code class="px-1 bg-ink-100 rounded font-mono text-xs">nextcloud-harp:8780</code> + Strip Prefix <em>not</em> ticked (Caddyfile used <code class="px-1 bg-ink-100 rounded font-mono text-xs">handle</code>)</li>
+          <li><code class="px-1 bg-ink-100 rounded font-mono text-xs">/push/*</code> → <code class="px-1 bg-ink-100 rounded font-mono text-xs">notify_push:7867</code> + <strong>{{t $ "page.docs.strip_prefix"}}</strong> {{t $ "page.docs.ticked_because_caddyfile_uses"}} <code class="px-1 bg-ink-100 rounded font-mono text-xs">handle_path</code>)</li>
+          <li><code class="px-1 bg-ink-100 rounded font-mono text-xs">/exapps/*</code> → <code class="px-1 bg-ink-100 rounded font-mono text-xs">nextcloud-harp:8780</code> {{t $ "page.docs.strip_prefix_cfd4b3b4"}} <em>{{t $ "page.import.not"}}</em> {{t $ "page.docs.ticked_caddyfile_used"}} <code class="px-1 bg-ink-100 rounded font-mono text-xs">handle</code>)</li>
         </ul>
       </li>
     </ul>
 
-    <h3 class="text-base font-semibold text-ink-900 pt-4">Things Caddy already does by default</h3>
-    <p>Caddy's <code class="px-1 bg-ink-100 rounded font-mono text-xs">reverse_proxy</code> module sets these on every upstream request without you doing anything:</p>
+    <h3 class="text-base font-semibold text-ink-900 pt-4">{{t $ "page.docs.things_caddy_already_does_by_default"}}</h3>
+    <p>{{t $ "page.docs.caddy_s"}} <code class="px-1 bg-ink-100 rounded font-mono text-xs">reverse_proxy</code> {{t $ "page.docs.module_sets_these_on_every_upstream_request_with"}}</p>
     <ul class="list-disc ml-5 space-y-1">
-      <li><code class="px-1 bg-ink-100 rounded font-mono text-xs">X-Forwarded-For</code> — original client IP, prior values preserved and the new IP appended</li>
-      <li><code class="px-1 bg-ink-100 rounded font-mono text-xs">X-Forwarded-Proto</code> — <code class="px-1 bg-ink-100 rounded font-mono text-xs">http</code> or <code class="px-1 bg-ink-100 rounded font-mono text-xs">https</code> matching the inbound request</li>
-      <li><code class="px-1 bg-ink-100 rounded font-mono text-xs">X-Forwarded-Host</code> — the original Host header (Caddy v2.7+)</li>
-      <li><code class="px-1 bg-ink-100 rounded font-mono text-xs">Host</code> — passed through unchanged from the client</li>
-      <li>HTTPS termination + auto-cert via Let's Encrypt / ZeroSSL</li>
-      <li>HTTP → HTTPS auto-redirect (when Auto SSL is on)</li>
+      <li><code class="px-1 bg-ink-100 rounded font-mono text-xs">X-Forwarded-For</code> {{t $ "page.docs.original_client_ip_prior_values_preserved_and_th"}}</li>
+      <li><code class="px-1 bg-ink-100 rounded font-mono text-xs">X-Forwarded-Proto</code> — <code class="px-1 bg-ink-100 rounded font-mono text-xs">http</code> {{t $ "settings.security.oidc.rules_or"}} <code class="px-1 bg-ink-100 rounded font-mono text-xs">https</code> {{t $ "page.docs.matching_the_inbound_request"}}</li>
+      <li><code class="px-1 bg-ink-100 rounded font-mono text-xs">X-Forwarded-Host</code> {{t $ "page.docs.the_original_host_header_caddy_v2_7"}}</li>
+      <li><code class="px-1 bg-ink-100 rounded font-mono text-xs">Host</code> {{t $ "page.docs.passed_through_unchanged_from_the_client"}}</li>
+      <li>{{t $ "page.docs.https_termination_auto_cert_via_let_s_encrypt_ze"}}</li>
+      <li>{{t $ "page.docs.http_https_auto_redirect_when_auto_ssl_is_on"}}</li>
     </ul>
-    <p class="mt-3"><strong>So why does CaddyUI have <code class="px-1 bg-ink-100 rounded font-mono text-xs">Add X-Forwarded-Host</code> / <code class="px-1 bg-ink-100 rounded font-mono text-xs">Add X-Forwarded-For</code> toggles if Caddy adds them anyway?</strong> Three reasons:</p>
+    <p class="mt-3"><strong>{{t $ "page.docs.so_why_does_caddyui_have"}} <code class="px-1 bg-ink-100 rounded font-mono text-xs">Add X-Forwarded-Host</code> / <code class="px-1 bg-ink-100 rounded font-mono text-xs">Add X-Forwarded-For</code> {{t $ "page.docs.toggles_if_caddy_adds_them_anyway"}}</strong> {{t $ "page.docs.three_reasons"}}</p>
     <ul class="list-disc ml-5 space-y-1">
-      <li><strong>Explicit override.</strong> The toggle uses <code class="px-1 bg-ink-100 rounded font-mono text-xs">set</code> semantics — it forces the value. If something earlier in the handler chain changed the request (e.g. a <code class="px-1 bg-ink-100 rounded font-mono text-xs">rewrite</code> directive), the toggle still sends the original/expected value.</li>
-      <li><strong>Audit clarity.</strong> A teammate reading the host's configuration sees the toggle is on and knows the upstream gets the header — they don't have to remember Caddy's default behaviour.</li>
-      <li><strong>Backwards compatibility.</strong> The toggles predate some of Caddy's current defaults. Removing them would silently change behaviour for existing installs.</li>
+      <li><strong>{{t $ "page.docs.explicit_override"}}</strong> {{t $ "page.docs.the_toggle_uses"}} <code class="px-1 bg-ink-100 rounded font-mono text-xs">set</code> {{t $ "page.docs.semantics_it_forces_the_value_if_something_earli"}} <code class="px-1 bg-ink-100 rounded font-mono text-xs">rewrite</code> {{t $ "page.docs.directive_the_toggle_still_sends_the_original_ex"}}</li>
+      <li><strong>{{t $ "page.docs.audit_clarity"}}</strong> {{t $ "page.docs.a_teammate_reading_the_host_s_configuration_sees"}}</li>
+      <li><strong>{{t $ "page.docs.backwards_compatibility"}}</strong> {{t $ "page.docs.the_toggles_predate_some_of_caddy_s_current_defa"}}</li>
     </ul>
-    <p class="mt-2">Bottom line: leaving these toggles <em>off</em> is fine — Caddy still does the right thing. Turning them <em>on</em> is also fine — they just re-set the value Caddy was going to set anyway. They're not redundant in a buggy way; they're explicit-vs-implicit.</p>
+    <p class="mt-2">{{t $ "page.docs.bottom_line_leaving_these_toggles"}} <em>{{t $ "page.docs.off"}}</em> {{t $ "page.docs.is_fine_caddy_still_does_the_right_thing_turning"}} <em>{{t $ "page.docs.on"}}</em> {{t $ "page.docs.is_also_fine_they_just_re_set_the_value_caddy_wa"}}</p>
 
-    <h3 class="text-base font-semibold text-ink-900 pt-4">Toggles that DO add something Caddy wouldn't</h3>
-    <p>These are <strong>not</strong> Caddy defaults and only ship to the upstream if you tick the box:</p>
+    <h3 class="text-base font-semibold text-ink-900 pt-4">{{t $ "page.docs.toggles_that_do_add_something_caddy_wouldn_t"}}</h3>
+    <p>{{t $ "page.docs.these_are"}} <strong>{{t $ "page.import.not"}}</strong> {{t $ "page.docs.caddy_defaults_and_only_ship_to_the_upstream_if_y"}}</p>
     <ul class="list-disc ml-5 space-y-1">
-      <li><code class="px-1 bg-ink-100 rounded font-mono text-xs">X-Real-IP</code> — Nginx convention, Caddy doesn't add this</li>
+      <li><code class="px-1 bg-ink-100 rounded font-mono text-xs">X-Real-IP</code> {{t $ "page.docs.nginx_convention_caddy_doesn_t_add_this"}}</li>
       <li><code class="px-1 bg-ink-100 rounded font-mono text-xs">X-Real-Scheme</code>, <code class="px-1 bg-ink-100 rounded font-mono text-xs">X-Forwarded-Method</code>, <code class="px-1 bg-ink-100 rounded font-mono text-xs">X-Forwarded-Path</code>, <code class="px-1 bg-ink-100 rounded font-mono text-xs">X-Forwarded-URI</code></li>
-      <li>Static identity headers: <code class="px-1 bg-ink-100 rounded font-mono text-xs">X-Forwarded-User</code> / <code class="px-1 bg-ink-100 rounded font-mono text-xs">-Email</code> / <code class="px-1 bg-ink-100 rounded font-mono text-xs">-Groups</code> / <code class="px-1 bg-ink-100 rounded font-mono text-xs">-Roles</code></li>
-      <li><code class="px-1 bg-ink-100 rounded font-mono text-xs">X-Request-*</code> debug/trace family (Method, Path, Query, Hostname, Referer, Origin, Start, Trace-ID, Session-ID, Local-Addr, etc.)</li>
-      <li><code class="px-1 bg-ink-100 rounded font-mono text-xs">X-Real-SSL-Protocol</code>, <code class="px-1 bg-ink-100 rounded font-mono text-xs">X-Real-SSL-Cipher</code> — TLS visibility for the upstream</li>
+      <li>{{t $ "page.docs.static_identity_headers"}} <code class="px-1 bg-ink-100 rounded font-mono text-xs">X-Forwarded-User</code> / <code class="px-1 bg-ink-100 rounded font-mono text-xs">-Email</code> / <code class="px-1 bg-ink-100 rounded font-mono text-xs">-Groups</code> / <code class="px-1 bg-ink-100 rounded font-mono text-xs">-Roles</code></li>
+      <li><code class="px-1 bg-ink-100 rounded font-mono text-xs">X-Request-*</code> {{t $ "page.docs.debug_trace_family_method_path_query_hostname_re"}}</li>
+      <li><code class="px-1 bg-ink-100 rounded font-mono text-xs">X-Real-SSL-Protocol</code>, <code class="px-1 bg-ink-100 rounded font-mono text-xs">X-Real-SSL-Cipher</code> {{t $ "page.docs.tls_visibility_for_the_upstream"}}</li>
     </ul>
 
-    <h3 class="text-base font-semibold text-ink-900 pt-4">When the form isn't enough</h3>
-    <p>For exotic setups (custom matchers like <code class="px-1 bg-ink-100 rounded font-mono text-xs">@nightowl client_ip 192.168.1.0/24</code>, layer-4 SSH proxies, complex template matching) drop into <a href="/raw-routes/new" class="text-brand-600 hover:text-brand-700">Advanced &rarr; New advanced route</a>. There you can paste full Caddyfile and CaddyUI runs it through Caddy's <code class="px-1 bg-ink-100 rounded font-mono text-xs">/adapt</code> on save. The Validate button will tell you if Caddy accepts your snippet before you commit.</p>
+    <h3 class="text-base font-semibold text-ink-900 pt-4">{{t $ "page.docs.when_the_form_isn_t_enough"}}</h3>
+    <p>{{t $ "page.docs.for_exotic_setups_custom_matchers_like"}} <code class="px-1 bg-ink-100 rounded font-mono text-xs">@nightowl client_ip 192.168.1.0/24</code>{{t $ "page.docs.layer_4_ssh_proxies_complex_template_matching_dr"}} <a href="/raw-routes/new" class="text-brand-600 hover:text-brand-700">{{t $ "page.docs.advanced_new_advanced_route"}}</a>{{t $ "page.docs.there_you_can_paste_full_caddyfile_and_caddyui_r"}} <code class="px-1 bg-ink-100 rounded font-mono text-xs">/adapt</code> {{t $ "page.docs.on_save_the_validate_button_will_tell_you_if_cad"}}</p>
 
-    <h3 class="text-base font-semibold text-ink-900 pt-4">Reading what the form generates</h3>
-    <p>If you ever want to see the actual Caddy JSON CaddyUI is producing, hit <a href="/caddy-config" class="text-brand-600 hover:text-brand-700">Caddy Config</a> in the sidebar. That page shows the full live config Caddy is running. Useful for debugging unexpected behaviour or learning what each form toggle actually emits.</p>
+    <h3 class="text-base font-semibold text-ink-900 pt-4">{{t $ "page.docs.reading_what_the_form_generates"}}</h3>
+    <p>{{t $ "page.docs.if_you_ever_want_to_see_the_actual_caddy_json_ca"}} <a href="/caddy-config" class="text-brand-600 hover:text-brand-700">{{t $ "nav.caddy_config"}}</a> {{t $ "page.docs.in_the_sidebar_that_page_shows_the_full_live_con"}}</p>
 
   </div>
 </section>
@@ -256,15 +256,15 @@
     Redirections
   </h2>
   <div class="bg-white border border-ink-200 rounded-xl shadow-card p-5 text-sm text-ink-700 leading-relaxed space-y-3">
-    <p>A <strong>redirection</strong> sends visitors from an old hostname to a new one with a proper HTTP status code. Example: <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">old.example.com → new.example.com</code>.</p>
-    <p>Pick the right code on the form:</p>
+    <p>{{t $ "page.docs.a_file_path_certificate"}} <strong>redirection</strong> {{t $ "page.docs.sends_visitors_from_an_old_hostname_to_a_new_one"}} <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">old.example.com → new.example.com</code>.</p>
+    <p>{{t $ "page.docs.pick_the_right_code_on_the_form"}}</p>
     <ul class="space-y-1.5">
-      <li><span class="inline-block font-mono font-semibold text-brand-700 w-10">301</span><strong>Moved Permanently</strong> — browsers & search engines cache forever. Use for permanent domain moves.</li>
-      <li><span class="inline-block font-mono font-semibold text-brand-700 w-10">302</span><strong>Found / Temporary</strong> — not cached. Use when the redirect may change.</li>
-      <li><span class="inline-block font-mono font-semibold text-brand-700 w-10">307</span><strong>Temporary Redirect</strong> — like 302 but preserves POST/PUT. Safer for APIs.</li>
-      <li><span class="inline-block font-mono font-semibold text-brand-700 w-10">308</span><strong>Permanent Redirect</strong> — like 301 but preserves the HTTP method.</li>
+      <li><span class="inline-block font-mono font-semibold text-brand-700 w-10">301</span><strong>{{t $ "page.docs.moved_permanently"}}</strong> {{t $ "page.docs.browsers_search_engines_cache_forever_use_for_pe"}}</li>
+      <li><span class="inline-block font-mono font-semibold text-brand-700 w-10">302</span><strong>{{t $ "page.docs.found_temporary"}}</strong> {{t $ "page.docs.not_cached_use_when_the_redirect_may_change"}}</li>
+      <li><span class="inline-block font-mono font-semibold text-brand-700 w-10">307</span><strong>{{t $ "page.docs.temporary_redirect"}}</strong> {{t $ "page.docs.like_302_but_preserves_post_put_safer_for_apis"}}</li>
+      <li><span class="inline-block font-mono font-semibold text-brand-700 w-10">308</span><strong>{{t $ "page.docs.permanent_redirect"}}</strong> {{t $ "page.docs.like_301_but_preserves_the_http_method"}}</li>
     </ul>
-    <p><strong>Preserve path</strong> keeps the URL path intact: <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">old.com/blog/post</code> → <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">new.com/blog/post</code>. Turn it off to always land visitors on the root.</p>
+    <p><strong>{{t $ "page.docs.preserve_path"}}</strong> {{t $ "page.docs.keeps_the_url_path_intact"}} <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">old.com/blog/post</code> → <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">new.com/blog/post</code>{{t $ "page.docs.turn_it_off_to_always_land_visitors_on_the_root"}}</p>
   </div>
 </section>
 
@@ -274,15 +274,15 @@
     <span class="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-brand-50 text-brand-600">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
     </span>
-    Advanced Routes
+    {{t $ "nav.advanced_routes"}}
   </h2>
   <div class="bg-white border border-ink-200 rounded-xl shadow-card p-5 text-sm text-ink-700 leading-relaxed space-y-3">
-    <p>For anything the UI forms can't express — header manipulation, path rewrites, custom matchers — paste raw Caddy JSON here. CaddyUI imports it verbatim into <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">apps.http.servers.srv0.routes</code>.</p>
-    <p>Syntax check runs on every save. If Caddy rejects the config, you'll see the error inline and the old config stays live.</p>
+    <p>{{t $ "page.docs.for_anything_the_ui_forms_can_t_express_header_m"}} <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">apps.http.servers.srv0.routes</code>.</p>
+    <p>{{t $ "page.docs.syntax_check_runs_on_every_save_if_caddy_rejects"}}</p>
     <div class="bg-amber-50 border border-amber-200 rounded-lg px-4 py-3 text-xs text-amber-900">
-      <strong>Heads-up:</strong> advanced routes aren't linked to certificates or the host list. You're responsible for their TLS blocks.
+      <strong>{{t $ "page.docs.heads_up"}}</strong> {{t $ "page.docs.advanced_routes_aren_t_linked_to_certificates_or"}}
     </div>
-    <p class="text-xs text-ink-500">One thing an advanced route <em>cannot</em> carry is client certificate authentication. Caddy keeps <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">tls { client_auth … }</code> in the server's TLS connection policies rather than in the route, and only the routes are stored here — so the block would be dropped and the site would serve everyone. Since v2.64.0 such a paste is refused with that explanation; configure mTLS on the proxy host instead (<strong>Security → Client certificate authentication</strong>) and keep the advanced route for the routing.</p>
+    <p class="text-xs text-ink-500">{{t $ "page.docs.one_thing_an_advanced_route"}} <em>{{t $ "page.docs.cannot"}}</em> {{t $ "page.docs.carry_is_client_certificate_authentication_caddy"}} <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">tls { client_auth … }</code> {{t $ "page.docs.in_the_server_s_tls_connection_policies_rather_t"}}<strong>{{t $ "page.docs.security_client_certificate_authentication"}}</strong>{{t $ "page.docs.and_keep_the_advanced_route_for_the_routing"}}</p>
   </div>
 </section>
 
@@ -292,36 +292,34 @@
     <span class="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-brand-50 text-brand-600">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
     </span>
-    Certificates
+    {{t $ "nav.certificates"}}
   </h2>
   <div class="bg-white border border-ink-200 rounded-xl shadow-card p-5 text-sm text-ink-700 leading-relaxed space-y-3">
-    <p>For most people, <strong>you don't need this page</strong>. Caddy auto-provisions certificates via Let's Encrypt (or ZeroSSL as a fallback) whenever you create a proxy host with <em>Auto SSL</em> enabled.</p>
-    <p>Use the Certificates page when you need to:</p>
+    <p>{{t $ "page.docs.for_most_people"}} <strong>{{t $ "page.docs.you_don_t_need_this_page"}}</strong>{{t $ "page.docs.caddy_auto_provisions_certificates_via_let_s_enc"}} <em>{{t $ "page.docs.auto_ssl"}}</em> {{t $ "page.docs.enabled"}}</p>
+    <p>{{t $ "page.docs.use_the_certificates_page_when_you_need_to"}}</p>
     <ul class="list-disc ml-5 space-y-1">
-      <li>Upload a bought / internal CA-issued certificate.</li>
-      <li>Use a DNS-01 challenge (for wildcard certs or hosts not reachable over HTTP).</li>
-      <li>Pin a specific cert to a proxy host instead of letting Caddy manage it.</li>
+      <li>{{t $ "page.docs.upload_a_bought_internal_ca_issued_certificate"}}</li>
+      <li>{{t $ "page.docs.use_a_dns_01_challenge_for_wildcard_certs_or_hos"}}</li>
+      <li>{{t $ "page.docs.pin_a_specific_cert_to_a_proxy_host_instead_of_l"}}</li>
     </ul>
     <div class="bg-blue-50 border border-blue-200 rounded-lg px-4 py-3 text-xs text-blue-900">
-      <strong>Standalone wildcard certificate:</strong> first save your provider credentials under
-      <a href="/settings" class="text-brand-600 hover:underline">Settings → DNS</a>. Then open
-      <a href="/certificates/new" class="text-brand-600 hover:underline">Certificates → New</a>,
-      enter <code class="font-mono">*.example.com</code> (and optionally
-      <code class="font-mono">*.sub.example.com</code>), choose
-      <strong>Managed ACME (DNS-01)</strong>, and select the credentials. Caddy obtains and renews
-      the certificate automatically. You do not need to create a fake proxy host or copy a PEM key.
+      <strong>{{t $ "page.docs.standalone_wildcard_certificate"}}</strong> {{t $ "page.docs.first_save_your_provider_credentials_under"}}
+      <a href="/settings" class="text-brand-600 hover:underline">{{t $ "page.docs.settings_dns"}}</a>{{t $ "page.docs.then_open"}}
+      <a href="/certificates/new" class="text-brand-600 hover:underline">{{t $ "page.docs.certificates_new"}}</a>{{t $ "page.docs.enter"}} <code class="font-mono">*.example.com</code> {{t $ "page.docs.and_optionally"}}
+      <code class="font-mono">*.sub.example.com</code>{{t $ "page.docs.choose_86c779c6"}}
+      <strong>{{t $ "page.docs.managed_acme_dns_01"}}</strong>{{t $ "page.docs.and_select_the_credentials_caddy_obtains_and_ren"}}
     </div>
-    <p>A managed wildcard entry is a certificate-only fallback: unmatched requests receive 404. Real proxy hosts and redirects for matching subdomains take precedence and automatically reuse the wildcard certificate on Caddy 2.10+.</p>
-    <p>For multiple Caddy instances, select servers under <strong>Also configure on</strong>. For a managed certificate each Caddy server performs its own ACME order and stores its own private key. Since v2.41.0 the same picker — and the Caddy Fleet <strong>Sync configuration</strong> action — also copies <strong>PEM</strong> certificates (certificate and key travel with them; save again after replacing the PEM to push a renewal) and <strong>file path</strong> certificates (copied as stored PEM when CaddyUI can read the files, otherwise by path, in which case the files must exist on the target at the same paths). Proxy hosts, redirections and Advanced routes created on a target by a sync or <strong>Also deploy to</strong> keep referencing the copy of their certificate; existing target hosts keep their own choice. When using a proxy host's <strong>Also deploy to</strong> option, CaddyUI also discovers any managed wildcard that covers the hostname and copies its definition to targets automatically. A wildcard covers one label only: <code class="font-mono">*.example.com</code> covers <code class="font-mono">app.example.com</code>, not <code class="font-mono">deep.app.example.com</code> or the bare apex.</p>
-    <p>Leaving a covered proxy host on <strong>Auto (Let's Encrypt / ZeroSSL)</strong> reuses the managed wildcard: CaddyUI suppresses a redundant exact-host ACME order while keeping HTTPS enabled. Edit the managed certificate to see live expiry, issuer, and renewal health for every configured Caddy server.</p>
-    <h3 class="text-sm font-semibold text-ink-900 pt-2">Internal CA (self-signed) for local services</h3>
-    <p>For a service on a private network where a publicly trusted certificate isn't wanted or possible, a proxy host can be served from <strong>Caddy's built-in internal CA</strong> instead of ACME. On the proxy host's <strong>TLS</strong> section — with the certificate left on <strong>Auto</strong> — tick <strong>Internal CA (self-signed)</strong>. Since v2.46.0 CaddyUI then issues that host from Caddy's <code class="font-mono">internal</code> issuer (the equivalent of a <code class="font-mono">tls internal</code> block) and skips ACME/DNS-01 for it. The <code class="font-mono">internal</code> issuer is a core Caddy module, so no special Caddy build is required — but clients must <strong>trust Caddy's root CA</strong> (<code class="font-mono">pki/authorities/local/root.crt</code> under Caddy's data directory) or they will see a certificate warning. It applies only on Auto TLS: a custom or managed certificate, or a covering wildcard, still takes precedence.</p>
-    <h3 class="text-sm font-semibold text-ink-900 pt-2">Export a managed certificate to a directory</h3>
-    <p>Other services on the same host — a mail server is the usual case — often need the certificate Caddy obtains, and need it again after every renewal. Since v2.42.0 a managed certificate can be <strong>exported to a directory</strong>: mount the node's Caddy data volume into the CaddyUI container (read-only is enough, e.g. <code class="font-mono">caddy_data:/caddy-data:ro</code>), enter that mount path under <strong>Caddy Fleet → edit server → Data directory</strong>, then set an export directory and file names on the certificate (defaults <code class="font-mono">fullchain.pem</code> and <code class="font-mono">privkey.pem</code>). CaddyUI copies the files out of Caddy's storage atomically, with the key readable by owner only, when the node reports an issuance or renewal, every 10 minutes as a safety net, after you save, and on <strong>Export now</strong>. The certificate form shows the last export (serial, expiry, files) and the Activity log records every export. The export directory must be a path inside the CaddyUI container — typically a bind mount the consuming service also sees, and writable by the user CaddyUI runs as.</p>
-    <p><strong>Permissions:</strong> Caddy keeps its data volume private to the user it runs as (root, mode <code class="font-mono">0700</code>, in the official image), while the CaddyUI container runs as an unprivileged user. For export to work, run the <code class="font-mono">caddyui</code> service as root — <code class="font-mono">user: "0:0"</code> in the compose file; the data mount can stay read-only, and a fresh Docker volume for the export directory is then writable too. Without it the export fails with a <em>permission denied</em> message that says so (before v2.61.2 it misleadingly claimed Caddy had not stored the certificate yet).</p>
-    <h3 class="text-sm font-semibold text-ink-900 pt-2">File-path certificates</h3>
-    <p>A <strong>file path</strong> certificate names files <em>inside the Caddy container</em> (for example a certbot-managed wildcard mounted at <code class="font-mono">/certs</code>). CaddyUI runs in its own container, so it usually cannot open those files. Since v2.39.0 it fills in expiry, issuer, and days left anyway by opening a TLS connection to the Caddy node for the certificate's domain and reading what is being served — every 30 minutes, after you save the certificate, and whenever you press <strong>Refresh status</strong>. The Certificates page marks such rows <em>live TLS probe</em>, and <strong>Inspect</strong> shows the full served certificate plus a <em>Live check</em> card.</p>
-    <p>To let CaddyUI read the file itself, mount the same directory into the CaddyUI container <strong>read-only at the same path</strong>, for example <code class="font-mono">- /certs:/certs:ro</code> under the <code class="font-mono">caddyui</code> service (the shipped <code class="font-mono">docker-compose.yml</code> carries a commented example). Then Inspect reads the file directly and the Live check tells you whether Caddy is serving that exact certificate. Caddy loads file certificates when its config loads, so after a renewal on disk the two can differ until Caddy is reloaded — the page says so when that happens.</p>
+    <p>{{t $ "page.docs.a_managed_wildcard_entry_is_a_certificate_only_f"}}</p>
+    <p>{{t $ "page.docs.for_multiple_caddy_instances_select_servers_unde"}} <strong>{{t $ "page.docs.also_configure_on"}}</strong>{{t $ "page.docs.for_a_managed_certificate_each_caddy_server_perf"}} <strong>{{t $ "page.docs.sync_configuration"}}</strong> {{t $ "page.docs.action_also_copies"}} <strong>PEM</strong> {{t $ "page.docs.certificates_certificate_and_key_travel_with_the"}} <strong>{{t $ "page.docs.file_path"}}</strong> {{t $ "page.docs.certificates_copied_as_stored_pem_when_caddyui_c"}} <strong>{{t $ "page.docs.also_deploy_to"}}</strong> {{t $ "page.docs.keep_referencing_the_copy_of_their_certificate_e"}} <strong>{{t $ "page.docs.also_deploy_to"}}</strong> {{t $ "page.docs.option_caddyui_also_discovers_any_managed_wildca"}} <code class="font-mono">*.example.com</code> {{t $ "page.docs.covers"}} <code class="font-mono">app.example.com</code>{{t $ "page.docs.not"}} <code class="font-mono">deep.app.example.com</code> {{t $ "page.docs.or_the_bare_apex"}}</p>
+    <p>{{t $ "page.docs.leaving_a_covered_proxy_host_on"}} <strong>{{t $ "page.docs.auto_let_s_encrypt_zerossl"}}</strong> {{t $ "page.docs.reuses_the_managed_wildcard_caddyui_suppresses_a"}}</p>
+    <h3 class="text-sm font-semibold text-ink-900 pt-2">{{t $ "page.docs.internal_ca_self_signed_for_local_services"}}</h3>
+    <p>{{t $ "page.docs.for_a_service_on_a_private_network_where_a_publi"}} <strong>{{t $ "page.docs.caddy_s_built_in_internal_ca"}}</strong> {{t $ "page.docs.instead_of_acme_on_the_proxy_host_s"}} <strong>TLS</strong> {{t $ "page.docs.section_with_the_certificate_left_on"}} <strong>{{t $ "page.docs.auto"}}</strong> {{t $ "page.docs.tick"}} <strong>{{t $ "page.docs.internal_ca_self_signed"}}</strong>{{t $ "page.docs.since_v2_46_0_caddyui_then_issues_that_host_from"}} <code class="font-mono">internal</code> {{t $ "page.docs.issuer_the_equivalent_of_a"}} <code class="font-mono">tls internal</code> {{t $ "page.docs.block_and_skips_acme_dns_01_for_it_the"}} <code class="font-mono">internal</code> {{t $ "page.docs.issuer_is_a_core_caddy_module_so_no_special_cadd"}} <strong>{{t $ "page.docs.trust_caddy_s_root_ca"}}</strong> (<code class="font-mono">pki/authorities/local/root.crt</code> {{t $ "page.docs.under_caddy_s_data_directory_or_they_will_see_a_c"}}</p>
+    <h3 class="text-sm font-semibold text-ink-900 pt-2">{{t $ "page.docs.export_a_managed_certificate_to_a_directory"}}</h3>
+    <p>{{t $ "page.docs.other_services_on_the_same_host_a_mail_server_is"}} <strong>{{t $ "page.docs.exported_to_a_directory"}}</strong>{{t $ "page.docs.mount_the_node_s_caddy_data_volume_into_the_cadd"}} <code class="font-mono">caddy_data:/caddy-data:ro</code>{{t $ "page.docs.enter_that_mount_path_under"}} <strong>{{t $ "page.docs.caddy_fleet_edit_server_data_directory"}}</strong>{{t $ "page.docs.then_set_an_export_directory_and_file_names_on_t"}} <code class="font-mono">fullchain.pem</code> {{t $ "page.middleware_profiles.and"}} <code class="font-mono">privkey.pem</code>{{t $ "page.docs.caddyui_copies_the_files_out_of_caddy_s_storage_a"}} <strong>{{t $ "page.docs.export_now"}}</strong>{{t $ "page.docs.the_certificate_form_shows_the_last_export_seria"}}</p>
+    <p><strong>{{t $ "page.docs.permissions"}}</strong> {{t $ "page.docs.caddy_keeps_its_data_volume_private_to_the_user_i"}} <code class="font-mono">0700</code>{{t $ "page.docs.in_the_official_image_while_the_caddyui_containe"}} <code class="font-mono">caddyui</code> {{t $ "page.docs.service_as_root"}} <code class="font-mono">user: "0:0"</code> {{t $ "page.docs.in_the_compose_file_the_data_mount_can_stay_read"}} <em>permission denied</em> {{t $ "page.docs.message_that_says_so_before_v2_61_2_it_misleadin"}}</p>
+    <h3 class="text-sm font-semibold text-ink-900 pt-2">{{t $ "page.docs.file_path_certificates"}}</h3>
+    <p>{{t $ "page.docs.a_file_path_certificate"}} <strong>{{t $ "page.docs.file_path"}}</strong> {{t $ "page.docs.certificate_names_files"}} <em>{{t $ "page.docs.inside_the_caddy_container"}}</em> {{t $ "page.docs.for_example_a_certbot_managed_wildcard_mounted_a"}} <code class="font-mono">/certs</code>{{t $ "page.docs.caddyui_runs_in_its_own_container_so_it_usually_c"}} <strong>{{t $ "page.docs.refresh_status"}}</strong>{{t $ "page.docs.the_certificates_page_marks_such_rows"}} <em>{{t $ "page.docs.live_tls_probe"}}</em>{{t $ "page.docs.and"}} <strong>{{t $ "page.docs.inspect"}}</strong> {{t $ "page.docs.shows_the_full_served_certificate_plus_a"}} <em>{{t $ "page.docs.live_check"}}</em> {{t $ "page.docs.card"}}</p>
+    <p>{{t $ "page.docs.to_let_caddyui_read_the_file_itself_mount_the_sa"}} <strong>{{t $ "page.docs.read_only_at_the_same_path"}}</strong>{{t $ "page.docs.for_example"}} <code class="font-mono">- /certs:/certs:ro</code> {{t $ "page.docs.under_the"}} <code class="font-mono">caddyui</code> {{t $ "page.docs.service_the_shipped"}} <code class="font-mono">docker-compose.yml</code> {{t $ "page.docs.carries_a_commented_example_then_inspect_reads_t"}}</p>
   </div>
 </section>
 
@@ -331,18 +329,18 @@
     <span class="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-brand-50 text-brand-600">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9z"/></svg>
     </span>
-    Cloudflare DNS
+    {{t $ "page.docs.cloudflare_dns"}}
   </h2>
   <div class="bg-white border border-ink-200 rounded-xl shadow-card p-5 text-sm text-ink-700 leading-relaxed space-y-3">
-    <p>If your domains are on Cloudflare, CaddyUI can create and manage the A records for you automatically. This is the recommended setup because Cloudflare's API is fast, well-documented, and free.</p>
+    <p>{{t $ "page.docs.if_your_domains_are_on_cloudflare_caddyui_can_cr"}}</p>
     <ol class="list-decimal ml-5 space-y-1.5">
-      <li>First, set the shared <strong>Server IP</strong> at the top of the <a href="/settings" class="text-brand-600 hover:text-brand-700">Settings</a> DNS section — every provider writes this IP into its A records.</li>
-      <li>Create a token at <a href="https://dash.cloudflare.com/profile/api-tokens" target="_blank" rel="noopener noreferrer" class="text-brand-600 hover:text-brand-700">dash.cloudflare.com → API Tokens</a> with <em>Zone:Read</em> + <em>DNS:Edit</em> for the zones you want to manage.</li>
-      <li>Paste the token into <a href="/settings" class="text-brand-600 hover:text-brand-700">Settings → Cloudflare DNS</a>.</li>
-      <li>Optional: enable <em>Proxied</em> to route traffic through Cloudflare's CDN (orange cloud). Disable to run DNS-only (grey cloud).</li>
+      <li>{{t $ "page.docs.first_set_the_shared"}} <strong>{{t $ "page.docs.server_ip"}}</strong> {{t $ "page.docs.at_the_top_of_the"}} <a href="/settings" class="text-brand-600 hover:text-brand-700">{{t $ "nav.settings"}}</a> {{t $ "page.docs.dns_section_every_provider_writes_this_ip_into_i"}}</li>
+      <li>{{t $ "page.docs.create_a_token_at"}} <a href="https://dash.cloudflare.com/profile/api-tokens" target="_blank" rel="noopener noreferrer" class="text-brand-600 hover:text-brand-700">dash.cloudflare.com → API Tokens</a> {{t $ "page.docs.with"}} <em>Zone:Read</em> + <em>DNS:Edit</em> {{t $ "page.docs.for_the_zones_you_want_to_manage"}}</li>
+      <li>{{t $ "page.docs.paste_the_token_into"}} <a href="/settings" class="text-brand-600 hover:text-brand-700">{{t $ "page.docs.settings_cloudflare_dns"}}</a>.</li>
+      <li>{{t $ "page.docs.optional_enable"}} <em>{{t $ "page.settings.proxied"}}</em> {{t $ "page.docs.to_route_traffic_through_cloudflare_s_cdn_orange"}}</li>
     </ol>
-    <p>When you create a proxy host, pick <em>Cloudflare</em> from the provider dropdown and choose the zone. CaddyUI creates the DNS record, stores its ID, and cleans up on host delete.</p>
-    <p>If you later change the Server IP, CaddyUI re-points every record it manages across all providers in one background pass. Records it didn't create are never touched.</p>
+    <p>{{t $ "page.docs.when_you_create_a_proxy_host_pick"}} <em>Cloudflare</em> {{t $ "page.docs.from_the_provider_dropdown_and_choose_the_zone_c"}}</p>
+    <p>{{t $ "page.docs.if_you_later_change_the_server_ip_caddyui_re_poi"}}</p>
   </div>
 </section>
 
@@ -352,17 +350,17 @@
     <span class="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-brand-50 text-brand-600">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4"><path d="M8 3c0-.5.4-1 1-1h6c.6 0 1 .5 1 1v3c2 .5 4 2 4 5 0 4-4 5-4 5v4c0 1-1 2-2 2h-4c-1 0-2-1-2-2v-4s-4-1-4-5c0-3 2-4.5 4-5V3z"/></svg>
     </span>
-    Porkbun DNS
+    {{t $ "page.docs.porkbun_dns"}}
   </h2>
   <div class="bg-white border border-ink-200 rounded-xl shadow-card p-5 text-sm text-ink-700 leading-relaxed space-y-3">
-    <p>If you registered your domain through Porkbun, CaddyUI can manage DNS A records there too — so your customer never needs to log in to Porkbun to repoint a subdomain.</p>
+    <p>{{t $ "page.docs.if_you_registered_your_domain_through_porkbun_ca"}}</p>
     <ol class="list-decimal ml-5 space-y-1.5">
-      <li>Go to <a href="https://porkbun.com/account/api" target="_blank" rel="noopener noreferrer" class="text-brand-600 hover:text-brand-700">porkbun.com/account/api</a> and create an API key pair. You'll get a public <em>API Key</em> (starts with <code>pk1_</code>) and a <em>Secret Key</em> (starts with <code>sk1_</code>).</li>
-      <li>In <a href="/settings" class="text-brand-600 hover:text-brand-700">Settings → Porkbun DNS</a>, paste both keys. The <strong>Server IP</strong> is shared — set it once at the top of the DNS section and every provider uses it.</li>
-      <li><strong>This one trips everyone up:</strong> for each domain you want CaddyUI to manage, open Porkbun → <em>Domain Management</em> → click <em>Details</em> next to the domain → toggle <strong>API Access</strong> to ON. The API will reject requests on any domain where that toggle is off, even with valid keys.</li>
+      <li>{{t $ "page.docs.go_to"}} <a href="https://porkbun.com/account/api" target="_blank" rel="noopener noreferrer" class="text-brand-600 hover:text-brand-700">porkbun.com/account/api</a> {{t $ "page.docs.and_create_an_api_key_pair_you_ll_get_a_public"}} <em>{{t $ "page.docs.api_key"}}</em> {{t $ "page.docs.starts_with"}} <code>pk1_</code>{{t $ "page.docs.and_a"}} <em>{{t $ "settings.security.captcha.secret_key"}}</em> {{t $ "page.docs.starts_with"}} <code>sk1_</code>).</li>
+      <li>{{t $ "page.docs.in"}} <a href="/settings" class="text-brand-600 hover:text-brand-700">{{t $ "page.docs.settings_porkbun_dns"}}</a>{{t $ "page.docs.paste_both_keys_the"}} <strong>{{t $ "page.docs.server_ip"}}</strong> {{t $ "page.docs.is_shared_set_it_once_at_the_top_of_the_dns_sect"}}</li>
+      <li><strong>{{t $ "page.docs.this_one_trips_everyone_up"}}</strong> {{t $ "page.docs.for_each_domain_you_want_caddyui_to_manage_open_p"}} <em>Domain Management</em> {{t $ "page.docs.click"}} <em>{{t $ "ui.details"}}</em> {{t $ "page.docs.next_to_the_domain_toggle"}} <strong>{{t $ "page.docs.api_access"}}</strong> {{t $ "page.docs.to_on_the_api_will_reject_requests_on_any_domain"}}</li>
     </ol>
-    <p>When you create a proxy host, pick <em>Porkbun</em> from the provider picker and choose the base domain. CaddyUI will create an A record (or an empty-name record for the apex) pointing at your server IP and remember its ID. Edit → update, delete → cleanup.</p>
-    <p class="text-xs text-ink-500">Porkbun enforces a minimum TTL of 600 seconds — values below that get silently clamped by the API. Porkbun has no CDN / proxying mode equivalent to Cloudflare's orange cloud.</p>
+    <p>{{t $ "page.docs.when_you_create_a_proxy_host_pick"}} <em>Porkbun</em> {{t $ "page.docs.from_the_provider_picker_and_choose_the_base_dom"}}</p>
+    <p class="text-xs text-ink-500">{{t $ "page.docs.porkbun_enforces_a_minimum_ttl_of_600_seconds_va"}}</p>
   </div>
 </section>
 
@@ -372,17 +370,17 @@
     <span class="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-brand-50 text-brand-600">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4"><path d="M3 12a9 9 0 1 0 9-9"/><path d="M3 3l18 18"/></svg>
     </span>
-    Namecheap DNS
+    {{t $ "page.docs.namecheap_dns"}}
   </h2>
   <div class="bg-white border border-ink-200 rounded-xl shadow-card p-5 text-sm text-ink-700 leading-relaxed space-y-3">
-    <p>Namecheap's API is the most finicky of the supported providers — worth reading this whole section before enabling it. The rough edges are all Namecheap's, not ours, but CaddyUI shields you from most of them.</p>
+    <p>{{t $ "page.docs.namecheap_s_api_is_the_most_finicky_of_the_suppo"}}</p>
     <ol class="list-decimal ml-5 space-y-1.5">
-      <li>Log in to Namecheap and go to <a href="https://ap.www.namecheap.com/settings/tools/apiaccess/" target="_blank" rel="noopener noreferrer" class="text-brand-600 hover:text-brand-700">Profile → Tools → API Access</a>. Enable <em>API Access</em> and generate a key.</li>
-      <li>On the same page, add your server's public IP to the <strong>Whitelisted IPs</strong> list. Every request carries the IP and Namecheap rejects mismatches.</li>
-      <li>In <a href="/settings" class="text-brand-600 hover:text-brand-700">Settings → Namecheap DNS</a>, fill in: <em>API User</em> (your Namecheap username), <em>API Key</em>, and <em>Whitelisted IP</em> (the same IP you just whitelisted — usually the same as the shared Server IP).</li>
+      <li>{{t $ "page.docs.log_in_to_namecheap_and_go_to"}} <a href="https://ap.www.namecheap.com/settings/tools/apiaccess/" target="_blank" rel="noopener noreferrer" class="text-brand-600 hover:text-brand-700">Profile → Tools → API Access</a>{{t $ "page.docs.enable"}} <em>{{t $ "page.docs.api_access"}}</em> {{t $ "page.docs.and_generate_a_key"}}</li>
+      <li>{{t $ "page.docs.on_the_same_page_add_your_server_s_public_ip_to_t"}} <strong>{{t $ "page.docs.whitelisted_ips"}}</strong> {{t $ "page.docs.list_every_request_carries_the_ip_and_namecheap_r"}}</li>
+      <li>{{t $ "page.docs.in"}} <a href="/settings" class="text-brand-600 hover:text-brand-700">{{t $ "page.docs.settings_namecheap_dns"}}</a>{{t $ "page.docs.fill_in"}} <em>{{t $ "page.docs.api_user"}}</em> {{t $ "page.docs.your_namecheap_username"}} <em>{{t $ "page.docs.api_key"}}</em>{{t $ "page.docs.and"}} <em>{{t $ "page.docs.whitelisted_ip"}}</em> {{t $ "page.docs.the_same_ip_you_just_whitelisted_usually_the_sam"}}</li>
     </ol>
-    <p class="text-xs text-ink-500"><strong>Under the hood:</strong> Namecheap's API doesn't support per-record CRUD — every create or delete fetches the full host list, mutates it, and POSTs the whole set back. CaddyUI serialises those calls internally, but if you're hand-editing records in the Namecheap panel <em>at the same time</em> an IP-retarget job is running, you may see one side overwrite the other. Let one finish before starting the other.</p>
-    <p class="text-xs text-ink-500">Namecheap requires <em>at least 20 active domains</em> on your account <strong>or</strong> a positive account balance to unlock API access on sandbox-free production. If the API returns <em>"No Permission"</em>, that's the gate.</p>
+    <p class="text-xs text-ink-500"><strong>{{t $ "page.docs.under_the_hood"}}</strong> {{t $ "page.docs.namecheap_s_api_doesn_t_support_per_record_crud_e"}} <em>{{t $ "page.docs.at_the_same_time"}}</em> {{t $ "page.docs.an_ip_retarget_job_is_running_you_may_see_one_si"}}</p>
+    <p class="text-xs text-ink-500">{{t $ "page.docs.namecheap_requires"}} <em>{{t $ "page.docs.at_least_20_active_domains"}}</em> {{t $ "page.docs.on_your_account"}} <strong>{{t $ "settings.security.oidc.rules_or"}}</strong> {{t $ "page.docs.a_positive_account_balance_to_unlock_api_access_o"}} <em>{{t $ "page.docs.no_permission"}}</em>{{t $ "page.docs.that_s_the_gate"}}</p>
   </div>
 </section>
 
@@ -392,18 +390,18 @@
     <span class="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-brand-50 text-brand-600">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4"><path d="M12 2L4 7v6c0 4.5 3.5 8.5 8 9 4.5-.5 8-4.5 8-9V7l-8-5z"/></svg>
     </span>
-    GoDaddy DNS
+    {{t $ "page.docs.godaddy_dns"}}
   </h2>
   <div class="bg-white border border-ink-200 rounded-xl shadow-card p-5 text-sm text-ink-700 leading-relaxed space-y-3">
-    <p>GoDaddy offers a clean JSON API, but read the tier gate below before wiring it up — it bites a lot of users.</p>
+    <p>{{t $ "page.docs.godaddy_offers_a_clean_json_api_but_read_the_tie"}}</p>
     <ol class="list-decimal ml-5 space-y-1.5">
-      <li>Create a <em>Production</em> key at <a href="https://developer.godaddy.com/keys" target="_blank" rel="noopener noreferrer" class="text-brand-600 hover:text-brand-700">developer.godaddy.com/keys</a>. You'll get an <em>API Key</em> and an <em>API Secret</em>.</li>
-      <li>Paste both into <a href="/settings" class="text-brand-600 hover:text-brand-700">Settings → GoDaddy DNS</a>.</li>
+      <li>{{t $ "page.docs.create_a"}} <em>Production</em> {{t $ "page.docs.key_at"}} <a href="https://developer.godaddy.com/keys" target="_blank" rel="noopener noreferrer" class="text-brand-600 hover:text-brand-700">developer.godaddy.com/keys</a>{{t $ "page.docs.you_ll_get_an"}} <em>{{t $ "page.docs.api_key"}}</em> {{t $ "page.docs.and_an"}} <em>{{t $ "page.docs.api_secret"}}</em>.</li>
+      <li>{{t $ "page.docs.paste_both_into"}} <a href="/settings" class="text-brand-600 hover:text-brand-700">{{t $ "page.docs.settings_godaddy_dns"}}</a>.</li>
     </ol>
     <div class="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-      <strong>Tier gate:</strong> as of 2024-04 GoDaddy restricts API access to accounts that hold <strong>10 or more domains</strong> or have a <em>Discount Domain Club</em> membership. Keys on smaller accounts return <code class="font-mono">403 ACCESS_DENIED</code> — that error is surfaced verbatim in the proxy host form so you can see it when it happens. This is not a CaddyUI bug; it's a GoDaddy policy.
+      <strong>{{t $ "page.docs.tier_gate"}}</strong> {{t $ "page.docs.as_of_2024_04_godaddy_restricts_api_access_to_ac"}} <strong>{{t $ "page.docs.10_or_more_domains"}}</strong> {{t $ "page.docs.or_have_a"}} <em>Discount Domain Club</em> {{t $ "page.docs.membership_keys_on_smaller_accounts_return"}} <code class="font-mono">403 ACCESS_DENIED</code> {{t $ "page.docs.that_error_is_surfaced_verbatim_in_the_proxy_hos"}}
     </div>
-    <p class="text-xs text-ink-500"><strong>Under the hood:</strong> GoDaddy doesn't expose stable per-record IDs in its list response. CaddyUI tracks records by the pair <code class="font-mono">type|name</code> — deleting sends <code class="font-mono">DELETE /records/{type}/{name}</code>. If you hand-edit a record's type or name in GoDaddy's panel, CaddyUI may not be able to find it for cleanup on host delete — remove the orphan manually in that case.</p>
+    <p class="text-xs text-ink-500"><strong>{{t $ "page.docs.under_the_hood"}}</strong> {{t $ "page.docs.godaddy_doesn_t_expose_stable_per_record_ids_in_i"}} <code class="font-mono">type|name</code> {{t $ "page.docs.deleting_sends"}} <code class="font-mono">DELETE /records/{type}/{name}</code>{{t $ "page.docs.if_you_hand_edit_a_record_s_type_or_name_in_goda"}}</p>
   </div>
 </section>
 
@@ -413,16 +411,16 @@
     <span class="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-brand-50 text-brand-600">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4"><circle cx="12" cy="12" r="9"/><path d="M12 3v9h9"/></svg>
     </span>
-    DigitalOcean DNS
+    {{t $ "page.docs.digitalocean_dns"}}
   </h2>
   <div class="bg-white border border-ink-200 rounded-xl shadow-card p-5 text-sm text-ink-700 leading-relaxed space-y-3">
-    <p>DigitalOcean's DNS API is free for any account and Just Works. Recommended if your domain nameservers already point at DigitalOcean (ns1/ns2/ns3.digitalocean.com).</p>
+    <p>{{t $ "page.docs.digitalocean_s_dns_api_is_free_for_any_account_a"}}</p>
     <ol class="list-decimal ml-5 space-y-1.5">
-      <li>At <a href="https://cloud.digitalocean.com/account/api/tokens" target="_blank" rel="noopener noreferrer" class="text-brand-600 hover:text-brand-700">cloud.digitalocean.com → API → Tokens</a>, create a <strong>Personal Access Token</strong> with <em>read</em> + <em>write</em> scopes (DNS needs both).</li>
-      <li>Paste the token into <a href="/settings" class="text-brand-600 hover:text-brand-700">Settings → DigitalOcean DNS</a>.</li>
-      <li>The domain must already exist in DigitalOcean's <em>Networking → Domains</em> panel. CaddyUI creates records inside existing zones — it doesn't add the zone itself.</li>
+      <li>{{t $ "page.docs.at"}} <a href="https://cloud.digitalocean.com/account/api/tokens" target="_blank" rel="noopener noreferrer" class="text-brand-600 hover:text-brand-700">cloud.digitalocean.com → API → Tokens</a>{{t $ "page.docs.create_a_60b86f9a"}} <strong>{{t $ "page.docs.personal_access_token"}}</strong> {{t $ "page.docs.with"}} <em>{{t $ "page.docs.read"}}</em> + <em>{{t $ "page.docs.write"}}</em> {{t $ "page.docs.scopes_dns_needs_both"}}</li>
+      <li>{{t $ "page.docs.paste_the_token_into"}} <a href="/settings" class="text-brand-600 hover:text-brand-700">{{t $ "page.docs.settings_digitalocean_dns"}}</a>.</li>
+      <li>{{t $ "page.docs.the_domain_must_already_exist_in_digitalocean_s"}} <em>Networking → Domains</em> {{t $ "page.docs.panel_caddyui_creates_records_inside_existing_zo"}}</li>
     </ol>
-    <p class="text-xs text-ink-500">Minimum TTL on DigitalOcean is <strong>30 seconds</strong>. Nameservers must be pointed at DigitalOcean at the registrar for the record to actually resolve — the API will happily create records on zones whose nameservers point elsewhere, but those records are dark until you repoint.</p>
+    <p class="text-xs text-ink-500">{{t $ "page.docs.minimum_ttl_on_digitalocean_is"}} <strong>{{t $ "page.docs.30_seconds"}}</strong>{{t $ "page.docs.nameservers_must_be_pointed_at_digitalocean_at_t"}}</p>
   </div>
 </section>
 
@@ -432,16 +430,16 @@
     <span class="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-brand-50 text-brand-600">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18M15 3v18M3 12h18"/></svg>
     </span>
-    Hetzner DNS
+    {{t $ "page.docs.hetzner_dns"}}
   </h2>
   <div class="bg-white border border-ink-200 rounded-xl shadow-card p-5 text-sm text-ink-700 leading-relaxed space-y-3">
-    <p>Hetzner's DNS Console is a free, separate product from Hetzner Cloud — you don't need a Hetzner server to use it. Good choice for EU-hosted zones.</p>
+    <p>{{t $ "page.docs.hetzner_s_dns_console_is_a_free_separate_product"}}</p>
     <ol class="list-decimal ml-5 space-y-1.5">
-      <li>Go to <a href="https://dns.hetzner.com/settings/api-token" target="_blank" rel="noopener noreferrer" class="text-brand-600 hover:text-brand-700">dns.hetzner.com → API Tokens</a> and create a token with full DNS permissions.</li>
-      <li>Paste the token into <a href="/settings" class="text-brand-600 hover:text-brand-700">Settings → Hetzner DNS</a>. The API uses the <code class="font-mono">Auth-API-Token</code> header — CaddyUI sets that automatically, you only paste the token value.</li>
-      <li>The zone (domain) must already be created in Hetzner DNS Console and the registrar's nameservers must point at <code class="font-mono">hydrogen.ns.hetzner.com</code> + <code class="font-mono">helium.ns.hetzner.de</code> + <code class="font-mono">oxygen.ns.hetzner.com</code>.</li>
+      <li>{{t $ "page.docs.go_to"}} <a href="https://dns.hetzner.com/settings/api-token" target="_blank" rel="noopener noreferrer" class="text-brand-600 hover:text-brand-700">dns.hetzner.com → API Tokens</a> {{t $ "page.docs.and_create_a_token_with_full_dns_permissions"}}</li>
+      <li>{{t $ "page.docs.paste_the_token_into"}} <a href="/settings" class="text-brand-600 hover:text-brand-700">{{t $ "page.docs.settings_hetzner_dns"}}</a>{{t $ "page.docs.the_api_uses_the"}} <code class="font-mono">Auth-API-Token</code> {{t $ "page.docs.header_caddyui_sets_that_automatically_you_only_p"}}</li>
+      <li>{{t $ "page.docs.the_zone_domain_must_already_be_created_in_hetzn"}} <code class="font-mono">hydrogen.ns.hetzner.com</code> + <code class="font-mono">helium.ns.hetzner.de</code> + <code class="font-mono">oxygen.ns.hetzner.com</code>.</li>
     </ol>
-    <p class="text-xs text-ink-500">Hetzner returns opaque zone IDs (not the domain name) — CaddyUI stores both so the proxy-host list and log lines can display the human-readable zone name.</p>
+    <p class="text-xs text-ink-500">{{t $ "page.docs.hetzner_returns_opaque_zone_ids_not_the_domain_n"}}</p>
   </div>
 </section>
 
@@ -451,16 +449,16 @@
     <span class="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-brand-50 text-brand-600">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>
     </span>
-    Gandi DNS
+    {{t $ "page.docs.gandi_dns"}}
   </h2>
   <div class="bg-white border border-ink-200 rounded-xl shadow-card p-5 text-sm text-ink-700 leading-relaxed space-y-3">
-    <p>CaddyUI drives Gandi's <strong>LiveDNS</strong> API: it lists your domains, creates and removes the A records for proxy hosts, redirections and Advanced routes, and reuses the same token for Caddy's DNS-01 certificate issuance.</p>
+    <p>{{t $ "page.docs.caddyui_drives_gandi_s"}} <strong>LiveDNS</strong> {{t $ "page.docs.api_it_lists_your_domains_creates_and_removes_th"}}</p>
     <ol class="list-decimal ml-5 space-y-1.5">
-      <li>In <a href="https://admin.gandi.net/" target="_blank" rel="noopener noreferrer" class="text-brand-600 hover:text-brand-700">admin.gandi.net</a> open <em>User settings → Personal Access Token (PAT)</em> and create a token for the organization that owns the domains, with the permission to manage domain name technical configurations. Copy it — Gandi shows it once.</li>
-      <li>Paste it into <a href="/settings/dns" class="text-brand-600 hover:text-brand-700">Settings → DNS → Gandi</a>. CaddyUI sends it as a <code class="font-mono">Bearer</code> token; the older <code class="font-mono">Apikey</code> scheme is not supported.</li>
-      <li>The domain must use Gandi's LiveDNS nameservers (the default for domains registered at Gandi). Domains delegated elsewhere do not appear in the picker.</li>
+      <li>{{t $ "page.docs.in"}} <a href="https://admin.gandi.net/" target="_blank" rel="noopener noreferrer" class="text-brand-600 hover:text-brand-700">admin.gandi.net</a> {{t $ "page.docs.open"}} <em>User settings → Personal Access Token (PAT)</em> {{t $ "page.docs.and_create_a_token_for_the_organization_that_own"}}</li>
+      <li>{{t $ "page.docs.paste_it_into"}} <a href="/settings/dns" class="text-brand-600 hover:text-brand-700">{{t $ "page.docs.settings_dns_gandi"}}</a>{{t $ "page.docs.caddyui_sends_it_as_a"}} <code class="font-mono">Bearer</code> {{t $ "page.docs.token_the_older"}} <code class="font-mono">Apikey</code> {{t $ "page.docs.scheme_is_not_supported"}}</li>
+      <li>{{t $ "page.docs.the_domain_must_use_gandi_s_livedns_nameservers_t"}}</li>
     </ol>
-    <p class="text-xs text-ink-500">LiveDNS stores records as sets keyed by name and type, so CaddyUI's record reference is <code class="font-mono">name/type</code> (for example <code class="font-mono">app/A</code>, <code class="font-mono">@/A</code> for the apex). Creating a record where a set of that name and type already exists is refused rather than merged — CaddyUI never overwrites records it did not create, so remove or change the existing set in the Gandi console first, then save again. TTLs below 300 seconds are raised to 300, the LiveDNS minimum. For DNS-01 the connected Caddy needs the <code class="font-mono">github.com/caddy-dns/gandi</code> module; the repository's <code class="font-mono">Dockerfile.caddy</code> includes it from v2.45.0.</p>
+    <p class="text-xs text-ink-500">{{t $ "page.docs.livedns_stores_records_as_sets_keyed_by_name_and"}} <code class="font-mono">name/type</code> {{t $ "page.docs.for_example_901813cd"}} <code class="font-mono">app/A</code>, <code class="font-mono">@/A</code> {{t $ "page.docs.for_the_apex_creating_a_record_where_a_set_of_th"}} <code class="font-mono">github.com/caddy-dns/gandi</code> {{t $ "page.docs.module_the_repository_s"}} <code class="font-mono">Dockerfile.caddy</code> {{t $ "page.docs.includes_it_from_v2_45_0"}}</p>
   </div>
 </section>
 
@@ -470,16 +468,16 @@
     <span class="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-brand-50 text-brand-600">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4"><path d="M12 2l8 4.5v11L12 22l-8-4.5v-11L12 2z"/><path d="M4 6.5l8 4.5 8-4.5M12 11v11"/></svg>
     </span>
-    Amazon Route 53 DNS
+    {{t $ "page.docs.amazon_route_53_dns"}}
   </h2>
   <div class="bg-white border border-ink-200 rounded-xl shadow-card p-5 text-sm text-ink-700 leading-relaxed space-y-3">
-    <p>CaddyUI can discover your public Route 53 hosted zones, optionally create and clean up managed A records, and reuse the same credentials for Caddy DNS-01 certificate issuance. The selected hosted-zone ID is passed directly to Caddy so `_acme-challenge` TXT records cannot drift into a similarly named split-horizon zone.</p>
+    <p>{{t $ "page.docs.caddyui_can_discover_your_public_route_53_hosted"}}</p>
     <ol class="list-decimal ml-5 space-y-1.5">
-      <li>Create a dedicated IAM user or role for CaddyUI. Do not use the AWS account root user's access keys.</li>
-      <li>Attach a least-privilege policy like the example below. Replace <code class="font-mono">Z0123456789EXAMPLE</code> with each public hosted-zone ID CaddyUI may manage.</li>
-      <li>Create an access key for that IAM principal, then paste the <em>Access Key ID</em> and <em>Secret Access Key</em> into <a href="/settings" class="text-brand-600 hover:text-brand-700">Settings → Amazon Route 53</a>.</li>
-      <li>Leave <em>AWS Region</em> blank for the standard AWS partition (<code class="font-mono">us-east-1</code> is used). A session token is needed only when you supply temporary STS credentials.</li>
-      <li>On a proxy, redirection, or advanced route, turn off <em>Create public A records</em> when the hostname is internal or managed by split DNS. DNS-01 TXT automation remains enabled in the selected public zone.</li>
+      <li>{{t $ "page.docs.create_a_dedicated_iam_user_or_role_for_caddyui_d"}}</li>
+      <li>{{t $ "page.docs.attach_a_least_privilege_policy_like_the_example"}} <code class="font-mono">Z0123456789EXAMPLE</code> {{t $ "page.docs.with_each_public_hosted_zone_id_caddyui_may_mana"}}</li>
+      <li>{{t $ "page.docs.create_an_access_key_for_that_iam_principal_then"}} <em>{{t $ "page.docs.access_key_id"}}</em> {{t $ "page.middleware_profiles.and"}} <em>{{t $ "page.docs.secret_access_key"}}</em> {{t $ "page.docs.into"}} <a href="/settings" class="text-brand-600 hover:text-brand-700">{{t $ "page.docs.settings_amazon_route_53"}}</a>.</li>
+      <li>{{t $ "page.docs.leave"}} <em>{{t $ "page.docs.aws_region"}}</em> {{t $ "page.docs.blank_for_the_standard_aws_partition"}}<code class="font-mono">us-east-1</code> {{t $ "page.docs.is_used_a_session_token_is_needed_only_when_you_s"}}</li>
+      <li>{{t $ "page.docs.on_a_proxy_redirection_or_advanced_route_turn_of"}} <em>{{t $ "page.docs.create_public_a_records"}}</em> {{t $ "page.docs.when_the_hostname_is_internal_or_managed_by_spli"}}</li>
     </ol>
     <pre class="overflow-x-auto rounded-lg bg-ink-950 text-ink-100 p-4 text-xs leading-relaxed"><code>{
   "Version": "2012-10-17",
@@ -507,11 +505,11 @@
     }
   ]
 }</code></pre>
-    <p>Add another hosted-zone ARN to the second statement when CaddyUI should manage more than one zone. AWS documents access-key creation in the <a href="https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_access-keys.html" target="_blank" rel="noopener noreferrer" class="text-brand-600 hover:text-brand-700">IAM User Guide</a>.</p>
+    <p>{{t $ "page.docs.add_another_hosted_zone_arn_to_the_second_statem"}} <a href="https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_access-keys.html" target="_blank" rel="noopener noreferrer" class="text-brand-600 hover:text-brand-700">{{t $ "page.docs.iam_user_guide"}}</a>.</p>
     <div class="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-      <strong>Public zones only:</strong> private hosted zones are intentionally hidden. Public ACME DNS-01 validation cannot query them, and hiding them prevents choosing the wrong zone in split-horizon setups.
+      <strong>{{t $ "page.docs.public_zones_only"}}</strong> {{t $ "page.docs.private_hosted_zones_are_intentionally_hidden_pu"}}
     </div>
-    <p class="text-xs text-ink-500">Route 53 has no record-set ID, so CaddyUI stores the complete definition of every record it creates and uses that exact definition during cleanup. Existing records are reported as collisions and never overwritten automatically. Traffic Flow-managed records are also never deleted automatically; remove their traffic policy instance in AWS first.</p>
+    <p class="text-xs text-ink-500">{{t $ "page.docs.route_53_has_no_record_set_id_so_caddyui_stores_t"}}</p>
   </div>
 </section>
 
@@ -521,15 +519,15 @@
     <span class="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-brand-50 text-brand-600">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
     </span>
-    Import from Caddy
+    {{t $ "nav.import_from_caddy"}}
   </h2>
   <div class="bg-white border border-ink-200 rounded-xl shadow-card p-5 text-sm text-ink-700 leading-relaxed space-y-3">
-    <p>Already running Caddy with a hand-written config? You don't have to start from scratch.</p>
+    <p>{{t $ "page.docs.already_running_caddy_with_a_hand_written_config"}}</p>
     <ul class="list-disc ml-5 space-y-1">
-      <li><a href="/import" class="text-brand-600 hover:text-brand-700">Import from Caddy</a> — pulls the live JSON config over the admin API and lets you pick which routes to adopt.</li>
-      <li><a href="/caddyfile-import" class="text-brand-600 hover:text-brand-700">Paste Caddyfile</a> — dump a Caddyfile in, preview what it will create, then accept.</li>
+      <li><a href="/import" class="text-brand-600 hover:text-brand-700">{{t $ "nav.import_from_caddy"}}</a> {{t $ "page.docs.pulls_the_live_json_config_over_the_admin_api_an"}}</li>
+      <li><a href="/caddyfile-import" class="text-brand-600 hover:text-brand-700">{{t $ "nav.paste_caddyfile"}}</a> {{t $ "page.docs.dump_a_caddyfile_in_preview_what_it_will_create_t"}}</li>
     </ul>
-    <p>Imports are non-destructive: CaddyUI creates its own rules alongside yours. Delete the original routes after you confirm everything works.</p>
+    <p>{{t $ "page.docs.imports_are_non_destructive_caddyui_creates_its_o"}}</p>
   </div>
 </section>
 
@@ -539,11 +537,11 @@
     <span class="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-brand-50 text-brand-600">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
     </span>
-    Snapshots & Backup
+    {{t $ "page.docs.snapshots_backup"}}
   </h2>
   <div class="bg-white border border-ink-200 rounded-xl shadow-card p-5 text-sm text-ink-700 leading-relaxed space-y-3">
-    <p>Every time you save a rule, CaddyUI records a <strong>snapshot</strong> of the full Caddy config. If something goes wrong, open <a href="/snapshots" class="text-brand-600 hover:text-brand-700">Snapshots</a> and restore an earlier version with one click.</p>
-    <p>You can also download the raw config JSON to keep off-box. {{if eq .DatabaseBackend "mariadb"}}MariaDB installations use <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">mariadb-dump</code> or platform-managed backups for disaster recovery.{{else}}Admins get a <a href="/backup" class="text-brand-600 hover:text-brand-700">full SQLite database backup</a> endpoint for disaster recovery.{{end}}</p>
+    <p>{{t $ "page.docs.every_time_you_save_a_rule_caddyui_records_a"}} <strong>{{t $ "page.docs.snapshot"}}</strong> {{t $ "page.docs.of_the_full_caddy_config_if_something_goes_wrong"}} <a href="/snapshots" class="text-brand-600 hover:text-brand-700">{{t $ "nav.snapshots"}}</a> {{t $ "page.docs.and_restore_an_earlier_version_with_one_click"}}</p>
+    <p>You can also download the raw config JSON to keep off-box. {{if eq .DatabaseBackend "mariadb"}}MariaDB installations use <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">mariadb-dump</code> or platform-managed backups for disaster recovery.{{else}}Admins get a <a href="/backup" class="text-brand-600 hover:text-brand-700">{{t $ "page.docs.full_sqlite_database_backup"}}</a> endpoint for disaster recovery.{{end}}</p>
   </div>
 </section>
 
@@ -553,25 +551,25 @@
     <span class="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-brand-50 text-brand-600">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4"><rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/><line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/></svg>
     </span>
-    Multi-server
+    {{t $ "page.docs.multi_server"}}
   </h2>
   <div class="bg-white border border-ink-200 rounded-xl shadow-card p-5 text-sm text-ink-700 leading-relaxed space-y-3">
-    <p>One CaddyUI can manage many Caddy instances. Add them in <a href="/servers" class="text-brand-600 hover:text-brand-700">Caddy Servers</a> by giving each an <em>Admin URL</em>.</p>
-    <p>Five ways to connect — pick whatever matches your setup:</p>
+    <p>{{t $ "page.docs.one_caddyui_can_manage_many_caddy_instances_add_t"}} <a href="/servers" class="text-brand-600 hover:text-brand-700">{{t $ "page.docs.caddy_servers"}}</a> {{t $ "page.docs.by_giving_each_an"}} <em>{{t $ "page.docs.admin_url"}}</em>.</p>
+    <p>{{t $ "page.docs.five_ways_to_connect_pick_whatever_matches_your_s"}}</p>
     <ul class="list-disc ml-5 space-y-1">
-      <li><strong>Same host / Docker</strong> — <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">http://caddy:2019</code> works fine over the internal Docker network.</li>
-      <li><strong>Unix socket (local-only, zero network exposure)</strong> — <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">unix:///run/caddy-admin.sock</code>. Set <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">admin unix//run/caddy-admin.sock</code> in your Caddyfile, then share the socket path between containers via a bind-mount. Nothing listens on any TCP port — unreachable from the network by design.</li>
-      <li><strong>WireGuard / Tailscale</strong> — wrap traffic in a private overlay and use the peer's tunnel IP. Never expose 2019 on the public internet.</li>
-      <li><strong>Reverse proxy with HTTP Basic Auth</strong> — put Caddy (or nginx) in front of port 2019 with <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">basic_auth</code>. Fill in the <em>HTTP Basic Auth</em> section on the server form; CaddyUI sends an <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">Authorization: Basic …</code> header on every call. Simpler than WireGuard when you just need one remote server gated behind a password.</li>
-      <li><strong>SSH reverse-tunnel</strong> — <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">ssh -L 2019:localhost:2019 user@host</code> also works for one-off cases.</li>
+      <li><strong>{{t $ "page.docs.same_host_docker"}}</strong> — <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">http://caddy:2019</code> {{t $ "page.docs.works_fine_over_the_internal_docker_network"}}</li>
+      <li><strong>{{t $ "page.docs.unix_socket_local_only_zero_network_exposure"}}</strong> — <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">unix:///run/caddy-admin.sock</code>{{t $ "page.docs.set_d8e3b7c2"}} <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">admin unix//run/caddy-admin.sock</code> {{t $ "page.docs.in_your_caddyfile_then_share_the_socket_path_bet"}}</li>
+      <li><strong>WireGuard / Tailscale</strong> {{t $ "page.docs.wrap_traffic_in_a_private_overlay_and_use_the_pe"}}</li>
+      <li><strong>{{t $ "page.docs.reverse_proxy_with_http_basic_auth"}}</strong> {{t $ "page.docs.put_caddy_or_nginx_in_front_of_port_2019_with"}} <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">basic_auth</code>{{t $ "page.docs.fill_in_the"}} <em>{{t $ "page.docs.http_basic_auth"}}</em> {{t $ "page.docs.section_on_the_server_form_caddyui_sends_an"}} <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">Authorization: Basic …</code> {{t $ "page.docs.header_on_every_call_simpler_than_wireguard_when"}}</li>
+      <li><strong>{{t $ "page.docs.ssh_reverse_tunnel"}}</strong> — <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">ssh -L 2019:localhost:2019 user@host</code> {{t $ "page.docs.also_works_for_one_off_cases"}}</li>
     </ul>
     <div class="bg-amber-50 border border-amber-200 rounded-lg px-4 py-3 text-xs text-amber-900 my-3">
-      <strong>🚨 Don't ever expose port 2019 directly on the internet.</strong> The Caddy admin API has no built-in authentication — whoever reaches it owns your server. Pick one of the options above instead.
+      <strong>{{t $ "page.docs.don_t_ever_expose_port_2019_directly_on_the_inte"}}</strong> {{t $ "page.docs.the_caddy_admin_api_has_no_built_in_authenticati"}}
     </div>
-    <p>The <em>Also deploy to</em> checkboxes on each form create or update the same paired rule on several servers. Repeating a deployment is safe: CaddyUI tracks the source-to-target relationship and updates the existing target row instead of creating a duplicate.</p>
-    <p>To skip ticking those boxes on every save, pick <strong>Automatic deployment targets</strong> on the source server (Caddy Fleet → edit server). Form saves, the quick enable/disable and maintenance toggles, and bulk actions on that server then reach the targets on their own. Existing resources, imports, the REST API and deletions (unless <em>Propagate deletions</em> is on) do not, so use <strong>Sync from current</strong> for those. If a target refuses a copy (it is monitoring-only, another host there already claims one of the names, or its Caddy is unreachable), the save ends on a red notice naming the server and the reason. Until you fix it, that target keeps serving its old version of the host.</p>
-    <p>A fleet is one CaddyUI driving several Caddy servers. Two separate CaddyUI installations do not share anything, even when they point at the same Caddy, and each one's sync overwrites what the other pushed. Add the second Caddy under Caddy Fleet instead.</p>
-    <p>To copy every managed route at once, select the source environment in the application shell, open <a href="/servers" class="text-brand-600 hover:text-brand-700">Caddy Fleet</a>, and choose <strong>Sync from current</strong> on the target. This non-destructive merge includes proxy hosts, redirects, advanced routes, and managed certificate definitions while retaining target-only routes. Target DNS records and custom certificate choices stay unchanged. ACME keys and uploaded private keys are never transferred; each Caddy server provisions and stores its own keys.</p>
+    <p>{{t $ "page.docs.the"}} <em>{{t $ "page.docs.also_deploy_to"}}</em> {{t $ "page.docs.checkboxes_on_each_form_create_or_update_the_sam"}}</p>
+    <p>{{t $ "docs.guide.to_skip_ticking_those_boxes_on_every_save_pick"}} <strong>{{t $ "page.server_form.automatic_deployment_targets"}}</strong> {{t $ "docs.guide.on_the_source_server_caddy_fleet_edit_server_form_saves_th"}} <em>{{t $ "page.server_form.propagate_deletions"}}</em> {{t $ "docs.guide.is_on_do_not_so_use"}} <strong>{{t $ "page.servers.sync_from_current"}}</strong> {{t $ "docs.guide.for_those_if_a_target_refuses_a_copy_it_is_monitoring_only"}}</p>
+    <p>{{t $ "docs.guide.a_fleet_is_one_caddyui_driving_several_caddy_servers_two_s"}}</p>
+    <p>{{t $ "page.docs.to_copy_every_managed_route_at_once_select_the_s"}} <a href="/servers" class="text-brand-600 hover:text-brand-700">{{t $ "nav.caddy_fleet"}}</a>{{t $ "page.docs.and_choose"}} <strong>{{t $ "page.servers.sync_from_current"}}</strong> {{t $ "page.docs.on_the_target_this_non_destructive_merge_include"}}</p>
   </div>
 </section>
 
@@ -581,20 +579,20 @@
     <span class="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-brand-50 text-brand-600">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4"><path d="M3 3v18h18"/><path d="m7 16 4-5 4 3 4-7"/></svg>
     </span>
-    Prometheus metrics
+    {{t $ "page.settings.prometheus_metrics"}}
   </h2>
   <div class="bg-white border border-ink-200 rounded-xl shadow-card p-5 text-sm text-ink-700 leading-relaxed space-y-3">
-    <p>Open <a href="/settings/integrations" class="text-brand-600 hover:text-brand-700">Settings → Metrics</a>, select the managed Caddy servers CaddyUI should own, and enable the metric detail you need.</p>
+    <p>{{t $ "page.docs.open_ed077f3d"}} <a href="/settings/integrations" class="text-brand-600 hover:text-brand-700">{{t $ "page.docs.settings_metrics"}}</a>{{t $ "page.docs.select_the_managed_caddy_servers_caddyui_should_o"}}</p>
     <ul class="list-disc ml-5 space-y-1">
-      <li><strong>Prometheus metrics</strong> enables Caddy's base HTTP measurements.</li>
-      <li><strong>Per-host labels</strong> adds a host label to HTTP metrics.</li>
-      <li><strong>Observe catch-all hosts</strong> includes hostnames outside explicit route matchers. It requires Caddy 2.11+, requires per-host labels, and can create unbounded cardinality on public HTTP listeners.</li>
+      <li><strong>{{t $ "page.settings.prometheus_metrics"}}</strong> {{t $ "page.docs.enables_caddy_s_base_http_measurements"}}</li>
+      <li><strong>{{t $ "page.settings.per_host_labels"}}</strong> {{t $ "page.docs.adds_a_host_label_to_http_metrics"}}</li>
+      <li><strong>{{t $ "page.settings.observe_catch_all_hosts"}}</strong> {{t $ "page.docs.includes_hostnames_outside_explicit_route_matche"}}</li>
     </ul>
-    <p>The card shows each selected server's scrape target, normally <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">http://private-caddy:2019/metrics</code>. Configure Prometheus to reach that address over the same private Docker, LAN, loopback, or VPN network as CaddyUI.</p>
+    <p>{{t $ "page.docs.the_card_shows_each_selected_server_s_scrape_tar"}} <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">http://private-caddy:2019/metrics</code>{{t $ "page.docs.configure_prometheus_to_reach_that_address_over_t"}}</p>
     <div class="bg-amber-50 border border-amber-200 rounded-lg px-4 py-3 text-xs text-amber-900">
-      <strong>Keep the admin endpoint private.</strong> Port 2019 controls the complete Caddy configuration and has no built-in authentication. Do not expose it publicly just to make <code class="px-1 bg-amber-100 rounded font-mono">/metrics</code> reachable.
+      <strong>{{t $ "page.docs.keep_the_admin_endpoint_private"}}</strong> {{t $ "page.docs.port_2019_controls_the_complete_caddy_configurat"}} <code class="px-1 bg-amber-100 rounded font-mono">/metrics</code> {{t $ "page.docs.reachable"}}
     </div>
-    <p>Only checked servers are managed. Existing metrics on every unselected server—including Caddyfile global options and direct JSON/API changes—remain untouched during route sync. See <a href="https://caddyserver.com/docs/metrics" target="_blank" rel="noopener" class="text-brand-600 hover:text-brand-700">Caddy's metrics guide</a> for Prometheus queries and metric names.</p>
+    <p>{{t $ "page.docs.only_checked_servers_are_managed_existing_metric"}} <a href="https://caddyserver.com/docs/metrics" target="_blank" rel="noopener" class="text-brand-600 hover:text-brand-700">{{t $ "page.docs.caddy_s_metrics_guide"}}</a> {{t $ "page.docs.for_prometheus_queries_and_metric_names"}}</p>
   </div>
 </section>
 
@@ -604,37 +602,37 @@
     <span class="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-brand-50 text-brand-600">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
     </span>
-    Users & 2FA
+    {{t $ "page.docs.users_2fa"}}
   </h2>
   <div class="bg-white border border-ink-200 rounded-xl shadow-card p-5 text-sm text-ink-700 leading-relaxed space-y-3">
-    <p><strong>Roles:</strong></p>
+    <p><strong>{{t $ "page.docs.roles"}}</strong></p>
     <ul class="list-disc ml-5 space-y-1">
-      <li><span class="inline-block px-1.5 py-0.5 rounded bg-purple-100 text-purple-700 text-[10px] font-semibold uppercase tracking-wider">admin</span> — full access to every page including users, servers, and settings.</li>
-      <li><span class="inline-block px-1.5 py-0.5 rounded bg-ink-100 text-ink-600 text-[10px] font-semibold uppercase tracking-wider">viewer</span> — read-only. Can see dashboards and lists but can't create / edit / delete.</li>
+      <li><span class="inline-block px-1.5 py-0.5 rounded bg-purple-100 text-purple-700 text-[10px] font-semibold uppercase tracking-wider">{{t $ "page.users.admin_8c6976e5"}}</span> {{t $ "page.docs.full_access_to_every_page_including_users_server"}}</li>
+      <li><span class="inline-block px-1.5 py-0.5 rounded bg-ink-100 text-ink-600 text-[10px] font-semibold uppercase tracking-wider">{{t $ "page.docs.viewer"}}</span> {{t $ "page.docs.read_only_can_see_dashboards_and_lists_but_can_t"}}</li>
     </ul>
-    <p>Each user can enable <strong>TOTP 2FA</strong> on their profile at <a href="/totp/setup" class="text-brand-600 hover:text-brand-700">/totp/setup</a>. Scan the QR with Google Authenticator, Authy, 1Password, etc., enter the 6-digit code, and it's active on next login.</p>
-    <p>The two controls are separate, and it's worth keeping them straight. Each person switches their <em>own</em> TOTP on or off under <strong>user menu → My two-factor authentication</strong> (that is this same <code class="font-mono">/totp/setup</code> page). Admins set the site-wide policy — <strong>Require two-factor authentication (TOTP) for everyone</strong> — under <a href="/settings/security" class="text-brand-600 hover:text-brand-700">Settings → Security</a>, which sends anyone not yet enrolled to the setup page until they finish, including the admin who switched it on. Admins can also reset TOTP on any account from <a href="/users" class="text-brand-600 hover:text-brand-700">Users</a>.</p>
-    <h3 class="text-sm font-semibold text-ink-900 mt-4 mb-1">Single sign-on (OIDC)</h3>
-    <p>Register CaddyUI with your provider using the callback URL shown under <a href="/settings/security" class="text-brand-600 hover:text-brand-700">Settings → Security → SSO</a> — it ends in <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">/auth/oidc/callback</code>, and the full value is printed under the <em>Redirect URL</em> field. Registering the bare <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">/auth/oidc</code> path is the usual first mistake and the provider will reject the login.</p>
-    <p>With <strong>Auto-create accounts</strong> on, a first-time SSO user is provisioned with the <strong>default role</strong> you choose (since v2.65.0; <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">view</code> unless changed). To take the role from your directory instead, set the <strong>groups claim</strong> your IdP sends and add <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">group|role</code> rules — first match wins, so list the most privileged first. Roles apply only when the account is created: signing in never changes the role of a user who already exists, so promotions and demotions stay with <a href="/users" class="text-brand-600 hover:text-brand-700">Users</a>.</p>
-    <h3 class="text-sm font-semibold text-ink-900 mt-4 mb-1">Signing in with Google</h3>
-    <p>Google is an ordinary OIDC provider, so it needs no special support. In the Google Cloud console create an <strong>OAuth client ID</strong> of type <em>Web application</em>, then fill in <a href="/settings/security" class="text-brand-600 hover:text-brand-700">Settings → Security → SSO</a>:</p>
+    <p>{{t $ "page.docs.each_user_can_enable"}} <strong>{{t $ "page.docs.totp_2fa"}}</strong> {{t $ "page.docs.on_their_profile_at"}} <a href="/totp/setup" class="text-brand-600 hover:text-brand-700">/totp/setup</a>{{t $ "page.docs.scan_the_qr_with_google_authenticator_authy_1pas"}}</p>
+    <p>{{t $ "page.docs.the_two_controls_are_separate_and_it_s_worth_kee"}} <em>{{t $ "page.docs.own"}}</em> {{t $ "page.docs.totp_on_or_off_under"}} <strong>{{t $ "settings.security.totp.profile_link"}}</strong> {{t $ "page.docs.that_is_this_same"}} <code class="font-mono">/totp/setup</code> {{t $ "page.docs.page_admins_set_the_site_wide_policy"}} <strong>{{t $ "settings.security.totp.require"}}</strong> {{t $ "page.docs.under"}} <a href="/settings/security" class="text-brand-600 hover:text-brand-700">{{t $ "page.docs.settings_security"}}</a>{{t $ "page.docs.which_sends_anyone_not_yet_enrolled_to_the_setup"}} <a href="/users" class="text-brand-600 hover:text-brand-700">{{t $ "nav.users"}}</a>.</p>
+    <h3 class="text-sm font-semibold text-ink-900 mt-4 mb-1">{{t $ "settings.security.oidc.label"}}</h3>
+    <p>{{t $ "page.docs.register_caddyui_with_your_provider_using_the_ca"}} <a href="/settings/security" class="text-brand-600 hover:text-brand-700">{{t $ "page.docs.settings_security_sso"}}</a> {{t $ "page.docs.it_ends_in"}} <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">/auth/oidc/callback</code>{{t $ "page.docs.and_the_full_value_is_printed_under_the"}} <em>{{t $ "settings.security.oidc.redirect"}}</em> {{t $ "page.docs.field_registering_the_bare"}} <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">/auth/oidc</code> {{t $ "page.docs.path_is_the_usual_first_mistake_and_the_provider"}}</p>
+    <p>{{t $ "page.docs.with_b708724a"}} <strong>{{t $ "settings.security.oidc.auto_create"}}</strong> {{t $ "page.docs.on_a_first_time_sso_user_is_provisioned_with_the"}} <strong>{{t $ "page.docs.default_role"}}</strong> {{t $ "page.docs.you_choose_since_v2_65_0"}} <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">view</code> {{t $ "page.docs.unless_changed_to_take_the_role_from_your_direct"}} <strong>{{t $ "page.docs.groups_claim"}}</strong> {{t $ "page.docs.your_idp_sends_and_add"}} <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">group|role</code> {{t $ "page.docs.rules_first_match_wins_so_list_the_most_privileg"}} <a href="/users" class="text-brand-600 hover:text-brand-700">{{t $ "nav.users"}}</a>.</p>
+    <h3 class="text-sm font-semibold text-ink-900 mt-4 mb-1">{{t $ "docs.guide.signing_in_with_google"}}</h3>
+    <p>{{t $ "docs.guide.google_is_an_ordinary_oidc_provider_so_it_needs_no_special"}} <strong>OAuth client ID</strong> of type <em>Web application</em>{{t $ "docs.guide.then_fill_in"}} <a href="/settings/security" class="text-brand-600 hover:text-brand-700">{{t $ "page.docs.settings_security_sso"}}</a>:</p>
     <table class="w-full text-xs border border-ink-200 rounded-lg overflow-hidden my-2">
       <tbody class="font-mono">
-        <tr class="border-t border-ink-200"><td class="px-3 py-1.5 w-40">Issuer URL</td><td class="px-3 py-1.5">https://accounts.google.com</td></tr>
-        <tr class="border-t border-ink-200"><td class="px-3 py-1.5">Redirect URL</td><td class="px-3 py-1.5">https://your-caddyui/auth/oidc/callback</td></tr>
-        <tr class="border-t border-ink-200"><td class="px-3 py-1.5">Client ID / secret</td><td class="px-3 py-1.5 font-sans">from the Google Cloud credentials page</td></tr>
+        <tr class="border-t border-ink-200"><td class="px-3 py-1.5 w-40">{{t $ "settings.security.oidc.issuer"}}</td><td class="px-3 py-1.5">https://accounts.google.com</td></tr>
+        <tr class="border-t border-ink-200"><td class="px-3 py-1.5">{{t $ "settings.security.oidc.redirect"}}</td><td class="px-3 py-1.5">https://your-caddyui/auth/oidc/callback</td></tr>
+        <tr class="border-t border-ink-200"><td class="px-3 py-1.5">{{t $ "docs.guide.client_id_secret"}}</td><td class="px-3 py-1.5 font-sans">{{t $ "docs.guide.from_the_google_cloud_credentials_page"}}</td></tr>
       </tbody>
     </table>
-    <p>Register that redirect URL in Google Cloud <em>exactly</em>, including the <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">/callback</code> — the Settings page prints the right value for your host.</p>
+    <p>{{t $ "docs.guide.register_that_redirect_url_in_google_cloud"}} <em>exactly</em>, including the <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">/callback</code> {{t $ "docs.guide.the_settings_page_prints_the_right_value_for_your_host"}}</p>
     <div class="bg-amber-50 border border-amber-200 rounded-lg px-4 py-3 text-xs text-amber-900 my-2">
-      <strong>Set <em>Allowed email domains</em> before you enable auto-create.</strong> With a private provider, "anyone my provider authenticates" means your own staff. Google authenticates <em>every Google account in the world</em>, so an unrestricted setup with auto-create on hands a CaddyUI account to anyone who finds your login page. Listing your domains refuses everyone else — and applies to existing accounts too, not only new ones.
+      <strong>{{t $ "page.docs.set"}} <em>Allowed email domains</em> {{t $ "docs.guide.before_you_enable_auto_create"}}</strong> {{t $ "docs.guide.with_a_private_provider_anyone_my_provider_authenticates_m"}} <em>{{t $ "docs.guide.every_google_account_in_the_world"}}</em>{{t $ "docs.guide.so_an_unrestricted_setup_with_auto_create_on_hands_a_caddy"}}
     </div>
-    <p>Two Google-specific notes: group-to-role mapping does not work with plain Google, because its ID tokens carry no <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">groups</code> claim, so every auto-created user lands on the default role; and Google always returns a verified email address, which CaddyUI requires.</p>
+    <p>{{t $ "docs.guide.two_google_specific_notes_group_to_role_mapping_does_not_w"}} <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">groups</code> {{t $ "docs.guide.claim_so_every_auto_created_user_lands_on_the_default_role"}}</p>
 
-    <h3 class="text-sm font-semibold text-ink-900 mt-4 mb-1">Admin panel IP allowlist</h3>
-    <p>The allowlist is matched against the visitor's address as CaddyUI resolves it: the connection itself, or — when the connection comes from a machine listed under <strong>Trusted proxy IPs/CIDRs</strong> — the address that proxy forwarded. Settings → Security prints the address your current request arrived with, so check that before saving a list. If it shows your reverse proxy rather than you, add the proxy as a trusted proxy first, or every visitor will arrive as that one address.</p>
-    <p><strong>Locked yourself out?</strong> Set <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">CADDYUI_ADMIN_ALLOWLIST</code> in your compose file and restart. It overrides the stored list, and <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">CADDYUI_ADMIN_ALLOWLIST=off</code> turns the gate off entirely while you get back in. Whatever you saved in the UI is left untouched, so deleting the variable restores it.</p>
+    <h3 class="text-sm font-semibold text-ink-900 mt-4 mb-1">{{t $ "settings.security.allowlist.label"}}</h3>
+    <p>{{t $ "page.docs.the_allowlist_is_matched_against_the_visitor_s_a"}} <strong>{{t $ "settings.security.trusted_proxies.label"}}</strong> {{t $ "page.docs.the_address_that_proxy_forwarded_settings_securi"}}</p>
+    <p><strong>{{t $ "page.docs.locked_yourself_out"}}</strong> {{t $ "page.docs.set"}} <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">CADDYUI_ADMIN_ALLOWLIST</code> {{t $ "page.docs.in_your_compose_file_and_restart_it_overrides_th"}} <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">CADDYUI_ADMIN_ALLOWLIST=off</code> {{t $ "page.docs.turns_the_gate_off_entirely_while_you_get_back_i"}}</p>
   </div>
 </section>
 
@@ -644,19 +642,19 @@
     <span class="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-brand-50 text-brand-600">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4"><rect x="2" y="7" width="6" height="6" rx="1"/><rect x="9" y="4" width="6" height="6" rx="1"/><rect x="9" y="14" width="6" height="6" rx="1"/><rect x="16" y="7" width="6" height="6" rx="1"/><path d="M5 13v2a2 2 0 0 0 2 2h2M19 13v2a2 2 0 0 1-2 2h-2M12 10v4"/></svg>
     </span>
-    Docker networking: why Caddy can't see your container
+    {{t $ "page.docs.docker_networking_why_caddy_can_t_see_your_conta"}}
   </h2>
   <div class="bg-white border border-ink-200 rounded-xl shadow-card p-5 text-sm text-ink-700 leading-relaxed space-y-3">
-    <p>This trips up <em>everyone</em> running Caddy in Docker. You add a proxy host, the cert issues fine, you open the URL… and get a <strong>502</strong>. Caddy's logs say something like:</p>
+    <p>{{t $ "page.docs.this_trips_up"}} <em>{{t $ "page.docs.everyone"}}</em> {{t $ "page.docs.running_caddy_in_docker_you_add_a_proxy_host_the"}} <strong>502</strong>{{t $ "page.docs.caddy_s_logs_say_something_like"}}</p>
     <pre class="bg-ink-900 text-ink-100 text-xs rounded-lg p-3 overflow-x-auto"><code>dial tcp: lookup status-server on 127.0.0.11:53: server misbehaving
 status: 502</code></pre>
-    <p>That error is Docker's internal DNS (<code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">127.0.0.11</code>) telling Caddy it has no idea what <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">status-server</code> is. Not an SSL problem, not a Caddy bug — a <strong>Docker network</strong> problem.</p>
+    <p>{{t $ "page.docs.that_error_is_docker_s_internal_dns"}}<code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">127.0.0.11</code>{{t $ "page.docs.telling_caddy_it_has_no_idea_what"}} <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">status-server</code> {{t $ "page.docs.is_not_an_ssl_problem_not_a_caddy_bug_a"}} <strong>{{t $ "page.docs.docker_network"}}</strong> {{t $ "page.docs.problem"}}</p>
 
-    <h3 class="font-semibold text-ink-900 mt-4">The rule</h3>
-    <p>Docker's embedded DNS only resolves container names on the <strong>same user-defined network</strong>. If Caddy is on network <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">proxy-net</code> and your upstream container is on <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">status-net</code> (or on the default <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">bridge</code>, which has no DNS at all), Caddy cannot resolve it — full stop.</p>
+    <h3 class="font-semibold text-ink-900 mt-4">{{t $ "page.docs.the_rule"}}</h3>
+    <p>{{t $ "page.docs.docker_s_embedded_dns_only_resolves_container_na"}} <strong>{{t $ "page.docs.same_user_defined_network"}}</strong>{{t $ "page.docs.if_caddy_is_on_network"}} <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">proxy-net</code> {{t $ "page.docs.and_your_upstream_container_is_on"}} <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">status-net</code> {{t $ "page.docs.or_on_the_default"}} <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">bridge</code>{{t $ "page.docs.which_has_no_dns_at_all_caddy_cannot_resolve_it_f"}}</p>
 
-    <h3 class="font-semibold text-ink-900 mt-4">The fix: one shared network</h3>
-    <p>Create a single network (call it whatever — <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">caddy-net</code> is common) and attach <strong>every</strong> container Caddy needs to reach. Example <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">docker-compose.yml</code>:</p>
+    <h3 class="font-semibold text-ink-900 mt-4">{{t $ "page.docs.the_fix_one_shared_network"}}</h3>
+    <p>{{t $ "page.docs.create_a_single_network_call_it_whatever"}} <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">caddy-net</code> {{t $ "page.docs.is_common_and_attach"}} <strong>{{t $ "page.docs.every"}}</strong> {{t $ "page.docs.container_caddy_needs_to_reach_example"}} <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">docker-compose.yml</code>:</p>
     <pre class="bg-ink-900 text-ink-100 text-xs rounded-lg p-3 overflow-x-auto"><code>services:
   caddy:
     image: caddy:latest
@@ -693,16 +691,16 @@ volumes:
   caddy_data:
   caddyui_data:
   kuma_data:</code></pre>
-    <p>Now in CaddyUI's proxy host, the <strong>Forward host</strong> is simply the service name (<code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">status-server</code>) — Docker's DNS resolves it to the container's internal IP.</p>
+    <p>{{t $ "page.docs.now_in_caddyui_s_proxy_host_the"}} <strong>{{t $ "page.docs.forward_host_3e42647c"}}</strong> {{t $ "page.docs.is_simply_the_service_name"}}<code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">status-server</code>{{t $ "page.docs.docker_s_dns_resolves_it_to_the_container_s_inte"}}</p>
 
-    <h3 class="font-semibold text-ink-900 mt-4">Already-running containers: bolt them on</h3>
-    <p>If the app you want to expose was already running in a separate <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">docker-compose.yml</code>, you don't have to merge everything. Make the Caddy network <em>external</em> and import it on the other side:</p>
-    <p>In Caddy's compose file:</p>
+    <h3 class="font-semibold text-ink-900 mt-4">{{t $ "page.docs.already_running_containers_bolt_them_on"}}</h3>
+    <p>{{t $ "page.docs.if_the_app_you_want_to_expose_was_already_runnin"}} <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">docker-compose.yml</code>{{t $ "page.docs.you_don_t_have_to_merge_everything_make_the_cadd"}} <em>{{t $ "page.docs.external"}}</em> {{t $ "page.docs.and_import_it_on_the_other_side"}}</p>
+    <p>{{t $ "page.docs.in_caddy_s_compose_file"}}</p>
     <pre class="bg-ink-900 text-ink-100 text-xs rounded-lg p-3 overflow-x-auto"><code>networks:
   caddy-net:
     name: caddy-net
     driver: bridge</code></pre>
-    <p>In the other app's compose file:</p>
+    <p>{{t $ "page.docs.in_the_other_app_s_compose_file"}}</p>
     <pre class="bg-ink-900 text-ink-100 text-xs rounded-lg p-3 overflow-x-auto"><code>services:
   status-server:
     # … existing config …
@@ -713,19 +711,19 @@ volumes:
 networks:
   caddy-net:
     external: true</code></pre>
-    <p>The upstream keeps its own private network for talking to its database, AND joins <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">caddy-net</code> so Caddy can reach it.</p>
+    <p>{{t $ "page.docs.the_upstream_keeps_its_own_private_network_for_t"}} <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">caddy-net</code> {{t $ "page.docs.so_caddy_can_reach_it"}}</p>
 
-    <h3 class="font-semibold text-ink-900 mt-4">No recompose? Connect a live container</h3>
+    <h3 class="font-semibold text-ink-900 mt-4">{{t $ "page.docs.no_recompose_connect_a_live_container"}}</h3>
     <pre class="bg-ink-900 text-ink-100 text-xs rounded-lg p-3 overflow-x-auto"><code>docker network connect caddy-net status-server</code></pre>
-    <p>Immediate, no restart. (But write it into compose too — this won't survive <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">docker compose up</code>.)</p>
+    <p>{{t $ "page.docs.immediate_no_restart_but_write_it_into_compose_t"}} <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">docker compose up</code>.)</p>
 
-    <h3 class="font-semibold text-ink-900 mt-4">When the upstream isn't in Docker at all</h3>
+    <h3 class="font-semibold text-ink-900 mt-4">{{t $ "page.docs.when_the_upstream_isn_t_in_docker_at_all"}}</h3>
     <ul class="list-disc ml-5 space-y-1">
-      <li><strong>On the same host</strong> (a native systemd service, a bare-metal daemon): use <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">host.docker.internal</code> (Docker Desktop) or <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">172.17.0.1</code> / <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">host-gateway</code> on Linux.</li>
-      <li><strong>On another machine</strong>: use its LAN IP. Make sure the upstream is listening on all interfaces, not just <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">127.0.0.1</code>.</li>
+      <li><strong>{{t $ "page.docs.on_the_same_host"}}</strong> {{t $ "page.docs.a_native_systemd_service_a_bare_metal_daemon_use"}} <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">host.docker.internal</code> {{t $ "page.docs.docker_desktop_or"}} <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">172.17.0.1</code> / <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">host-gateway</code> {{t $ "page.docs.on_linux"}}</li>
+      <li><strong>{{t $ "page.docs.on_another_machine"}}</strong>{{t $ "page.docs.use_its_lan_ip_make_sure_the_upstream_is_listeni"}} <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">127.0.0.1</code>.</li>
     </ul>
 
-    <h3 class="font-semibold text-ink-900 mt-4">Quick diagnosis cheat sheet</h3>
+    <h3 class="font-semibold text-ink-900 mt-4">{{t $ "page.docs.quick_diagnosis_cheat_sheet"}}</h3>
     <pre class="bg-ink-900 text-ink-100 text-xs rounded-lg p-3 overflow-x-auto"><code># what network is Caddy on?
 docker inspect caddy --format '{{`{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}`}}'
 
@@ -735,10 +733,10 @@ docker exec caddy nslookup status-server
 
 # list everything on a given network
 docker network inspect caddy-net</code></pre>
-    <p>If <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">nslookup</code> works but <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">wget</code> fails, the DNS is fine but the upstream port is wrong — double-check the <strong>Forward port</strong> in CaddyUI.</p>
+    <p>{{t $ "page.docs.if"}} <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">nslookup</code> {{t $ "page.docs.works_but"}} <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">wget</code> {{t $ "page.docs.fails_the_dns_is_fine_but_the_upstream_port_is_w"}} <strong>{{t $ "page.docs.forward_port_99e73cdd"}}</strong> {{t $ "page.docs.in_caddyui"}}</p>
 
     <div class="bg-amber-50 border border-amber-200 rounded-lg px-4 py-3 text-xs text-amber-900">
-      <strong>Rule of thumb:</strong> any new upstream you add needs to either share a network with Caddy or be reached by host/LAN IP. A single <code class="px-1 py-0.5 bg-amber-100 rounded font-mono">caddy-net</code> that every service joins saves a lot of "why can't Caddy see this" debugging later.
+      <strong>{{t $ "page.docs.rule_of_thumb"}}</strong> {{t $ "page.docs.any_new_upstream_you_add_needs_to_either_share_a"}} <code class="px-1 py-0.5 bg-amber-100 rounded font-mono">caddy-net</code> {{t $ "page.docs.that_every_service_joins_saves_a_lot_of_why_can_t"}}
     </div>
   </div>
 </section>
@@ -749,108 +747,107 @@ docker network inspect caddy-net</code></pre>
     <span class="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-brand-50 text-brand-600">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
     </span>
-    FAQ & Troubleshooting
+    {{t $ "page.docs.faq_troubleshooting"}}
   </h2>
   <div class="bg-white border border-ink-200 rounded-xl shadow-card p-5 text-sm text-ink-700 leading-relaxed space-y-4">
     <details class="group">
-      <summary class="font-medium text-ink-800 cursor-pointer">My domain won't get a certificate. Why?</summary>
+      <summary class="font-medium text-ink-800 cursor-pointer">{{t $ "page.docs.my_domain_won_t_get_a_certificate_why"}}</summary>
       <div class="mt-2 text-ink-600 space-y-1.5">
-        <p>Check, in order:</p>
+        <p>{{t $ "page.docs.check_in_order"}}</p>
         <ol class="list-decimal ml-5 space-y-1">
-          <li>DNS A/AAAA record actually points at this server's public IP.</li>
-          <li>Ports <strong>80</strong> and <strong>443</strong> are open on your firewall and port-forwarded to Caddy.</li>
-          <li>You're not rate-limited by Let's Encrypt (5 fails per account/hostname/hour).</li>
-          <li>For wildcards or internal-only hosts, use a DNS-01 challenge — see Certificates.</li>
+          <li>{{t $ "page.docs.dns_a_aaaa_record_actually_points_at_this_server"}}</li>
+          <li>Ports <strong>80</strong> {{t $ "page.middleware_profiles.and"}} <strong>443</strong> {{t $ "page.docs.are_open_on_your_firewall_and_port_forwarded_to_c"}}</li>
+          <li>{{t $ "page.docs.you_re_not_rate_limited_by_let_s_encrypt_5_fails"}}</li>
+          <li>{{t $ "page.docs.for_wildcards_or_internal_only_hosts_use_a_dns_0"}}</li>
         </ol>
       </div>
     </details>
     <details class="group">
-      <summary class="font-medium text-ink-800 cursor-pointer">I changed a rule but the site still shows the old behavior.</summary>
+      <summary class="font-medium text-ink-800 cursor-pointer">{{t $ "page.docs.i_changed_a_rule_but_the_site_still_shows_the_ol"}}</summary>
       <div class="mt-2 text-ink-600">
-        <p>Hard-refresh your browser (Ctrl/Cmd + Shift + R). Clients, CDNs, and service workers cache aggressively. On the Caddy side the config changes on save — no restart needed.</p>
+        <p>{{t $ "page.docs.hard_refresh_your_browser_ctrl_cmd_shift_r_clien"}}</p>
       </div>
     </details>
     <details class="group">
-      <summary class="font-medium text-ink-800 cursor-pointer">My proxy host gets a cert but returns 502 Bad Gateway.</summary>
+      <summary class="font-medium text-ink-800 cursor-pointer">{{t $ "page.docs.my_proxy_host_gets_a_cert_but_returns_502_bad_ga"}}</summary>
       <div class="mt-2 text-ink-600 space-y-1.5">
-        <p>TLS succeeded, but Caddy can't reach the upstream. Usually a Docker network mismatch — if you see <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">lookup <em>name</em> on 127.0.0.11:53: server misbehaving</code> in the logs, your upstream container isn't on the same Docker network as Caddy.</p>
-        <p>See <a href="#docker-networking" class="text-brand-600 hover:text-brand-700">Docker networking</a> above for the full fix — short version: create one shared <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">caddy-net</code> and attach every container Caddy needs to reach.</p>
+        <p>{{t $ "page.docs.tls_succeeded_but_caddy_can_t_reach_the_upstream"}} <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">lookup <em>name</em> on 127.0.0.11:53: server misbehaving</code> {{t $ "page.docs.in_the_logs_your_upstream_container_isn_t_on_the"}}</p>
+        <p>{{t $ "page.docs.see"}} <a href="#docker-networking" class="text-brand-600 hover:text-brand-700">{{t $ "page.docs.docker_networking"}}</a> {{t $ "page.docs.above_for_the_full_fix_short_version_create_one_s"}} <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">caddy-net</code> {{t $ "page.docs.and_attach_every_container_caddy_needs_to_reach"}}</p>
       </div>
     </details>
     <details class="group">
-      <summary class="font-medium text-ink-800 cursor-pointer">"attempt to write a readonly database" / "database is locked"</summary>
+      <summary class="font-medium text-ink-800 cursor-pointer">{{t $ "page.docs.attempt_to_write_a_readonly_database_database_is"}}</summary>
       <div class="mt-2 text-ink-600 space-y-1.5">
         {{if eq .DatabaseBackend "mariadb"}}
-        <p>This message applies to SQLite installations. MariaDB connection or permission errors appear in the CaddyUI container log; verify <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">CADDYUI_DB_DSN</code>, network reachability, and the database user's grants.</p>
+        <p>{{t $ "page.docs.this_message_applies_to_sqlite_installations_mar"}} <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">CADDYUI_DB_DSN</code>{{t $ "page.docs.network_reachability_and_the_database_user_s_gra"}}</p>
         {{else}}
-        <p><strong>Readonly:</strong> the data volume isn't writable by the container's user (UID 10001). Fix with <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">chown -R 10001:10001 /path/to/caddyui_data</code> and add <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">user: "10001:10001"</code> to your compose file.</p>
-        <p><strong>Locked:</strong> transient — CaddyUI uses WAL + busy-timeout to survive contention. If you see it constantly, your storage is very slow (NFS, SMB, etc.). Put the DB on local disk.</p>
+        <p><strong>{{t $ "page.docs.readonly"}}</strong> {{t $ "page.docs.the_data_volume_isn_t_writable_by_the_container_s"}} <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">chown -R 10001:10001 /path/to/caddyui_data</code> {{t $ "page.docs.and_add"}} <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">user: "10001:10001"</code> {{t $ "page.docs.to_your_compose_file"}}</p>
+        <p><strong>{{t $ "page.docs.locked"}}</strong> {{t $ "page.docs.transient_caddyui_uses_wal_busy_timeout_to_survi"}}</p>
         {{end}}
       </div>
     </details>
     <details class="group">
-      <summary class="font-medium text-ink-800 cursor-pointer">Can I back up just the CaddyUI settings and re-import them?</summary>
+      <summary class="font-medium text-ink-800 cursor-pointer">{{t $ "page.docs.can_i_back_up_just_the_caddyui_settings_and_re_i"}}</summary>
       <div class="mt-2 text-ink-600">
         {{if eq .DatabaseBackend "mariadb"}}
-        <p>Back up MariaDB with <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">mariadb-dump</code>, a volume snapshot, or your database platform's backup and point-in-time recovery tools. Caddy configuration snapshots remain downloadable from the Snapshots page.</p>
+        <p>{{t $ "page.docs.back_up_mariadb_with"}} <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">mariadb-dump</code>{{t $ "page.docs.a_volume_snapshot_or_your_database_platform_s_ba"}}</p>
         {{else}}
-        <p>Yes. Admins can download a full DB backup from <a href="/backup" class="text-brand-600 hover:text-brand-700">/backup</a>. To restore, stop the container, replace <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">/data/caddyui.db</code> with the backup file, start it again.</p>
+        <p>{{t $ "page.docs.yes_admins_can_download_a_full_db_backup_from"}} <a href="/backup" class="text-brand-600 hover:text-brand-700">/backup</a>{{t $ "page.docs.to_restore_stop_the_container_replace"}} <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">/data/caddyui.db</code> {{t $ "page.docs.with_the_backup_file_start_it_again"}}</p>
         {{end}}
       </div>
     </details>
     <details class="group">
-      <summary class="font-medium text-ink-800 cursor-pointer">Is CaddyUI safe to expose on the internet?</summary>
+      <summary class="font-medium text-ink-800 cursor-pointer">{{t $ "page.docs.is_caddyui_safe_to_expose_on_the_internet"}}</summary>
       <div class="mt-2 text-ink-600">
-        <p>Yes, if you put it behind HTTPS (Caddy can reverse-proxy to itself) and enable 2FA + Cloudflare Turnstile in Settings. But the <strong>Caddy admin API</strong> on port 2019 must <em>never</em> be public — keep it on a private network.</p>
+        <p>{{t $ "page.docs.yes_if_you_put_it_behind_https_caddy_can_reverse"}} <strong>{{t $ "page.docs.caddy_admin_api"}}</strong> {{t $ "page.docs.on_port_2019_must"}} <em>{{t $ "page.docs.never"}}</em> {{t $ "page.docs.be_public_keep_it_on_a_private_network"}}</p>
       </div>
     </details>
     <details class="group">
-      <summary class="font-medium text-ink-800 cursor-pointer">How do I secure port 2019 if I don't have WireGuard or Tailscale?</summary>
+      <summary class="font-medium text-ink-800 cursor-pointer">{{t $ "page.docs.how_do_i_secure_port_2019_if_i_don_t_have_wiregu"}}</summary>
       <div class="mt-2 text-ink-600 space-y-2">
-        <p>Caddy's admin API has no built-in password. You have three options that don't need a VPN:</p>
+        <p>{{t $ "page.docs.caddy_s_admin_api_has_no_built_in_password_you_h"}}</p>
         <ol class="list-decimal ml-5 space-y-2">
           <li>
-            <strong>Unix socket (simplest, local-only)</strong> — in your Caddyfile's global block, set
-            <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">admin unix//run/caddy-admin.sock</code>.
-            Bind-mount the socket path into the CaddyUI container (e.g. <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">/run/caddy:/run/caddy</code>) and set the server's Admin URL to <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">unix:///run/caddy/caddy-admin.sock</code>. No TCP port is opened at all — nothing to expose.
+            <strong>{{t $ "page.docs.unix_socket_simplest_local_only"}}</strong> {{t $ "page.docs.in_your_caddyfile_s_global_block_set"}}
+            <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">admin unix//run/caddy-admin.sock</code>{{t $ "page.docs.bind_mount_the_socket_path_into_the_caddyui_cont"}} <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">/run/caddy:/run/caddy</code>{{t $ "page.docs.and_set_the_server_s_admin_url_to"}} <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">unix:///run/caddy/caddy-admin.sock</code>{{t $ "page.docs.no_tcp_port_is_opened_at_all_nothing_to_expose"}}
           </li>
           <li>
-            <strong>Reverse proxy with HTTP Basic Auth</strong> — put another Caddy block (or nginx) in front of port 2019 with <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">basic_auth</code>. Enter the username/password in the <em>HTTP Basic Auth</em> section when adding the server; CaddyUI will send the credentials on every request. Works across the public internet if you put it behind HTTPS.
+            <strong>{{t $ "page.docs.reverse_proxy_with_http_basic_auth"}}</strong> {{t $ "page.docs.put_another_caddy_block_or_nginx_in_front_of_por"}} <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">basic_auth</code>{{t $ "page.docs.enter_the_username_password_in_the"}} <em>{{t $ "page.docs.http_basic_auth"}}</em> {{t $ "page.docs.section_when_adding_the_server_caddyui_will_send"}}
           </li>
           <li>
-            <strong>UFW / firewall allowlist</strong> — limit inbound port 2019 to known source IPs only. Weakest of the three (IP-based auth isn't great), but fine as a belt-and-suspenders layer on top of options 1 or 2. Concrete commands below.
+            <strong>{{t $ "page.docs.ufw_firewall_allowlist"}}</strong> {{t $ "page.docs.limit_inbound_port_2019_to_known_source_ips_only"}}
           </li>
         </ol>
-        <p class="mt-2">Options 1 and 2 are both supported natively on the <a href="/servers" class="text-brand-600 hover:text-brand-700">Caddy Servers</a> form — you can start with a unix socket for local Caddy and add a remote server behind basic auth without changing anything else.</p>
+        <p class="mt-2">{{t $ "page.docs.options_1_and_2_are_both_supported_natively_on_t"}} <a href="/servers" class="text-brand-600 hover:text-brand-700">{{t $ "page.docs.caddy_servers"}}</a> {{t $ "page.docs.form_you_can_start_with_a_unix_socket_for_local_c"}}</p>
       </div>
     </details>
     <details class="group">
-      <summary class="font-medium text-ink-800 cursor-pointer">Example: firewall port 2019 to one source IP only (UFW / iptables)</summary>
+      <summary class="font-medium text-ink-800 cursor-pointer">{{t $ "page.docs.example_firewall_port_2019_to_one_source_ip_only"}}</summary>
       <div class="mt-2 text-ink-600 space-y-2">
-        <p>Use this when CaddyUI and Caddy are on different hosts and you want to block everyone except the CaddyUI host from hitting the admin API. Replace <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">203.0.113.5</code> with CaddyUI's public IP (or WireGuard/Tailscale address).</p>
-        <p class="font-medium mt-3">UFW (Ubuntu / Debian):</p>
+        <p>{{t $ "page.docs.use_this_when_caddyui_and_caddy_are_on_different"}} <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">203.0.113.5</code> {{t $ "page.docs.with_caddyui_s_public_ip_or_wireguard_tailscale_a"}}</p>
+        <p class="font-medium mt-3">{{t $ "page.docs.ufw_ubuntu_debian"}}</p>
         <pre class="bg-ink-900 text-ink-100 text-xs p-3 rounded-lg overflow-x-auto leading-relaxed"><code># On the Caddy host:
 sudo ufw allow from 203.0.113.5 to any port 2019 proto tcp
 sudo ufw deny 2019/tcp         # everyone else is blocked
 sudo ufw reload
 sudo ufw status numbered       # verify the rule order — allow must come first</code></pre>
-        <p class="font-medium mt-3">iptables (no UFW):</p>
+        <p class="font-medium mt-3">{{t $ "page.docs.iptables_no_ufw"}}</p>
         <pre class="bg-ink-900 text-ink-100 text-xs p-3 rounded-lg overflow-x-auto leading-relaxed"><code>sudo iptables -A INPUT -p tcp --dport 2019 -s 203.0.113.5 -j ACCEPT
 sudo iptables -A INPUT -p tcp --dport 2019 -j DROP
 # Persist across reboots:
 sudo apt install iptables-persistent
 sudo netfilter-persistent save</code></pre>
-        <p class="font-medium mt-3">If Caddy runs in Docker:</p>
-        <p>Docker bypasses UFW by writing its own iptables rules. Either:</p>
+        <p class="font-medium mt-3">{{t $ "page.docs.if_caddy_runs_in_docker"}}</p>
+        <p>{{t $ "page.docs.docker_bypasses_ufw_by_writing_its_own_iptables_r"}}</p>
         <ul class="list-disc ml-5 space-y-1">
-          <li>Bind Caddy's admin port to the private interface only — in <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">docker-compose.yml</code> use <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">ports: ["10.8.0.1:2019:2019"]</code> instead of <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">"2019:2019"</code> so it never listens on <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">0.0.0.0</code>, <em>or</em></li>
-          <li>Don't publish port 2019 at all — attach the CaddyUI container to the same Docker network as Caddy, and set the Admin URL to <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">http://caddy:2019</code>. That's what the shipped <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">docker-compose.yml</code> already does.</li>
+          <li>{{t $ "page.docs.bind_caddy_s_admin_port_to_the_private_interface"}} <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">docker-compose.yml</code> {{t $ "page.docs.use"}} <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">ports: ["10.8.0.1:2019:2019"]</code> {{t $ "page.docs.instead_of"}} <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">"2019:2019"</code> {{t $ "page.docs.so_it_never_listens_on"}} <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">0.0.0.0</code>, <em>{{t $ "settings.security.oidc.rules_or"}}</em></li>
+          <li>{{t $ "page.docs.don_t_publish_port_2019_at_all_attach_the_caddyu"}} <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">http://caddy:2019</code>{{t $ "page.docs.that_s_what_the_shipped"}} <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">docker-compose.yml</code> {{t $ "page.docs.already_does"}}</li>
         </ul>
-        <p class="mt-2 text-amber-700"><strong>Check it worked:</strong> from a different machine, run <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">curl -m 5 http://&lt;caddy-host-ip&gt;:2019/config/</code>. It should hang or return "connection refused". From the CaddyUI host it should return JSON.</p>
+        <p class="mt-2 text-amber-700"><strong>{{t $ "page.docs.check_it_worked"}}</strong> {{t $ "page.docs.from_a_different_machine_run"}} <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">curl -m 5 http://&lt;caddy-host-ip&gt;:2019/config/</code>{{t $ "page.docs.it_should_hang_or_return_connection_refused_from"}}</p>
       </div>
     </details>
     <details class="group">
-      <summary class="font-medium text-ink-800 cursor-pointer">Example: Caddyfile with Unix socket admin endpoint</summary>
+      <summary class="font-medium text-ink-800 cursor-pointer">{{t $ "page.docs.example_caddyfile_with_unix_socket_admin_endpoin"}}</summary>
       <div class="mt-2 text-ink-600 space-y-2">
         <pre class="bg-ink-900 text-ink-100 text-xs p-3 rounded-lg overflow-x-auto leading-relaxed"><code># Caddyfile
 {
@@ -859,7 +856,7 @@ sudo netfilter-persistent save</code></pre>
 
 # …your site blocks…
 </code></pre>
-        <p>In <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">docker-compose.yml</code>, share the socket directory between Caddy and CaddyUI:</p>
+        <p>{{t $ "page.docs.in"}} <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">docker-compose.yml</code>{{t $ "page.docs.share_the_socket_directory_between_caddy_and_cad"}}</p>
         <pre class="bg-ink-900 text-ink-100 text-xs p-3 rounded-lg overflow-x-auto leading-relaxed"><code>services:
   caddy:
     volumes:
@@ -876,9 +873,9 @@ volumes:
       </div>
     </details>
     <details class="group">
-      <summary class="font-medium text-ink-800 cursor-pointer">Example: Caddy admin behind HTTP Basic Auth</summary>
+      <summary class="font-medium text-ink-800 cursor-pointer">{{t $ "page.docs.example_caddy_admin_behind_http_basic_auth"}}</summary>
       <div class="mt-2 text-ink-600 space-y-2">
-        <p>Run two Caddy instances (or two site blocks in one instance): one hosts your sites, the other terminates TLS and proxies <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">/</code> to the admin API with basic auth.</p>
+        <p>{{t $ "page.docs.run_two_caddy_instances_or_two_site_blocks_in_on"}} <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">/</code> {{t $ "page.docs.to_the_admin_api_with_basic_auth"}}</p>
         <pre class="bg-ink-900 text-ink-100 text-xs p-3 rounded-lg overflow-x-auto leading-relaxed"><code>admin.example.com {
     basic_auth {
         caddyui $2a$14$…bcrypt-hash…
@@ -886,25 +883,25 @@ volumes:
     reverse_proxy localhost:2019
 }
 </code></pre>
-        <p>Generate the bcrypt hash with <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">caddy hash-password</code>. Then add the server in CaddyUI with:</p>
+        <p>{{t $ "page.docs.generate_the_bcrypt_hash_with"}} <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">caddy hash-password</code>{{t $ "page.docs.then_add_the_server_in_caddyui_with"}}</p>
         <ul class="list-disc ml-5">
-          <li><strong>Admin URL:</strong> <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">https://admin.example.com</code></li>
-          <li><strong>Username:</strong> <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">caddyui</code></li>
-          <li><strong>Password:</strong> the plaintext password that matches the hash</li>
+          <li><strong>{{t $ "page.docs.admin_url_e343de27"}}</strong> <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">https://admin.example.com</code></li>
+          <li><strong>{{t $ "page.docs.username"}}</strong> <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">caddyui</code></li>
+          <li><strong>{{t $ "page.docs.password"}}</strong> {{t $ "page.docs.the_plaintext_password_that_matches_the_hash"}}</li>
         </ul>
       </div>
     </details>
     <details class="group">
-      <summary class="font-medium text-ink-800 cursor-pointer">Where's the source code?</summary>
+      <summary class="font-medium text-ink-800 cursor-pointer">{{t $ "page.docs.where_s_the_source_code"}}</summary>
       <div class="mt-2 text-ink-600">
-        <p><a href="https://github.com/X4Applegate/caddyui" target="_blank" rel="noopener" class="text-brand-600 hover:text-brand-700">github.com/X4Applegate/caddyui</a> — MIT-licensed. Issues and PRs welcome.</p>
+        <p><a href="https://github.com/X4Applegate/caddyui" target="_blank" rel="noopener" class="text-brand-600 hover:text-brand-700">github.com/X4Applegate/caddyui</a> {{t $ "page.docs.mit_licensed_issues_and_prs_welcome"}}</p>
       </div>
     </details>
   </div>
 </section>
 
 <div class="pt-4 border-t border-ink-200 text-xs text-ink-500 text-center">
-  Still stuck? Open an issue on <a href="https://github.com/X4Applegate/caddyui/issues" target="_blank" rel="noopener" class="text-brand-600 hover:text-brand-700">GitHub</a> and include your CaddyUI version from the sidebar.
+  {{t $ "page.docs.still_stuck_open_an_issue_on"}} <a href="https://github.com/X4Applegate/caddyui/issues" target="_blank" rel="noopener" class="text-brand-600 hover:text-brand-700">GitHub</a> {{t $ "page.docs.and_include_your_caddyui_version_from_the_sideba"}}
 </div>
 
 </div>

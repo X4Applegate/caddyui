@@ -3,13 +3,13 @@
 <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between mb-8 gap-3">
   <div>
     <h1 class="text-2xl font-semibold tracking-tight text-ink-900">{{t $ "page.certificates.heading"}}</h1>
-    <p class="text-sm text-ink-500 mt-1">Upload a certificate or have Caddy obtain and renew one with ACME DNS-01.</p>
+    <p class="text-sm text-ink-500 mt-1">{{t $ "page.certificates.description"}}</p>
   </div>
   <div class="flex items-center gap-2 self-start shrink-0">
     {{/* v2.39.0: Refresh also re-probes every custom (PEM / file-path)
          certificate over TLS — see certificate_probe.go — then reloads. */}}
     <form method="post" action="/certificates/probe" class="inline">
-      <button id="refresh-certificate-status" type="submit" class="ui-button ui-button--quiet" title="Re-check what each Caddy node serves for the custom certificates, then reload">Refresh status</button>
+      <button id="refresh-certificate-status" type="submit" class="ui-button ui-button--quiet" title="{{t $ "page.certificates.refresh.help"}}">{{t $ "page.certificates.refresh"}}</button>
     </form>
     {{/* v2.7.2: + New visible to admin and user roles. View-only accounts
          can still see the table for reference but can't create a cert. */}}
@@ -17,12 +17,12 @@
     {{if .PorkbunConfigured}}
     <a href="/certificates/import/porkbun" class="inline-flex items-center gap-1.5 bg-white hover:bg-ink-50 text-ink-700 text-sm font-medium px-3 py-2 rounded-lg border border-ink-300 shadow-sm transition">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-      Import from Porkbun
+      {{t $ "page.certificates.import_porkbun"}}
     </a>
     {{end}}
     <a href="/certificates/new" class="inline-flex items-center gap-1.5 bg-brand-600 hover:bg-brand-700 text-white text-sm font-medium px-3 py-2 rounded-lg shadow-sm transition">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-      New
+      {{t $ "page.certificates.new"}}
     </a>
     {{end}}
   </div>
@@ -30,23 +30,22 @@
 
 {{if eq .UsageFilter "unused"}}
 <section class="ui-panel mb-4 px-4 py-3 flex flex-col sm:flex-row sm:items-center gap-3" aria-labelledby="unused-certificates-title">
-  <span class="ui-status ui-status--neutral self-start">{{.UnusedCount}} unused</span>
+  <span class="ui-status ui-status--neutral self-start">{{t $ "page.certificates.unused_count" "count" .UnusedCount}}</span>
   <div class="min-w-0 flex-1">
-    <h2 id="unused-certificates-title" class="text-sm font-semibold text-ink-900">Unused custom certificates</h2>
+    <h2 id="unused-certificates-title" class="text-sm font-semibold text-ink-900">{{t $ "page.certificates.unused_custom_certificates"}}</h2>
     <p class="text-xs text-ink-500 mt-0.5">
-      These PEM or file-path certificates are not assigned to a proxy host, redirection, or advanced route in the current environment.
-      Assign or delete them to clear the condition.
+      {{t $ "page.certificates.these_pem_or_file_path_certificates_are_not_assi"}}
     </p>
   </div>
   <div class="flex items-center gap-2 shrink-0">
     {{if .UnusedDismissed}}
-      <span class="ui-status ui-status--success">Hidden from Operations</span>
+      <span class="ui-status ui-status--success">{{t $ "page.certificates.hidden_from_operations"}}</span>
     {{else if and (eq .User.Role "admin") (gt .UnusedCount 0)}}
       <form method="post" action="/dashboard/recommendations/unused-certificates/dismiss">
-        <button class="ui-button ui-button--secondary">Dismiss recommendation</button>
+        <button class="ui-button ui-button--secondary">{{t $ "page.certificates.dismiss_recommendation"}}</button>
       </form>
     {{end}}
-    <a href="/certificates" class="ui-button ui-button--quiet">Show all</a>
+    <a href="/certificates" class="ui-button ui-button--quiet">{{t $ "page.certificates.show_all"}}</a>
   </div>
 </section>
 {{end}}
@@ -54,7 +53,7 @@
 {{/* v2.11.0: live filter input — matches /proxy-hosts pattern. */}}
 {{if .Certs}}
 <div class="mb-3">
-  <input id="cert-search" type="search" placeholder="Filter by name, domain, or owner…" autocomplete="off"
+  <input id="cert-search" type="search" placeholder="{{t $ "page.certificates.filter"}}" autocomplete="off"
     class="w-full rounded-lg border border-ink-200 px-3 py-2.5 text-sm bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition" />
 </div>
 {{end}}
@@ -69,29 +68,29 @@
   <div class="bg-white border border-ink-200 rounded-xl shadow-card p-4{{if .CanEdit}} cursor-pointer hover:border-brand-300 transition{{end}}" data-search="{{.Name}} {{.Domains}} {{.OwnerEmail}}"{{if .CanEdit}} data-edit-href="/certificates/{{.ID}}/edit"{{end}}>
     <div class="flex items-start justify-between gap-2 mb-1">
       <span class="font-mono text-sm font-medium text-ink-800 break-all">{{.Name}}</span>
-      {{if .IsUnused}}<span class="ui-status ui-status--neutral shrink-0">Unused</span>{{end}}
+      {{if .IsUnused}}<span class="ui-status ui-status--neutral shrink-0">{{t $ "page.certificates.unused"}}</span>{{end}}
       {{if .ExpiresAt}}
         {{if lt .DaysLeft 0}}
-          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-800 shrink-0">Expired</span>
+          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-800 shrink-0">{{t $ "page.api_tokens.expired"}}</span>
         {{else if lt .DaysLeft 15}}
-          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-red-50 text-red-700 shrink-0">{{.DaysLeft}}d</span>
+          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-red-50 text-red-700 shrink-0">{{t $ "page.certificates.days_short" "days" .DaysLeft}}</span>
         {{else if lt .DaysLeft 60}}
-          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-amber-50 text-amber-700 shrink-0">{{.DaysLeft}}d</span>
+          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-amber-50 text-amber-700 shrink-0">{{t $ "page.certificates.days_short" "days" .DaysLeft}}</span>
         {{else}}
-          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-green-50 text-green-700 shrink-0">{{.DaysLeft}}d</span>
+          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-green-50 text-green-700 shrink-0">{{t $ "page.certificates.days_short" "days" .DaysLeft}}</span>
         {{end}}
-        {{if eq .ExpirySource "probe"}}<span class="text-[10px] text-ink-400 shrink-0" title="CaddyUI cannot read {{.CertPath}} from its container; this is what {{if .Probe.ServerName}}{{.Probe.ServerName}}{{else}}Caddy{{end}} served for {{.Probe.ProbeName}} {{fmtRel .Probe.CheckedAt}}">live probe</span>{{end}}
+        {{if eq .ExpirySource "probe"}}<span class="text-[10px] text-ink-400 shrink-0" title="CaddyUI cannot read {{.CertPath}} from its container; this is what {{if .Probe.ServerName}}{{.Probe.ServerName}}{{else}}Caddy{{end}} served for {{.Probe.ProbeName}} {{fmtRel .Probe.CheckedAt}}">{{t $ "page.certificates.live_probe"}}</span>{{end}}
       {{else if and (ne .Source "managed") .Probe}}
-        {{if eq .Probe.Status "mismatch"}}<span class="ui-status ui-status--warning shrink-0" title="{{.Probe.Error}}">Not served</span>
-        {{else}}<span class="ui-status ui-status--neutral shrink-0" title="Live TLS probe of {{.Probe.ProbeName}} failed {{fmtRel .Probe.CheckedAt}}: {{.Probe.Error}}">Unverified</span>{{end}}
+        {{if eq .Probe.Status "mismatch"}}<span class="ui-status ui-status--warning shrink-0" title="{{.Probe.Error}}">{{t $ "page.certificates.not_served"}}</span>
+        {{else}}<span class="ui-status ui-status--neutral shrink-0" title="Live TLS probe of {{.Probe.ProbeName}} failed {{fmtRel .Probe.CheckedAt}}: {{.Probe.Error}}">{{t $ "page.certificates.unverified"}}</span>{{end}}
       {{else if eq .Source "managed"}}
         {{if .Lifecycle}}
-          {{if eq .Lifecycle.Phase "active"}}<span class="ui-status ui-status--success shrink-0" title="{{.Lifecycle.Message}}">Issued</span>
-          {{else if eq .Lifecycle.Phase "obtaining"}}<span class="ui-status ui-status--info shrink-0" title="{{.Lifecycle.Message}}">Obtaining…</span>
-          {{else if eq .Lifecycle.Phase "renewing"}}<span class="ui-status ui-status--info shrink-0" title="{{.Lifecycle.Message}}">Renewing…</span>
-          {{else if eq .Lifecycle.Phase "retrying"}}<span class="ui-status ui-status--warning shrink-0" title="{{if .Lifecycle.Error}}{{.Lifecycle.Error}}{{else}}{{.Lifecycle.Message}}{{end}}">Retry scheduled</span>
+          {{if eq .Lifecycle.Phase "active"}}<span class="ui-status ui-status--success shrink-0" title="{{.Lifecycle.Message}}">{{t $ "page.certificates.issued"}}</span>
+          {{else if eq .Lifecycle.Phase "obtaining"}}<span class="ui-status ui-status--info shrink-0" title="{{.Lifecycle.Message}}">{{t $ "page.certificates.obtaining"}}</span>
+          {{else if eq .Lifecycle.Phase "renewing"}}<span class="ui-status ui-status--info shrink-0" title="{{.Lifecycle.Message}}">{{t $ "page.certificates.renewing"}}</span>
+          {{else if eq .Lifecycle.Phase "retrying"}}<span class="ui-status ui-status--warning shrink-0" title="{{if .Lifecycle.Error}}{{.Lifecycle.Error}}{{else}}{{.Lifecycle.Message}}{{end}}">{{t $ "page.certificates.retry_scheduled"}}</span>
           {{else}}<span class="ui-status ui-status--danger shrink-0" title="{{if .Lifecycle.Error}}{{.Lifecycle.Error}}{{else}}{{.Lifecycle.Message}}{{end}}">{{if eq .Lifecycle.Phase "revoked"}}Revoked{{else}}Issuance error{{end}}</span>{{end}}
-        {{else}}<span class="ui-status ui-status--neutral shrink-0" title="No certificate lifecycle event has been received from this server yet">Awaiting event</span>{{end}}
+        {{else}}<span class="ui-status ui-status--neutral shrink-0" title="{{t $ "page.certificates.title.no_certificate_lifecycle_event_has_been_received"}}">{{t $ "page.certificates.awaiting_event"}}</span>{{end}}
       {{end}}
     </div>
     {{/* v2.15.0: expiry progress bar — JS sets width via data-expiry-bar */}}
@@ -107,7 +106,7 @@
       </div>
     </div>
     {{end}}
-    {{if .ServedDiffers}}<div class="text-[11px] text-amber-700 mb-1" title="The file (or stored PEM) and the certificate Caddy is serving have different serial numbers. Caddy reads file certificates when its config loads, so a renewed file needs a Caddy reload.">Caddy serves a different certificate{{if .Probe.NotAfter}} (expires {{fmtIn .Probe.NotAfter "Jan 2, 2006"}}){{end}}</div>{{end}}
+    {{if .ServedDiffers}}<div class="text-[11px] text-amber-700 mb-1" title="{{t $ "page.certificates.title.the_file_or_stored_pem_and_the_certificate_caddy"}}">{{t $ "page.certificates.served_differs"}}{{if .Probe.NotAfter}} (expires {{fmtIn .Probe.NotAfter "Jan 2, 2006"}}){{end}}</div>{{end}}
     <div class="text-xs text-ink-500 font-mono mb-3 break-all">{{.Domains}}</div>
     {{/* Admin-only: owner chip. User-role doesn't need this since the list
          is already scoped to their own + global anyway. */}}
@@ -122,19 +121,19 @@
     {{end}}
     <div class="flex items-center justify-between gap-2">
       {{if eq .Source "managed"}}
-        <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-green-50 text-green-700">Managed ACME</span>
+        <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-green-50 text-green-700">{{t $ "page.certificates.managed_acme"}}</span>
       {{else if eq .Source "pem"}}
         <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-blue-50 text-blue-700">PEM</span>
       {{else}}
-        <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-amber-50 text-amber-700">file path</span>
+        <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-amber-50 text-amber-700">{{t $ "page.certificates.file_path"}}</span>
       {{end}}
       <div class="flex items-center gap-3">
         {{/* v2.7.2: delete visible per-row ownership. Server still double-
              checks and 403s a cert whose delete would strip TLS off a
              co-tenant's site — the confirm below is best-effort UX only. */}}
         {{if .CanEdit}}
-        <form method="post" action="/certificates/{{.ID}}/delete" onsubmit="return confirm('Delete this certificate?')">
-          <button class="text-sm font-medium text-red-500 hover:text-red-700 transition">Delete</button>
+        <form method="post" action="/certificates/{{.ID}}/delete" data-confirm="{{t $ "page.certificates.confirm.delete"}}" onsubmit="return confirm(this.dataset.confirm)">
+          <button class="text-sm font-medium text-red-500 hover:text-red-700 transition">{{t $ "ui.delete"}}</button>
         </form>
         {{end}}
       </div>
@@ -146,9 +145,9 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-6 h-6 text-ink-400"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
     </div>
     <div class="text-ink-600 text-sm font-medium">{{if eq $.UsageFilter "unused"}}No unused custom certificates{{else}}No certificates yet{{end}}</div>
-    {{if eq $.UsageFilter "unused"}}<div class="text-ink-400 text-xs mt-1">Every custom certificate is currently assigned.</div>{{end}}
+    {{if eq $.UsageFilter "unused"}}<div class="text-ink-400 text-xs mt-1">{{t $ "page.certificates.every_custom_certificate_is_currently_assigned"}}</div>{{end}}
     {{if and (ne .User.Role "view") (ne $.UsageFilter "unused")}}
-    <a href="/certificates/new" class="inline-block mt-3 text-brand-600 hover:text-brand-700 text-sm font-medium">+ Add one</a>
+    <a href="/certificates/new" class="inline-block mt-3 text-brand-600 hover:text-brand-700 text-sm font-medium">{{t $ "page.certificates.add_one"}}</a>
     {{end}}
   </div>
   {{end}}
@@ -156,14 +155,14 @@
 
 {{/* v2.11.10: bulk action bar — Delete only (certs have no enable/disable). */}}
 <div id="bulk-bar" class="hidden fixed bottom-6 left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 bg-gray-900 dark:bg-gray-800 text-white px-5 py-3 rounded-2xl shadow-xl text-sm">
-  <span id="bulk-count" class="font-medium">0 selected</span>
+  <span id="bulk-count" class="font-medium">{{t $ "page.proxy_hosts.0_selected"}}</span>
   <div class="w-px h-4 bg-white/20"></div>
   <form method="post" action="/certificates/bulk-delete" id="bulk-form-delete"
-        onsubmit="return confirm('Delete selected certificates? Hosts using them revert to auto SSL on next sync. This cannot be undone.')">
+        data-confirm="{{t $ "page.certificates.confirm.delete_selection"}}" onsubmit="return confirm(this.dataset.confirm)">
     <div id="bulk-delete-ids"></div>
-    <button type="submit" class="px-3 py-1.5 rounded-lg bg-red-700 hover:bg-red-800 text-white font-medium transition">Delete</button>
+    <button type="submit" class="px-3 py-1.5 rounded-lg bg-red-700 hover:bg-red-800 text-white font-medium transition">{{t $ "ui.delete"}}</button>
   </form>
-  <button id="bulk-clear" type="button" class="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 transition">Clear</button>
+  <button id="bulk-clear" type="button" class="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 transition">{{t $ "ui.clear"}}</button>
 </div>
 
 {{/* ── Desktop table ──
@@ -177,12 +176,12 @@
       <tr class="text-xs uppercase tracking-wider text-ink-500">
         {{/* v2.11.10: select-all for bulk-delete. */}}
         <th class="pl-5 py-3 w-8"><input type="checkbox" id="select-all" class="w-4 h-4 rounded border-gray-300"></th>
-        <th class="px-5 py-3 font-medium"><button type="button" data-sort-index="1" class="inline-flex items-center gap-1 hover:text-ink-800">Name <span aria-hidden="true">↕</span></button></th>
-        <th class="px-5 py-3 font-medium"><button type="button" data-sort-index="2" class="inline-flex items-center gap-1 hover:text-ink-800">Domains <span aria-hidden="true">↕</span></button></th>
-        <th class="px-5 py-3 font-medium"><button type="button" data-sort-index="3" class="inline-flex items-center gap-1 hover:text-ink-800">Source <span aria-hidden="true">↕</span></button></th>
-        {{if eq .User.Role "admin"}}<th class="px-5 py-3 font-medium"><button type="button" data-sort-index="4" class="inline-flex items-center gap-1 hover:text-ink-800">Owner <span aria-hidden="true">↕</span></button></th>{{end}}
-        <th class="px-5 py-3 font-medium"><button type="button" data-sort-index="{{if eq .User.Role "admin"}}5{{else}}4{{end}}" class="inline-flex items-center gap-1 hover:text-ink-800">Expires / status <span aria-hidden="true">↕</span></button></th>
-        <th class="px-5 py-3 font-medium text-center sticky right-0 bg-ink-100 shadow-[-6px_0_8px_-4px_rgba(0,0,0,0.06)] z-10">Actions</th>
+        <th class="px-5 py-3 font-medium"><button type="button" data-sort-index="1" class="inline-flex items-center gap-1 hover:text-ink-800">{{t $ "page.certificates.column.name"}} <span aria-hidden="true">↕</span></button></th>
+        <th class="px-5 py-3 font-medium"><button type="button" data-sort-index="2" class="inline-flex items-center gap-1 hover:text-ink-800">{{t $ "page.certificates.column.domains"}} <span aria-hidden="true">↕</span></button></th>
+        <th class="px-5 py-3 font-medium"><button type="button" data-sort-index="3" class="inline-flex items-center gap-1 hover:text-ink-800">{{t $ "page.certificates.column.source"}} <span aria-hidden="true">↕</span></button></th>
+        {{if eq .User.Role "admin"}}<th class="px-5 py-3 font-medium"><button type="button" data-sort-index="4" class="inline-flex items-center gap-1 hover:text-ink-800">{{t $ "page.certificates.column.owner"}} <span aria-hidden="true">↕</span></button></th>{{end}}
+        <th class="px-5 py-3 font-medium"><button type="button" data-sort-index="{{if eq .User.Role "admin"}}5{{else}}4{{end}}" class="inline-flex items-center gap-1 hover:text-ink-800">{{t $ "page.certificates.column.expiry"}} <span aria-hidden="true">↕</span></button></th>
+        <th class="px-5 py-3 font-medium text-center sticky right-0 bg-ink-100 shadow-[-6px_0_8px_-4px_rgba(0,0,0,0.06)] z-10">{{t $ "page.certificates.column.actions"}}</th>
       </tr>
     </thead>
     <tbody class="divide-y divide-ink-200" data-sort-body>
@@ -192,12 +191,12 @@
         <td class="px-5 py-3" data-sort-value="{{.Name}}">
           <span class="inline-flex items-center gap-1">
             <span class="font-mono text-xs text-ink-800">{{.Name}}</span>
-            {{if .IsUnused}}<span class="ui-status ui-status--neutral">Unused</span>{{end}}
+            {{if .IsUnused}}<span class="ui-status ui-status--neutral">{{t $ "page.certificates.unused"}}</span>{{end}}
             {{/* v2.7.2: edit pencil visible per-row ownership. Global certs
                  stay read-only to non-admins; the edit pencil is hidden
                  for those rows and the server 403s on direct URL. */}}
             {{if .CanEdit}}
-            <a href="/certificates/{{.ID}}/edit" title="Edit certificate" class="inline-flex items-center justify-center w-6 h-6 rounded text-ink-400 hover:text-brand-600 hover:bg-ink-100 transition" aria-label="Edit {{.Name}}">
+            <a href="/certificates/{{.ID}}/edit" title="{{t $ "page.certificates.title.edit_certificate"}}" class="inline-flex items-center justify-center w-6 h-6 rounded text-ink-400 hover:text-brand-600 hover:bg-ink-100 transition" aria-label="{{t $ "page.certificates.edit_named" "name" .Name}}">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-3.5 h-3.5"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
             </a>
             {{end}}
@@ -206,11 +205,11 @@
         <td class="px-5 py-3 font-mono text-xs text-ink-600" data-sort-value="{{.Domains}}">{{.Domains}}</td>
         <td class="px-5 py-3" data-sort-value="{{.Source}}">
           {{if eq .Source "managed"}}
-            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-green-50 text-green-700">Managed ACME / DNS-01</span>
+            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-green-50 text-green-700">{{t $ "page.certificates.managed_acme_dns_01"}}</span>
           {{else if eq .Source "pem"}}
-            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-blue-50 text-blue-700">PEM (stored)</span>
+            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-blue-50 text-blue-700">{{t $ "page.certificates.pem_stored"}}</span>
           {{else}}
-            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-amber-50 text-amber-700">file path</span>
+            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-amber-50 text-amber-700">{{t $ "page.certificates.file_path"}}</span>
           {{end}}
         </td>
         {{if eq $.User.Role "admin"}}
@@ -221,7 +220,7 @@
               {{.OwnerEmail}}
             </span>
           {{else}}
-            <span class="inline-flex items-center gap-1 text-xs text-ink-400" title="Global (admin-owned) — available in every user's proxy-host dropdown">
+            <span class="inline-flex items-center gap-1 text-xs text-ink-400" title="{{t $ "page.certificates.title.global_admin_owned_available_in_every_user_s_pro"}}">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-3 h-3"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/></svg>
               Global
             </span>
@@ -231,29 +230,29 @@
         <td class="px-5 py-3" data-sort-value="{{if .ExpiresAt}}{{.DaysLeft}}{{else if .Lifecycle}}{{.Lifecycle.Phase}}{{else}}unknown{{end}}">
           {{if .ExpiresAt}}
             {{if lt .DaysLeft 0}}
-              <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-800">Expired</span>
+              <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-800">{{t $ "page.api_tokens.expired"}}</span>
             {{else if lt .DaysLeft 15}}
-              <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-red-50 text-red-700" title="{{fmtIn .ExpiresAt "Jan 2, 2006"}}">{{.DaysLeft}}d left</span>
+              <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-red-50 text-red-700" title="{{fmtIn .ExpiresAt "Jan 2, 2006"}}">{{t $ "page.certificates.days_left" "days" .DaysLeft}}</span>
             {{else if lt .DaysLeft 60}}
-              <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-amber-50 text-amber-700" title="{{fmtIn .ExpiresAt "Jan 2, 2006"}}">{{.DaysLeft}}d left</span>
+              <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-amber-50 text-amber-700" title="{{fmtIn .ExpiresAt "Jan 2, 2006"}}">{{t $ "page.certificates.days_left" "days" .DaysLeft}}</span>
             {{else}}
-              <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-green-50 text-green-700" title="{{fmtIn .ExpiresAt "Jan 2, 2006"}}">{{.DaysLeft}}d left</span>
+              <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-green-50 text-green-700" title="{{fmtIn .ExpiresAt "Jan 2, 2006"}}">{{t $ "page.certificates.days_left" "days" .DaysLeft}}</span>
             {{end}}
             {{if eq .ExpirySource "probe"}}<div class="text-[10px] text-ink-400 mt-1" title="CaddyUI cannot read {{.CertPath}} from its container; this is what {{if .Probe.ServerName}}{{.Probe.ServerName}}{{else}}Caddy{{end}} served for {{.Probe.ProbeName}}">live probe · {{fmtRel .Probe.CheckedAt}}</div>{{end}}
-            {{if .ServedDiffers}}<div class="text-[10px] text-amber-700 mt-1" title="The file (or stored PEM) and the certificate Caddy is serving have different serial numbers. Caddy reads file certificates when its config loads, so a renewed file needs a Caddy reload.">Caddy serves a different certificate{{if .Probe.NotAfter}} (expires {{fmtIn .Probe.NotAfter "Jan 2, 2006"}}){{end}}</div>{{end}}
+            {{if .ServedDiffers}}<div class="text-[10px] text-amber-700 mt-1" title="{{t $ "page.certificates.title.the_file_or_stored_pem_and_the_certificate_caddy"}}">{{t $ "page.certificates.served_differs"}}{{if .Probe.NotAfter}} (expires {{fmtIn .Probe.NotAfter "Jan 2, 2006"}}){{end}}</div>{{end}}
           {{else if and (ne .Source "managed") .Probe}}
-            {{if eq .Probe.Status "mismatch"}}<span class="ui-status ui-status--warning" title="{{.Probe.Error}}">Not served</span>
-            {{else}}<span class="ui-status ui-status--neutral" title="Live TLS probe of {{.Probe.ProbeName}} failed: {{.Probe.Error}}">Unverified</span>{{end}}
+            {{if eq .Probe.Status "mismatch"}}<span class="ui-status ui-status--warning" title="{{.Probe.Error}}">{{t $ "page.certificates.not_served"}}</span>
+            {{else}}<span class="ui-status ui-status--neutral" title="Live TLS probe of {{.Probe.ProbeName}} failed: {{.Probe.Error}}">{{t $ "page.certificates.unverified"}}</span>{{end}}
             <div class="text-[10px] text-ink-400 mt-1">probed {{fmtRel .Probe.CheckedAt}}</div>
           {{else if eq .Source "managed"}}
             {{if .Lifecycle}}
-              {{if eq .Lifecycle.Phase "active"}}<span class="ui-status ui-status--success" title="{{.Lifecycle.Message}}">Issued</span>
-              {{else if eq .Lifecycle.Phase "obtaining"}}<span class="ui-status ui-status--info" title="{{.Lifecycle.Message}}">Obtaining…</span>
-              {{else if eq .Lifecycle.Phase "renewing"}}<span class="ui-status ui-status--info" title="{{.Lifecycle.Message}}">Renewing…</span>
-              {{else if eq .Lifecycle.Phase "retrying"}}<span class="ui-status ui-status--warning" title="{{if .Lifecycle.Error}}{{.Lifecycle.Error}}{{else}}{{.Lifecycle.Message}}{{end}}">Retry scheduled</span>
+              {{if eq .Lifecycle.Phase "active"}}<span class="ui-status ui-status--success" title="{{.Lifecycle.Message}}">{{t $ "page.certificates.issued"}}</span>
+              {{else if eq .Lifecycle.Phase "obtaining"}}<span class="ui-status ui-status--info" title="{{.Lifecycle.Message}}">{{t $ "page.certificates.obtaining"}}</span>
+              {{else if eq .Lifecycle.Phase "renewing"}}<span class="ui-status ui-status--info" title="{{.Lifecycle.Message}}">{{t $ "page.certificates.renewing"}}</span>
+              {{else if eq .Lifecycle.Phase "retrying"}}<span class="ui-status ui-status--warning" title="{{if .Lifecycle.Error}}{{.Lifecycle.Error}}{{else}}{{.Lifecycle.Message}}{{end}}">{{t $ "page.certificates.retry_scheduled"}}</span>
               {{else}}<span class="ui-status ui-status--danger" title="{{if .Lifecycle.Error}}{{.Lifecycle.Error}}{{else}}{{.Lifecycle.Message}}{{end}}">{{if eq .Lifecycle.Phase "revoked"}}Revoked{{else}}Issuance error{{end}}</span>{{end}}
               <div class="text-[10px] text-ink-400 mt-1">{{fmtRel .Lifecycle.UpdatedAt}}</div>
-            {{else}}<span class="ui-status ui-status--neutral" title="No certificate lifecycle event has been received from this server yet">Awaiting event</span>{{end}}
+            {{else}}<span class="ui-status ui-status--neutral" title="{{t $ "page.certificates.title.no_certificate_lifecycle_event_has_been_received"}}">{{t $ "page.certificates.awaiting_event"}}</span>{{end}}
           {{else}}
             <span class="text-ink-400 text-xs italic">—</span>
           {{end}}
@@ -279,14 +278,14 @@
                  em-dash placeholder so the sticky Actions cell doesn't
                  collapse and jump the table. */}}
             {{if .CanEdit}}
-            <form method="post" action="/certificates/{{.ID}}/delete" onsubmit="return confirm('Delete this certificate? Hosts using it will revert to auto SSL on next sync.')">
+            <form method="post" action="/certificates/{{.ID}}/delete" data-confirm="{{t $ "page.certificates.confirm.delete_host"}}" onsubmit="return confirm(this.dataset.confirm)">
               <button class="inline-flex items-center gap-1 px-3 py-1 rounded-md border border-red-200 text-xs font-medium text-red-600 hover:bg-red-50 hover:border-red-300 transition">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-3 h-3"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
-                Delete
+                {{t $ "ui.delete"}}
               </button>
             </form>
             {{else}}
-            <span class="text-ink-300 text-xs" title="Global certificate — only admins can edit or delete">—</span>
+            <span class="text-ink-300 text-xs" title="{{t $ "page.certificates.title.global_certificate_only_admins_can_edit_or_delet"}}">—</span>
             {{end}}
           </div>
         </td>
@@ -300,7 +299,7 @@
           <div class="text-ink-600 text-sm font-medium">{{if eq $.UsageFilter "unused"}}No unused custom certificates{{else}}No certificates yet{{end}}</div>
           <div class="text-ink-400 text-xs mt-1">{{if eq $.UsageFilter "unused"}}Every custom certificate is currently assigned.{{else}}Caddy auto-issues by default — add one here to use your own.{{end}}</div>
           {{if and (ne .User.Role "view") (ne $.UsageFilter "unused")}}
-          <a href="/certificates/new" class="inline-block mt-3 text-brand-600 hover:text-brand-700 text-sm font-medium">+ Add one</a>
+          <a href="/certificates/new" class="inline-block mt-3 text-brand-600 hover:text-brand-700 text-sm font-medium">{{t $ "page.certificates.add_one"}}</a>
           {{end}}
         </td>
       </tr>
@@ -312,16 +311,16 @@
 {{if .AutoDomains}}
 <div class="mt-6">
   <div class="flex items-center justify-between mb-3">
-    <h2 class="text-sm font-semibold uppercase tracking-wider text-ink-500">Caddy-managed (ACME)</h2>
-    <span class="text-xs text-ink-400">Auto-issued by Let's Encrypt / ZeroSSL</span>
+    <h2 class="text-sm font-semibold uppercase tracking-wider text-ink-500">{{t $ "page.certificates.caddy_managed_acme"}}</h2>
+    <span class="text-xs text-ink-400">{{t $ "page.certificates.auto_issued_by_let_s_encrypt_zerossl"}}</span>
   </div>
   <div class="bg-ink-50 border border-ink-200 rounded-xl shadow-card overflow-hidden">
     <table id="auto-certificates-table" class="w-full text-sm hidden lg:table" data-sort-table>
       <thead class="bg-ink-100 text-left border-b border-ink-200">
         <tr class="text-xs uppercase tracking-wider text-ink-500">
-          <th class="px-5 py-3 font-medium"><button type="button" data-sort-index="0" class="inline-flex items-center gap-1 hover:text-ink-800">Domain <span aria-hidden="true">↕</span></button></th>
-          <th class="px-5 py-3 font-medium"><button type="button" data-sort-index="1" class="inline-flex items-center gap-1 hover:text-ink-800">Certificate <span aria-hidden="true">↕</span></button></th>
-          <th class="px-5 py-3 font-medium"><button type="button" data-sort-index="2" class="inline-flex items-center gap-1 hover:text-ink-800">Managed by <span aria-hidden="true">↕</span></button></th>
+          <th class="px-5 py-3 font-medium"><button type="button" data-sort-index="0" class="inline-flex items-center gap-1 hover:text-ink-800">{{t $ "page.certificates.column.domain"}} <span aria-hidden="true">↕</span></button></th>
+          <th class="px-5 py-3 font-medium"><button type="button" data-sort-index="1" class="inline-flex items-center gap-1 hover:text-ink-800">{{t $ "page.certificates.column.certificate"}} <span aria-hidden="true">↕</span></button></th>
+          <th class="px-5 py-3 font-medium"><button type="button" data-sort-index="2" class="inline-flex items-center gap-1 hover:text-ink-800">{{t $ "page.certificates.column.managed_by"}} <span aria-hidden="true">↕</span></button></th>
         </tr>
       </thead>
       <tbody class="divide-y divide-ink-200" data-sort-body>
@@ -330,23 +329,23 @@
           <td class="px-5 py-3 font-mono text-xs text-ink-800" data-sort-value="{{.Domain}}">{{.Domain}}</td>
           <td class="px-5 py-3" data-sort-value="{{if .UsesWildcard}}{{.CertificateName}}{{else}}{{.Domain}}{{end}}">
             {{if .UsesWildcard}}
-              <span class="inline-flex items-center gap-1.5 text-xs text-ink-700" title="Auto TLS is reusing this managed wildcard certificate">
+              <span class="inline-flex items-center gap-1.5 text-xs text-ink-700" title="{{t $ "page.certificates.title.auto_tls_is_reusing_this_managed_wildcard_certif"}}">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-3.5 h-3.5 text-brand-500"><path d="M12 2v20M2 12h20M4.9 4.9l14.2 14.2M19.1 4.9L4.9 19.1"/></svg>
                 {{.CertificateName}}
               </span>
             {{else}}
-              <span class="text-xs text-ink-500" title="Caddy obtains a certificate specifically for this domain">Direct certificate</span>
+              <span class="text-xs text-ink-500" title="{{t $ "page.certificates.title.caddy_obtains_a_certificate_specifically_for_thi"}}">{{t $ "page.certificates.direct_certificate"}}</span>
             {{end}}
           </td>
           <td class="px-5 py-3" data-sort-value="{{if .Lifecycle}}{{.Lifecycle.Phase}}{{else}}unknown{{end}}">
             {{if .Lifecycle}}
-              {{if eq .Lifecycle.Phase "active"}}<span class="ui-status ui-status--success" title="{{.Lifecycle.Message}}">Issued</span>
-              {{else if eq .Lifecycle.Phase "obtaining"}}<span class="ui-status ui-status--info" title="{{.Lifecycle.Message}}">Obtaining…</span>
-              {{else if eq .Lifecycle.Phase "renewing"}}<span class="ui-status ui-status--info" title="{{.Lifecycle.Message}}">Renewing…</span>
-              {{else if eq .Lifecycle.Phase "retrying"}}<span class="ui-status ui-status--warning" title="{{if .Lifecycle.Error}}{{.Lifecycle.Error}}{{else}}{{.Lifecycle.Message}}{{end}}">Retry scheduled</span>
+              {{if eq .Lifecycle.Phase "active"}}<span class="ui-status ui-status--success" title="{{.Lifecycle.Message}}">{{t $ "page.certificates.issued"}}</span>
+              {{else if eq .Lifecycle.Phase "obtaining"}}<span class="ui-status ui-status--info" title="{{.Lifecycle.Message}}">{{t $ "page.certificates.obtaining"}}</span>
+              {{else if eq .Lifecycle.Phase "renewing"}}<span class="ui-status ui-status--info" title="{{.Lifecycle.Message}}">{{t $ "page.certificates.renewing"}}</span>
+              {{else if eq .Lifecycle.Phase "retrying"}}<span class="ui-status ui-status--warning" title="{{if .Lifecycle.Error}}{{.Lifecycle.Error}}{{else}}{{.Lifecycle.Message}}{{end}}">{{t $ "page.certificates.retry_scheduled"}}</span>
               {{else}}<span class="ui-status ui-status--danger" title="{{if .Lifecycle.Error}}{{.Lifecycle.Error}}{{else}}{{.Lifecycle.Message}}{{end}}">{{if eq .Lifecycle.Phase "revoked"}}Revoked{{else}}Issuance error{{end}}</span>{{end}}
               <div class="text-[10px] text-ink-400 mt-1">{{fmtRel .Lifecycle.UpdatedAt}}</div>
-            {{else}}<span class="ui-status ui-status--neutral">Awaiting event</span>{{end}}
+            {{else}}<span class="ui-status ui-status--neutral">{{t $ "page.certificates.awaiting_event"}}</span>{{end}}
           </td>
         </tr>
         {{end}}
@@ -362,12 +361,12 @@
           </div>
         </div>
         {{if .Lifecycle}}
-          {{if eq .Lifecycle.Phase "active"}}<span class="ui-status ui-status--success shrink-0">Issued</span>
-          {{else if eq .Lifecycle.Phase "obtaining"}}<span class="ui-status ui-status--info shrink-0">Obtaining…</span>
-          {{else if eq .Lifecycle.Phase "renewing"}}<span class="ui-status ui-status--info shrink-0">Renewing…</span>
-          {{else if eq .Lifecycle.Phase "retrying"}}<span class="ui-status ui-status--warning shrink-0">Retry scheduled</span>
+          {{if eq .Lifecycle.Phase "active"}}<span class="ui-status ui-status--success shrink-0">{{t $ "page.certificates.issued"}}</span>
+          {{else if eq .Lifecycle.Phase "obtaining"}}<span class="ui-status ui-status--info shrink-0">{{t $ "page.certificates.obtaining"}}</span>
+          {{else if eq .Lifecycle.Phase "renewing"}}<span class="ui-status ui-status--info shrink-0">{{t $ "page.certificates.renewing"}}</span>
+          {{else if eq .Lifecycle.Phase "retrying"}}<span class="ui-status ui-status--warning shrink-0">{{t $ "page.certificates.retry_scheduled"}}</span>
           {{else}}<span class="ui-status ui-status--danger shrink-0">{{if eq .Lifecycle.Phase "revoked"}}Revoked{{else}}Error{{end}}</span>{{end}}
-        {{else}}<span class="ui-status ui-status--neutral shrink-0">Awaiting event</span>{{end}}
+        {{else}}<span class="ui-status ui-status--neutral shrink-0">{{t $ "page.certificates.awaiting_event"}}</span>{{end}}
       </div>
       {{end}}
     </div>
@@ -403,7 +402,7 @@
     var checked = getChecked();
     if (checked.length === 0) { bar.classList.add('hidden'); return; }
     bar.classList.remove('hidden');
-    countEl.textContent = checked.length + ' selected';
+    countEl.textContent = {{t $ "js.certificates.selected"}}.replace('{count}', String(checked.length));
     var ids = checked.map(function(c) { return c.value; });
     // v2.12.12: DOM-API hidden-input building (CodeQL js/xss-through-dom).
     deleteIds.replaceChildren.apply(deleteIds, ids.map(function(id) {

@@ -159,13 +159,13 @@
        Ollama Cloud, Claude (Anthropic), or any OpenAI-compatible API. ── */}}
   <div id="settings-ai" class="scroll-mt-20 bg-white border border-ink-200 rounded-xl shadow-card p-6 space-y-4">
     <div>
-      <div class="text-sm font-semibold text-ink-900 mb-0.5">AI assistant</div>
-      <p class="text-xs text-ink-500">Enables a floating chat button (bottom-right) that answers Caddy/TLS/DNS questions and can create proxy hosts &amp; redirections via tool calling. Pick any backend — local Ollama for fully-offline, Ollama Cloud / Anthropic Claude / OpenAI for stronger reasoning.</p>
+      <div class="text-sm font-semibold text-ink-900 mb-0.5">{{t $ "settings.section.ai.label"}}</div>
+      <p class="text-xs text-ink-500">{{t $ "page.settings.enables_a_floating_chat_button_bottom_right_that"}}</p>
     </div>
     <div class="flex items-start justify-between gap-4">
       <div>
-        <label class="block text-sm font-medium text-ink-800">Enable AI assistant</label>
-        <p class="text-xs text-ink-500 mt-0.5">When off, the floating button is hidden everywhere.</p>
+        <label class="block text-sm font-medium text-ink-800">{{t $ "page.settings.enable_ai_assistant"}}</label>
+        <p class="text-xs text-ink-500 mt-0.5">{{t $ "page.settings.when_off_the_floating_button_is_hidden_everywher"}}</p>
       </div>
       <label class="relative inline-flex items-center cursor-pointer shrink-0 mt-0.5">
         <input type="hidden" name="ai_enabled" value="0">
@@ -180,34 +180,34 @@
          as hidden inputs by being part of the same form), so switching
          doesn't wipe credentials you typed earlier. */}}
     <div>
-      <label class="block text-xs font-medium text-ink-700 mb-1">AI provider</label>
+      <label class="block text-xs font-medium text-ink-700 mb-1">{{t $ "page.settings.ai_provider"}}</label>
       <select name="ai_provider" id="ai-provider-select"
         class="w-full max-w-md rounded-lg border border-ink-200 px-3 py-2 text-sm bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition">
-        <option value="ollama"        {{if eq .AIProvider "ollama"}}selected{{end}}>Ollama — local (runs on your GPU, no cloud calls)</option>
-        <option value="ollama_cloud"  {{if eq .AIProvider "ollama_cloud"}}selected{{end}}>Ollama Cloud — managed, pay-per-token via ollama.com</option>
+        <option value="ollama"        {{if eq .AIProvider "ollama"}}selected{{end}}>{{t $ "page.settings.ollama_local_runs_on_your_gpu_no_cloud_calls"}}</option>
+        <option value="ollama_cloud"  {{if eq .AIProvider "ollama_cloud"}}selected{{end}}>{{t $ "page.settings.ollama_cloud_managed_pay_per_token_via_ollama_co"}}</option>
         <option value="anthropic"     {{if eq .AIProvider "anthropic"}}selected{{end}}>Anthropic Claude — Haiku/Sonnet/Opus 4.x</option>
-        <option value="openai"        {{if eq .AIProvider "openai"}}selected{{end}}>OpenAI / OpenAI-compatible — also OpenRouter, Groq, Together, vLLM, LM Studio</option>
+        <option value="openai"        {{if eq .AIProvider "openai"}}selected{{end}}>{{t $ "page.settings.openai_openai_compatible_also_openrouter_groq_to"}}</option>
       </select>
-      <p class="text-xs text-ink-400 mt-1">All four backends share the same chat panel and tool-calling. Switching providers only changes who answers — your prompts and conversation history stay client-side.</p>
+      <p class="text-xs text-ink-400 mt-1">{{t $ "page.settings.all_four_backends_share_the_same_chat_panel_and_t"}}</p>
     </div>
 
     {{/* ── Provider: Ollama (local) ── */}}
     <div data-ai-provider-block="ollama" class="space-y-4 pt-2 {{if ne .AIProvider "ollama"}}hidden{{end}}">
       <div>
-        <label class="block text-xs font-medium text-ink-700 mb-1">Ollama base URL</label>
+        <label class="block text-xs font-medium text-ink-700 mb-1">{{t $ "page.settings.ollama_base_url"}}</label>
         <input type="text" name="ai_ollama_url" value="{{.AIOllamaURL}}"
           placeholder="http://ollama:11434"
           class="w-full max-w-md rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition">
-        <p class="text-xs text-ink-400 mt-1">Default <code class="bg-ink-100 px-1 rounded">http://ollama:11434</code> assumes Ollama is in the same docker network. Use a full URL (e.g. <code class="bg-ink-100 px-1 rounded">http://192.168.1.10:11434</code>) for a remote host.</p>
+        <p class="text-xs text-ink-400 mt-1">{{t $ "page.settings.default"}} <code class="bg-ink-100 px-1 rounded">http://ollama:11434</code> {{t $ "page.settings.assumes_ollama_is_in_the_same_docker_network_use"}} <code class="bg-ink-100 px-1 rounded">http://192.168.1.10:11434</code>{{t $ "page.settings.for_a_remote_host"}}</p>
       </div>
       <div>
-        <label class="block text-xs font-medium text-ink-700 mb-1">Model</label>
+        <label class="block text-xs font-medium text-ink-700 mb-1">{{t $ "page.settings.model"}}</label>
         <input type="text" name="ai_ollama_model" value="{{.AIOllamaModel}}"
           placeholder="llama3.2:latest"
           class="w-full max-w-md rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition">
-        <p class="text-xs text-ink-400 mt-1">Any model you've pulled into Ollama. Run <code class="bg-ink-100 px-1 rounded">ollama list</code> on the Ollama host to see what's installed.</p>
+        <p class="text-xs text-ink-400 mt-1">{{t $ "page.settings.any_model_you_ve_pulled_into_ollama_run"}} <code class="bg-ink-100 px-1 rounded">ollama list</code> {{t $ "page.settings.on_the_ollama_host_to_see_what_s_installed"}}</p>
         <div class="mt-2 rounded-lg border border-amber-200 bg-amber-50 dark:border-amber-800 dark:bg-amber-900/30 px-3 py-2 text-xs text-amber-800 dark:text-amber-200">
-          <strong>Pick a big enough model.</strong> The 3B-class default (<code class="bg-amber-100/50 dark:bg-amber-900/50 px-1 rounded">llama3.2</code>) is fast but tends to hallucinate Caddy syntax. For accurate Caddy answers, use <code class="bg-amber-100/50 dark:bg-amber-900/50 px-1 rounded">qwen2.5:14b</code> / <code class="bg-amber-100/50 dark:bg-amber-900/50 px-1 rounded">qwen2.5-coder:14b</code> / <code class="bg-amber-100/50 dark:bg-amber-900/50 px-1 rounded">gemma2:9b</code> / <code class="bg-amber-100/50 dark:bg-amber-900/50 px-1 rounded">llama3.1:8b</code>. Pull with <code class="bg-amber-100/50 dark:bg-amber-900/50 px-1 rounded">ollama pull qwen2.5:14b</code>.
+          <strong>{{t $ "page.settings.pick_a_big_enough_model"}}</strong> {{t $ "page.settings.the_3b_class_default"}}<code class="bg-amber-100/50 dark:bg-amber-900/50 px-1 rounded">llama3.2</code>{{t $ "page.settings.is_fast_but_tends_to_hallucinate_caddy_syntax_fo"}} <code class="bg-amber-100/50 dark:bg-amber-900/50 px-1 rounded">qwen2.5:14b</code> / <code class="bg-amber-100/50 dark:bg-amber-900/50 px-1 rounded">qwen2.5-coder:14b</code> / <code class="bg-amber-100/50 dark:bg-amber-900/50 px-1 rounded">gemma2:9b</code> / <code class="bg-amber-100/50 dark:bg-amber-900/50 px-1 rounded">llama3.1:8b</code>{{t $ "page.settings.pull_with"}} <code class="bg-amber-100/50 dark:bg-amber-900/50 px-1 rounded">ollama pull qwen2.5:14b</code>.
         </div>
       </div>
     </div>
@@ -217,20 +217,20 @@
       <div>
         <label class="block text-xs font-medium text-ink-700 mb-1">
           Ollama Cloud API key
-          {{if .AIOllamaCloudKeySet}}<span class="text-ink-400 font-normal ml-1">(leave blank to keep existing)</span>{{end}}
+          {{if .AIOllamaCloudKeySet}}<span class="text-ink-400 font-normal ml-1">{{t $ "settings.security.captcha.keep_existing"}}</span>{{end}}
         </label>
         <input type="password" name="ai_ollama_cloud_api_key" value=""
           placeholder="{{if .AIOllamaCloudKeySet}}•••••••• (key set){{else}}ollama_...{{end}}"
           autocomplete="new-password" spellcheck="false"
           class="w-full max-w-md rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition">
-        <p class="text-xs text-ink-400 mt-1">Generate at <code class="bg-ink-100 px-1 rounded">ollama.com/settings/keys</code>. Sent as a Bearer token to <code class="bg-ink-100 px-1 rounded">https://ollama.com/api/chat</code>.</p>
+        <p class="text-xs text-ink-400 mt-1">{{t $ "page.settings.generate_at"}} <code class="bg-ink-100 px-1 rounded">ollama.com/settings/keys</code>{{t $ "page.settings.sent_as_a_bearer_token_to"}} <code class="bg-ink-100 px-1 rounded">https://ollama.com/api/chat</code>.</p>
       </div>
       <div>
-        <label class="block text-xs font-medium text-ink-700 mb-1">Model</label>
+        <label class="block text-xs font-medium text-ink-700 mb-1">{{t $ "page.settings.model"}}</label>
         <input type="text" name="ai_ollama_cloud_model" value="{{.AIOllamaCloudModel}}"
           placeholder="qwen3-coder:480b-cloud"
           class="w-full max-w-md rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition">
-        <p class="text-xs text-ink-400 mt-1">Hosted models from ollama.com — large MoE models that won't fit on your GPU. Examples: <code class="bg-ink-100 px-1 rounded">qwen3-coder:480b-cloud</code>, <code class="bg-ink-100 px-1 rounded">gpt-oss:120b</code>, <code class="bg-ink-100 px-1 rounded">deepseek-v3.1:671b</code>.</p>
+        <p class="text-xs text-ink-400 mt-1">{{t $ "page.settings.hosted_models_from_ollama_com_large_moe_models_t"}} <code class="bg-ink-100 px-1 rounded">qwen3-coder:480b-cloud</code>, <code class="bg-ink-100 px-1 rounded">gpt-oss:120b</code>, <code class="bg-ink-100 px-1 rounded">deepseek-v3.1:671b</code>.</p>
       </div>
     </div>
 
@@ -239,49 +239,49 @@
       <div>
         <label class="block text-xs font-medium text-ink-700 mb-1">
           Anthropic API key
-          {{if .AIAnthropicKeySet}}<span class="text-ink-400 font-normal ml-1">(leave blank to keep existing)</span>{{end}}
+          {{if .AIAnthropicKeySet}}<span class="text-ink-400 font-normal ml-1">{{t $ "settings.security.captcha.keep_existing"}}</span>{{end}}
         </label>
         <input type="password" name="ai_anthropic_api_key" value=""
           placeholder="{{if .AIAnthropicKeySet}}•••••••• (key set){{else}}sk-ant-...{{end}}"
           autocomplete="new-password" spellcheck="false"
           class="w-full max-w-md rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition">
-        <p class="text-xs text-ink-400 mt-1">Generate at <code class="bg-ink-100 px-1 rounded">console.anthropic.com</code>. Sent as <code class="bg-ink-100 px-1 rounded">x-api-key</code> to <code class="bg-ink-100 px-1 rounded">api.anthropic.com/v1/messages</code>.</p>
+        <p class="text-xs text-ink-400 mt-1">{{t $ "page.settings.generate_at"}} <code class="bg-ink-100 px-1 rounded">console.anthropic.com</code>{{t $ "page.settings.sent_as"}} <code class="bg-ink-100 px-1 rounded">x-api-key</code> {{t $ "page.layer4_proxies.to"}} <code class="bg-ink-100 px-1 rounded">api.anthropic.com/v1/messages</code>.</p>
       </div>
       <div>
-        <label class="block text-xs font-medium text-ink-700 mb-1">Model</label>
+        <label class="block text-xs font-medium text-ink-700 mb-1">{{t $ "page.settings.model"}}</label>
         <input type="text" name="ai_anthropic_model" value="{{.AIAnthropicModel}}"
           placeholder="claude-haiku-4-5-20251001"
           class="w-full max-w-md rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition">
-        <p class="text-xs text-ink-400 mt-1">Pinned snapshot ID. Recommended: <code class="bg-ink-100 px-1 rounded">claude-haiku-4-5-20251001</code> (fastest, cheapest), <code class="bg-ink-100 px-1 rounded">claude-sonnet-4-6</code> (best balance), or <code class="bg-ink-100 px-1 rounded">claude-opus-4-7</code> (most capable). Aliases without dates also work.</p>
+        <p class="text-xs text-ink-400 mt-1">{{t $ "page.settings.pinned_snapshot_id_recommended"}} <code class="bg-ink-100 px-1 rounded">claude-haiku-4-5-20251001</code> {{t $ "page.settings.fastest_cheapest"}} <code class="bg-ink-100 px-1 rounded">claude-sonnet-4-6</code> {{t $ "page.settings.best_balance_or"}} <code class="bg-ink-100 px-1 rounded">claude-opus-4-7</code> {{t $ "page.settings.most_capable_aliases_without_dates_also_work"}}</p>
       </div>
     </div>
 
     {{/* ── Provider: OpenAI / OpenAI-compatible ── */}}
     <div data-ai-provider-block="openai" class="space-y-4 pt-2 {{if ne .AIProvider "openai"}}hidden{{end}}">
       <div>
-        <label class="block text-xs font-medium text-ink-700 mb-1">Base URL</label>
+        <label class="block text-xs font-medium text-ink-700 mb-1">{{t $ "page.settings.base_url"}}</label>
         <input type="text" name="ai_openai_base_url" value="{{.AIOpenAIBaseURL}}"
           placeholder="https://api.openai.com/v1"
           class="w-full max-w-md rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition">
-        <p class="text-xs text-ink-400 mt-1">Default talks to OpenAI. Swap to <code class="bg-ink-100 px-1 rounded">https://openrouter.ai/api/v1</code>, <code class="bg-ink-100 px-1 rounded">https://api.groq.com/openai/v1</code>, <code class="bg-ink-100 px-1 rounded">https://api.together.xyz/v1</code>, or any self-hosted vLLM / LM Studio endpoint that speaks the OpenAI <code class="bg-ink-100 px-1 rounded">/chat/completions</code> schema.</p>
+        <p class="text-xs text-ink-400 mt-1">{{t $ "page.settings.default_talks_to_openai_swap_to"}} <code class="bg-ink-100 px-1 rounded">https://openrouter.ai/api/v1</code>, <code class="bg-ink-100 px-1 rounded">https://api.groq.com/openai/v1</code>, <code class="bg-ink-100 px-1 rounded">https://api.together.xyz/v1</code>{{t $ "page.settings.or_any_self_hosted_vllm_lm_studio_endpoint_that_s"}} <code class="bg-ink-100 px-1 rounded">/chat/completions</code> {{t $ "page.settings.schema"}}</p>
       </div>
       <div>
         <label class="block text-xs font-medium text-ink-700 mb-1">
           API key
-          {{if .AIOpenAIKeySet}}<span class="text-ink-400 font-normal ml-1">(leave blank to keep existing)</span>{{end}}
+          {{if .AIOpenAIKeySet}}<span class="text-ink-400 font-normal ml-1">{{t $ "settings.security.captcha.keep_existing"}}</span>{{end}}
         </label>
         <input type="password" name="ai_openai_api_key" value=""
           placeholder="{{if .AIOpenAIKeySet}}•••••••• (key set){{else}}sk-...{{end}}"
           autocomplete="new-password" spellcheck="false"
           class="w-full max-w-md rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition">
-        <p class="text-xs text-ink-400 mt-1">Sent as a Bearer token. For self-hosted vLLM / LM Studio that don't require auth, put any non-empty placeholder.</p>
+        <p class="text-xs text-ink-400 mt-1">{{t $ "page.settings.sent_as_a_bearer_token_for_self_hosted_vllm_lm_s"}}</p>
       </div>
       <div>
-        <label class="block text-xs font-medium text-ink-700 mb-1">Model</label>
+        <label class="block text-xs font-medium text-ink-700 mb-1">{{t $ "page.settings.model"}}</label>
         <input type="text" name="ai_openai_model" value="{{.AIOpenAIModel}}"
           placeholder="gpt-4o-mini"
           class="w-full max-w-md rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition">
-        <p class="text-xs text-ink-400 mt-1">Examples: <code class="bg-ink-100 px-1 rounded">gpt-4o-mini</code>, <code class="bg-ink-100 px-1 rounded">gpt-4o</code>, <code class="bg-ink-100 px-1 rounded">o3-mini</code>. For OpenRouter use the <code class="bg-ink-100 px-1 rounded">vendor/model</code> form (e.g. <code class="bg-ink-100 px-1 rounded">anthropic/claude-3.5-sonnet</code>).</p>
+        <p class="text-xs text-ink-400 mt-1">{{t $ "page.settings.examples"}} <code class="bg-ink-100 px-1 rounded">gpt-4o-mini</code>, <code class="bg-ink-100 px-1 rounded">gpt-4o</code>, <code class="bg-ink-100 px-1 rounded">o3-mini</code>{{t $ "page.settings.for_openrouter_use_the"}} <code class="bg-ink-100 px-1 rounded">vendor/model</code> {{t $ "page.settings.form_e_g"}} <code class="bg-ink-100 px-1 rounded">anthropic/claude-3.5-sonnet</code>).</p>
       </div>
     </div>
 
@@ -302,23 +302,23 @@
          system prompt when non-empty. Lets users tune the assistant's
          voice, persona, or domain knowledge without writing a Modelfile. */}}
     <div class="pt-3 border-t border-ink-100">
-      <label class="block text-sm font-medium text-ink-800 mb-1">Custom system prompt <span class="text-ink-400 font-normal">(optional)</span></label>
-      <p class="text-xs text-ink-500 mb-2">Overrides the built-in CaddyUI system prompt. Leave blank to use the default (which steers the model toward Caddy v2 syntax with concrete examples). Useful if you want a different persona, want the assistant to know about your in-house naming conventions, or want to make it more / less verbose than the default.</p>
+      <label class="block text-sm font-medium text-ink-800 mb-1">{{t $ "page.settings.custom_system_prompt"}} <span class="text-ink-400 font-normal">{{t $ "settings.security.optional"}}</span></label>
+      <p class="text-xs text-ink-500 mb-2">{{t $ "page.settings.overrides_the_built_in_caddyui_system_prompt_lea"}}</p>
       <textarea name="ai_system_prompt" rows="6" placeholder="Leave blank to use the built-in default."
         class="w-full font-mono text-xs rounded-lg border border-ink-200 px-3 py-2 bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition resize-y">{{.AISystemPrompt}}</textarea>
-      <p class="text-xs text-ink-400 mt-1">Tip: paste the built-in prompt's examples block (Caddyfile snippets for AdGuardHome / Nextcloud / wildcard) into your custom prompt to keep the model anchored on real syntax.</p>
+      <p class="text-xs text-ink-400 mt-1">{{t $ "page.settings.tip_paste_the_built_in_prompt_s_examples_block_c"}}</p>
     </div>
     {{/* issue #109: request timeout. Slow local-inference rigs (large models,
          heavy CPU offload) can take minutes to prefill; raise this so chat turns
          aren't cut off with "context deadline exceeded". */}}
     <div class="pt-3 border-t border-ink-100">
-      <label class="block text-sm font-medium text-ink-800 mb-1">Request timeout <span class="text-ink-400 font-normal">(seconds)</span></label>
-      <p class="text-xs text-ink-500 mb-2">How long to wait for a single chat reply before giving up. The default (90s) is fine for hosted APIs and fast local models; raise it for slow local inference (large models or heavy CPU offload). Range 5–3600.</p>
+      <label class="block text-sm font-medium text-ink-800 mb-1">{{t $ "page.settings.request_timeout"}} <span class="text-ink-400 font-normal">{{t $ "page.settings.seconds"}}</span></label>
+      <p class="text-xs text-ink-500 mb-2">{{t $ "page.settings.how_long_to_wait_for_a_single_chat_reply_before_g"}}</p>
       <input type="number" name="ai_request_timeout_sec" value="{{.AIRequestTimeout}}" min="5" max="3600" step="5"
         class="w-40 rounded-lg border border-ink-200 px-3 py-2 bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition">
     </div>
     <div class="pt-3 border-t border-ink-100">
-      <button type="submit" class="inline-flex items-center bg-brand-600 hover:bg-brand-700 text-white font-medium text-sm px-4 py-2 rounded-lg shadow-sm transition">Save settings</button>
+      <button type="submit" class="inline-flex items-center bg-brand-600 hover:bg-brand-700 text-white font-medium text-sm px-4 py-2 rounded-lg shadow-sm transition">{{t $ "ui.save_settings"}}</button>
     </div>
   </div>
 
@@ -424,65 +424,65 @@
   {{/* ── Notifications / Webhook ── */}}
   <div id="settings-notifications" class="scroll-mt-20 bg-white border border-ink-200 rounded-xl shadow-card p-6 space-y-5">
     <div>
-      <div class="text-sm font-semibold text-ink-900 mb-0.5">Notification Thresholds</div>
-      <p class="text-xs text-ink-500">Controls when cert-expiry and upstream alerts are sent (via email and/or webhook).</p>
+      <div class="text-sm font-semibold text-ink-900 mb-0.5">{{t $ "page.settings.notification_thresholds"}}</div>
+      <p class="text-xs text-ink-500">{{t $ "page.settings.controls_when_cert_expiry_and_upstream_alerts_ar"}}</p>
     </div>
 
     <div>
-      <label class="block text-sm font-medium text-ink-800 mb-1.5">Notify days before cert expiry</label>
+      <label class="block text-sm font-medium text-ink-800 mb-1.5">{{t $ "page.settings.notify_days_before_cert_expiry"}}</label>
       <input name="days_before" value="{{.DaysBefore}}" type="number" min="1" max="365"
         class="w-32 rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition" />
-      <p class="text-xs text-ink-500 mt-1.5">Alert when a custom certificate has fewer than this many days left. Default: 14.</p>
+      <p class="text-xs text-ink-500 mt-1.5">{{t $ "page.settings.alert_when_a_custom_certificate_has_fewer_than_t"}}</p>
     </div>
 
     <div>
-      <label class="block text-sm font-medium text-ink-800 mb-1.5">Webhook URL <span class="text-ink-400 font-normal">(optional)</span></label>
+      <label class="block text-sm font-medium text-ink-800 mb-1.5">{{t $ "page.settings.webhook_url"}} <span class="text-ink-400 font-normal">{{t $ "settings.security.optional"}}</span></label>
       <input name="webhook_url" value="{{.WebhookURL}}" type="url" placeholder="https://hooks.example.com/notify"
         class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition" />
-      <p class="text-xs text-ink-500 mt-1.5">Optional. CaddyUI will POST JSON payloads here in addition to email. Upstream checks run every 5 minutes; cert checks run every 24 hours.</p>
+      <p class="text-xs text-ink-500 mt-1.5">{{t $ "page.settings.optional_caddyui_will_post_json_payloads_here_in"}}</p>
     </div>
 
     <div>
-      <label for="webhook-secret" class="block text-sm font-medium text-ink-800 mb-1.5">Webhook Secret <span class="text-ink-400 font-normal">(optional)</span></label>
+      <label for="webhook-secret" class="block text-sm font-medium text-ink-800 mb-1.5">{{t $ "page.settings.webhook_secret"}} <span class="text-ink-400 font-normal">{{t $ "settings.security.optional"}}</span></label>
       <input id="webhook-secret" name="webhook_secret" value="{{.WebhookSecret}}" type="password" placeholder=""
         class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition" />
-      <p class="text-xs text-ink-500 mt-1.5">If set, each webhook POST includes an X-Signature-256 header with HMAC-SHA256 of the payload (compatible with GitHub's webhook format)</p>
+      <p class="text-xs text-ink-500 mt-1.5">{{t $ "page.settings.if_set_each_webhook_post_includes_an_x_signature"}}</p>
     </div>
 
     {{/* v2.12.51: ntfy.sh push channel. Free, no account needed for
          public topics on ntfy.sh; self-hostable for private topics.
          Sent ALONGSIDE email + generic webhook — not a replacement. */}}
     <div class="pt-3 border-t border-ink-100">
-      <div class="text-sm font-semibold text-ink-900 mb-1">ntfy.sh push <span class="text-xs text-ink-400 font-normal">(optional)</span></div>
-      <p class="text-xs text-ink-500 mb-3">Free push notifications to your phone via the <a href="https://ntfy.sh" target="_blank" rel="noopener" class="text-brand-600 hover:text-brand-700">ntfy.sh app</a>. Public ntfy.sh topics need no account; for private alerts, self-host or use a paid reserved topic with a bearer token.</p>
+      <div class="text-sm font-semibold text-ink-900 mb-1">{{t $ "page.settings.ntfy_sh_push"}} <span class="text-xs text-ink-400 font-normal">{{t $ "settings.security.optional"}}</span></div>
+      <p class="text-xs text-ink-500 mb-3">{{t $ "page.settings.free_push_notifications_to_your_phone_via_the"}} <a href="https://ntfy.sh" target="_blank" rel="noopener" class="text-brand-600 hover:text-brand-700">{{t $ "page.settings.ntfy_sh_app"}}</a>{{t $ "page.settings.public_ntfy_sh_topics_need_no_account_for_privat"}}</p>
     </div>
     <div>
-      <label for="notify-ntfy-url" class="block text-sm font-medium text-ink-800 mb-1.5">ntfy URL</label>
+      <label for="notify-ntfy-url" class="block text-sm font-medium text-ink-800 mb-1.5">{{t $ "page.settings.ntfy_url"}}</label>
       <input id="notify-ntfy-url" name="notify_ntfy_url" value="{{.NtfyURL}}" type="url" placeholder="https://ntfy.sh/your-topic-name"
         class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition" />
-      <p class="text-xs text-ink-500 mt-1.5">Full URL with topic. Examples: <code class="bg-ink-100 px-1 rounded">https://ntfy.sh/cert-alerts-jK3xPq</code> (public) or <code class="bg-ink-100 px-1 rounded">https://ntfy.example.com/caddyui</code> (self-hosted).</p>
+      <p class="text-xs text-ink-500 mt-1.5">{{t $ "page.settings.full_url_with_topic_examples"}} <code class="bg-ink-100 px-1 rounded">https://ntfy.sh/cert-alerts-jK3xPq</code> {{t $ "page.settings.public_or"}} <code class="bg-ink-100 px-1 rounded">https://ntfy.example.com/caddyui</code> {{t $ "page.settings.self_hosted"}}</p>
     </div>
     <div>
       <label for="notify-ntfy-token" class="block text-sm font-medium text-ink-800 mb-1.5">
-        Bearer Token <span class="text-ink-400 font-normal">(optional)</span>
-        {{if .NtfyTokenSet}}<span class="text-ink-400 font-normal ml-1">(leave blank to keep existing)</span>{{end}}
+        {{t $ "page.settings.bearer_token"}} <span class="text-ink-400 font-normal">{{t $ "settings.security.optional"}}</span>
+        {{if .NtfyTokenSet}}<span class="text-ink-400 font-normal ml-1">{{t $ "settings.security.captcha.keep_existing"}}</span>{{end}}
       </label>
       <input id="notify-ntfy-token" name="notify_ntfy_token" value="" type="password" autocomplete="new-password"
         placeholder="{{if .NtfyTokenSet}}•••••••• (token set){{else}}tk_AAAAAAAAAAAAAAAAAAAAAAAA{{end}}"
         class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition" />
-      <p class="text-xs text-ink-500 mt-1.5">Required for protected topics on a self-hosted ntfy or paid reserved topics. Sent as <code class="bg-ink-100 px-1 rounded">Authorization: Bearer ...</code> header.</p>
+      <p class="text-xs text-ink-500 mt-1.5">{{t $ "page.settings.required_for_protected_topics_on_a_self_hosted_n"}} <code class="bg-ink-100 px-1 rounded">Authorization: Bearer ...</code> {{t $ "page.settings.header"}}</p>
     </div>
 
     {{/* Save + Test webhook buttons — same pattern as the SMTP card. */}}
     <div class="pt-3 border-t border-ink-100 flex flex-wrap items-center gap-3">
-      <button type="submit" class="inline-flex items-center bg-brand-600 hover:bg-brand-700 text-white font-medium text-sm px-4 py-2 rounded-lg shadow-sm transition">Save settings</button>
+      <button type="submit" class="inline-flex items-center bg-brand-600 hover:bg-brand-700 text-white font-medium text-sm px-4 py-2 rounded-lg shadow-sm transition">{{t $ "ui.save_settings"}}</button>
       {{if .WebhookURL}}
       <button id="test-webhook-btn" type="button" onclick="testWebhook()" class="inline-flex items-center bg-white hover:bg-ink-50 border border-ink-200 text-ink-700 font-medium text-sm px-4 py-2 rounded-lg transition">
-        Send test webhook
+        {{t $ "js.settings.send_test_webhook"}}
       </button>
       <span id="test-result" class="text-sm"></span>
       {{else}}
-      <span class="text-xs text-ink-400 italic">Save a Webhook URL to enable the test button</span>
+      <span class="text-xs text-ink-400 italic">{{t $ "page.settings.save_a_webhook_url_to_enable_the_test_button"}}</span>
       {{end}}
     </div>
   </div>
@@ -549,8 +549,8 @@
   {{/* ── DNS — per-server public IPs (v2.4.0) ── */}}
   <div id="settings-dns-ips" class="scroll-mt-20 bg-white border border-ink-200 rounded-xl shadow-card p-6 space-y-3">
     <div>
-      <div class="text-sm font-semibold text-ink-900 mb-0.5">DNS · Server Public IPs</div>
-      <p class="text-xs text-ink-500">Every Caddy server can have its own WAN IP. When a proxy host is created on a server, its managed DNS A record is pointed at that server's IP below. Changing an IP retargets only that server's records in the background.</p>
+      <div class="text-sm font-semibold text-ink-900 mb-0.5">{{t $ "page.settings.dns_server_public_ips"}}</div>
+      <p class="text-xs text-ink-500">{{t $ "page.settings.every_caddy_server_can_have_its_own_wan_ip_when_a"}}</p>
     </div>
     {{if .Servers}}
     <div class="space-y-2">
@@ -568,33 +568,33 @@
       {{end}}
     </div>
     {{else}}
-    <p class="text-xs text-amber-700">No Caddy environments configured yet — add one under <a href="/servers" class="text-brand-600 hover:underline">Administration → Caddy Fleet</a> first.</p>
+    <p class="text-xs text-amber-700">{{t $ "page.settings.no_caddy_environments_configured_yet_add_one_und"}} <a href="/servers" class="text-brand-600 hover:underline">{{t $ "page.settings.administration_caddy_fleet"}}</a> {{t $ "page.settings.first"}}</p>
     {{end}}
     <details class="pt-2 border-t border-ink-100">
-      <summary class="text-xs text-ink-500 cursor-pointer hover:text-ink-700">Legacy fallback IP (optional)</summary>
+      <summary class="text-xs text-ink-500 cursor-pointer hover:text-ink-700">{{t $ "page.settings.legacy_fallback_ip_optional"}}</summary>
       <div class="pt-2">
-        <label class="block text-xs font-medium text-ink-700 mb-1">Default Server IP <span class="text-ink-400 font-normal">(used when a server row above is blank)</span></label>
+        <label class="block text-xs font-medium text-ink-700 mb-1">{{t $ "page.settings.default_server_ip"}} <span class="text-ink-400 font-normal">{{t $ "page.settings.used_when_a_server_row_above_is_blank"}}</span></label>
         <input name="server_ip" value="{{.ServerIP}}" type="text" placeholder="1.2.3.4"
           class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition" />
-        <p class="text-xs text-ink-400 mt-1">Most users don't need this — set the per-server IPs above instead. Kept for backwards compatibility with pre-v2.4.0 setups.</p>
+        <p class="text-xs text-ink-400 mt-1">{{t $ "page.settings.most_users_don_t_need_this_set_the_per_server_ip"}}</p>
       </div>
     </details>
     {{/* issue #98: verification resolver override for deploy/readiness checks */}}
     <div class="pt-3 border-t border-ink-100">
-      <label class="block text-sm font-medium text-ink-800 mb-1">Verification resolver <span class="text-ink-400 font-normal">(optional)</span></label>
-      <input name="dns_verify_resolver" value="{{.DNSVerifyResolver}}" type="text" placeholder="192.168.1.10:53, 192.168.1.11:53  —or—  https://dns.google/dns-query"
+      <label class="block text-sm font-medium text-ink-800 mb-1">{{t $ "page.settings.verification_resolver"}} <span class="text-ink-400 font-normal">{{t $ "settings.security.optional"}}</span></label>
+      <input name="dns_verify_resolver" value="{{.DNSVerifyResolver}}" type="text" placeholder="{{t $ "page.settings.placeholder.192_168_1_10_53_192_168_1_11_53_or_https_dns_goo"}}"
         class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition" />
-      <p class="text-xs text-ink-500 mt-1">DNS server(s) CaddyUI uses to verify records during deploy/readiness checks. Leave blank to use Cloudflare DNS-over-HTTPS (the default). Enter one or more plain DNS servers (comma-separated; <code class="font-mono">:53</code> assumed, IPv6 as <code class="font-mono">[::1]:53</code>) to use trusted, internal, or split-horizon resolvers, or a DoH URL that supports the JSON API. Multiple servers are tried in order. Useful when outbound DNS to Cloudflare is filtered.</p>
+      <p class="text-xs text-ink-500 mt-1">{{t $ "page.settings.dns_server_s_caddyui_uses_to_verify_records_duri"}} <code class="font-mono">:53</code> {{t $ "page.settings.assumed_ipv6_as"}} <code class="font-mono">[::1]:53</code>{{t $ "page.settings.to_use_trusted_internal_or_split_horizon_resolve"}}</p>
     </div>
     {{/* issue #116: resolver override for Caddy's own ACME DNS-01 challenge */}}
     <div class="pt-3 border-t border-ink-100">
-      <label class="block text-sm font-medium text-ink-800 mb-1">ACME DNS-01 resolvers <span class="text-ink-400 font-normal">(optional)</span></label>
+      <label class="block text-sm font-medium text-ink-800 mb-1">{{t $ "page.settings.acme_dns_01_resolvers"}} <span class="text-ink-400 font-normal">{{t $ "settings.security.optional"}}</span></label>
       <input name="acme_dns_resolvers" value="{{.ACMEDNSResolvers}}" type="text" placeholder="1.1.1.1:53, 8.8.8.8:53"
         class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition" />
-      <p class="text-xs text-ink-500 mt-1">DNS server(s) <strong>Caddy itself</strong> uses to check ACME DNS-01 TXT-record propagation when issuing or renewing a Managed DNS certificate — separate from the "Verification resolver" above, which only affects CaddyUI's own deploy/readiness checks. Leave blank to use the container's default resolver. Enter one or more plain DNS servers (comma-separated; <code class="font-mono">:53</code> assumed, IPv6 as <code class="font-mono">[::1]:53</code>). Useful for split-horizon DNS, where the internal resolver can't see the public DNS zone used for ACME validation.</p>
+      <p class="text-xs text-ink-500 mt-1">{{t $ "page.settings.dns_server_s"}} <strong>{{t $ "page.settings.caddy_itself"}}</strong> {{t $ "page.settings.uses_to_check_acme_dns_01_txt_record_propagation"}} <code class="font-mono">:53</code> {{t $ "page.settings.assumed_ipv6_as"}} <code class="font-mono">[::1]:53</code>{{t $ "page.settings.useful_for_split_horizon_dns_where_the_internal_r"}}</p>
     </div>
     <div class="pt-3 border-t border-ink-100">
-      <button type="submit" class="inline-flex items-center bg-brand-600 hover:bg-brand-700 text-white font-medium text-sm px-4 py-2 rounded-lg shadow-sm transition">Save settings</button>
+      <button type="submit" class="inline-flex items-center bg-brand-600 hover:bg-brand-700 text-white font-medium text-sm px-4 py-2 rounded-lg shadow-sm transition">{{t $ "ui.save_settings"}}</button>
     </div>
   </div>
 
@@ -608,13 +608,13 @@
       <div class="flex items-center gap-2 mb-0.5">
         <div class="text-sm font-semibold text-ink-900">{{.DisplayName}} DNS</div>
         {{if .Enabled}}
-          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-brand-50 text-brand-700"><span class="w-1.5 h-1.5 rounded-full bg-brand-500"></span>active</span>
+          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-brand-50 text-brand-700"><span class="w-1.5 h-1.5 rounded-full bg-brand-500"></span>{{t $ "page.settings.active"}}</span>
         {{else if .Configured}}
-          <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-amber-50 text-amber-700" title="Credentials present but no server public IP set">waiting for server IP</span>
+          <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-amber-50 text-amber-700" title="{{t $ "page.settings.title.credentials_present_but_no_server_public_ip_set"}}">{{t $ "page.settings.waiting_for_server_ip"}}</span>
         {{else}}
-          <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-ink-100 text-ink-500">disabled</span>
+          <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-ink-100 text-ink-500">{{t $ "page.proxy_hosts.disabled"}}</span>
         {{end}}
-        <a href="/docs#{{.DocsAnchor}}" class="ml-auto text-xs text-brand-600 hover:underline">Setup guide →</a>
+        <a href="/docs#{{.DocsAnchor}}" class="ml-auto text-xs text-brand-600 hover:underline">{{t $ "page.settings.setup_guide"}}</a>
       </div>
       <p class="text-xs text-ink-500">Automatically create and delete DNS records when proxy hosts are added, edited, or removed. Leave every field blank to keep {{.DisplayName}} disabled.</p>
     </div>
@@ -623,13 +623,13 @@
     <div>
       <label class="block text-sm font-medium text-ink-800 mb-1.5">
         {{.Label}}
-        {{if .Optional}}<span class="text-ink-400 font-normal text-xs">(optional)</span>{{end}}
-        {{if .Secret}}<span class="text-ink-400 font-normal text-xs">(leave blank to keep existing)</span>{{end}}
+        {{if .Optional}}<span class="text-ink-400 font-normal text-xs">{{t $ "settings.security.optional"}}</span>{{end}}
+        {{if .Secret}}<span class="text-ink-400 font-normal text-xs">{{t $ "settings.security.captcha.keep_existing"}}</span>{{end}}
       </label>
       {{if .Secret}}
       <input name="{{.Key}}" value="" type="password" autocomplete="new-password" placeholder="{{if .Placeholder}}{{.Placeholder}}{{else}}••••••••{{end}}"
         class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition" />
-      {{if .Configured}}<p class="text-xs text-green-600 mt-1">✓ Configured.</p>{{end}}
+      {{if .Configured}}<p class="text-xs text-green-600 mt-1">{{t $ "page.settings.configured"}}</p>{{end}}
       {{else}}
       {{/* Non-secret fields (Namecheap API user, whitelisted IP) are shown inline and always-overwrite. */}}
       <input name="{{.Key}}" value="{{.Value}}" type="text" autocomplete="off" placeholder="{{.Placeholder}}"
@@ -646,24 +646,24 @@
       <input id="cf_proxied" name="cf_proxied" type="checkbox" value="1" {{if index .ExtraFlags "Proxied"}}checked{{end}}
         class="mt-0.5 accent-brand-600 cursor-pointer" />
       <label for="cf_proxied" class="text-sm text-ink-700 cursor-pointer">
-        Enable Cloudflare proxy (orange cloud)
-        <span class="block text-xs text-ink-400 font-normal mt-0.5">Routes traffic through Cloudflare's network for DDoS protection and CDN. Disable for DNS-only mode.</span>
+        {{t $ "page.settings.enable_cloudflare_proxy_orange_cloud"}}
+        <span class="block text-xs text-ink-400 font-normal mt-0.5">{{t $ "page.settings.routes_traffic_through_cloudflare_s_network_for_d"}}</span>
       </label>
     </div>
     <details class="pt-3 border-t border-ink-100" {{if $.DNSCredentialProfiles}}open{{end}}>
-      <summary class="text-xs font-medium text-ink-600 cursor-pointer hover:text-ink-800">Additional Cloudflare credential profiles</summary>
+      <summary class="text-xs font-medium text-ink-600 cursor-pointer hover:text-ink-800">{{t $ "page.settings.additional_cloudflare_credential_profiles"}}</summary>
       <div class="pt-3 space-y-3">
-        <p class="text-xs text-ink-500">Use these when different zones live under different Cloudflare accounts or tokens. The proxy, redirect, and raw route DNS pickers can select a profile per row.</p>
+        <p class="text-xs text-ink-500">{{t $ "page.settings.use_these_when_different_zones_live_under_differ"}}</p>
         {{range $.DNSCredentialProfiles}}
         <div class="grid grid-cols-1 md:grid-cols-12 gap-3 rounded-lg border border-ink-100 bg-ink-50/40 p-3">
           <input type="hidden" name="dns_profile_id" value="{{.ID}}" />
           <div class="md:col-span-3">
-            <label class="block text-xs font-medium text-ink-700 mb-1">Profile name</label>
-            <input name="dns_profile_name" value="{{.Name}}" type="text" placeholder="Production account"
+            <label class="block text-xs font-medium text-ink-700 mb-1">{{t $ "page.settings.profile_name"}}</label>
+            <input name="dns_profile_name" value="{{.Name}}" type="text" placeholder="{{t $ "page.settings.placeholder.production_account"}}"
               class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition" />
           </div>
           <div class="md:col-span-4">
-            <label class="block text-xs font-medium text-ink-700 mb-1">API token <span class="text-ink-400 font-normal">(leave blank to keep existing)</span></label>
+            <label class="block text-xs font-medium text-ink-700 mb-1">{{t $ "dashboard.activity.type.api_token"}} <span class="text-ink-400 font-normal">{{t $ "settings.security.captcha.keep_existing"}}</span></label>
             <input name="dns_profile_token" value="" type="password" autocomplete="new-password" placeholder="{{if .TokenSet}}configured{{else}}paste token here{{end}}"
               class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition" />
           </div>
@@ -671,22 +671,22 @@
             <label class="block text-xs font-medium text-ink-700 mb-1">Proxy</label>
             <select name="dns_profile_proxied"
               class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition">
-              <option value="0" {{if not .Proxied}}selected{{end}}>DNS only</option>
-              <option value="1" {{if .Proxied}}selected{{end}}>Proxied</option>
+              <option value="0" {{if not .Proxied}}selected{{end}}>{{t $ "page.settings.dns_only"}}</option>
+              <option value="1" {{if .Proxied}}selected{{end}}>{{t $ "page.settings.proxied"}}</option>
             </select>
           </div>
           <div class="md:col-span-3">
-            <label class="block text-xs font-medium text-ink-700 mb-1">Allowed zones</label>
+            <label class="block text-xs font-medium text-ink-700 mb-1">{{t $ "page.settings.allowed_zones"}}</label>
             <textarea name="dns_profile_zone_allowlist" rows="2" placeholder="example.com&#10;other.com"
               class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition">{{.ZoneAllowlistRaw}}</textarea>
           </div>
           {{if .ID}}
           <label class="md:col-span-12 flex items-center gap-2 text-xs text-red-600">
             <input type="checkbox" name="dns_profile_delete" value="{{.ID}}" class="rounded border-red-300 text-red-600 focus:ring-red-500" />
-            Remove this profile on save
+            {{t $ "page.settings.remove_this_profile_on_save"}}
           </label>
           {{else}}
-          <p class="md:col-span-12 text-xs text-ink-400">Fill this blank row and save to add another Cloudflare profile.</p>
+          <p class="md:col-span-12 text-xs text-ink-400">{{t $ "page.settings.fill_this_blank_row_and_save_to_add_another_clou"}}</p>
           {{end}}
         </div>
         {{end}}
@@ -697,13 +697,13 @@
     {{/* Porkbun-only: per-domain API-Access reminder. */}}
     {{if eq .ID "porkbun"}}
     <div class="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-      <strong>Before each domain works:</strong> on the Porkbun control panel go to <em>Domain Management → Details → API Access</em> and toggle it ON. Without this, the API will reject operations even with valid keys.
+      <strong>{{t $ "page.settings.before_each_domain_works"}}</strong> {{t $ "page.settings.on_the_porkbun_control_panel_go_to"}} <em>Domain Management → Details → API Access</em> {{t $ "page.settings.and_toggle_it_on_without_this_the_api_will_rejec"}}
     </div>
     {{end}}
 
     {{if eq .ID "route53"}}
     <div class="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-      <strong>Use a dedicated IAM principal:</strong> grant only hosted-zone listing plus record-set read/write permissions for the zones CaddyUI manages. The setup guide includes a least-privilege policy template. CaddyUI pins DNS-01 to the selected public hosted-zone ID; private zones remain hidden because public ACME resolvers cannot query them.
+      <strong>{{t $ "page.settings.use_a_dedicated_iam_principal"}}</strong> {{t $ "page.settings.grant_only_hosted_zone_listing_plus_record_set_r"}}
     </div>
     {{end}}
 
@@ -714,14 +714,14 @@
          original "all zones allowed" behaviour. */}}
     <details class="pt-2 border-t border-ink-100" {{if .ZoneAllowlist}}open{{end}}>
       <summary class="text-xs font-medium text-ink-600 cursor-pointer hover:text-ink-800 flex items-center gap-2">
-        <span>Limit to specific zones</span>
-        {{if .ZoneAllowlist}}<span class="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-brand-50 text-brand-700">{{len .ZoneAllowlist}} locked</span>{{else}}<span class="text-ink-400 font-normal">(optional — currently unrestricted)</span>{{end}}
+        <span>{{t $ "page.settings.limit_to_specific_zones"}}</span>
+        {{if .ZoneAllowlist}}<span class="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-brand-50 text-brand-700">{{len .ZoneAllowlist}} locked</span>{{else}}<span class="text-ink-400 font-normal">{{t $ "page.settings.optional_currently_unrestricted"}}</span>{{end}}
       </summary>
       <div class="pt-2 space-y-2">
         <textarea name="{{.ID}}_zone_allowlist" rows="3" placeholder="example.com&#10;other.com"
           class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition">{{.ZoneAllowlistRaw}}</textarea>
         <p class="text-xs text-ink-500">
-          One base domain per line (or comma-separated). When set, CaddyUI will <strong>only</strong> create, update, or delete DNS records on these zones — every other zone the API key can see is hidden from the proxy-host zone picker and refused at the API layer. Leave blank to allow every zone the credentials can reach.
+          {{t $ "page.settings.one_base_domain_per_line_or_comma_separated_when"}} <strong>{{t $ "page.settings.only"}}</strong> {{t $ "page.settings.create_update_or_delete_dns_records_on_these_zon"}}
         </p>
       </div>
     </details>
@@ -735,7 +735,7 @@
       <p class="text-xs text-ink-500">Remove the saved {{.DisplayName}} credentials from CaddyUI. Existing DNS records stay in place.</p>
       <button type="submit" form="clear-dns-{{.ID}}"
               class="shrink-0 inline-flex items-center text-xs font-medium text-red-600 hover:text-red-700 hover:bg-red-50 px-2.5 py-1.5 rounded-md border border-red-200 hover:border-red-300 transition">
-        Clear credentials
+        {{t $ "page.settings.clear_credentials"}}
       </button>
     </div>
     {{end}}
@@ -1102,20 +1102,20 @@
   <div id="settings-access-logs" class="scroll-mt-20 bg-white border border-ink-200 rounded-xl shadow-card p-6 space-y-5">
     <div>
       <div class="flex items-center gap-2 mb-0.5">
-        <div class="text-sm font-semibold text-ink-900">Caddy file access logs</div>
-        {{if .AccessLogEnabled}}<span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-brand-50 text-brand-700">enabled</span>{{else}}<span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-ink-100 text-ink-500">disabled</span>{{end}}
+        <div class="text-sm font-semibold text-ink-900">{{t $ "page.settings.caddy_file_access_logs"}}</div>
+        {{if .AccessLogEnabled}}<span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-brand-50 text-brand-700">{{t $ "page.proxy_hosts.enabled"}}</span>{{else}}<span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-ink-100 text-ink-500">{{t $ "page.proxy_hosts.disabled"}}</span>{{end}}
       </div>
-      <p class="text-xs text-ink-500">Write Caddy access events to a rotating file independently from CaddyUI Visitor Analytics. The analytics network writer is preserved when both features are enabled.</p>
+      <p class="text-xs text-ink-500">{{t $ "page.settings.write_caddy_access_events_to_a_rotating_file_ind"}}</p>
     </div>
 
     <div class="flex items-start gap-2">
       <input type="hidden" name="fleet_access_log_enabled" value="0">
       <input id="fleet_access_log_enabled" name="fleet_access_log_enabled" type="checkbox" value="1" {{if .AccessLogEnabled}}checked{{end}} class="mt-0.5 accent-brand-600 cursor-pointer">
-      <label for="fleet_access_log_enabled" class="text-sm text-ink-700 cursor-pointer">Enable file access logging</label>
+      <label for="fleet_access_log_enabled" class="text-sm text-ink-700 cursor-pointer">{{t $ "page.settings.enable_file_access_logging"}}</label>
     </div>
 
     <div>
-      <label class="block text-sm font-medium text-ink-800 mb-1.5">Apply to Caddy servers</label>
+      <label class="block text-sm font-medium text-ink-800 mb-1.5">{{t $ "page.settings.apply_to_caddy_servers"}}</label>
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
         {{range .Servers}}
           {{if ne .Type "external"}}
@@ -1130,45 +1130,45 @@
 
     <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
       <div>
-        <label class="block text-sm font-medium text-ink-800 mb-1.5">Log file path</label>
+        <label class="block text-sm font-medium text-ink-800 mb-1.5">{{t $ "page.settings.log_file_path"}}</label>
         <input type="text" name="fleet_access_log_path" value="{{.AccessLogPath}}" required
           class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition">
       </div>
       <div>
-        <label class="block text-sm font-medium text-ink-800 mb-1.5">Generated HTTP servers</label>
+        <label class="block text-sm font-medium text-ink-800 mb-1.5">{{t $ "page.settings.generated_http_servers"}}</label>
         <select name="fleet_access_log_scope" class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition">
-          <option value="all" {{if eq .AccessLogScope "all"}}selected{{end}}>HTTP and HTTPS</option>
-          <option value="https" {{if eq .AccessLogScope "https"}}selected{{end}}>HTTPS only</option>
-          <option value="http" {{if eq .AccessLogScope "http"}}selected{{end}}>HTTP only</option>
+          <option value="all" {{if eq .AccessLogScope "all"}}selected{{end}}>{{t $ "page.settings.http_and_https"}}</option>
+          <option value="https" {{if eq .AccessLogScope "https"}}selected{{end}}>{{t $ "page.settings.https_only"}}</option>
+          <option value="http" {{if eq .AccessLogScope "http"}}selected{{end}}>{{t $ "page.settings.http_only"}}</option>
         </select>
       </div>
     </div>
-    <p class="text-xs text-ink-400 -mt-3">The path is inside each Caddy container. Mount its parent directory if logs must survive container replacement.</p>
+    <p class="text-xs text-ink-400 -mt-3">{{t $ "page.settings.the_path_is_inside_each_caddy_container_mount_it"}}</p>
 
     <div class="grid grid-cols-1 sm:grid-cols-4 gap-4">
       <div>
         <label class="block text-xs font-medium text-ink-700 mb-1">Format</label>
         <select name="fleet_access_log_format" class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm bg-white">
-          <option value="json" {{if eq .AccessLogFormat "json"}}selected{{end}}>Native JSON</option>
+          <option value="json" {{if eq .AccessLogFormat "json"}}selected{{end}}>{{t $ "page.settings.native_json"}}</option>
           <option value="console" {{if eq .AccessLogFormat "console"}}selected{{end}}>Console</option>
         </select>
       </div>
       <div>
-        <label class="block text-xs font-medium text-ink-700 mb-1">Max size (MB)</label>
+        <label class="block text-xs font-medium text-ink-700 mb-1">{{t $ "page.settings.max_size_mb"}}</label>
         <input type="number" min="1" max="1000000" name="fleet_access_log_roll_size_mb" value="{{.AccessLogRollSize}}" required class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm bg-white">
       </div>
       <div>
-        <label class="block text-xs font-medium text-ink-700 mb-1">Retained files</label>
+        <label class="block text-xs font-medium text-ink-700 mb-1">{{t $ "page.settings.retained_files"}}</label>
         <input type="number" min="0" max="100000" name="fleet_access_log_roll_keep" value="{{.AccessLogRollKeep}}" required class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm bg-white">
       </div>
       <div>
-        <label class="block text-xs font-medium text-ink-700 mb-1">Retention (days)</label>
+        <label class="block text-xs font-medium text-ink-700 mb-1">{{t $ "page.settings.retention_days"}}</label>
         <input type="number" min="0" max="36500" name="fleet_access_log_roll_keep_days" value="{{.AccessLogRollDays}}" required class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm bg-white">
       </div>
     </div>
 
     <div class="pt-3 border-t border-ink-100">
-      <button type="submit" class="inline-flex items-center bg-brand-600 hover:bg-brand-700 text-white font-medium text-sm px-4 py-2 rounded-lg shadow-sm transition">Save and sync fleet</button>
+      <button type="submit" class="inline-flex items-center bg-brand-600 hover:bg-brand-700 text-white font-medium text-sm px-4 py-2 rounded-lg shadow-sm transition">{{t $ "page.settings.save_and_sync_fleet"}}</button>
     </div>
   </div>
 
@@ -1176,37 +1176,37 @@
   <div id="settings-metrics" class="scroll-mt-20 bg-white border border-ink-200 rounded-xl shadow-card p-6 space-y-5">
     <div>
       <div class="flex items-center gap-2 mb-0.5">
-        <div class="text-sm font-semibold text-ink-900">Prometheus metrics</div>
-        {{if .MetricsEnabled}}<span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-brand-50 text-brand-700">enabled</span>{{else}}<span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-ink-100 text-ink-500">disabled</span>{{end}}
+        <div class="text-sm font-semibold text-ink-900">{{t $ "page.settings.prometheus_metrics"}}</div>
+        {{if .MetricsEnabled}}<span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-brand-50 text-brand-700">{{t $ "page.proxy_hosts.enabled"}}</span>{{else}}<span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-ink-100 text-ink-500">{{t $ "page.proxy_hosts.disabled"}}</span>{{end}}
       </div>
-      <p class="text-xs text-ink-500">Enable Caddy's HTTP metrics and preserve the detailed global metrics configuration across every CaddyUI route sync.</p>
+      <p class="text-xs text-ink-500">{{t $ "page.settings.enable_caddy_s_http_metrics_and_preserve_the_det"}}</p>
     </div>
 
     <div class="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-800">
-      Prometheus scrapes <code class="font-mono">/metrics</code> on Caddy's protected admin endpoint. Keep that endpoint on a private network or loopback address; never publish the unauthenticated admin port to the internet.
+      {{t $ "page.settings.prometheus_scrapes"}} <code class="font-mono">/metrics</code> {{t $ "page.settings.on_caddy_s_protected_admin_endpoint_keep_that_en"}}
     </div>
 
     <div class="flex items-start gap-2">
       <input type="hidden" name="prometheus_metrics_enabled" value="0">
       <input id="prometheus_metrics_enabled" name="prometheus_metrics_enabled" type="checkbox" value="1" {{if .MetricsEnabled}}checked{{end}} class="mt-0.5 accent-brand-600 cursor-pointer">
-      <label for="prometheus_metrics_enabled" class="text-sm text-ink-700 cursor-pointer">Enable Prometheus metrics on selected servers</label>
+      <label for="prometheus_metrics_enabled" class="text-sm text-ink-700 cursor-pointer">{{t $ "page.settings.enable_prometheus_metrics_on_selected_servers"}}</label>
     </div>
 
     <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
       <label class="flex items-start gap-2 rounded-lg border border-ink-200 px-3 py-3 text-sm text-ink-700 cursor-pointer">
         <input type="hidden" name="prometheus_metrics_per_host" value="0">
         <input type="checkbox" name="prometheus_metrics_per_host" value="1" {{if .MetricsPerHost}}checked{{end}} class="mt-0.5 accent-brand-600">
-        <span>Per-host labels <span class="block text-xs text-ink-400 mt-0.5">Adds the request host to HTTP metric labels.</span></span>
+        <span>{{t $ "page.settings.per_host_labels"}} <span class="block text-xs text-ink-400 mt-0.5">{{t $ "page.settings.adds_the_request_host_to_http_metric_labels"}}</span></span>
       </label>
       <label class="flex items-start gap-2 rounded-lg border border-ink-200 px-3 py-3 text-sm text-ink-700 cursor-pointer">
         <input type="hidden" name="prometheus_metrics_observe_catchall_hosts" value="0">
         <input type="checkbox" name="prometheus_metrics_observe_catchall_hosts" value="1" {{if .MetricsObserveCatchAll}}checked{{end}} class="mt-0.5 accent-amber-600">
-        <span>Observe catch-all hosts <span class="block text-xs text-ink-400 mt-0.5">Requires per-host labels and Caddy 2.11+. May create high-cardinality data on public HTTP listeners.</span></span>
+        <span>{{t $ "page.settings.observe_catch_all_hosts"}} <span class="block text-xs text-ink-400 mt-0.5">{{t $ "page.settings.requires_per_host_labels_and_caddy_2_11_may_crea"}}</span></span>
       </label>
     </div>
 
     <div>
-      <label class="block text-sm font-medium text-ink-800 mb-1.5">Manage metrics on Caddy servers</label>
+      <label class="block text-sm font-medium text-ink-800 mb-1.5">{{t $ "page.settings.manage_metrics_on_caddy_servers"}}</label>
       <div class="space-y-2">
         {{range .Servers}}
           {{if ne .Type "external"}}
@@ -1216,17 +1216,17 @@
               <span>{{.Name}}</span><span class="ml-auto text-xs text-ink-400">{{.Status}}</span>
             </span>
             {{if index $.MetricsServerSelected .ID}}
-            <span class="block mt-1.5 pl-6 text-xs text-ink-500">Scrape target: <code class="font-mono break-all">{{index $.MetricsScrapeTargets .ID}}</code></span>
+            <span class="block mt-1.5 pl-6 text-xs text-ink-500">{{t $ "page.settings.scrape_target"}} <code class="font-mono break-all">{{index $.MetricsScrapeTargets .ID}}</code></span>
             {{end}}
           </label>
           {{end}}
         {{end}}
       </div>
-      <p class="text-xs text-ink-400 mt-2">Only checked servers are managed. CaddyUI leaves metrics on every unselected server untouched, including settings loaded from a Caddyfile or written directly through the admin API.</p>
+      <p class="text-xs text-ink-400 mt-2">{{t $ "page.settings.only_checked_servers_are_managed_caddyui_leaves_m"}}</p>
     </div>
 
     <div class="pt-3 border-t border-ink-100">
-      <button type="submit" class="inline-flex items-center bg-brand-600 hover:bg-brand-700 text-white font-medium text-sm px-4 py-2 rounded-lg shadow-sm transition">Validate, save, and sync fleet</button>
+      <button type="submit" class="inline-flex items-center bg-brand-600 hover:bg-brand-700 text-white font-medium text-sm px-4 py-2 rounded-lg shadow-sm transition">{{t $ "page.settings.validate_save_and_sync_fleet"}}</button>
     </div>
   </div>
 
@@ -1234,24 +1234,24 @@
   <div id="settings-crowdsec" class="scroll-mt-20 bg-white border border-ink-200 rounded-xl shadow-card p-6 space-y-5">
     <div>
       <div class="flex items-center gap-2 mb-0.5">
-        <div class="text-sm font-semibold text-ink-900">CrowdSec bouncer</div>
-        {{if .CrowdSecEnabled}}<span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-brand-50 text-brand-700">enabled</span>{{else}}<span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-ink-100 text-ink-500">disabled</span>{{end}}
+        <div class="text-sm font-semibold text-ink-900">{{t $ "page.settings.crowdsec_bouncer"}}</div>
+        {{if .CrowdSecEnabled}}<span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-brand-50 text-brand-700">{{t $ "page.proxy_hosts.enabled"}}</span>{{else}}<span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-ink-100 text-ink-500">{{t $ "page.proxy_hosts.disabled"}}</span>{{end}}
       </div>
-      <p class="text-xs text-ink-500">Synchronize remediation decisions from CrowdSec LAPI and run the CrowdSec handler before every protected CaddyUI-generated route.</p>
+      <p class="text-xs text-ink-500">{{t $ "page.settings.synchronize_remediation_decisions_from_crowdsec_l"}}</p>
     </div>
 
     <div class="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-      Requires a custom Caddy build containing <code class="font-mono">crowdsec</code> and <code class="font-mono">http.handlers.crowdsec</code> from <code class="font-mono">github.com/hslatman/caddy-crowdsec-bouncer/http</code>. CaddyUI validates both modules before enabling the integration.
+      {{t $ "page.settings.requires_a_custom_caddy_build_containing"}} <code class="font-mono">crowdsec</code> {{t $ "page.middleware_profiles.and"}} <code class="font-mono">http.handlers.crowdsec</code> {{t $ "page.settings.from"}} <code class="font-mono">github.com/hslatman/caddy-crowdsec-bouncer/http</code>{{t $ "page.settings.caddyui_validates_both_modules_before_enabling_t"}}
     </div>
 
     <div class="flex items-start gap-2">
       <input type="hidden" name="crowdsec_enabled" value="0">
       <input id="crowdsec_enabled" name="crowdsec_enabled" type="checkbox" value="1" {{if .CrowdSecEnabled}}checked{{end}} class="mt-0.5 accent-brand-600 cursor-pointer">
-      <label for="crowdsec_enabled" class="text-sm text-ink-700 cursor-pointer">Enable CrowdSec bouncer</label>
+      <label for="crowdsec_enabled" class="text-sm text-ink-700 cursor-pointer">{{t $ "page.settings.enable_crowdsec_bouncer"}}</label>
     </div>
 
     <div>
-      <label class="block text-sm font-medium text-ink-800 mb-1.5">Apply to Caddy servers</label>
+      <label class="block text-sm font-medium text-ink-800 mb-1.5">{{t $ "page.settings.apply_to_caddy_servers"}}</label>
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
         {{range .Servers}}
           {{if ne .Type "external"}}
@@ -1261,7 +1261,7 @@
               <span>{{.Name}}</span><span class="ml-auto text-xs text-ink-400">{{.Status}}</span>
             </label>
             {{if and $.CrowdSecEnabled (index $.CrowdSecServerSelected .ID)}}
-            <button type="button" onclick="testCrowdSec({{.ID}}, this)" class="mt-2 text-xs text-brand-600 hover:underline">Test LAPI connection</button>
+            <button type="button" onclick="testCrowdSec({{.ID}}, this)" class="mt-2 text-xs text-brand-600 hover:underline">{{t $ "page.settings.test_lapi_connection"}}</button>
             {{end}}
           </div>
           {{end}}
@@ -1271,41 +1271,41 @@
 
     <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
       <div>
-        <label class="block text-sm font-medium text-ink-800 mb-1.5">CrowdSec LAPI URL</label>
+        <label class="block text-sm font-medium text-ink-800 mb-1.5">{{t $ "page.settings.crowdsec_lapi_url"}}</label>
         <input type="url" name="crowdsec_api_url" value="{{.CrowdSecAPIURL}}" required placeholder="http://crowdsec:8080/" class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white">
       </div>
       <div>
-        <label class="block text-sm font-medium text-ink-800 mb-1.5">Bouncer API key {{if .CrowdSecAPIKeySet}}<span class="font-normal text-ink-400">(leave blank to keep)</span>{{end}}</label>
+        <label class="block text-sm font-medium text-ink-800 mb-1.5">Bouncer API key {{if .CrowdSecAPIKeySet}}<span class="font-normal text-ink-400">{{t $ "page.settings.leave_blank_to_keep"}}</span>{{end}}</label>
         <input type="password" name="crowdsec_api_key" value="" autocomplete="new-password" placeholder="{{if .CrowdSecAPIKeySet}}•••••••• (key set){{else}}Required{{end}}" class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white">
       </div>
     </div>
 
     <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
       <div>
-        <label class="block text-sm font-medium text-ink-800 mb-1.5">Decision refresh interval</label>
+        <label class="block text-sm font-medium text-ink-800 mb-1.5">{{t $ "page.settings.decision_refresh_interval"}}</label>
         <input type="text" name="crowdsec_ticker_interval" value="{{.CrowdSecTicker}}" required placeholder="15s" class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white">
       </div>
       <div class="space-y-3 pt-1">
-        <label class="flex items-start gap-2 text-sm text-ink-700 cursor-pointer"><input type="hidden" name="crowdsec_streaming" value="0"><input type="checkbox" name="crowdsec_streaming" value="1" {{if .CrowdSecStreaming}}checked{{end}} class="mt-0.5 accent-brand-600"><span>Streaming mode <span class="block text-xs text-ink-400">Cache active decisions locally.</span></span></label>
-        <label class="flex items-start gap-2 text-sm text-ink-700 cursor-pointer"><input type="hidden" name="crowdsec_hard_fails" value="0"><input type="checkbox" name="crowdsec_hard_fails" value="1" {{if .CrowdSecHardFails}}checked{{end}} class="mt-0.5 accent-red-600"><span>Hard-fail when LAPI is unavailable <span class="block text-xs text-ink-400">Off by default to preserve service availability.</span></span></label>
+        <label class="flex items-start gap-2 text-sm text-ink-700 cursor-pointer"><input type="hidden" name="crowdsec_streaming" value="0"><input type="checkbox" name="crowdsec_streaming" value="1" {{if .CrowdSecStreaming}}checked{{end}} class="mt-0.5 accent-brand-600"><span>{{t $ "page.settings.streaming_mode"}} <span class="block text-xs text-ink-400">{{t $ "page.settings.cache_active_decisions_locally"}}</span></span></label>
+        <label class="flex items-start gap-2 text-sm text-ink-700 cursor-pointer"><input type="hidden" name="crowdsec_hard_fails" value="0"><input type="checkbox" name="crowdsec_hard_fails" value="1" {{if .CrowdSecHardFails}}checked{{end}} class="mt-0.5 accent-red-600"><span>{{t $ "page.settings.hard_fail_when_lapi_is_unavailable"}} <span class="block text-xs text-ink-400">{{t $ "page.settings.off_by_default_to_preserve_service_availability"}}</span></span></label>
       </div>
     </div>
 
     <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
       <div>
-        <label class="block text-sm font-medium text-ink-800 mb-1.5">Excluded hosts</label>
+        <label class="block text-sm font-medium text-ink-800 mb-1.5">{{t $ "page.settings.excluded_hosts"}}</label>
         <textarea name="crowdsec_excluded_hosts" rows="3" placeholder="status.example.com&#10;health.example.com" class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white">{{.CrowdSecExcludedHosts}}</textarea>
-        <p class="text-xs text-ink-400 mt-1">Exact hostnames, one per line. A multi-domain route is excluded when any hostname matches.</p>
+        <p class="text-xs text-ink-400 mt-1">{{t $ "page.settings.exact_hostnames_one_per_line_a_multi_domain_rout"}}</p>
       </div>
       <div>
-        <label class="block text-sm font-medium text-ink-800 mb-1.5">Excluded paths</label>
+        <label class="block text-sm font-medium text-ink-800 mb-1.5">{{t $ "page.settings.excluded_paths"}}</label>
         <textarea name="crowdsec_excluded_paths" rows="3" placeholder="/health*&#10;/webhooks/crowdsec*" class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white">{{.CrowdSecExcludedPaths}}</textarea>
-        <p class="text-xs text-ink-400 mt-1">Caddy path patterns, one per line. Matching requests bypass only CrowdSec and continue to the normal route.</p>
+        <p class="text-xs text-ink-400 mt-1">{{t $ "page.settings.caddy_path_patterns_one_per_line_matching_reques"}}</p>
       </div>
     </div>
 
     <div class="pt-3 border-t border-ink-100">
-      <button type="submit" class="inline-flex items-center bg-brand-600 hover:bg-brand-700 text-white font-medium text-sm px-4 py-2 rounded-lg shadow-sm transition">Validate, save, and sync fleet</button>
+      <button type="submit" class="inline-flex items-center bg-brand-600 hover:bg-brand-700 text-white font-medium text-sm px-4 py-2 rounded-lg shadow-sm transition">{{t $ "page.settings.validate_save_and_sync_fleet"}}</button>
     </div>
   </div>
 
@@ -1336,17 +1336,17 @@
   <div id="analytics" class="scroll-mt-20 bg-white border border-ink-200 rounded-xl shadow-card p-6 space-y-5">
     <div>
       <div class="flex items-center gap-2 mb-0.5">
-        <div class="text-sm font-semibold text-ink-900">Visitor Analytics</div>
+        <div class="text-sm font-semibold text-ink-900">{{t $ "analytics.visitor_analytics"}}</div>
         {{if .AnalyticsEnabled}}
           {{if and .AnalyticsIngestStats (index .AnalyticsIngestStats "Healthy")}}
-          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-brand-50 text-brand-700"><span class="w-1.5 h-1.5 rounded-full bg-brand-500"></span>receiving events</span>
+          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-brand-50 text-brand-700"><span class="w-1.5 h-1.5 rounded-full bg-brand-500"></span>{{t $ "analytics.receiving_events"}}</span>
           {{else}}
-          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-amber-50 text-amber-700"><span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>enabled — no events yet</span>
+          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-amber-50 text-amber-700"><span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>{{t $ "analytics.enabled_no_events_yet"}}</span>
           {{end}}
         {{else}}
-          <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-ink-100 text-ink-500">disabled</span>
+          <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-ink-100 text-ink-500">{{t $ "page.proxy_hosts.disabled"}}</span>
         {{end}}
-        <a href="/analytics" class="ml-auto text-xs text-brand-600 hover:underline">Open dashboard →</a>
+        <a href="/analytics" class="ml-auto text-xs text-brand-600 hover:underline">{{t $ "analytics.open_dashboard"}}</a>
       </div>
       <p class="text-xs text-ink-500">Stream Caddy's access logs into CaddyUI for per-host visitor and pageview stats. No cookies, no query strings — only host, path, status, and truncated user-agent are stored. Retained 30 days.</p>
     </div>
@@ -1360,20 +1360,17 @@
       <input id="analytics_enabled" name="analytics_enabled" type="checkbox" value="1" {{if .AnalyticsEnabled}}checked{{end}}
         class="mt-0.5 accent-brand-600 cursor-pointer" />
       <label for="analytics_enabled" class="text-sm text-ink-700 cursor-pointer">
-        Forward Caddy access logs to CaddyUI
-        <span class="block text-xs text-ink-400 font-normal mt-0.5">On save, CaddyUI adds a <code class="font-mono">net</code> log writer to the live Caddy config pointed at the ingest target below. Disabling removes it. Existing events stay in the DB until they age out.</span>
+        {{t $ "analytics.settings.forward"}}
+        <span class="block text-xs text-ink-400 font-normal mt-0.5">{{t $ "analytics.on_save_caddyui_adds_a"}} <code class="font-mono">net</code> {{t $ "analytics.settings.forward_help"}}</span>
       </label>
     </div>
 
     <div>
-      <label class="block text-sm font-medium text-ink-800 mb-1.5">Ingest target <span class="text-ink-400 font-normal text-xs">(host:port Caddy connects to)</span></label>
+      <label class="block text-sm font-medium text-ink-800 mb-1.5">{{t $ "analytics.ingest_target"}} <span class="text-ink-400 font-normal text-xs">{{t $ "analytics.host_port_caddy_connects_to"}}</span></label>
       <input name="analytics_ingest_target" value="{{.AnalyticsTarget}}" type="text" autocomplete="off" placeholder="{{.AnalyticsTargetPlaceholder}}"
         class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition" />
       <p class="text-xs text-ink-500 mt-1.5">
-        Default <code class="font-mono text-ink-700">{{.AnalyticsTargetPlaceholder}}</code> assumes both containers share a Docker network and CaddyUI's service name is <code class="font-mono">caddyui</code>.
-        On host-network deployments use <code class="font-mono">host.docker.internal:9019</code> (macOS/Windows) or the LAN IP (Linux).
-        The listener binds on <code class="font-mono">:9019</code> inside the CaddyUI container — no host port exposed by default.
-        Nodes on <em>other hosts</em> cannot resolve Docker service names: give each remote node its own ingest target on its <a href="/servers" class="underline">Caddy Fleet</a> entry (the CaddyUI host as that node sees it, e.g. <code class="font-mono">10.8.0.1:9019</code>) and publish port 9019.
+        {{t $ "page.settings.default"}} <code class="font-mono text-ink-700">{{.AnalyticsTargetPlaceholder}}</code> {{t $ "analytics.settings.target_docker"}} <code class="font-mono">caddyui</code>{{t $ "analytics.on_host_network_deployments_use"}} <code class="font-mono">host.docker.internal:9019</code> {{t $ "analytics.settings.target_host_network"}} <code class="font-mono">:9019</code> {{t $ "analytics.settings.target_listener"}} <em>{{t $ "analytics.other_hosts"}}</em> {{t $ "analytics.settings.target_remote"}} <a href="/servers" class="underline">{{t $ "nav.caddy_fleet"}}</a> {{t $ "analytics.settings.target_example"}} <code class="font-mono">10.8.0.1:9019</code>{{t $ "analytics.and_publish_port_9019"}}
       </p>
     </div>
 
@@ -1383,53 +1380,53 @@
         <input id="analytics_soft_start" name="analytics_soft_start" type="checkbox" value="1" {{if .AnalyticsSoftStart}}checked{{end}}
           class="mt-0.5 accent-brand-600 cursor-pointer" />
         <label for="analytics_soft_start" class="text-sm text-ink-700 cursor-pointer">
-          Allow Caddy to start without CaddyUI
-          <span class="block text-xs text-ink-400 font-normal mt-0.5">Recommended. Adds <code class="font-mono">soft_start</code> so an unavailable analytics listener cannot prevent Caddy from loading its config. Logs fall back to stderr until the connection recovers.</span>
+          {{t $ "analytics.allow_caddy_to_start_without_caddyui"}}
+          <span class="block text-xs text-ink-400 font-normal mt-0.5">{{t $ "analytics.recommended_adds"}} <code class="font-mono">soft_start</code> {{t $ "analytics.settings.soft_start_help"}}</span>
         </label>
       </div>
       <div>
-        <label class="block text-sm font-medium text-ink-800 mb-1.5">Connection timeout <span class="text-ink-400 font-normal text-xs">(seconds)</span></label>
+        <label class="block text-sm font-medium text-ink-800 mb-1.5">{{t $ "analytics.connection_timeout"}} <span class="text-ink-400 font-normal text-xs">{{t $ "page.settings.seconds"}}</span></label>
         <input name="analytics_dial_timeout_sec" value="{{.AnalyticsDialTimeoutSec}}" type="number" min="1" max="60" step="1"
           class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition" />
-        <p class="text-xs text-ink-500 mt-1.5">Limits how long Caddy waits for the analytics socket before falling back. Default: <code class="font-mono">5s</code>.</p>
+        <p class="text-xs text-ink-500 mt-1.5">{{t $ "analytics.settings.timeout_help"}} <code class="font-mono">5s</code>.</p>
       </div>
     </div>
 
     <div>
-      <label class="block text-sm font-medium text-ink-800 mb-1.5">Exclude IPs <span class="text-ink-400 font-normal text-xs">(one per line or comma-separated)</span></label>
+      <label class="block text-sm font-medium text-ink-800 mb-1.5">{{t $ "analytics.exclude_ips"}} <span class="text-ink-400 font-normal text-xs">{{t $ "analytics.one_per_line_or_comma_separated"}}</span></label>
       <textarea name="analytics_exclude_ips" rows="3" placeholder="10.0.0.0/8&#10;192.168.1.42&#10;2001:db8::/32"
         class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition">{{.AnalyticsExcludeRaw}}</textarea>
-      <p class="text-xs text-ink-500 mt-1.5">Drops events from these IPs/CIDRs before the DB insert — useful for hiding your own LAN, an uptime-monitor provider, or a VPN subnet. Changes take effect immediately (no Caddy reload required).</p>
+      <p class="text-xs text-ink-500 mt-1.5">{{t $ "analytics.settings.exclude_help"}}</p>
     </div>
 
     {{/* v2.43.0: retention + storage */}}
     <div data-analytics-retention>
-      <label class="block text-sm font-medium text-ink-800 mb-1.5">Keep raw events for <span class="text-ink-400 font-normal text-xs">(days · 0 = forever)</span></label>
+      <label class="block text-sm font-medium text-ink-800 mb-1.5">{{t $ "analytics.keep_raw_events_for"}} <span class="text-ink-400 font-normal text-xs">{{t $ "analytics.days_0_forever"}}</span></label>
       <input name="analytics_retention_days" value="{{.AnalyticsRetentionDays}}" type="number" min="0" max="3650" step="1"
         class="w-40 rounded-lg border border-ink-200 px-3 py-2 text-sm bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition" />
-      <p class="text-xs text-ink-500 mt-1.5">Older events are deleted every hour, in small batches. Per-day totals per host are kept separately for long-range charts, so shortening this does not blank the Analytics history. Deleting rows frees space <em>inside</em> the database file; <strong>Reclaim space</strong> below returns it to the disk.</p>
+      <p class="text-xs text-ink-500 mt-1.5">{{t $ "analytics.settings.retention_help"}} <em>{{t $ "analytics.inside"}}</em> {{t $ "analytics.the_database_file"}} <strong>{{t $ "page.settings.reclaim_space"}}</strong> {{t $ "analytics.below_returns_it_to_the_disk"}}</p>
     </div>
 
     {{with .AnalyticsStorage}}
     <div class="pt-3 border-t border-ink-100" data-analytics-storage>
-      <div class="text-xs font-medium text-ink-600 mb-2">Storage</div>
+      <div class="text-xs font-medium text-ink-600 mb-2">{{t $ "analytics.storage"}}</div>
       <dl class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-        {{if .SQLite}}<div><dt class="text-ink-500">Database file</dt><dd class="font-mono text-ink-800">{{fmtBytes .DBBytes}}</dd></div>
-        <div><dt class="text-ink-500">Reclaimable</dt><dd class="font-mono text-ink-800">{{fmtBytes .FreePageBytes}}</dd></div>{{end}}
-        <div><dt class="text-ink-500">Oldest event</dt><dd class="font-mono text-ink-800">{{if .Oldest.IsZero}}—{{else}}{{fmtIn .Oldest "2006-01-02"}}{{end}}</dd></div>
-        <div><dt class="text-ink-500">Newest event</dt><dd class="font-mono text-ink-800">{{if .Newest.IsZero}}—{{else}}{{fmtRel .Newest}}{{end}}</dd></div>
+        {{if .SQLite}}<div><dt class="text-ink-500">{{t $ "analytics.database_file"}}</dt><dd class="font-mono text-ink-800">{{fmtBytes .DBBytes}}</dd></div>
+        <div><dt class="text-ink-500">{{t $ "analytics.reclaimable"}}</dt><dd class="font-mono text-ink-800">{{fmtBytes .FreePageBytes}}</dd></div>{{end}}
+        <div><dt class="text-ink-500">{{t $ "analytics.oldest_event"}}</dt><dd class="font-mono text-ink-800">{{if .Oldest.IsZero}}—{{else}}{{fmtIn .Oldest "2006-01-02"}}{{end}}</dd></div>
+        <div><dt class="text-ink-500">{{t $ "analytics.newest_event"}}</dt><dd class="font-mono text-ink-800">{{if .Newest.IsZero}}—{{else}}{{fmtRel .Newest}}{{end}}</dd></div>
       </dl>
       <div class="mt-3 text-xs text-ink-600 space-y-1">
         {{with .LastPrune}}
-          <div>Last prune: {{if not .FinishedAt}}<span class="ui-status ui-status--info">running</span> since {{fmtRel .StartedAt}}{{else if .Error}}<span class="ui-status ui-status--danger">failed</span> {{fmtRel .StartedAt}} — <span class="font-mono">{{.Error}}</span>{{else}}{{fmtRel .StartedAt}} — removed <span class="font-mono">{{.Deleted}}</span> events{{if ge .Remaining 0}}, <span class="font-mono">{{.Remaining}}</span> kept{{end}}{{if .Cutoff}} (older than {{fmtIn .Cutoff "2006-01-02"}}){{end}}{{end}}</div>
-        {{else}}<div>Last prune: not yet run.</div>{{end}}
+          <div>Last prune: {{if not .FinishedAt}}<span class="ui-status ui-status--info">{{t $ "analytics.running"}}</span> since {{fmtRel .StartedAt}}{{else if .Error}}<span class="ui-status ui-status--danger">{{t $ "page.activity.failed"}}</span> {{fmtRel .StartedAt}} — <span class="font-mono">{{.Error}}</span>{{else}}{{fmtRel .StartedAt}} — removed <span class="font-mono">{{.Deleted}}</span> events{{if ge .Remaining 0}}, <span class="font-mono">{{.Remaining}}</span> kept{{end}}{{if .Cutoff}} (older than {{fmtIn .Cutoff "2006-01-02"}}){{end}}{{end}}</div>
+        {{else}}<div>{{t $ "analytics.last_prune_not_yet_run"}}</div>{{end}}
         {{with .LastVacuum}}
-          <div>Last reclaim: {{if not .FinishedAt}}<span class="ui-status ui-status--info">running</span> since {{fmtRel .StartedAt}}{{else if .Error}}<span class="ui-status ui-status--danger">failed</span> {{fmtRel .StartedAt}} — <span class="font-mono">{{.Error}}</span>{{else}}{{fmtRel .StartedAt}} — <span class="font-mono">{{fmtBytes .BeforeBytes}} → {{fmtBytes .AfterBytes}}</span>{{end}}</div>
+          <div>Last reclaim: {{if not .FinishedAt}}<span class="ui-status ui-status--info">{{t $ "analytics.running"}}</span> since {{fmtRel .StartedAt}}{{else if .Error}}<span class="ui-status ui-status--danger">{{t $ "page.activity.failed"}}</span> {{fmtRel .StartedAt}} — <span class="font-mono">{{.Error}}</span>{{else}}{{fmtRel .StartedAt}} — <span class="font-mono">{{fmtBytes .BeforeBytes}} → {{fmtBytes .AfterBytes}}</span>{{end}}</div>
         {{end}}
       </div>
       <div class="mt-3 flex flex-wrap items-center gap-2">
-        <button type="submit" formaction="/settings/analytics/prune" formmethod="post" class="ui-button ui-button--secondary text-xs"{{if .PruneRunning}} disabled{{end}}>Prune now</button>
-        {{if .SQLite}}<button type="submit" formaction="/settings/analytics/vacuum" formmethod="post" class="ui-button ui-button--secondary text-xs"{{if not .VacuumPossible}} disabled title="{{.VacuumBlockedBy}}"{{end}}>Reclaim space</button>{{end}}
+        <button type="submit" formaction="/settings/analytics/prune" formmethod="post" class="ui-button ui-button--secondary text-xs"{{if .PruneRunning}} disabled{{end}}>{{t $ "page.settings.prune_now"}}</button>
+        {{if .SQLite}}<button type="submit" formaction="/settings/analytics/vacuum" formmethod="post" class="ui-button ui-button--secondary text-xs"{{if not .VacuumPossible}} disabled title="{{.VacuumBlockedBy}}"{{end}}>{{t $ "page.settings.reclaim_space"}}</button>{{end}}
         <span class="text-xs text-ink-400">{{if .SQLite}}Reclaim rewrites the database file without the deleted rows. It needs free disk for a full copy and pauses writes (including analytics ingest) while it runs — a few seconds per GB. Run it after a large prune, at a quiet moment.{{else}}On MariaDB, run <code class="font-mono">OPTIMIZE TABLE access_events</code> to reclaim space.{{end}}</span>
       </div>
     </div>
@@ -1440,13 +1437,13 @@
          so reading them is safe from the request handler's goroutine. */}}
     {{if .AnalyticsIngestStats}}
     <div class="pt-3 border-t border-ink-100">
-      <div class="text-xs font-medium text-ink-600 mb-2">Ingest pipeline</div>
+      <div class="text-xs font-medium text-ink-600 mb-2">{{t $ "analytics.ingest_pipeline"}}</div>
       <dl class="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
-        <div><dt class="text-ink-500">Connections</dt><dd class="font-mono text-ink-800">{{index .AnalyticsIngestStats "Connections"}}</dd></div>
-        <div><dt class="text-ink-500">Events</dt><dd class="font-mono text-ink-800">{{index .AnalyticsIngestStats "Events"}}</dd></div>
-        <div><dt class="text-ink-500">Excluded</dt><dd class="font-mono text-ink-800">{{index .AnalyticsIngestStats "Excluded"}}</dd></div>
-        <div><dt class="text-ink-500">Errors</dt><dd class="font-mono text-ink-800">{{index .AnalyticsIngestStats "Errors"}}</dd></div>
-        <div><dt class="text-ink-500">Last event</dt><dd class="font-mono text-ink-800">{{fmtRel (index .AnalyticsIngestStats "LastEvent")}}</dd></div>
+        <div><dt class="text-ink-500">{{t $ "analytics.connections"}}</dt><dd class="font-mono text-ink-800">{{index .AnalyticsIngestStats "Connections"}}</dd></div>
+        <div><dt class="text-ink-500">{{t $ "analytics.events"}}</dt><dd class="font-mono text-ink-800">{{index .AnalyticsIngestStats "Events"}}</dd></div>
+        <div><dt class="text-ink-500">{{t $ "analytics.excluded"}}</dt><dd class="font-mono text-ink-800">{{index .AnalyticsIngestStats "Excluded"}}</dd></div>
+        <div><dt class="text-ink-500">{{t $ "analytics.errors"}}</dt><dd class="font-mono text-ink-800">{{index .AnalyticsIngestStats "Errors"}}</dd></div>
+        <div><dt class="text-ink-500">{{t $ "analytics.last_event"}}</dt><dd class="font-mono text-ink-800">{{fmtRel (index .AnalyticsIngestStats "LastEvent")}}</dd></div>
       </dl>
     </div>
     {{end}}
@@ -1470,9 +1467,9 @@
 {{if eq .SettingsSection "notifications"}}
 {{/* ── Notifier status ── */}}
 <div id="settings-notifier" class="scroll-mt-20 bg-white border border-ink-200 rounded-xl shadow-card p-6">
-  <div class="text-sm font-semibold text-ink-800 mb-3">Notifier Status</div>
+  <div class="text-sm font-semibold text-ink-800 mb-3">{{t $ "page.settings.notifier_status"}}</div>
   <div id="notifier-status" class="text-sm text-ink-600">
-    <span class="text-ink-400 text-xs">Loading…</span>
+    <span class="text-ink-400 text-xs">{{t $ "page.settings.loading"}}</span>
   </div>
 </div>
 
@@ -1480,19 +1477,19 @@
 {{if eq .SettingsSection "backup"}}
 {{/* ── Backup ── */}}
 <div id="settings-backup" class="scroll-mt-20 bg-white border border-ink-200 rounded-xl shadow-card p-5">
-  <div class="text-sm font-semibold text-ink-800 mb-1">Database Backup</div>
+  <div class="text-sm font-semibold text-ink-800 mb-1">{{t $ "page.settings.database_backup"}}</div>
   {{if eq .DatabaseBackend "mariadb"}}
-  <p class="text-xs text-ink-500 mb-3">MariaDB is active. Use <code class="bg-ink-100 px-1 rounded text-xs">mariadb-dump</code>, your hosting provider, or your database platform's scheduled backup and point-in-time recovery tools.</p>
+  <p class="text-xs text-ink-500 mb-3">{{t $ "page.settings.mariadb_is_active_use"}} <code class="bg-ink-100 px-1 rounded text-xs">mariadb-dump</code>{{t $ "page.settings.your_hosting_provider_or_your_database_platform_s"}}</p>
   <span class="inline-flex items-center gap-1.5 bg-emerald-50 text-emerald-700 text-sm font-medium px-4 py-2 rounded-lg border border-emerald-200">
-    MariaDB managed backup
+    {{t $ "page.settings.mariadb_managed_backup"}}
   </span>
   {{else}}
-  {{if .BackupOK}}<div class="mb-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">Backup written: <span class="font-mono">{{.BackupOK}}</span></div>{{end}}
+  {{if .BackupOK}}<div class="mb-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{{t $ "page.settings.backup_written"}} <span class="font-mono">{{.BackupOK}}</span></div>{{end}}
   {{if .BackupErr}}<div class="mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">Backup failed: {{.BackupErr}}</div>{{end}}
-  <p class="text-xs text-ink-500 mb-3">Download a consistent snapshot of the CaddyUI database. To restore, stop the server, replace the <code class="bg-ink-100 px-1 rounded text-xs">caddyui.db</code> file, and restart.</p>
+  <p class="text-xs text-ink-500 mb-3">{{t $ "page.settings.download_a_consistent_snapshot_of_the_caddyui_da"}} <code class="bg-ink-100 px-1 rounded text-xs">caddyui.db</code> {{t $ "page.settings.file_and_restart"}}</p>
   <a href="/backup" class="inline-flex items-center gap-1.5 bg-brand-600 hover:bg-brand-700 text-white text-sm font-medium px-4 py-2 rounded-lg shadow-sm transition">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-    Download Backup
+    {{t $ "page.settings.download_backup"}}
   </a>
 
   {{/* issue #104: scheduled off-host backups */}}
@@ -1500,28 +1497,28 @@
     <label class="flex items-center gap-2 cursor-pointer">
       <input type="checkbox" name="backup_schedule_enabled" {{if .BackupScheduleEnabled}}checked{{end}}
         class="w-4 h-4 rounded border-ink-300 text-brand-600 focus:ring-brand-500">
-      <span class="text-sm font-medium text-ink-800">Scheduled backups</span>
+      <span class="text-sm font-medium text-ink-800">{{t $ "page.settings.scheduled_backups"}}</span>
     </label>
-    <p class="text-xs text-ink-500">Write a snapshot to a directory on an interval and keep the newest N. Point the directory at a mounted volume, network share, or object-store gateway to keep copies off the host.</p>
+    <p class="text-xs text-ink-500">{{t $ "page.settings.write_a_snapshot_to_a_directory_on_an_interval_a"}}</p>
     <div>
-      <label class="block text-xs font-medium text-ink-700 mb-1">Backup directory <span class="text-ink-400 font-normal">(path inside the CaddyUI container)</span></label>
+      <label class="block text-xs font-medium text-ink-700 mb-1">{{t $ "page.settings.backup_directory"}} <span class="text-ink-400 font-normal">{{t $ "page.settings.path_inside_the_caddyui_container"}}</span></label>
       <input name="backup_schedule_dir" value="{{.BackupScheduleDir}}" type="text" placeholder="/backups"
         class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition">
     </div>
     <div class="flex flex-wrap items-center gap-2 text-sm text-ink-700">
-      <span>Every</span>
+      <span>{{t $ "page.settings.every"}}</span>
       <input name="backup_schedule_interval_hours" value="{{.BackupScheduleInterval}}" type="number" min="1" max="8760" placeholder="24"
         class="w-24 rounded border border-ink-200 px-3 py-1.5 text-sm">
-      <span>hours, keep the newest</span>
+      <span>{{t $ "page.settings.hours_keep_the_newest"}}</span>
       <input name="backup_schedule_keep" value="{{.BackupScheduleKeep}}" type="number" min="0" max="1000" placeholder="7"
         class="w-24 rounded border border-ink-200 px-3 py-1.5 text-sm">
-      <span>(0 = keep all).</span>
+      <span>{{t $ "page.settings.0_keep_all"}}</span>
     </div>
     <div class="flex items-center gap-2 pt-1">
-      <button type="submit" class="inline-flex items-center bg-brand-600 hover:bg-brand-700 text-white font-medium text-sm px-4 py-2 rounded-lg shadow-sm transition">Save settings</button>
-      <button type="submit" formaction="/settings/backup/run" formmethod="post" class="inline-flex items-center border border-ink-300 hover:bg-ink-50 text-ink-700 font-medium text-sm px-4 py-2 rounded-lg transition">Back up now</button>
+      <button type="submit" class="inline-flex items-center bg-brand-600 hover:bg-brand-700 text-white font-medium text-sm px-4 py-2 rounded-lg shadow-sm transition">{{t $ "ui.save_settings"}}</button>
+      <button type="submit" formaction="/settings/backup/run" formmethod="post" class="inline-flex items-center border border-ink-300 hover:bg-ink-50 text-ink-700 font-medium text-sm px-4 py-2 rounded-lg transition">{{t $ "page.settings.back_up_now"}}</button>
     </div>
-    <p class="text-xs text-ink-400">Back up now uses the <em>saved</em> directory — Save first if you just changed it.</p>
+    <p class="text-xs text-ink-400">{{t $ "page.settings.back_up_now_uses_the"}} <em>{{t $ "page.settings.saved"}}</em> {{t $ "page.settings.directory_save_first_if_you_just_changed_it"}}</p>
   </div>
   {{end}}
 </div>
