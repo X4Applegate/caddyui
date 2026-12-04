@@ -152,6 +152,28 @@ func TestExportWritesRandomChoose(t *testing.T) {
 	}
 }
 
+func TestHeaderReplaceAndURLRewriteRegexps(t *testing.T) {
+	p := routeFieldHost("http", "")
+	p.ReqHeaderReplace = "X-A|bad(|x\nX-B|^v[0-9]+|w\nX-C|{http.request.host}(|y"
+	p.URLRewrites = `[{"type":"regex","from":"^/old/(.*)$","to":"/new/$1"},{"type":"regex","from":"bad(","to":"/x"}]`
+	b, _ := json.Marshal(BuildProxyRoute(p, nil))
+	js := string(b)
+	for _, want := range []string{`"search_regexp":"^v[0-9]+"`, `"search_regexp":"{http.request.host}("`,
+		`"path_regexp":[{"find":"^/old/(.*)$","replace":"/new/$1"}]`} {
+		if !strings.Contains(js, want) {
+			t.Errorf("route lacks %s", want)
+		}
+	}
+	for _, bad := range []string{`"bad("`, `"uri":{`} {
+		if strings.Contains(js, bad) {
+			t.Errorf("route still carries %s: %s", bad, js)
+		}
+	}
+	if HeaderReplacePatternError("{http.request.host}(") != nil || HeaderReplacePatternError("bad(") == nil || HeaderReplacePatternError("{}(") == nil {
+		t.Error("HeaderReplacePatternError disagrees with Caddy's containsPlaceholders rule")
+	}
+}
+
 var (
 	imageCaddyOnce sync.Once
 	imageCaddyBin  string
@@ -197,6 +219,11 @@ func TestReviewInputsValidateInCaddy(t *testing.T) {
 	p.TrustedProxies = "private_ranges, 203.0.113.9, bogus"
 	p.BufferResponses = true
 	p.BlockUARegexp = `bad(`
+	p.ReqHeaderReplace = "X-A|bad(|x\nX-B|^v[0-9]+|w\nX-C|{http.request.host}(|y"
+	p.RespHeaderReplace = "X-D|bad(|x"
+	p.URLRewrites = `[{"type":"regex","from":"^/old/(.*)$","to":"/new/$1"},{"type":"regex","from":"bad(","to":"/x"}]`
+	p.HealthCheckURI = "/health"
+	p.HealthCheckExpectBody = "bad("
 	route := BuildProxyRoute(p, nil)
 	cfg := map[string]any{"apps": map[string]any{"http": map[string]any{"servers": map[string]any{
 		"s": map[string]any{"listen": []any{":18097"}, "routes": []any{route}}}}}}

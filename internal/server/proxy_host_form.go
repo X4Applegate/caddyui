@@ -840,6 +840,21 @@ func (s *Server) routeFieldError(r *http.Request, p *models.ProxyHost) string {
 			return s.tr(r, "proxy_host.error.field_regexp", "field", f.Label, "error", err)
 		}
 	}
+	for _, hr := range []struct{ label, raw string }{
+		{"Request Header Replace Rules", p.ReqHeaderReplace},
+		{"Response Header Replace Rules", p.RespHeaderReplace},
+	} {
+		for _, pat := range caddy.HeaderReplacePatterns(hr.raw) {
+			if err := caddy.HeaderReplacePatternError(pat); err != nil {
+				return s.tr(r, "proxy_host.error.field_regexp", "field", hr.label, "error", err)
+			}
+		}
+	}
+	for _, pat := range caddy.URLRewriteRegexps(p) {
+		if _, err := regexp.Compile(pat); err != nil {
+			return s.tr(r, "proxy_host.error.field_regexp", "field", "URL Rewrite (Regex)", "error", err)
+		}
+	}
 	for _, e := range caddy.TrustedProxyEntries(p.TrustedProxies) {
 		if !caddy.TrustedProxyEntryOK(e) {
 			return s.tr(r, "proxy_host.error.trusted_proxy", "value", e)

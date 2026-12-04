@@ -35,11 +35,20 @@ func TestProxyHostFormRefusesValuesCaddyWouldReject(t *testing.T) {
 		{"block_ua_regexp", "(?i)curl|wget", true, ""},
 		{"block_query_param_regexp", "token={http.request.host}", true, ""},
 		{"trusted_proxies", "private_ranges, 203.0.113.9, 10.0.0.0/8", true, ""},
+		{"req_header_replace", "X-A|bad(|x", false, "Request Header Replace Rules is not a valid regular expression"},
+		{"resp_header_replace", "X-A|bad(|x", false, "Response Header Replace Rules is not a valid regular expression"},
+		{"req_header_replace", "X-A|^v[0-9]+|x\nX-B|{http.request.host}(|y", true, ""},
+		{"rewrite_from[]", "bad(", false, "URL Rewrite (Regex) is not a valid regular expression"},
+		{"rewrite_from[]", "^/old/(.*)$", true, ""},
 	} {
 		form := url.Values{
 			"domains": {"rf" + strconv.Itoa(i) + ".example.com"}, "forward_scheme": {"http"},
 			"forward_host": {"203.0.113.10"}, "forward_port": {"8080"}, "enabled": {"on"},
 			tc.field: {tc.value},
+		}
+		if tc.field == "rewrite_from[]" {
+			form["rewrite_type[]"] = []string{"regex"}
+			form["rewrite_to[]"] = []string{"/new/$1"}
 		}
 		req := postForm(t, "/proxy-hosts", form)
 		req.AddCookie(&http.Cookie{Name: serverCookie, Value: strconv.FormatInt(source, 10)})

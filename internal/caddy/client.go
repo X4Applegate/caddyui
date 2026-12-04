@@ -854,7 +854,7 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 		if p.HealthCheckExpectStatus > 0 {
 			activeCheck["expect_status"] = p.HealthCheckExpectStatus
 		}
-		if p.HealthCheckExpectBody != "" {
+		if validRouteRegexp(p.HealthCheckExpectBody) { // T-0981 review: Caddy compiles it at load
 			activeCheck["expect_body"] = p.HealthCheckExpectBody
 		}
 		if p.HealthCheckFollowRedirects {
@@ -3055,14 +3055,16 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 			if to == "" {
 				to = "/"
 			}
+			// T-0981 review: rewrite.uri is a string, so the {path:{find,
+			// replace}} object made Caddy refuse the whole config for any
+			// Regex rule since v2.9.202. Caddy's field for this is
+			// path_regexp. A pattern that doesn't compile is left out.
+			if !validRouteRegexp(from) {
+				continue
+			}
 			handlers = append(handlers, map[string]any{
-				"handler": "rewrite",
-				"uri": map[string]any{
-					"path": map[string]any{
-						"find":    from,
-						"replace": to,
-					},
-				},
+				"handler":     "rewrite",
+				"path_regexp": []any{map[string]any{"find": from, "replace": to}},
 			})
 		}
 	}
@@ -4565,6 +4567,11 @@ func parseHeaderReplaceRules(raw string) map[string][]any {
 		if name == "" || pattern == "" {
 			continue
 		}
+		// T-0981 review: a pattern Caddy compiles at load and can't is left
+		// out; it would make Caddy refuse the whole server config.
+		if HeaderReplacePatternError(pattern) != nil {
+			continue
+		}
 		out[name] = append(out[name], map[string]any{
 			"search_regexp": pattern,
 			"replace":       replacement,
@@ -4841,7 +4848,49 @@ func RouteRegexpFields(p *models.ProxyHost) []RouteRegexpField {
 		{"BlockQueryParamRegexp", "Block Query String (Regexp)", p.BlockQueryParamRegexp},
 		{"BlockUARegexp", "Block User-Agent (Regexp)", p.BlockUARegexp},
 		{"BlockRefererRegexp", "Block Referer (Regexp)", p.BlockRefererRegexp},
+		{"HealthCheckExpectBody", "Expected body (regexp)", p.HealthCheckExpectBody},
 	}
+}
+
+// HeaderReplacePatterns returns the search patterns of Header Replace Rules
+// text ("Header|regexp|replacement" per line), as the route builder reads it.
+func HeaderReplacePatterns(raw string) []string {
+	var out []string
+	for _, line := range strings.Split(raw, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		parts := strings.SplitN(line, "|", 3)
+		if len(parts) == 3 && strings.TrimSpace(parts[0]) != "" && strings.TrimSpace(parts[1]) != "" {
+			out = append(out, strings.TrimSpace(parts[1]))
+		}
+	}
+	return out
+}
+
+// HeaderReplacePatternError is Caddy's load-time check of a header replace
+// search_regexp (caddyhttp/headers, v2.11.9): a pattern with a {placeholder}
+// is compiled per request and passes; any other must compile.
+func HeaderReplacePatternError(pattern string) error {
+	if _, after, ok := strings.Cut(pattern, "{"); ok {
+		if i := strings.Index(after, "}"); i > 0 {
+			return nil
+		}
+	}
+	_, err := regexp.Compile(pattern)
+	return err
+}
+
+// URLRewriteRegexps returns the patterns of a host's Regex URL rewrites.
+func URLRewriteRegexps(p *models.ProxyHost) []string {
+	var out []string
+	for _, r := range p.URLRewriteList() {
+		if r.Type == "regex" && strings.TrimSpace(r.From) != "" {
+			out = append(out, strings.TrimSpace(r.From))
+		}
+	}
+	return out
 }
 
 // caddyPrivateRanges is what Caddy's private_ranges shorthand expands to
