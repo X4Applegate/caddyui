@@ -86,10 +86,7 @@ func TestKeepAliveWritesOnlyCaddyFields(t *testing.T) {
 // Real-Caddy check: the route must pass `caddy validate`. Skipped without a
 // caddy binary on PATH.
 func TestKeepAliveRouteValidatesInCaddy(t *testing.T) {
-	bin, err := exec.LookPath("caddy")
-	if err != nil {
-		t.Skip("SKIPPED: no `caddy` binary on PATH, so `caddy validate` did not run — put caddy on PATH to run it")
-	}
+	bin := imageCaddy(t)
 	dir := t.TempDir()
 	for _, scheme := range []string{"http", "https"} {
 		for i, tc := range keepAliveFieldCases {

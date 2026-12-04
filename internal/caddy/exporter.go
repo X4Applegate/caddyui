@@ -561,7 +561,14 @@ func renderProxyHostSite(p models.ProxyHost, cert *models.Certificate, domains [
 
 	// LB policy — only meaningful with multiple upstreams.
 	if len(p.ExtraUpstreamList()) > 0 && p.LBPolicy != "" {
-		fmt.Fprintf(&b, "\t\tlb_policy %s\n", p.LBPolicy)
+		// T-0981 review: same module name as the live route (random_choose,
+		// not random_choice, which caddy adapt rejects).
+		policy := caddyLBPolicy(p.LBPolicy)
+		if policy == "random_choose" && p.LBRandomChooseCount > 0 {
+			fmt.Fprintf(&b, "\t\tlb_policy %s %d\n", policy, p.LBRandomChooseCount)
+		} else {
+			fmt.Fprintf(&b, "\t\tlb_policy %s\n", policy)
+		}
 	}
 
 	// Streaming

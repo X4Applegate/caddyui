@@ -211,10 +211,7 @@ func sampleRouteValue(f reflect.StructField) (reflect.Value, bool) {
 }
 
 func TestEveryRouteFieldValidatesInCaddy(t *testing.T) {
-	bin, err := exec.LookPath("caddy")
-	if err != nil {
-		t.Skip("SKIPPED: no `caddy` binary on PATH, so `caddy validate` did not run — put caddy on PATH to run it")
-	}
+	bin := imageCaddy(t)
 	dir := t.TempDir()
 	writeTestCert(t, dir)
 	typ := reflect.TypeOf(models.ProxyHost{})

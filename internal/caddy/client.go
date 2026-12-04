@@ -13,6 +13,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"regexp"
@@ -561,12 +562,9 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 			}
 			policyMap = cookiePolicy
 		} else if p.LBPolicy != "" {
-			policy := p.LBPolicy
 			// T-0980: Caddy's module is random_choose; random_choice made Caddy
 			// refuse the config. Accept the old spelling.
-			if policy == "random_choice" {
-				policy = "random_choose"
-			}
+			policy := caddyLBPolicy(p.LBPolicy)
 			policyMap = map[string]any{"policy": policy}
 			// v2.9.99: lb_header_field — header name for the 'header' sticky selection policy.
 			if p.LBHeaderField != "" {
@@ -1178,11 +1176,16 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 		if p.MaxBufferSizeKB > 0 {
 			reverseProxy["response_buffers"] = p.MaxBufferSizeKB * 1024
 		} else {
-			reverseProxy["response_buffers"] = -1
+			// T-0981 review: never -1. Unlimited buffering lets one large
+			// response use up Caddy's memory (Caddy logs "UNLIMITED
+			// BUFFERING" on load). Past the cap Caddy streams the rest, so
+			// a cap never cuts a response short.
+			reverseProxy["response_buffers"] = defaultResponseBufferBytes
 		}
 	}
-	// v2.9.49: response_buffers_kb — granular per-connection response streaming buffer.
-	// Distinct from buffer_responses: this controls streaming chunk size, not full buffering.
+	// v2.9.49: response_buffers_kb — the same Caddy field as Buffer Full
+	// Response: up to N KB of each upstream response is buffered before it is
+	// sent. When set, it wins over Buffer Full Response.
 	if p.ResponseBuffersKB > 0 {
 		reverseProxy["response_buffers"] = p.ResponseBuffersKB * 1024
 	}
@@ -1190,9 +1193,11 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 	// v2.9.6: per-host trusted proxies — override which upstream IP ranges are
 	// trusted to supply X-Forwarded-For / X-Real-IP headers.
 	if p.TrustedProxies != "" {
-		if tpRanges := parseCIDRList(p.TrustedProxies); len(tpRanges) > 0 {
+		if tpRanges := trustedProxyList(p.TrustedProxies); len(tpRanges) > 0 {
 			// T-0980: reverse_proxy.trusted_proxies is a plain list of
 			// CIDRs; the {source,ranges} object made Caddy refuse the config.
+			// T-0981 review: private_ranges is expanded and entries Caddy
+			// would refuse are left out (the form refuses them on save).
 			reverseProxy["trusted_proxies"] = tpRanges
 		}
 	}
@@ -1453,7 +1458,7 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 		}
 	}
 	// v2.9.146: deny_path_regexp — reject requests whose full path matches a custom regex (403).
-	if p.DenyPathRegexp != "" {
+	if validRouteRegexp(p.DenyPathRegexp) {
 		handlers = append(handlers, map[string]any{
 			"handler": "subroute",
 			"routes": []any{map[string]any{
@@ -1530,7 +1535,7 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 		}
 		// v2.9.138: compression_exclude_regexp — skip compression for paths matching this regexp.
 		// Wrap the encode handler in a subroute that fires only for non-matching paths.
-		if p.CompressionExcludeRegexp != "" {
+		if validRouteRegexp(p.CompressionExcludeRegexp) {
 			handlers = append(handlers, map[string]any{
 				"handler": "subroute",
 				"routes": []any{map[string]any{
@@ -2060,7 +2065,7 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 		})
 	}
 	// v2.9.178: deny_user_agent_regexp — block requests whose User-Agent matches the regexp with 403.
-	if p.DenyUserAgentRegexp != "" {
+	if validRouteRegexp(p.DenyUserAgentRegexp) {
 		handlers = append(handlers, map[string]any{
 			"handler": "subroute",
 			"routes": []any{
@@ -2403,7 +2408,7 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 		})
 	}
 	// v2.9.245: deny_referer_regexp — return 403 when Referer header matches the regexp.
-	if p.DenyRefererRegexp != "" {
+	if validRouteRegexp(p.DenyRefererRegexp) {
 		handlers = append(handlers, map[string]any{
 			"handler": "subroute",
 			"routes": []any{
@@ -2682,15 +2687,21 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 		})
 	}
 	// v2.9.196: block_query_param_regexp — return 403 when the request's raw query string matches the regexp.
-	if p.BlockQueryParamRegexp != "" {
+	if validRouteRegexp(p.BlockQueryParamRegexp) {
 		handlers = append(handlers, map[string]any{
 			"handler": "subroute",
 			"routes": []any{
 				map[string]any{
 					"match": []any{
 						map[string]any{
-							// T-0980: CEL has no `matches` operator; it is a method.
-							"expression": "{http.request.uri.query}.matches(" + celString(p.BlockQueryParamRegexp) + ")",
+							// T-0981 review: vars_regexp, not CEL. Caddy expands
+							// {placeholders} inside a CEL string literal before
+							// parsing it, so a regexp with braces in it made Caddy
+							// refuse the whole config. vars_regexp reads the
+							// placeholder key and never expands the pattern.
+							"vars_regexp": map[string]any{
+								"{http.request.uri.query}": map[string]any{"pattern": p.BlockQueryParamRegexp},
+							},
 						},
 					},
 					"handle": []any{
@@ -3443,7 +3454,7 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 		}
 	}
 	// v2.9.78: block_ua_regexp — block requests whose User-Agent matches the Go regexp (403).
-	if p.BlockUARegexp != "" {
+	if validRouteRegexp(p.BlockUARegexp) {
 		handlers = append(handlers, map[string]any{
 			"handler": "subroute",
 			"routes": []any{
@@ -3460,7 +3471,7 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 		})
 	}
 	// v2.9.107: block_referer_regexp — block requests whose Referer header matches the Go regexp (hotlink protection).
-	if p.BlockRefererRegexp != "" {
+	if validRouteRegexp(p.BlockRefererRegexp) {
 		handlers = append(handlers, map[string]any{
 			"handler": "subroute",
 			"routes": []any{
@@ -4799,9 +4810,86 @@ func pemToRootCAPool(src string) []any {
 	}
 }
 
-// celString quotes s as a CEL double-quoted string literal (T-0980).
-func celString(s string) string {
-	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`, "\r", `\r`).Replace(s) + `"`
+// defaultResponseBufferBytes caps Buffer Full Response when Max Buffer Size
+// is 0 (T-0981 review). Caddy streams whatever is past the cap.
+const defaultResponseBufferBytes = 16 << 20
+
+// validRouteRegexp reports whether s is a non-empty regexp Caddy can compile.
+// An invalid one makes Caddy refuse the whole server config, so the route
+// leaves that rule out; the form refuses it on save (T-0981 review).
+func validRouteRegexp(s string) bool {
+	if s == "" {
+		return false
+	}
+	_, err := regexp.Compile(s)
+	return err == nil
+}
+
+// RouteRegexpField is a proxy-host field Caddy compiles as a Go regexp.
+type RouteRegexpField struct {
+	Field, Label, Value string
+}
+
+// RouteRegexpFields lists the regexp fields the route builder writes, with
+// their form labels, so the form can check them on save (T-0981 review).
+func RouteRegexpFields(p *models.ProxyHost) []RouteRegexpField {
+	return []RouteRegexpField{
+		{"DenyPathRegexp", "Deny Path Regexp", p.DenyPathRegexp},
+		{"CompressionExcludeRegexp", "Compression Exclude Regexp", p.CompressionExcludeRegexp},
+		{"DenyUserAgentRegexp", "Block User-Agent (Regexp)", p.DenyUserAgentRegexp},
+		{"DenyRefererRegexp", "Block Referer (Regexp)", p.DenyRefererRegexp},
+		{"BlockQueryParamRegexp", "Block Query String (Regexp)", p.BlockQueryParamRegexp},
+		{"BlockUARegexp", "Block User-Agent (Regexp)", p.BlockUARegexp},
+		{"BlockRefererRegexp", "Block Referer (Regexp)", p.BlockRefererRegexp},
+	}
+}
+
+// caddyPrivateRanges is what Caddy's private_ranges shorthand expands to
+// (caddy internal/ranges.go, v2.11.9). JSON config has no shorthand.
+var caddyPrivateRanges = []string{
+	"192.168.0.0/16", "172.16.0.0/12", "10.0.0.0/8", "127.0.0.1/8", "fd00::/8", "::1",
+}
+
+// TrustedProxyEntries splits a Trusted Proxies value the way the route
+// builder does.
+func TrustedProxyEntries(s string) []string { return parseCIDRList(s) }
+
+// TrustedProxyEntryOK reports whether reverse_proxy's trusted_proxies accepts
+// e: an IP, a CIDR, or the private_ranges shorthand (expanded here).
+func TrustedProxyEntryOK(e string) bool {
+	if e == "private_ranges" {
+		return true
+	}
+	if strings.Contains(e, "/") {
+		_, err := netip.ParsePrefix(e)
+		return err == nil
+	}
+	_, err := netip.ParseAddr(e)
+	return err == nil
+}
+
+// trustedProxyList is the Trusted Proxies list as Caddy's JSON takes it:
+// private_ranges expanded, entries Caddy would refuse left out.
+func trustedProxyList(s string) []string {
+	var out []string
+	for _, e := range parseCIDRList(s) {
+		switch {
+		case e == "private_ranges":
+			out = append(out, caddyPrivateRanges...)
+		case TrustedProxyEntryOK(e):
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// caddyLBPolicy maps a stored LB policy onto Caddy's module name: the old
+// random_choice spelling is random_choose in Caddy (T-0980).
+func caddyLBPolicy(s string) string {
+	if s == "random_choice" {
+		return "random_choose"
+	}
+	return s
 }
 
 // zstdLevel maps a gzip-style 1-9 level onto Caddy's zstd presets (T-0980).

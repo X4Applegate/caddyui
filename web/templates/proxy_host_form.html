@@ -1963,7 +1963,7 @@ document.addEventListener('DOMContentLoaded', function() {
         <textarea name="http2_push_paths" rows="3"
           class="w-full rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white px-3 py-1.5 text-sm font-mono"
           placeholder="/style.css&#10;/app.js&#10;/fonts/inter.woff2">{{.Host.HTTP2PushPaths}}</textarea>
-        <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">One resource path per line. Caddy will push these resources to the client via HTTP/2 server push before the upstream response arrives, reducing perceived page-load time. Lines starting with <code>#</code> are ignored.</p>
+        <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">One resource path per line. Caddy offers these to the client with HTTP/2 server push. Chrome and Firefox no longer accept server push, so most browsers ignore it. Lines starting with <code>#</code> are ignored.</p>
       </div>
 
       <!-- v2.9.53: grpc_web_enabled -->
@@ -1990,7 +1990,7 @@ document.addEventListener('DOMContentLoaded', function() {
           class="mt-0.5 w-4 h-4 rounded border-ink-300 text-brand-600 focus:ring-brand-500 cursor-pointer">
         <span>
           <span class="text-sm font-medium text-ink-800">Buffer Full Response</span>
-          <span class="block text-xs text-ink-500 mt-0.5">Buffer the complete upstream response before forwarding (frees upstream connections faster). Sent to Caddy as response_buffers; Response Buffers (KB), if set, takes precedence.</span>
+          <span class="block text-xs text-ink-500 mt-0.5">Buffer the upstream response before forwarding it, up to Max Buffer Size (16 MiB if that is 0); Caddy streams anything larger. Frees upstream connections faster. Don't use it for WebSockets, Server-Sent Events or other streaming responses: WebSocket upgrades fail and streams stall while Caddy buffers. Sent to Caddy as response_buffers; Response Buffer Size (KB), if set, takes precedence.</span>
         </span>
       </label>
 
@@ -2017,7 +2017,7 @@ document.addEventListener('DOMContentLoaded', function() {
         <input type="number" name="response_buffers_kb" value="{{.Host.ResponseBuffersKB}}"
           class="w-32 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white px-3 py-1.5 text-sm"
           min="0" placeholder="0 = default">
-        <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Per-connection streaming response buffer size in KB (0 = Caddy default). Distinct from "Buffer Responses" — controls chunk size, not full buffering.</p>
+        <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Buffers up to this many KB of each upstream response before sending it (Caddy <code>response_buffers</code>; 0 = no buffering). Same Caddy setting as Buffer Full Response, and this value wins. Breaks WebSockets and streaming responses, like Buffer Full Response.</p>
       </div>
 
       <!-- v2.9.70: upstream_read_buffer_size_kb -->
@@ -3563,7 +3563,7 @@ document.addEventListener('DOMContentLoaded', function() {
         <input type="text" name="trusted_proxies" value="{{.Host.TrustedProxies}}"
           placeholder="10.0.0.0/8, 172.16.0.0/12"
           class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition">
-        <p class="text-xs text-ink-500 mt-1.5">Comma-separated CIDRs trusted to supply X-Forwarded-For headers (overrides global setting)</p>
+        <p class="text-xs text-ink-500 mt-1.5">IPs or CIDRs, comma-separated (<code>private_ranges</code> for all private ranges), whose X-Forwarded-* headers are passed on to the upstream. Adds to the global trusted proxies. It does not change the client IP that access lists and blocklists use (Settings › Security).</p>
       </div>
     </div>
   </details>

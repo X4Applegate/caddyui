@@ -11,9 +11,10 @@ import (
 	"github.com/X4Applegate/caddyui/internal/models"
 )
 
-// Keep-alive settings the export maps (T-0947). Probe count, max lifetime
-// and max conns per host are left out of the live comparison: live writes
-// them as keep_alive fields Caddy v2.11.9 rejects (T-0975).
+// Keep-alive settings the export maps (T-0947). Probe count and max lifetime
+// have no Caddy setting, so neither the export nor the live route writes them
+// (T-0975). Max conns per host is compared separately, as
+// transport.max_conns_per_host (T-0981 review).
 var keepAliveCases = []struct {
 	name string
 	set  func(*models.ProxyHost)
@@ -100,5 +101,23 @@ func TestExportKeepAliveAdaptsLikeLiveRoute(t *testing.T) {
 				t.Fatalf("keep_alive differs from the live route\nexport: %s\n  live: %s\n%s", gb, wb, out)
 			}
 		})
+	}
+	// T-0981 review: max conns per host lives on the transport, not in
+	// keep_alive, so the loop above can't see it drift.
+	for _, n := range []int{0, 9} {
+		p := keepAliveHost(func(p *models.ProxyHost) { p.MaxConnsPerHost = n; p.KeepaliveConns = 4 })
+		out := RenderProxyHostCaddyfile(p)
+		exported := findReverseProxy(adaptText(t, bin, out))
+		live := findReverseProxy(liveProxyRoute(t, bin, p))
+		if exported == nil || live == nil {
+			t.Fatalf("no reverse_proxy handler (exported %v, live %v)", exported, live)
+		}
+		maxConns := func(rp map[string]any) any {
+			tr, _ := rp["transport"].(map[string]any)
+			return normaliseJSON(t, tr["max_conns_per_host"])
+		}
+		if got, want := maxConns(exported), maxConns(live); !reflect.DeepEqual(got, want) {
+			t.Fatalf("max_conns_per_host=%d: export %v, live %v\n%s", n, got, want, out)
+		}
 	}
 }
