@@ -4714,10 +4714,18 @@ func BuildWAFDirectives(w *models.WAFSettings) string {
 }
 
 // BuildWAFHandler is the coraza-caddy handler (module http.handlers.waf).
+//
+// load_owasp_crs is always true (T-0981): in coraza-caddy it only mounts the
+// embedded rule files so "@" includes resolve; it loads no rules by itself.
+// BuildWAFDirectives always includes @coraza.conf-recommended, so with it
+// false a profile with the Core Rule Set off made Caddy refuse the whole
+// config ("open @coraza.conf-recommended: no such file or directory"). The
+// CRS rules are still loaded only by the "Include @owasp_crs/*.conf" line,
+// which BuildWAFDirectives writes only when CRS is on.
 func BuildWAFHandler(w *models.WAFSettings) map[string]any {
 	return map[string]any{
 		"handler":        "waf",
-		"load_owasp_crs": w.CRS,
+		"load_owasp_crs": true,
 		"directives":     BuildWAFDirectives(w),
 	}
 }
