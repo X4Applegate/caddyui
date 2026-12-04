@@ -416,6 +416,7 @@ check "17c names libinjection-go as [VIOLATED]"        "1" "$(out | grep '\[VIOL
 mk_g17c "$WORK/G17c2" v0.3.6 v1.0.3 v1.0.3 v1.0.3
 run "$REPO/Dockerfile.caddy" "$WORK/G17c2"
 check "17c libinjection-go v0.3.6 (XSS bypass still open) -> rc=1" "1" "$(rc)"
+check "17c names libinjection-go v0.3.6 as [VIOLATED]"  "1" "$(out | grep '\[VIOLATED\]' | grep -c 'libinjection-go')"
 mk_g17c "$WORK/G17c3" v0.3.7 v1.0.1 v1.0.3 v1.0.3
 run "$REPO/Dockerfile.caddy" "$WORK/G17c3"
 check "17c jsonpointer back at v1.0.1 -> rc=1"          "1" "$(rc)"

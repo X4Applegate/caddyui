@@ -310,7 +310,7 @@
 #     405 for go-openapi/validate as a control), i.e. dead-code eliminated.
 #     jsonreference's own maintainer rates GHSA-5x36 low because a go1.26+
 #     build rejects the crafted host unless built with
-#     GODEBUG=urlstrictcolumns=0, and this binary records no DefaultGODEBUG
+#     GODEBUG=urlstrictcolons=0, and this binary records no DefaultGODEBUG
 #     override. So these three are PROPHYLACTIC floors, taken because they
 #     are free: patch-level tags, no API change at the call sites above, no
 #     downgrade, module set unchanged.
