@@ -301,7 +301,9 @@ echo "=== 17. against the REAL Dockerfile and the REAL measured graph ==="
 # directive (T-0637) after this case was written, I182 added a `security`
 # floor on aws-sdk-go-v2/service/route53, T-0753 repinned crowdsec to v1.8.1
 # and go-jose to v4.1.9, and T-0905 put T-0840's otel/sdk/log and x/crypto
-# floors under `security` directives (they had been hand-rolled greps). Because a floor whose module has no
+# floors under `security` directives (they had been hand-rolled greps), and
+# T-0973 added four more `security` floors (libinjection-go and three
+# go-openapi modules, all CVE-less GitHub-only advisories). Because a floor whose module has no
 # row in the graph is a hard error rather than a pass — correctly, that is the
 # fail-open shape assert-floor-versions.sh exists to remove — each drift
 # surfaced as failures here rather than as a silent miscount. Keeping this case
@@ -322,6 +324,10 @@ github.com/aws/aws-sdk-go-v2/service/route53	v1.59.4
 github.com/caddy-dns/route53	v1.6.2
 go.opentelemetry.io/otel/sdk/log	v1.47.0
 golang.org/x/crypto	v0.59.0
+github.com/corazawaf/libinjection-go	v0.3.7
+github.com/go-openapi/jsonpointer	v1.0.3
+github.com/go-openapi/jsonreference	v1.0.3
+github.com/go-openapi/validate	v1.0.3
 EOF
 run "$REPO/Dockerfile.caddy" "$WORK/G17"
 check "rc=0"                      "0" "$(rc)"
@@ -329,8 +335,8 @@ check "no divergence left"        "0" "$(out | grep -c '\[DIVERGED\]')"
 check "no parse error"            "0" "$(err | grep -c 'ERROR')"
 # The coverage assertion. A regression that drops a directive would still
 # exit 0 with a clean-looking report, so the COUNT is checked explicitly.
-check "all 8 declared floors checked" "1" "$(out | grep -c '8 floor(s) checked')"
-check "all 8 are [ok]"                "8" "$(out | grep -c '\[ok\]')"
+check "all 12 declared floors checked" "1" "$(out | grep -c '12 floor(s) checked')"
+check "all 12 are [ok]"                "12" "$(out | grep -c '\[ok\]')"
 # The publish paths pass --strict (T-0753), so the live file must satisfy the
 # strict reading too. If it does not, every release fails — which is a thing to
 # learn here rather than from a red pipeline.
@@ -355,6 +361,10 @@ github.com/aws/aws-sdk-go-v2/service/route53	v1.59.4
 github.com/caddy-dns/route53	v1.6.2
 go.opentelemetry.io/otel/sdk/log	$2
 golang.org/x/crypto	$3
+github.com/corazawaf/libinjection-go	v0.3.7
+github.com/go-openapi/jsonpointer	v1.0.3
+github.com/go-openapi/jsonreference	v1.0.3
+github.com/go-openapi/validate	v1.0.3
 EOG
 }
 mk_g17 "$WORK/G17b1" v0.22.0 v0.59.0
@@ -373,6 +383,63 @@ run "$REPO/Dockerfile.caddy" "$WORK/G17b3" --strict
 check "17b ...which --strict (publish) refuses"      "1" "$(rc)"
 
 echo
+echo "=== 17c. T-0973's four floors hold against the PRE-FIX graph (GitHub-only advisories) ==="
+# libinjection-go v0.3.3 and go-openapi jsonpointer v1.0.1, jsonreference
+# v1.0.1 and validate v1.0.0 are what the :stable binary linked before T-0973
+# (measured with `go version -m`). Their advisories are CVE-less and absent
+# from OSV, so no scanner in this repo can flag a regression to them: the
+# directive is the ONLY thing that would. Each one, put back at its pre-fix
+# version with every other floor satisfied, must fail the build on its own and
+# be named; all four together must give four violations, not one.
+mk_g17c() { # $1=dest $2=libinjection $3=jsonpointer $4=jsonreference $5=validate
+  mk_graph "$1" <<EOG
+github.com/crowdsecurity/crowdsec	v1.8.1
+golang.org/x/net	v0.62.0
+github.com/go-chi/chi/v5	v5.5.0
+github.com/go-jose/go-jose/v4	v4.1.9
+github.com/aws/aws-sdk-go-v2/service/route53	v1.59.4
+github.com/caddy-dns/route53	v1.6.2
+go.opentelemetry.io/otel/sdk/log	v1.47.0
+golang.org/x/crypto	v0.59.0
+github.com/corazawaf/libinjection-go	$2
+github.com/go-openapi/jsonpointer	$3
+github.com/go-openapi/jsonreference	$4
+github.com/go-openapi/validate	$5
+EOG
+}
+mk_g17c "$WORK/G17c1" v0.3.3 v1.0.3 v1.0.3 v1.0.3
+run "$REPO/Dockerfile.caddy" "$WORK/G17c1"
+check "17c libinjection-go back at v0.3.3 -> rc=1"     "1" "$(rc)"
+check "17c names libinjection-go as [VIOLATED]"        "1" "$(out | grep '\[VIOLATED\]' | grep -c 'libinjection-go')"
+# One below the pin, not just the old version: v0.3.4 cleared the HIGH but not
+# the IsXSS bypass, so a floor that accepted it would be half a fix.
+mk_g17c "$WORK/G17c2" v0.3.6 v1.0.3 v1.0.3 v1.0.3
+run "$REPO/Dockerfile.caddy" "$WORK/G17c2"
+check "17c libinjection-go v0.3.6 (XSS bypass still open) -> rc=1" "1" "$(rc)"
+check "17c names libinjection-go v0.3.6 as [VIOLATED]"  "1" "$(out | grep '\[VIOLATED\]' | grep -c 'libinjection-go')"
+mk_g17c "$WORK/G17c3" v0.3.7 v1.0.1 v1.0.3 v1.0.3
+run "$REPO/Dockerfile.caddy" "$WORK/G17c3"
+check "17c jsonpointer back at v1.0.1 -> rc=1"          "1" "$(rc)"
+check "17c names jsonpointer as [VIOLATED]"             "1" "$(out | grep '\[VIOLATED\]' | grep -c 'go-openapi/jsonpointer')"
+mk_g17c "$WORK/G17c4" v0.3.7 v1.0.3 v1.0.1 v1.0.3
+run "$REPO/Dockerfile.caddy" "$WORK/G17c4"
+check "17c jsonreference back at v1.0.1 -> rc=1"        "1" "$(rc)"
+check "17c names jsonreference as [VIOLATED]"           "1" "$(out | grep '\[VIOLATED\]' | grep -c 'go-openapi/jsonreference')"
+mk_g17c "$WORK/G17c5" v0.3.7 v1.0.3 v1.0.3 v1.0.0
+run "$REPO/Dockerfile.caddy" "$WORK/G17c5"
+check "17c validate back at v1.0.0 -> rc=1"             "1" "$(rc)"
+check "17c names validate as [VIOLATED]"                "1" "$(out | grep '\[VIOLATED\]' | grep -c 'go-openapi/validate')"
+mk_g17c "$WORK/G17c6" v0.3.3 v1.0.1 v1.0.1 v1.0.0
+run "$REPO/Dockerfile.caddy" "$WORK/G17c6"
+check "17c the whole pre-fix graph -> rc=1"            "1" "$(rc)"
+check "17c ...with all four counted, not one"          "4" "$(out | grep -c '\[VIOLATED\]')"
+# Control: the same helper at the pinned versions passes under --strict, so
+# the violations above come from the versions and not from the fixture.
+mk_g17c "$WORK/G17c7" v0.3.7 v1.0.3 v1.0.3 v1.0.3
+run "$REPO/Dockerfile.caddy" "$WORK/G17c7" --strict
+check "17c control at the pins -> rc=0 under --strict" "0" "$(rc)"
+
+echo
 echo "=== 18. the live Dockerfile is readable by the WATCHER too ==="
 # The two scripts parse the same directives. A `security` kind the watcher
 # rejects would turn the weekly run into verdict=error, so the Dockerfile
@@ -384,7 +451,7 @@ if "$REPO/scripts/check-pinned-modules.sh" --dockerfile "$REPO/Dockerfile.caddy"
 # compares "0\n0" against "0". Count through wc instead, which always exits 0.
 check "no unknown-kind error" "0" \
   "$(grep 'unknown .*pin-watch' "$WORK/w18/errors.txt" 2>/dev/null | wc -l | tr -d ' ')"
-check "6 security pins recorded" "6" \
+check "10 security pins recorded" "10" \
   "$(wc -l < "$WORK/w18/security-pins.tsv" 2>/dev/null | tr -d ' ')"
 
 echo

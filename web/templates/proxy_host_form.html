@@ -473,7 +473,7 @@ document.addEventListener('DOMContentLoaded', function() {
             class="w-4 h-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500">
           <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Enable Brotli Compression</span>
         </label>
-        <p class="text-xs text-gray-500 dark:text-gray-400">Include the <code>br</code> (brotli) encoding in the compression handler alongside gzip and zstd. Brotli typically achieves better compression ratios than gzip. Requires <strong>Compression</strong> to be enabled.</p>
+        <p class="text-xs text-gray-500 dark:text-gray-400">Has no effect: neither Caddy nor the CaddyUI Caddy image includes a brotli encoder, so CaddyUI does not send this to Caddy. It is kept only so existing values are not lost.</p>
       </div>
 
       <!-- v2.9.104: strip_accept_encoding -->
@@ -893,7 +893,7 @@ document.addEventListener('DOMContentLoaded', function() {
         <input type="text" name="lb_cookie_path" value="{{.Host.LBCookiePath}}"
           class="w-48 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white px-3 py-1.5 text-sm font-mono"
           placeholder="/ (default)">
-        <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Scope the sticky-session cookie to a sub-path (e.g. <code>/api</code>). Only applies when Sticky Sessions is enabled.</p>
+        <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Has no effect: Caddy has no setting for this, so CaddyUI does not send it to Caddy. It is kept only so existing values are not lost.</p>
       </div>
 
       <!-- v2.9.83: lb_cookie_secret -->
@@ -910,7 +910,7 @@ document.addEventListener('DOMContentLoaded', function() {
           <input type="checkbox" name="lb_cookie_httponly" {{if .Host.LBCookieHTTPOnly}}checked{{end}} class="rounded border-gray-300 dark:border-gray-600">
           Cookie HttpOnly
         </label>
-        <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Set the HttpOnly flag on the sticky-session load-balancing cookie.</p>
+        <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Has no effect: Caddy has no setting for this, so CaddyUI does not send it to Caddy. It is kept only so existing values are not lost.</p>
       </div>
 
       <!-- v2.9.123: lb_cookie_secure -->
@@ -919,7 +919,7 @@ document.addEventListener('DOMContentLoaded', function() {
           <input type="checkbox" name="lb_cookie_secure" {{if .Host.LBCookieSecure}}checked{{end}} class="rounded border-gray-300 dark:border-gray-600">
           Cookie Secure
         </label>
-        <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Set the Secure flag on the sticky-session load-balancing cookie (only sent over HTTPS).</p>
+        <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Has no effect: Caddy has no setting for this, so CaddyUI does not send it to Caddy. It is kept only so existing values are not lost.</p>
       </div>
 
       <!-- v2.9.124: lb_cookie_same_site -->
@@ -931,7 +931,7 @@ document.addEventListener('DOMContentLoaded', function() {
           <option value="Lax" {{if eq .Host.LBCookieSameSite "Lax"}}selected{{end}}>Lax</option>
           <option value="None" {{if eq .Host.LBCookieSameSite "None"}}selected{{end}}>None</option>
         </select>
-        <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">SameSite attribute for the sticky-session cookie.</p>
+        <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Has no effect: Caddy has no setting for this, so CaddyUI does not send it to Caddy. It is kept only so existing values are not lost.</p>
       </div>
 
       <!-- v2.9.133: lb_cookie_max_age_sec -->
@@ -958,7 +958,7 @@ document.addEventListener('DOMContentLoaded', function() {
         <input type="text" name="lb_retry_on" value="{{.Host.LBRetryOn}}"
           class="w-56 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white px-3 py-1.5 text-sm font-mono"
           placeholder="error,5xx,connect_error">
-        <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Comma-separated retry trigger conditions. Options: error, 5xx, 4xx, connect_error, timeout, reset</p>
+        <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Has no effect: Caddy has no setting for this, so CaddyUI does not send it to Caddy. It is kept only so existing values are not lost.</p>
       </div>
 
       <div class="grid grid-cols-2 gap-3">
@@ -1077,7 +1077,7 @@ document.addEventListener('DOMContentLoaded', function() {
       <div>
         <label class="block text-sm font-medium text-ink-800 mb-1.5">Request body read timeout <span class="text-ink-400 font-normal">(seconds, 0 = unlimited)</span></label>
         <input type="number" name="request_body_read_timeout_sec" value="{{.Host.RequestBodyReadTimeoutSec}}" min="0" placeholder="0" class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition" />
-        <p class="text-xs text-ink-400 mt-1.5">How long to wait for the client to finish sending the request body. Guards against slow-body attacks. 0 means no limit.</p>
+        <p class="text-xs text-ink-400 mt-1.5">Has no effect: Caddy's request_body handler has no read timeout, so CaddyUI does not send this value to Caddy. It is kept only so existing values are not lost.</p>
       </div>
 
       {{/* v2.9.3: Upstream response timeout */}}
@@ -1146,7 +1146,7 @@ document.addEventListener('DOMContentLoaded', function() {
           value="{{.Host.UpstreamResolveTimeoutSec}}"
           placeholder="0 = Caddy default"
           class="w-36 text-sm px-3 py-1.5 rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500">
-        <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Timeout in seconds for DNS resolution when a custom DNS Resolver is configured. 0 = Caddy default.</p>
+        <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Has no effect: Caddy's upstream resolver has no timeout setting, so CaddyUI does not send this value to Caddy. It is kept only so existing values are not lost.</p>
       </div>
 
       <!-- v2.9.65: path_matcher_type -->
@@ -1276,7 +1276,7 @@ document.addEventListener('DOMContentLoaded', function() {
       <div>
         <label class="block text-sm font-medium text-ink-800 mb-1.5">Max connection duration <span class="text-ink-400 font-normal">(seconds, 0 = unlimited)</span></label>
         <input type="number" name="max_conn_duration_sec" value="{{.Host.MaxConnDurationSec}}" min="0" placeholder="0" class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition" />
-        <p class="text-xs text-ink-400 mt-1.5">Maximum lifetime of an upstream TCP connection before Caddy replaces it. Useful with cloud load balancers (e.g. AWS ALB) that forcibly close long-lived idle connections.</p>
+        <p class="text-xs text-ink-400 mt-1.5">Has no effect: Caddy has no maximum lifetime for upstream connections, so CaddyUI does not send this value to Caddy. It is kept only so existing values are not lost. To recycle idle connections, use the keep-alive idle timeout.</p>
       </div>
 
       <!-- v2.9.42: upstream_max_resp_header_kb -->
@@ -1294,7 +1294,7 @@ document.addEventListener('DOMContentLoaded', function() {
         <input type="number" name="tls_handshake_timeout_sec" value="{{.Host.TLSHandshakeTimeoutSec}}"
           class="w-32 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white px-3 py-1.5 text-sm"
           min="0" placeholder="0 = default">
-        <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Timeout for the TLS handshake with the upstream server (0 = Caddy default). Only applies when using HTTPS upstream.</p>
+        <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Timeout for the TLS handshake with the upstream server (0 = Caddy default). Only applies when the upstream uses TLS (HTTPS upstream or another upstream TLS option is set).</p>
       </div>
 
       <!-- v2.9.48: expect_continue_timeout_sec -->
@@ -1311,7 +1311,7 @@ document.addEventListener('DOMContentLoaded', function() {
           <input type="checkbox" name="decompress_response" {{if .Host.DecompressResponse}}checked{{end}} class="h-4 w-4 rounded border-ink-300 text-brand-600 focus:ring-brand-500" />
           <span class="text-sm font-medium text-ink-800">Decompress upstream responses</span>
         </label>
-        <span class="text-xs text-ink-400">When enabled, Caddy decompresses gzip/brotli responses from the upstream before forwarding to the client. Useful when transforming response bodies.</span>
+        <span class="text-xs text-ink-400">Has no effect: Caddy's reverse proxy has no option to decompress upstream responses, so CaddyUI does not send this to Caddy. It is kept only so existing values are not lost.</span>
       </div>
 
       <div class="flex items-center gap-3">
@@ -1577,7 +1577,7 @@ document.addEventListener('DOMContentLoaded', function() {
           <input type="text" name="health_check_tls_server_name" value="{{.Host.HealthCheckTLSServerName}}"
             class="w-64 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white px-3 py-1.5 text-sm font-mono"
             placeholder="e.g. backend.internal">
-          <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">TLS SNI override used for active health check probe connections. Leave empty to use the upstream host.</p>
+          <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Has no effect: Caddy has no setting for this, so CaddyUI does not send it to Caddy. It is kept only so existing values are not lost.</p>
         </div>
         <!-- v2.9.151: health_check_tls_insecure_skip_verify -->
         <div class="mb-4 flex items-center gap-3">
@@ -1586,7 +1586,7 @@ document.addEventListener('DOMContentLoaded', function() {
               class="w-4 h-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500">
             <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Health Check: Skip TLS Verification</span>
           </label>
-          <p class="text-xs text-gray-500 dark:text-gray-400">Skip TLS certificate verification for active health check probe connections. Useful when backend has a self-signed certificate.</p>
+          <p class="text-xs text-gray-500 dark:text-gray-400">Has no effect: Caddy has no setting for this, so CaddyUI does not send it to Caddy. It is kept only so existing values are not lost.</p>
         </div>
         {{if and .User (eq .User.Role "admin")}}
         <label class="flex items-center gap-3 cursor-pointer">
@@ -1897,7 +1897,7 @@ document.addEventListener('DOMContentLoaded', function() {
         <input type="number" min="0" name="upstream_keepalive_probes" value="{{.Host.UpstreamKeepaliveProbes}}"
           placeholder="0"
           class="w-32 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white px-3 py-1.5 text-sm">
-        <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Number of TCP keepalive probes for upstream connections. 0 = OS default.</p>
+        <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Has no effect: Caddy has no setting for the TCP keepalive probe count, so CaddyUI does not send this value to Caddy. It is kept only so existing values are not lost.</p>
       </div>
 
       <div>
@@ -1912,7 +1912,7 @@ document.addEventListener('DOMContentLoaded', function() {
         <label class="block text-xs font-medium text-ink-700 mb-1">Keepalive Max Lifetime (seconds) <span class="text-ink-400 font-normal">(0 = no limit)</span></label>
         <input type="number" name="upstream_keepalive_max_lifetime_sec" min="0" value="{{.Host.UpstreamKeepaliveMaxLifetimeSec}}"
           class="w-32 rounded-lg border border-ink-200 px-3 py-2 text-sm bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition">
-        <p class="text-xs text-ink-500 mt-1">Maximum duration a keepalive connection is kept before being recycled. 0 = no limit.</p>
+        <p class="text-xs text-ink-500 mt-1">Has no effect: Caddy has no maximum lifetime for keepalive connections, so CaddyUI does not send this value to Caddy. It is kept only so existing values are not lost.</p>
       </div>
 
       <div>
@@ -1930,7 +1930,7 @@ document.addEventListener('DOMContentLoaded', function() {
       <div>
         <label class="block text-sm font-medium text-ink-800 mb-1.5">Retry status codes <span class="text-ink-400 font-normal">(optional)</span></label>
         <input type="text" name="retry_status_codes" value="{{.Host.RetryStatusCodes}}" placeholder="502,503,504" class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition" />
-        <p class="text-xs text-ink-400 mt-1.5">Comma-separated HTTP status codes that trigger a retry to the next upstream. Requires at least 2 upstreams or upstream_retries &gt; 0.</p>
+        <p class="text-xs text-ink-400 mt-1.5">Has no effect: Caddy has no setting for this, so CaddyUI does not send it to Caddy. It is kept only so existing values are not lost.</p>
       </div>
 
       <label class="flex items-center gap-3 cursor-pointer">
@@ -1963,7 +1963,7 @@ document.addEventListener('DOMContentLoaded', function() {
         <textarea name="http2_push_paths" rows="3"
           class="w-full rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white px-3 py-1.5 text-sm font-mono"
           placeholder="/style.css&#10;/app.js&#10;/fonts/inter.woff2">{{.Host.HTTP2PushPaths}}</textarea>
-        <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">One resource path per line. Caddy will push these resources to the client via HTTP/2 server push before the upstream response arrives, reducing perceived page-load time. Lines starting with <code>#</code> are ignored.</p>
+        <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">One resource path per line. Caddy offers these to the client with HTTP/2 server push. Chrome and Firefox no longer accept server push, so most browsers ignore it. Lines starting with <code>#</code> are ignored.</p>
       </div>
 
       <!-- v2.9.53: grpc_web_enabled -->
@@ -1972,7 +1972,7 @@ document.addEventListener('DOMContentLoaded', function() {
     class="rounded border-gray-300 dark:border-gray-600 text-blue-600 focus:ring-blue-500 mr-2">
   <label for="grpc_web_enabled" class="text-sm font-medium text-gray-700 dark:text-gray-300">
     gRPC-Web Enabled
-    <span class="text-xs font-normal text-gray-500 dark:text-gray-400 ml-1">— transcode gRPC-Web requests for browser clients to standard gRPC for the upstream</span>
+    <span class="text-xs font-normal text-gray-500 dark:text-gray-400 ml-1">— has no effect: neither Caddy nor the CaddyUI Caddy image includes a gRPC-Web module, so CaddyUI does not send this to Caddy. It is kept only so existing values are not lost.</span>
   </label>
 </div>
 
@@ -1990,7 +1990,7 @@ document.addEventListener('DOMContentLoaded', function() {
           class="mt-0.5 w-4 h-4 rounded border-ink-300 text-brand-600 focus:ring-brand-500 cursor-pointer">
         <span>
           <span class="text-sm font-medium text-ink-800">Buffer Full Response</span>
-          <span class="block text-xs text-ink-500 mt-0.5">Buffer the complete upstream response before forwarding (frees upstream connections faster)</span>
+          <span class="block text-xs text-ink-500 mt-0.5">Buffer the upstream response before forwarding it, up to Max Buffer Size (16 MiB if that is 0); Caddy streams anything larger. Frees upstream connections faster. Don't use it for WebSockets, Server-Sent Events or other streaming responses: WebSocket upgrades fail and streams stall while Caddy buffers. Sent to Caddy as response_buffers; Response Buffer Size (KB), if set, takes precedence.</span>
         </span>
       </label>
 
@@ -2008,7 +2008,7 @@ document.addEventListener('DOMContentLoaded', function() {
         <input type="number" min="0" name="max_buffer_size_kb" value="{{.Host.MaxBufferSizeKB}}"
           placeholder="0"
           class="w-32 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white px-3 py-1.5 text-sm">
-        <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Maximum response buffer size in KB when Buffer Responses is enabled. 0 = unlimited.</p>
+        <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Maximum response buffer size in KB when Buffer Full Response is enabled. 0 = unlimited. Ignored unless Buffer Full Response is on.</p>
       </div>
 
       <!-- v2.9.49: response_buffers_kb -->
@@ -2017,7 +2017,7 @@ document.addEventListener('DOMContentLoaded', function() {
         <input type="number" name="response_buffers_kb" value="{{.Host.ResponseBuffersKB}}"
           class="w-32 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white px-3 py-1.5 text-sm"
           min="0" placeholder="0 = default">
-        <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Per-connection streaming response buffer size in KB (0 = Caddy default). Distinct from "Buffer Responses" — controls chunk size, not full buffering.</p>
+        <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Buffers up to this many KB of each upstream response before sending it (Caddy <code>response_buffers</code>; 0 = no buffering). Same Caddy setting as Buffer Full Response, and this value wins. Breaks WebSockets and streaming responses, like Buffer Full Response.</p>
       </div>
 
       <!-- v2.9.70: upstream_read_buffer_size_kb -->
@@ -2694,7 +2694,7 @@ document.addEventListener('DOMContentLoaded', function() {
           <option value="1.2" {{if eq .Host.UpstreamTLSMaxVersion "1.2"}}selected{{end}}>TLS 1.2</option>
           <option value="1.3" {{if eq .Host.UpstreamTLSMaxVersion "1.3"}}selected{{end}}>TLS 1.3</option>
         </select>
-        <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Maximum TLS protocol version for upstream connections. Leave as default unless the upstream doesn't support TLS 1.3.</p>
+        <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Has no effect: Caddy has no setting for this, so CaddyUI does not send it to Caddy. It is kept only so existing values are not lost.</p>
       </div>
       <!-- v2.9.98: upstream_tls_pins -->
       <div class="mb-4">
@@ -2702,13 +2702,13 @@ document.addEventListener('DOMContentLoaded', function() {
         <textarea name="upstream_tls_pins" rows="3"
           class="w-full rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white px-3 py-1.5 text-sm font-mono"
           placeholder="One SHA-256 SPKI fingerprint per line">{{.Host.UpstreamTLSPins}}</textarea>
-        <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">One Base64-encoded SHA-256 SPKI fingerprint per line to pin the upstream certificate. Requests to upstreams whose certificate does not match will fail. Leave empty to disable pinning.</p>
+        <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Has no effect: Caddy has no setting for this, so CaddyUI does not send it to Caddy. It is kept only so existing values are not lost.</p>
       </div>
       <!-- v2.9.119: upstream_tls_cipher_suites -->
       <div class="mb-4">
         <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">TLS Cipher Suites</label>
         <input type="text" name="upstream_tls_cipher_suites" value="{{.Host.UpstreamTLSCipherSuites}}" placeholder="TLS_AES_128_GCM_SHA256, TLS_CHACHA20_POLY1305_SHA256" class="mt-1 block w-full rounded border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-white shadow-sm text-sm">
-        <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Comma-separated TLS cipher suite names for upstream connections. Leave empty to use defaults.</p>
+        <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Has no effect: Caddy has no setting for this, so CaddyUI does not send it to Caddy. It is kept only so existing values are not lost.</p>
       </div>
       <!-- v2.9.153: upstream_tls_alpn -->
       <div class="mb-4">
@@ -2716,7 +2716,7 @@ document.addEventListener('DOMContentLoaded', function() {
         <input type="text" name="upstream_tls_alpn" value="{{.Host.UpstreamTLSALPN}}"
           class="w-full rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white px-3 py-1.5 text-sm font-mono"
           placeholder="e.g. h2,http/1.1">
-        <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Comma-separated list of ALPN protocols advertised to the upstream during TLS handshake. Leave empty for defaults.</p>
+        <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Has no effect: Caddy has no setting for this, so CaddyUI does not send it to Caddy. It is kept only so existing values are not lost.</p>
       </div>
       <!-- v2.9.166: upstream_tls_server_name_from_host -->
       <div class="mb-4 flex items-center gap-3 sm:col-span-2">
@@ -2734,7 +2734,7 @@ document.addEventListener('DOMContentLoaded', function() {
             class="w-4 h-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500">
           <span class="text-sm font-medium text-gray-700 dark:text-gray-300">TLS Early Data (0-RTT)</span>
         </label>
-        <p class="text-xs text-gray-500 dark:text-gray-400">Enable TLS 1.3 early data (0-RTT) for upstream connections. May reduce latency for repeated connections.</p>
+        <p class="text-xs text-gray-500 dark:text-gray-400">Has no effect: Caddy has no TLS early data (0-RTT) setting for upstream connections, so CaddyUI does not send this to Caddy. It is kept only so existing values are not lost.</p>
       </div>
       <label class="flex items-center gap-2.5 text-sm text-ink-700 cursor-pointer"><input type="checkbox" name="http2_support" data-config-default="checked" {{if .Host.HTTP2Support}}checked{{end}} class="rounded border-ink-300 text-brand-600 focus:ring-brand-500" /> HTTP/2</label>
       <label class="flex items-center gap-2.5 text-sm text-ink-700 cursor-pointer"><input type="checkbox" name="websocket_support" {{if .Host.WebsocketSupport}}checked{{end}} class="rounded border-ink-300 text-brand-600 focus:ring-brand-500" /> WebSocket support</label>
@@ -3563,7 +3563,7 @@ document.addEventListener('DOMContentLoaded', function() {
         <input type="text" name="trusted_proxies" value="{{.Host.TrustedProxies}}"
           placeholder="10.0.0.0/8, 172.16.0.0/12"
           class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition">
-        <p class="text-xs text-ink-500 mt-1.5">Comma-separated CIDRs trusted to supply X-Forwarded-For headers (overrides global setting)</p>
+        <p class="text-xs text-ink-500 mt-1.5">IPs or CIDRs, comma-separated (<code>private_ranges</code> for all private ranges), whose X-Forwarded-* headers are passed on to the upstream. Adds to the global trusted proxies. It does not change the client IP that access lists and blocklists use (Settings › Security).</p>
       </div>
     </div>
   </details>
@@ -3650,7 +3650,7 @@ document.addEventListener('DOMContentLoaded', function() {
           <option value="1.2" {{if eq .Host.UpstreamTLSMinVersion "1.2"}}selected{{end}}>TLS 1.2+</option>
           <option value="1.3" {{if eq .Host.UpstreamTLSMinVersion "1.3"}}selected{{end}}>TLS 1.3 only</option>
         </select>
-        <p class="text-xs text-ink-400 mt-1.5">Minimum TLS protocol version for connections <em>to</em> the upstream. Only applies when the upstream scheme is <span class="font-mono">https</span>.</p>
+        <p class="text-xs text-ink-400 mt-1.5">Has no effect: Caddy has no setting for this, so CaddyUI does not send it to Caddy. It is kept only so existing values are not lost.</p>
       </div>
 
       <div>
