@@ -5,9 +5,14 @@
 #
 # Security pins:
 #   - The FLOOR --with lines (crowdsec/pkg/apiclient, x/net/http2, chi/v5,
-#     go-jose/v4, aws-sdk-go-v2/service/route53, klauspost/compress --
-#     currently the first SIX) are version floors. Keep every floor above the plugin lines, and update this list
-#     when one is added. xcaddy runs `go get` once
+#     go-jose/v4, aws-sdk-go-v2/service/route53, klauspost/compress,
+#     corazawaf/libinjection-go, go-openapi/jsonpointer,
+#     go-openapi/jsonreference, go-openapi/validate -- currently the first
+#     TEN) are version floors. Keep every floor above the plugin lines, and
+#     update this list when one is added. (T-0840's otel/sdk/log and
+#     x/crypto/chacha20 floors sit at the END of the list, after the plugins.
+#     That predates T-0973 and is safe only because no plugin requires more
+#     than those pins; a new floor still belongs up here.) xcaddy runs `go get` once
 #     per --with, in order, and `go get pkg@ver` sets exactly that version, so
 #     they must come first: a plugin fetched after them can still raise these
 #     modules but never lowers them.
@@ -246,6 +251,94 @@
 #     BUILD until this pattern is widened. That is intended -- it fails closed,
 #     and re-taking the decision is the point -- but it is a build break to
 #     expect, not a mystery. Widen the pattern in the same commit as the bump.
+#   - corazawaf/libinjection-go @v0.3.7 and go-openapi/{jsonpointer,
+#     jsonreference,validate} @v1.0.3 (T-0973). FOUR CVE-LESS ADVISORY SETS
+#     that OSV does not hold at all, so Trivy, govulncheck and the image gate
+#     all read these modules clean -- the same blind spot as go-jose (T-0646)
+#     and crowdsec (T-0653). They are visible only in GitHub's per-repository
+#     index: `gh api repos/<owner>/<repo>/security-advisories`. Found by the
+#     T-0951 sweep, measured on the binary from :stable (2026-12-04):
+#       libinjection-go v0.3.3  (coraza v3.8.1 requires exactly this)
+#         GHSA-974q-67pr-5pc2  high    <= 0.3.3  fixed 0.3.4  parseStringCore
+#                              is O(n^2) on a quoted string of backslash
+#                              escapes, ~80 KB pins a core for seconds
+#         GHSA-3xx6-w25q-cx8h  medium  <= 0.3.6  fixed 0.3.7  IsXSS misses a
+#                              javascript: URL split by TAB, CR, `&Tab;` or
+#                              `&NewLine;` (browsers strip those, then run it)
+#       go-openapi/jsonpointer v1.0.1
+#         GHSA-cqr7-r6x2-9cqf  high    v1.0.0..  fixed v1.0.2  panic in the
+#                              default name provider on an embedded pointer
+#         GHSA-m8w9-vj7g-gxgg  medium  v1.0.0..  fixed v1.0.2  panic on Set
+#                              with a nil value
+#       go-openapi/jsonreference v1.0.1
+#         GHSA-5x36-4ggc-m9g9  low     v1.0.1   fixed v1.0.3  O(n^2)
+#                              removeDefaultPort on a crafted $ref host
+#       go-openapi/validate v1.0.0
+#         GHSA-57xm-4xm7-hqm3  medium  <= v1.0.0 fixed v1.0.1  unbounded
+#                              recursion in validate.Spec / AgainstSchema
+#     REACHABILITY IS NOT THE SAME FOR THE TWO GROUPS, so do not summarise
+#     these four as one finding.
+#     libinjection-go IS REACHABLE FROM ANY HTTP CLIENT -- but only on a
+#     Caddy whose operator turned on the Coraza WAF with rules that use
+#     @detectSQLi / @detectXSS, which the OWASP CRS (`load_owasp_crs`) does
+#     (942100, 941100). Then every request argument goes through IsSQLi and
+#     IsXSS. It is linked unconditionally (125 strings in the :stable binary;
+#     parseStringCore, IsXSS and htmlEncodeStartsWith all present). No fleet
+#     host configures Coraza: re-read 2026-12-04 from the RUNNING config
+#     (localhost:2019/config/) inside the caddy container on all six hosts,
+#     six distinct config sizes, 0 `coraza` references on every one. So it
+#     is a fix for CaddyUI users who enable the WAF, not for this fleet.
+#     Measured old vs new for T-0973, each Caddy capped at 1 CPU, payload
+#     `'` + N x `\'` + `'` as one form field against a rule that calls only
+#     @detectSQLi: v0.3.3 took 0.14 / 0.55 / 2.17 / 8.70 s per request at
+#     10 / 20 / 40 / 80 KB (x4 per doubling), v0.3.7 under 2 ms at every
+#     size. Through the full CRS at 40 KB: 2.44 s -> 0.23 s (the rest is
+#     CRS regex work). The TAB, CR and `&Tab;` javascript: hrefs passed a
+#     @detectXSS-only rule on v0.3.3 (200) and are blocked on v0.3.7 (403);
+#     with the full CRS other rules already blocked them on both, so on a
+#     CRS site the XSS half is defence in depth, not a closed hole.
+#     The go-openapi three are LINKED BUT NOT REACHABLE FROM A REQUEST. They
+#     arrive through the crowdsec bouncer: crowdsec pkg/models and
+#     pkg/modelscapi import go-openapi/validate for field helpers (Required,
+#     MaxLength, Pattern, FormatOf, ReadOnly, MinLength -- grep of v1.8.1),
+#     and validate imports spec, loads and analysis, which import jsonpointer
+#     and jsonreference. Nothing in this image hands any of them a document
+#     from a client: the bouncer only exchanges decisions with the operator's
+#     own LAPI, neither it nor pkg/apiclient calls a model Validate() outside
+#     tests, and the two entry points GHSA-57xm names -- validate.Spec and
+#     validate.AgainstSchema -- have 0 strings in the shipped binary (against
+#     405 for go-openapi/validate as a control), i.e. dead-code eliminated.
+#     jsonreference's own maintainer rates GHSA-5x36 low because a go1.26+
+#     build rejects the crafted host unless built with
+#     GODEBUG=urlstrictcolumns=0, and this binary records no DefaultGODEBUG
+#     override. So these three are PROPHYLACTIC floors, taken because they
+#     are free: patch-level tags, no API change at the call sites above, no
+#     downgrade, module set unchanged.
+#     All four are pinned at upstream LATEST (v0.3.7, v1.0.3 x3), not at the
+#     minimum fixed version, because latest builds and has no extra finding.
+#     EXPECT THE WEEKLY WATCHER TO KEEP LISTING THREE OF THEM, and do not read
+#     those rows as live: check-pinned-modules.sh (with a GitHub token, run
+#     2026-12-04 on this build) still shows GHSA-cqr7 and GHSA-m8w9 against
+#     jsonpointer v1.0.3 and GHSA-5x36 against jsonreference v1.0.3, because
+#     GitHub stores their vulnerable range as a BARE VERSION (`v1.0.0`,
+#     `v1.0.1`) with no comparator, which the textual filter cannot prove
+#     excludes v1.0.3 -- the same conservative case as chi's GHSA-vrw8 above.
+#     Their patched_versions are v1.0.2 and v1.0.3, so the pins clear them.
+#     The comparator ranges (libinjection `<= 0.3.3`, `<= 0.3.6`; validate
+#     `<= v1.0.0`) are dropped correctly and do not appear. The same run swept
+#     161 of 236 graph modules and found only crowdsec GHSA-g9hc (below).
+#     validate v1.0.3 raises, by MVS, go-openapi/analysis v1.0.0 -> v1.0.2,
+#     loads v0.25.2 -> v0.25.4, spec v1.0.0 -> v1.0.1 and go.yaml.in/yaml/v3
+#     v3.0.5 -> v3.0.6 -- all patch-level, none carrying a GitHub advisory at
+#     the old or new version (spec's four advisories stop at v0.26.0). Read
+#     the full list from `go version -m` on the artefact, not from here.
+#     These are all `security` pins (minimums, still watched for staleness),
+#     asserted against the BUILT BINARY by assert-floor-versions.sh like every
+#     other security pin, so a later plugin raising any of them stops the
+#     publish paths under FLOOR_STRICT=1 until the pin is re-taken.
+#     Re-check libinjection-go whenever coraza-caddy is bumped: coraza may
+#     then require a newer libinjection, which is fine, but a strict publish
+#     will stop on the divergence until this pin follows it.
 #   - A pin that is behind upstream ON PURPOSE carries a `# pin-watch: floor`
 #     comment immediately above it, read by scripts/check-pinned-modules.sh.
 #     Such a pin is reported under "Intentional floors" with its reason rather
@@ -349,7 +442,8 @@ ARG TARGETARCH
 #     -- no error, no log line, and the requested version is simply not applied.
 #     That makes a pin look present in this file while having no effect, which
 #     is the same shape as the vacuous-grep defect described above. Checked at
-#     the time of writing: all 16 --with paths below, and none is prefixed by
+#     the time of writing: all 24 --with paths below (re-checked when T-0973
+#     added four), and none is prefixed by
 #     `github.com/smallstep/certificates/` or `go.step.sm/crypto/`. Re-run that
 #     comparison when adding a --with; e.g. `--with go.step.sm/crypto/foo@vX`
 #     would be accepted here and then ignored.
@@ -367,6 +461,14 @@ RUN set -o pipefail && GOOS=${TARGETOS} GOARCH=${TARGETARCH} xcaddy build \
     # pin-watch: security pin=v1.59.4 ref=I182 reason=lifts aws-sdk-go-v2/service/route53 past GHSA-3jcv-796g-cpjg (low, no CVE id: the SDK never validated that the configured AWS region is a valid host label before building the endpoint URL, so a bad region value could send API calls to a non-AWS host). The route53 DNS plugin pinned below stays at v1.6.2 (see its floor), and that pulls in service/route53 v1.58.3, which is inside the advisory range (< v1.59.4). The fixed code IS linked: route53.bindRegion and bindEndpointParams are both in the shipped binary. It is low-risk in practice because the region comes from the admin's own Caddy config, and route53 is not configured anywhere in the fleet (see the caddy-dns/route53 floor). v1.59.4 is the exact fixed version, not latest (v1.73.1), on purpose. Its go.mod asks only for aws-sdk-go-v2 v1.39.6, smithy-go v1.23.2, configsources v1.4.13 and endpoints/v2 v2.7.13, all lower than what this image already links, so MVS moves this one module and nothing else. The source diff v1.58.3..v1.59.4 is the region check plus two new us-isob-west-1 enum values and doc comments. GitHub's per-repository index is the only place this advisory appears (it has no CVE id). The watcher's "< v1.108.8" range for it on the aws-sdk-go-v2 umbrella module is service/rds's boundary misattributed (T-0889). EXPECT the watcher to show CVE-2026-89090 against THIS pin, and do not treat it as real. OSV's CVE-2026-89090 record is a GIT range over the whole aws-sdk-go-v2 monorepo (fixed at commit ef3322b8, 2026-03-23), so a commit-scoped query matches any SDK module tagged before that date. Its only vulnerable package is aws/protocol/eventstream, which is absent from both the module graph and the binary (0 strings). The package+version OSV query for service/route53 is clean at v1.58.3, v1.59.4 and v1.73.1. The first route53 tag past that commit is v1.62.5 (also safe by MVS), but it brings about 4.8k lines of generated SDK churn. That trade is the release owner's call, not this floor's. Mark this `security`, not `floor`: it is a minimum, and the weekly watcher should still say it is behind upstream.
     --with github.com/aws/aws-sdk-go-v2/service/route53@v1.59.4 \
     --with github.com/klauspost/compress@v1.20.4 \
+    # pin-watch: security pin=v0.3.7 ref=T-0973 reason=lifts corazawaf/libinjection-go v0.3.3 past GHSA-974q-67pr-5pc2 (high, quadratic parseStringCore on a quoted run of backslash escapes, fixed 0.3.4) and GHSA-3xx6-w25q-cx8h (medium, IsXSS misses a javascript: URL split by TAB, CR or the Tab and NewLine HTML entities, fixed 0.3.7). Both are CVE-less and absent from OSV, so Trivy and the image gate read this module clean. coraza v3.8.1 requires exactly v0.3.3, so without this floor MVS ships the vulnerable version. REACHABLE from any HTTP client, but only where an operator enables the Coraza WAF with detectSQLi or detectXSS rules, which the OWASP CRS uses. No fleet host configures Coraza (running config, all six hosts, 2026-12-04). v0.3.7 is upstream latest and has no dependencies. Full reasoning in the header.
+    --with github.com/corazawaf/libinjection-go@v0.3.7 \
+    # pin-watch: security pin=v1.0.3 ref=T-0973 reason=PROPHYLACTIC: lifts go-openapi/jsonpointer v1.0.1 past GHSA-cqr7-r6x2-9cqf (high, panic in the default name provider on an embedded pointer field) and GHSA-m8w9-vj7g-gxgg (medium, panic on Set with a nil value), both fixed v1.0.2, CVE-less and absent from OSV. Linked via crowdsec pkg/models into go-openapi/validate into spec, but nothing in this image resolves a JSON pointer taken from a request. v1.0.3 is upstream latest. The watcher still lists both GHSAs against v1.0.3 because GitHub gives their range as the bare version v1.0.0 with no comparator. That row is conservative, not live. Full reasoning in the header.
+    --with github.com/go-openapi/jsonpointer@v1.0.3 \
+    # pin-watch: security pin=v1.0.3 ref=T-0973 reason=PROPHYLACTIC: lifts go-openapi/jsonreference v1.0.1 past GHSA-5x36-4ggc-m9g9 (low, quadratic removeDefaultPort on a crafted ref host, fixed v1.0.3), CVE-less and absent from OSV. Same route and same verdict as jsonpointer: linked, but no ref string from a request reaches it. v1.0.3 is upstream latest. The watcher still lists this GHSA against v1.0.3 because GitHub gives its range as the bare version v1.0.1 with no comparator. That row is conservative, not live. Full reasoning in the header.
+    --with github.com/go-openapi/jsonreference@v1.0.3 \
+    # pin-watch: security pin=v1.0.3 ref=T-0973 reason=PROPHYLACTIC: lifts go-openapi/validate v1.0.0 past GHSA-57xm-4xm7-hqm3 (medium, unbounded recursion in validate.Spec and AgainstSchema on deeply nested schemas, fixed v1.0.1), CVE-less and absent from OSV. Not reachable: crowdsec models use only the field helpers, and validate.Spec and validate.AgainstSchema have 0 strings in the shipped binary. v1.0.3 is upstream latest. It raises go-openapi analysis, loads and spec and go.yaml.in/yaml/v3 by MVS, all patch-level. Full reasoning in the header.
+    --with github.com/go-openapi/validate@v1.0.3 \
     --with github.com/caddy-dns/cloudflare@v0.2.4 \
     --with github.com/caddy-dns/porkbun@v0.3.1 \
     --with github.com/caddy-dns/namecheap@v1.0.0 \
@@ -493,7 +595,7 @@ RUN set -o pipefail && GOOS=${TARGETOS} GOARCH=${TARGETARCH} xcaddy build \
 # the build if they drift, which is the point.
 COPY scripts/assert-floor-versions.sh /tmp/assert-floor-versions.sh
 COPY Dockerfile.caddy /tmp/Dockerfile.caddy
-ARG FLOOR_SELFCHECK="github.com/crowdsecurity/crowdsec/pkg/apiclient@v1.8.1 golang.org/x/net/http2@v0.62.0 github.com/go-chi/chi/v5@v5.5.0 github.com/go-jose/go-jose/v4@v4.1.9 github.com/aws/aws-sdk-go-v2/service/route53@v1.59.4 github.com/caddy-dns/route53@v1.6.2 go.opentelemetry.io/otel/sdk/log@v1.47.0 golang.org/x/crypto/chacha20@v0.59.0"
+ARG FLOOR_SELFCHECK="github.com/crowdsecurity/crowdsec/pkg/apiclient@v1.8.1 golang.org/x/net/http2@v0.62.0 github.com/go-chi/chi/v5@v5.5.0 github.com/go-jose/go-jose/v4@v4.1.9 github.com/aws/aws-sdk-go-v2/service/route53@v1.59.4 github.com/corazawaf/libinjection-go@v0.3.7 github.com/go-openapi/jsonpointer@v1.0.3 github.com/go-openapi/jsonreference@v1.0.3 github.com/go-openapi/validate@v1.0.3 github.com/caddy-dns/route53@v1.6.2 go.opentelemetry.io/otel/sdk/log@v1.47.0 golang.org/x/crypto/chacha20@v0.59.0"
 
 # STRICT ON THE PUBLISH PATHS, REPORTING EVERYWHERE ELSE (T-0753).
 #
@@ -523,7 +625,7 @@ ARG FLOOR_SELFCHECK="github.com/crowdsecurity/crowdsec/pkg/apiclient@v1.8.1 gola
 # Hand-kept count of `# pin-watch: floor|security` directives above (T-0906).
 # Fewer parsed directives than this fails the build even if --expect were
 # dropped. Keep it in step with FLOOR_SELFCHECK.
-ARG FLOOR_MIN=8
+ARG FLOOR_MIN=12
 ARG FLOOR_STRICT=0
 RUN set -e; \
     case "$FLOOR_STRICT" in \

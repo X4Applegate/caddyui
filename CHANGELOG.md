@@ -7,6 +7,20 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+### Security
+
+- **Caddy image: `corazawaf/libinjection-go` raised from v0.3.3 to v0.3.7. This only matters if you turn on the Coraza WAF.** Coraza v3.8.1 pulls in v0.3.3, which has two GitHub advisories with no CVE id. OSV doesn't list them, so OSV-based scanners (Trivy included) report nothing:
+  - GHSA-974q-67pr-5pc2 (high): the SQLi check takes quadratic CPU time on a quoted run of backslash escapes.
+  - GHSA-3xx6-w25q-cx8h (medium): `IsXSS` misses a `javascript:` link broken up by TAB, CR or `&Tab;`.
+
+  On a site with the Coraza WAF and rules that use `@detectSQLi`/`@detectXSS` (the OWASP CRS does), any client can reach both. We measured them with Caddy limited to one CPU:
+  - An 80 KB form field took 8.7 s per request under a rule that only calls the SQLi check, and 1.3 ms with the fix.
+  - Through the full CRS, a 40 KB field went from 2.4 s to 0.23 s.
+  - The TAB, CR and `&Tab;` links got past an XSS-only rule before the fix and are blocked after it. Other CRS rules already blocked them before the fix.
+
+  Sites without the WAF are not affected. [[T-0973]]
+- **Caddy image: `go-openapi/jsonpointer`, `jsonreference` and `validate` raised to v1.0.3 as a precaution.** The CrowdSec bouncer's API models pull these in. They carry GitHub-only advisories: GHSA-cqr7-r6x2-9cqf, GHSA-m8w9-vj7g-gxgg, GHSA-5x36-4ggc-m9g9 and GHSA-57xm-4xm7-hqm3. We found no path from a request to the affected code in this image: the bouncer only talks to your own CrowdSec LAPI, and the affected `validate.Spec`/`AgainstSchema` functions are not compiled in. Go's minimal version selection also raises `go-openapi/analysis` to v1.0.2, `loads` to v0.25.4, `spec` to v1.0.1 and `go.yaml.in/yaml/v3` to v3.0.6. The image links the same modules otherwise, `caddy list-modules --versions` is unchanged, and the build checks all four new minimums against the built binary. [[T-0973]]
+
 ### Fixed
 
 - **Caddyfile export: a host with SSL on and Force SSL off is served on plain HTTP too, as it is live.** The export wrote a plain address, so Caddy redirected `:80` to HTTPS where CaddyUI serves the host without a redirect. It now writes `http://` and `https://` addresses, or, for a host with certificate files (Caddy refuses a `tls` line in a site that also listens on HTTP), the HTTPS site plus a plain `http://` copy of it. Addresses with a port are unchanged; client-certificate hosts, and hosts whose Advanced config has a `tls` directive (which Caddy refuses in a site on HTTP), stay HTTPS-only with a note. [[T-0947]]
