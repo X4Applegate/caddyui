@@ -7,6 +7,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+## [2.68.23] - 2026-12-04 - Proxy-host settings Caddy rejected, WAF without the Core Rule Set, Caddy image security floors
+
 ### Security
 
 - **Caddy image: `corazawaf/libinjection-go` raised from v0.3.3 to v0.3.7. This only matters if you turn on the Coraza WAF.** Coraza v3.8.1 pulls in v0.3.3, which has two GitHub advisories with no CVE id. They are in neither OSV nor GitHub's global advisory database, so scanners (Trivy included) report nothing:
@@ -35,7 +37,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
   - **Behaviour change, sticky-cookie Max Age:** this was the one setting Caddy accepted before, but it read the number as nanoseconds, so sticky cookies ended with the browser session. They now last the configured time (sent as a duration, e.g. `3600s`).
   - **Buffer Full Response and Response Buffer Size break WebSockets and streaming responses** (Caddy can't pass an upgrade through a buffered body); the form now says so.
 - **Regexp and Trusted Proxies fields are checked on save.** A Deny Path, Compression Exclude, Block User-Agent, Block Referer, Block Query String, health-check Expected body, URL Rewrite (Regex) or Header Replace regexp that doesn't compile, or a Trusted Proxies entry that isn't an IP, a CIDR or `private_ranges`, is refused with the field's name. Before, it saved and then made Caddy refuse the whole server config, which on a shared server any one account could do. Values saved earlier are left out of the route instead. [[T-0981]]
-- **WAF: a middleware profile with the OWASP Core Rule Set turned off loads again.** CaddyUI always includes Coraza's recommended base config, but only made its embedded rule files available when the CRS was on, so Caddy refused the whole server config. Your own rules now work without the CRS. [[T-0981]]
+- **WAF: a middleware profile with the OWASP Core Rule Set turned off now loads.** CaddyUI always includes Coraza's recommended base config, but only made its embedded rule files available when the CRS was on, so since v2.61.0 Caddy refused the whole server config for such a profile. Your own rules now work without the CRS, together with Coraza's recommended base settings (for example request bodies over 12.5 MB get 413, malformed JSON/XML/multipart bodies get 400), as CRS profiles already had. [[T-0981]]
 - **URL Rewrite rules of type Regex work.** Since v2.9.202 CaddyUI wrote them as an object in `rewrite.uri`, which is a string in Caddy, so any Regex rule made Caddy refuse the whole server config. They are now written as `path_regexp` (find/replace on the path, capture groups like `$1` supported). [[T-0981]]
 
 ## [2.68.22] - 2026-11-27 - Checking a config no longer changes the live Caddy config
