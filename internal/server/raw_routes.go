@@ -458,6 +458,7 @@ func (s *Server) validateProposedConfig(serverID int64, proxies []models.ProxyHo
 		// (T-1004 review round 3).
 		tg := s.newTenantGuard(false)
 		s.planTenantRateBudget(tg, proxies, raws) // T-1088 round 3, as a sync
+		tg.localAddrs().batchRaws(raws)           // T-1081, as a sync
 		previewRoutes := append(s.buildMergedRoutesG(tg, proxies, redirs, httpsRawRoutes(raws)), buildManagedCertificateRoutes(certs, s.fallbackRoute()["handle"].([]any))...)
 		previewRoutes = sortRoutesBySpecificity(previewRoutes) // v2.61.3 (issue #129): wildcard certificate routes after exact hosts
 		previewRoutes = s.withFallbackRoute(previewRoutes)     // v2.59.4 (issue #123)
@@ -847,6 +848,7 @@ func (s *Server) deleteRawRoute(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	s.forgetRawLocalAddr(id) // T-1081
 	_ = models.LogActivity(s.DB, s.currentServerID(r), s.currentUserEmail(r), "raw_delete", fmt.Sprintf("raw:%d", id), "", true)
 	forceTLS := old != nil && old.CertificateID != 0
 	s.trySyncCaddyAfterDelete(s.currentServerID(r), forceTLS)
@@ -930,6 +932,7 @@ func (s *Server) postReclassifyRawRoutes(w http.ResponseWriter, r *http.Request)
 				continue
 			}
 			_ = models.DeleteRawRoute(s.DB, row.ID)
+			s.forgetRawLocalAddr(row.ID) // T-1081
 			nProxy++
 			continue
 		}
@@ -949,6 +952,7 @@ func (s *Server) postReclassifyRawRoutes(w http.ResponseWriter, r *http.Request)
 				continue
 			}
 			_ = models.DeleteRawRoute(s.DB, row.ID)
+			s.forgetRawLocalAddr(row.ID) // T-1081
 			nRedir++
 			continue
 		}
@@ -1424,6 +1428,9 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool, iso *
 	tg := iso.guardFor(s)
 	// T-1088 round 3: the account rate-limit budget, over every row.
 	s.planTenantRateBudget(tg, proxies, raws)
+	// T-1081: every Advanced route's local_address names go in the first
+	// build's lookup batch, with the proxy hosts'.
+	tg.localAddrs().batchRaws(raws)
 	s.startFollowUpGuard(serverID, tg)
 	// Rows deployed unverified get one follow-up sync (round 6).
 	defer func() {

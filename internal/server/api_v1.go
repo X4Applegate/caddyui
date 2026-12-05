@@ -1141,6 +1141,7 @@ func (s *Server) apiV1DeleteRawRoute(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusNotFound, "not found")
 		return
 	}
+	s.forgetRawLocalAddr(id) // T-1081
 	_ = models.LogActivity(s.DB, s.currentServerID(r), s.currentUserEmail(r), "rawroute_delete", fmt.Sprintf("rr:%d", id), "", true)
 	s.trySyncCaddyAfterDelete(s.currentServerID(r), false)
 	s.propagateNotedDeletion(s.currentUserEmail(r), note)
