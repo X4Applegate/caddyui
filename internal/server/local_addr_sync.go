@@ -166,30 +166,38 @@ func (l *localAddrSync) prefetchNames(cands []localAddrName) {
 	var owners []int64                            // non-admin owners, in order of first appearance
 	perOwner := map[int64][]caddy.LocalAddrName{} // their names, in order
 	l.mu.Lock()
-	for _, c := range cands {
-		host := c.name
-		if host.Host == "" || queued[host] {
-			continue
-		}
-		if _, done := l.memo[host]; done {
-			continue
-		}
-		if !c.owner.Valid || !tenantOwner[c.owner.Int64] {
-			admin = append(admin, host)
+	// Administrators' names in a first pass, so a name an administrator's
+	// row shares with a non-admin's is queued as the administrator's: first,
+	// and never counted toward (or refused by) the owner's limit.
+	for _, isTenant := range []bool{false, true} {
+		for _, c := range cands {
+			host := c.name
+			if host.Host == "" || queued[host] {
+				continue
+			}
+			if _, done := l.memo[host]; done {
+				continue
+			}
+			if (c.owner.Valid && tenantOwner[c.owner.Int64]) != isTenant {
+				continue
+			}
+			if !isTenant {
+				admin = append(admin, host)
+				queued[host] = true
+				continue
+			}
+			o := c.owner.Int64
+			if l.perOwner[o] >= localAddrOwnerNames {
+				l.memo[host] = errLocalAddrOwnerCap
+				continue
+			}
+			l.perOwner[o]++
+			if _, seen := perOwner[o]; !seen {
+				owners = append(owners, o)
+			}
+			perOwner[o] = append(perOwner[o], host)
 			queued[host] = true
-			continue
 		}
-		o := c.owner.Int64
-		if l.perOwner[o] >= localAddrOwnerNames {
-			l.memo[host] = errLocalAddrOwnerCap
-			continue
-		}
-		l.perOwner[o]++
-		if _, seen := perOwner[o]; !seen {
-			owners = append(owners, o)
-		}
-		perOwner[o] = append(perOwner[o], host)
-		queued[host] = true
 	}
 	l.mu.Unlock()
 	names := admin
