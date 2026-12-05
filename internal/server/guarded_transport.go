@@ -5,6 +5,7 @@ package server
 import (
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"log"
 	"net/netip"
 	"slices"
@@ -54,8 +55,11 @@ type guardedProbe struct {
 // module probed, the deny list built — only when the sync first meets a
 // non-admin route, so a server with admin routes only is never probed.
 type guardedPlan struct {
-	s         *Server
-	cl        *caddy.Client
+	s  *Server
+	cl *caddy.Client
+	// serverID is the CaddyUI server being synced (0: unknown). Its
+	// "Use the guarded transport" setting is read once, at resolve (T-1011).
+	serverID  int64
 	once      sync.Once
 	active    bool
 	denyCIDRs []string
@@ -101,6 +105,12 @@ func (p *guardedPlan) skips() []guardSkip {
 
 func (p *guardedPlan) resolve() {
 	p.once.Do(func() {
+		// T-1011: an administrator turned the guarded transport off for
+		// this server (to go back to a stock Caddy image): nothing is put
+		// on it, whatever the module probe says.
+		if p.s != nil && p.s.guardedTransportDisabled(p.serverID) {
+			return
+		}
 		present, known := guardedTransportAvailable(p.cl)
 		if !present {
 			if known {
@@ -166,10 +176,16 @@ func guardedTransportCached(adminURL string) (present, known bool) {
 // The plan is kept as lastGuardPlan afterwards, so syncCaddyOpts can record
 // what the sync skipped once it knows the sync succeeded.
 func (s *Server) beginGuardedSync(cl *caddy.Client) func() {
+	return s.beginGuardedSyncFor(0, cl)
+}
+
+// beginGuardedSyncFor is beginGuardedSync for CaddyUI server serverID, whose
+// "Use the guarded transport" setting it honours (T-1011).
+func (s *Server) beginGuardedSyncFor(serverID int64, cl *caddy.Client) func() {
 	if cl == nil {
 		return func() {}
 	}
-	plan := &guardedPlan{s: s, cl: cl}
+	plan := &guardedPlan{s: s, cl: cl, serverID: serverID}
 	s.guardPlan.Store(plan)
 	return func() {
 		s.guardPlan.Store(nil)
@@ -209,7 +225,9 @@ func (s *Server) guardedLoadError(cl *caddy.Client, loadErr, wrapped error) erro
 	present, known := guardedTransportProbe(cl) // fresh: never the cache
 	if !known || present {
 		log.Printf("caddy sync: %s refused a load that names the caddyui_guarded module, but the module probe says present=%v known=%v: not falling back to the plain transport", cl.AdminURL, present, known)
-		return wrapped
+		// T-1011 (T-1009 round-3 note 1): tell the operator the way out
+		// instead of failing silently until a probe gets through.
+		return fmt.Errorf("%w. %s", wrapped, guardedRefusedHint)
 	}
 	guardedProbeMu.Lock()
 	guardedProbeCache[cl.AdminURL] = guardedProbe{present: false, known: true, at: time.Now()}

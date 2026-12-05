@@ -973,9 +973,10 @@ func (s *Server) Routes() http.Handler {
 			r.Get("/servers/{id}/config", s.viewServerConfig)
 			r.Post("/servers/{id}", s.updateServer)
 			r.Post("/servers/{id}/sync-from-current", s.syncServerFromCurrent)
-			r.Post("/servers/{id}/sync-reapply", s.reapplySyncHandler)        // v2.38.0
-			r.Post("/servers/{id}/sync-hold/clear", s.clearSyncHoldHandler)   // v2.38.0
-			r.Post("/servers/{id}/sync-error/clear", s.clearSyncErrorHandler) // v2.42.1
+			r.Post("/servers/{id}/sync-reapply", s.reapplySyncHandler)              // v2.38.0
+			r.Post("/servers/{id}/sync-hold/clear", s.clearSyncHoldHandler)         // v2.38.0
+			r.Post("/servers/{id}/sync-error/clear", s.clearSyncErrorHandler)       // v2.42.1
+			r.Post("/servers/{id}/guarded-transport", s.setGuardedTransportHandler) // T-1011
 			r.Post("/servers/{id}/delete", s.deleteServer)
 			r.Post("/servers/{id}/pending-deletions/retry", s.retryFleetPendingDeletions)    // v2.59.0 (issue #120)
 			r.Post("/servers/{id}/pending-deletions/discard", s.discardFleetPendingDeletion) // v2.59.0 (issue #120)

@@ -155,3 +155,65 @@ func walkReverseProxies(v any, fn func(map[string]any)) {
 		}
 	}
 }
+
+// StripGuardedTransport puts every reverse_proxy transport in v that uses the
+// guarded transport — anywhere in the config, not only CaddyUI's own routes —
+// back on the stock `http` transport, dropping the guarded-only deny_cidrs,
+// so a stock Caddy (without the module) can load the result, also from its
+// autosave.json at the next start (T-1011). v is changed in place; it returns
+// how many transports it changed.
+func StripGuardedTransport(v any) int {
+	n := 0
+	var walk func(any)
+	walk = func(v any) {
+		switch t := v.(type) {
+		case map[string]any:
+			if tr, ok := t["transport"].(map[string]any); ok {
+				if p, _ := tr["protocol"].(string); p == GuardedTransportProtocol {
+					tr["protocol"] = "http"
+					delete(tr, "deny_cidrs")
+					n++
+				}
+			}
+			for _, e := range t {
+				walk(e)
+			}
+		case []any:
+			for _, e := range t {
+				walk(e)
+			}
+		}
+	}
+	walk(v)
+	return n
+}
+
+// ReferencesGuardedTransport reports whether any reverse_proxy transport in v
+// still uses the guarded transport.
+func ReferencesGuardedTransport(v any) bool {
+	found := false
+	var walk func(any)
+	walk = func(v any) {
+		if found {
+			return
+		}
+		switch t := v.(type) {
+		case map[string]any:
+			if tr, ok := t["transport"].(map[string]any); ok {
+				if p, _ := tr["protocol"].(string); p == GuardedTransportProtocol {
+					found = true
+					return
+				}
+			}
+			for _, e := range t {
+				walk(e)
+			}
+		case []any:
+			for _, e := range t {
+				walk(e)
+			}
+		}
+	}
+	walk(v)
+	return found
+}

@@ -439,7 +439,7 @@ func (s *Server) validateProposedConfig(serverID int64, proxies []models.ProxyHo
 	// armed under syncMu, like a sync's, and is not published as
 	// lastGuardPlan: what a preview leaves out is not a sync warning.
 	attempt := func() error {
-		plan := &guardedPlan{s: s, cl: caddyCl}
+		plan := &guardedPlan{s: s, cl: caddyCl, serverID: serverID}
 		s.guardPlan.Store(plan)
 		defer s.guardPlan.Store(nil)
 		current, _, err := caddyCl.FetchConfig()
@@ -491,6 +491,7 @@ func (s *Server) validateProposedConfig(serverID int64, proxies []models.ProxyHo
 		// for real, otherwise a raw_route edit could validate clean here but
 		// fail with errors.routes rejection at sync time.
 		applyErrorPages(proposed)
+		s.scrubGuardedTransport(serverID, caddyCl, proposed) // T-1011
 		// Applies the config when Caddy accepts it (T-0965).
 		if err := caddyCl.LoadConfig(proposed); err != nil {
 			return s.guardedLoadError(caddyCl, err, errors.New("Caddy rejected the proposed config: "+friendlyCaddyError(err.Error())))
@@ -1143,6 +1144,10 @@ func (s *Server) syncPrometheusMetricsOnly(serverID int64, metricsCfg prometheus
 	if removeCrowdSecProbeServer(proposed) { // T-0965: leftover of the old CrowdSec check
 		log.Printf("sync(server=%d): removing leftover %s server", serverID, crowdSecProbeServerName)
 	}
+	// T-1011: with the guarded transport off for this server (or its Caddy
+	// lacking the module), no reference to the module may stay anywhere in
+	// the config, so autosave.json loads on a stock Caddy.
+	s.scrubGuardedTransport(serverID, s.caddyClient(), proposed)
 	// This /load is the apply (T-0965: it used to be called Validate). A
 	// rejected config changes nothing; the subtree writes below repeat it.
 	if err := s.caddyClient().LoadConfig(proposed); err != nil {
@@ -1186,6 +1191,7 @@ func (s *Server) syncLayer4Only(serverID int64, srv *models.CaddyServer, proxies
 	if removeCrowdSecProbeServer(proposed) {                   // T-0965: leftover of the old CrowdSec check
 		log.Printf("sync(server=%d): removing leftover %s server", serverID, crowdSecProbeServerName)
 	}
+	s.scrubGuardedTransport(serverID, s.caddyClient(), proposed) // T-1011
 	// This /load is the apply (T-0965: it used to be called Validate). A
 	// rejected config changes nothing; the subtree writes below repeat it.
 	if err := s.caddyClient().LoadConfig(proposed); err != nil {
@@ -1298,7 +1304,7 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool) error
 	defer s.setCaddyClient(origClient)
 	// T-0976: non-admin routes go on the dial-time guarded transport when
 	// this server's Caddy has the module (guarded_transport.go).
-	defer s.beginGuardedSync(s.caddyClient())()
+	defer s.beginGuardedSyncFor(serverID, s.caddyClient())()
 	metricsCfg := loadPrometheusMetricsConfig(s.DB)
 
 	// Use admin view for sync — all routes must be pushed to Caddy regardless of owner.
@@ -1463,6 +1469,7 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool) error
 	if removeCrowdSecProbeServer(proposed) { // T-0965: leftover of the old CrowdSec check
 		log.Printf("sync(server=%d): removing leftover %s server", serverID, crowdSecProbeServerName)
 	}
+	s.scrubGuardedTransport(serverID, s.caddyClient(), proposed) // T-1011
 
 	// Apply the whole proposed config. This /load IS the apply: Caddy runs
 	// full provisioning and either switches to it or rejects it and changes

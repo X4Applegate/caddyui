@@ -36,6 +36,8 @@ type guardedFixture struct {
 	rejectGuardedLoad bool
 	loadRejects       int
 	failLoad          bool // every /load fails for an unrelated reason
+	// current, when set, is the config GET /config answers (T-1011).
+	current string
 }
 
 // stockCaddyUnknownTransport is what Caddy v2.11.9 without the module answers
@@ -62,6 +64,13 @@ func newGuardedFixture(t *testing.T, modulePresent bool) *guardedFixture {
 			}
 			_, _ = io.WriteString(w, `{"result":{}}`)
 		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/config"):
+			f.mu.Lock()
+			cur := f.current
+			f.mu.Unlock()
+			if r.URL.Path == "/config/" && cur != "" {
+				_, _ = io.WriteString(w, cur)
+				return
+			}
 			_, _ = io.WriteString(w, `{"apps":{"http":{"servers":{"srv0":{"listen":[":443"],"routes":[]}}}}}`)
 		case r.URL.Path == "/load" && f.failLoadNow():
 			w.WriteHeader(http.StatusBadRequest)

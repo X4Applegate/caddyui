@@ -700,6 +700,28 @@ web/
 
 CaddyUI stores state in SQLite by default or MariaDB when configured. It communicates with Caddy exclusively through Caddy's HTTP admin API — no SSH and no direct Caddy configuration-file manipulation.
 
+## Switching Caddy images (going back to a stock Caddy)
+
+The `applegater/caddyui-caddy` image includes CaddyUI's `caddyui_guarded` reverse-proxy transport, which checks every upstream connection of a non-admin route (DNS rebinding). A stock or custom Caddy image without that module **refuses to start** from an `autosave.json` that uses it (`unknown module: http.reverse_proxy.transport.caddyui_guarded`), and with `--resume` that file is what Caddy starts from.
+
+**Before** you switch a host to an image without the module:
+
+1. **Caddy servers** page → the server's **Guarded transport: on** line → **turn off**. CaddyUI saves the setting (admin-only, written to the Activity Log) and syncs at once: every route goes back on the plain `http` transport and the config no longer references `caddyui_guarded` anywhere.
+2. Check the page says **Guarded transport: off** and the flash says the sync succeeded.
+3. Switch the image and recreate the Caddy container. It starts from the cleaned `autosave.json`.
+
+Non-admin upstreams are then checked at save time only. Turn the setting back on after returning to `applegater/caddyui-caddy`.
+
+**Already switched and Caddy will not start?** Move the autosave aside and let CaddyUI redeploy. With the compose file above (Caddy's `/config` on the `caddy_config` volume; Compose prefixes it with the project name, see `docker volume ls`):
+
+```sh
+docker compose stop caddy
+docker run --rm -v <project>_caddy_config:/config alpine mv /config/caddy/autosave.json /config/caddy/autosave.json.guarded
+docker compose up -d caddy        # the compose command seeds an empty {} config
+```
+
+Then, on the **Caddy servers** page, turn the guarded transport off for that server: CaddyUI syncs and redeploys every route on the plain transport. (Any other sync does the same once CaddyUI's module check confirms the module is gone.) Keep `autosave.json.guarded` until the host serves again: it holds the last config. Tested end to end by `scripts/guarded-downgrade-e2e.sh`.
+
 ---
 
 ## Upgrading

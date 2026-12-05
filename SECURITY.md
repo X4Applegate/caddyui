@@ -59,6 +59,8 @@ A **user** account's proxy hosts, redirections and Advanced routes become Caddy 
 - `{env.…}`, `{file.…}` and Caddyfile `{$…}` placeholders are refused (Caddy expands them at request time, which would let a user read the Caddy process's environment — where the DNS API token usually lives — and any file the Caddy container can read); Caddyfile text containing them, or importing anything but a snippet by name, is refused *before* it is sent to Caddy
 - proxy host domains must be plain hostnames and custom health checks are limited to GET/HEAD, because CaddyUI's own probes build URLs from them
 
+**Dial-time check (guarded transport).** On a Caddy that has CaddyUI's `caddyui_guarded` module (the `applegater/caddyui-caddy` image), a non-admin route's upstream connections are also checked at connect time, so a hostname that later resolves to a forbidden address is refused (DNS rebinding). An administrator can turn this off per server (**Caddy servers** → **Guarded transport** → turn off), which is meant for going back to a stock Caddy image: the server's config then no longer references the module and non-admin upstreams are checked at save time only. The change is admin-only and written to the Activity Log. See README → "Switching Caddy images" for the order of steps and the recovery when a stock Caddy refuses to start from an `autosave.json` that uses the module.
+
 Admins are never restricted by these rules.
 
 Sign-in protection: set `max_login_attempts` (Settings → Security) to lock an address out after repeated failures; second-factor guesses are limited per login attempt and per account regardless of that setting, and a password change signs the account out everywhere.
