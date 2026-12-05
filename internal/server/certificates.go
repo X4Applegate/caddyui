@@ -179,6 +179,9 @@ func (s *Server) listCertificates(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
+		if isCustomCertificate(c) {
+			view.P256CAs = s.customCertificateP256CAs(c, readRoots) // T-1013
+		}
 		if exp != nil {
 			view.ExpiresAt = exp
 			view.DaysLeft = int(time.Until(*exp).Hours() / 24)
@@ -317,6 +320,17 @@ func (s *Server) fillCertificateInspectData(data map[string]any, id int64, cert 
 		data["Fingerprint"] = sum.Fingerprint
 	}
 
+	// T-1013: P-256 CA check on the readable chain, else the served one.
+	data["P256CAWarning"] = p256CAWarning
+	if chain := parsePEMChain(pemData); len(chain) > 0 {
+		data["P256CAs"] = p256CAsInChain(chain)
+	} else if probe.HasCertificate() {
+		data["P256CAs"] = probe.P256CAs
+	}
+	if probe.HasCertificate() && len(probe.P256CAs) > 0 {
+		data["ServedP256CAs"] = probe.P256CAs
+	}
+
 	leaf := parsePEMLeaf(pemData)
 	if leaf == nil {
 		// Nothing readable locally: show what the node serves for the
@@ -350,6 +364,8 @@ type managedCertificateServerStatus struct {
 	DaysLeft         int        `json:"days_left,omitempty"`
 	Issuer           string     `json:"issuer,omitempty"`
 	Error            string     `json:"error,omitempty"`
+	P256CAs          []string   `json:"p256_cas,omitempty"` // T-1013
+	P256CAWarning    string     `json:"p256_ca_warning,omitempty"`
 	LifecyclePhase   string     `json:"lifecycle_phase,omitempty"`
 	LifecycleMessage string     `json:"lifecycle_message,omitempty"`
 	LifecycleAt      *time.Time `json:"lifecycle_at,omitempty"`
@@ -384,10 +400,14 @@ func (s *Server) probeManagedCertificate(server models.CaddyServer, cert models.
 		host = result.ProbeName
 	}
 	target := net.JoinHostPort(strings.Trim(host, "[]"), "443")
-	leaf, err := dialLeafCertificate(target, result.ProbeName, customCertificateProbeTimeout)
+	chain, err := dialCertificateChain(target, result.ProbeName, customCertificateProbeTimeout)
 	if err != nil {
 		result.Error = err.Error()
 		return result
+	}
+	leaf := chain[0]
+	if result.P256CAs = p256CAsInChain(chain); len(result.P256CAs) > 0 {
+		result.P256CAWarning = p256CAWarning
 	}
 	if err := leaf.VerifyHostname(result.ProbeName); err != nil {
 		result.Status = "mismatch"

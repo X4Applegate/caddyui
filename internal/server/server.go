@@ -68,6 +68,12 @@ type Server struct {
 	// client while requests may read it (issue #184 round 13): read it
 	// with caddyClient, set it with setCaddyClient.
 	caddyMu sync.RWMutex
+	// guardPlan is set for the duration of a sync whose target Caddy has
+	// the caddyui_guarded transport module (T-0976, guarded_transport.go).
+	guardPlan atomic.Pointer[guardedPlan]
+	// lastGuardPlan is the plan of the sync that ran last, read by
+	// syncCaddyOpts to record the routes it left out (syncWarning).
+	lastGuardPlan atomic.Pointer[guardedPlan]
 	// rawMigMu guards rawMig, the state of the one-time migration of
 	// non-admin Advanced routes (tenant_raw_migration.go, issue #184).
 	rawMigMu sync.Mutex
@@ -970,9 +976,10 @@ func (s *Server) Routes() http.Handler {
 			r.Get("/servers/{id}/config", s.viewServerConfig)
 			r.Post("/servers/{id}", s.updateServer)
 			r.Post("/servers/{id}/sync-from-current", s.syncServerFromCurrent)
-			r.Post("/servers/{id}/sync-reapply", s.reapplySyncHandler)        // v2.38.0
-			r.Post("/servers/{id}/sync-hold/clear", s.clearSyncHoldHandler)   // v2.38.0
-			r.Post("/servers/{id}/sync-error/clear", s.clearSyncErrorHandler) // v2.42.1
+			r.Post("/servers/{id}/sync-reapply", s.reapplySyncHandler)              // v2.38.0
+			r.Post("/servers/{id}/sync-hold/clear", s.clearSyncHoldHandler)         // v2.38.0
+			r.Post("/servers/{id}/sync-error/clear", s.clearSyncErrorHandler)       // v2.42.1
+			r.Post("/servers/{id}/guarded-transport", s.setGuardedTransportHandler) // T-1011
 			r.Post("/servers/{id}/delete", s.deleteServer)
 			r.Post("/servers/{id}/pending-deletions/retry", s.retryFleetPendingDeletions)    // v2.59.0 (issue #120)
 			r.Post("/servers/{id}/pending-deletions/discard", s.discardFleetPendingDeletion) // v2.59.0 (issue #120)
@@ -1347,6 +1354,14 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, name string, dat
 				}
 			}
 			data["SyncErrors"] = errs
+		}
+	}
+	// T-0976: non-admin routes the last sync left out because their
+	// upstream connections cannot be checked — layout banner, each viewer
+	// sees only their own routes unless they are an administrator.
+	if _, ok := data["SyncWarnings"]; !ok && r != nil {
+		if servers, ok := data["Servers"].([]models.CaddyServer); ok && len(servers) > 0 {
+			data["SyncWarnings"] = s.activeSyncWarnings(servers, s.currentUser(r))
 		}
 	}
 	if _, ok := data["CurrentServer"]; !ok {
@@ -2704,6 +2719,8 @@ type dashboardRecommendationInput struct {
 	// file, or the last live TLS probe) — see customCertificateExpiries.
 	// Callers that leave it nil still get stored-PEM expiries.
 	CertificateExpiry map[int64]time.Time
+	// T-1013: hosts whose certificate chain has an ECDSA P-256 CA key.
+	P256CAHosts []string
 }
 
 func buildDashboardRecommendations(in dashboardRecommendationInput) []dashboardRecommendation {
@@ -2807,6 +2824,12 @@ func buildDashboardRecommendations(in dashboardRecommendationInput) []dashboardR
 		add("critical", "Custom certificates are expired", fmt.Sprintf("%d custom certificate(s) are already expired.", expired), "/certificates", "dashboard.recommendation.action.review_certs")
 	} else if expiringSoon > 0 {
 		add("warning", "Custom certificates expire soon", fmt.Sprintf("%d custom certificate(s) expire within 30 days.", expiringSoon), "/certificates", "dashboard.recommendation.action.review_certs")
+	}
+	// T-1013: Chrome distrusts P-256 CA chains from 15 March 2027.
+	if len(in.P256CAHosts) > 0 {
+		add("warning", "Certificates with a P-256 CA chain",
+			fmt.Sprintf("%s. Affected: %s.", p256CAWarning, summarizeNames(in.P256CAHosts, 5)),
+			"/certificates", "Review certs")
 	}
 	unusedFingerprint := unusedCertificateFingerprint(in.Certificates, referencedCerts)
 	if in.IsAdmin && len(unusedCustomCerts) > 0 && unusedFingerprint != in.DismissedUnused {
@@ -3089,6 +3112,7 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 		DismissedUnused:     dismissedUnused,
 		DismissedTOTPPolicy: mustGetSetting(s.DB, settingTOTPPolicyDismissed) == "1",
 		CertificateExpiry:   s.customCertificateExpiries(certs),
+		P256CAHosts:         s.p256CAHosts(certs),
 		Now:                 time.Now(),
 	})
 
@@ -4643,7 +4667,12 @@ func (s *Server) pushAutomationPolicies(r *http.Request, incoming []map[string]a
 	if len(incoming) == 0 {
 		return nil
 	}
-	return pushAutomationPoliciesVia(s.caddyForRequest(r), incoming)
+	serverID := s.currentServerID(r)
+	owned, err := pushAutomationPoliciesVia(s.caddyForRequest(r), incoming, s.certificateKeyType(), s.certificateKeyTypeWritten(serverID))
+	if err == nil {
+		s.recordCertificateKeyTypeWritten(serverID, owned)
+	}
+	return err
 }
 
 func applyAutomationPolicies(cfg map[string]any, incoming []map[string]any) {
@@ -4662,34 +4691,48 @@ func applyAutomationPolicies(cfg map[string]any, incoming []map[string]any) {
 // client and operates without an http.Request; this lets that path push
 // auto-detected wildcard policies on the same client without re-deriving
 // from a request cookie.
-func pushAutomationPoliciesVia(cl *caddy.Client, incoming []map[string]any) error {
-	if len(incoming) == 0 || cl == nil {
-		return nil
+//
+// T-1013: keyType ("" = Caddy default) is also reconciled onto the catch-all
+// policy (applyCatchAllKeyType). Nothing is written when there are no
+// incoming policies and the key type leaves the live automation unchanged.
+func pushAutomationPoliciesVia(cl *caddy.Client, incoming []map[string]any, keyType, owned string) (string, error) {
+	if cl == nil {
+		return owned, nil
 	}
 	cfg, _, err := cl.FetchConfig()
 	if err != nil {
-		return fmt.Errorf("fetch config: %w", err)
+		return owned, fmt.Errorf("fetch config: %w", err)
 	}
-	apps := ensureMap(cfg, "apps")
-	tlsApp, tlsAppExists := apps["tls"].(map[string]any)
+	if cfg == nil {
+		cfg = map[string]any{}
+	}
+	apps, _ := cfg["apps"].(map[string]any)
+	tlsApp, _ := apps["tls"].(map[string]any)
+	tlsAppExists := tlsApp != nil
+	before, _ := json.Marshal(tlsApp["automation"])
+	applyAutomationPolicies(cfg, incoming)
+	newOwned := applyCatchAllKeyType(cfg, keyType, owned)
+	apps, _ = cfg["apps"].(map[string]any)
+	tlsApp, _ = apps["tls"].(map[string]any)
 	if tlsApp == nil {
-		tlsApp = map[string]any{}
+		return newOwned, nil // nothing to write: no incoming policies, Caddy default key type
+	}
+	after, _ := json.Marshal(tlsApp["automation"])
+	if len(incoming) == 0 && string(before) == string(after) {
+		return newOwned, nil
 	}
 	automation, _ := tlsApp["automation"].(map[string]any)
 	if automation == nil {
 		automation = map[string]any{}
 	}
-	existing, _ := automation["policies"].([]any)
-	automation["policies"] = mergeAutomationPolicies(existing, incoming)
 	// A fresh Caddy JSON config commonly has apps.http but no apps.tls.
 	// Caddy's admin API can create the final path segment with POST, but it
 	// cannot traverse a missing parent, so POST /config/apps/tls/automation
 	// fails with "invalid traversal path". Create the TLS app in that case.
 	if !tlsAppExists {
-		tlsApp["automation"] = automation
-		return cl.PutPath("/config/apps/tls", tlsApp)
+		return newOwned, cl.PutPath("/config/apps/tls", tlsApp)
 	}
-	return cl.PutPath("/config/apps/tls/automation", automation)
+	return newOwned, cl.PutPath("/config/apps/tls/automation", automation)
 }
 
 // settingTOTPPolicyDismissed records that an admin has acknowledged the
@@ -7944,6 +7987,7 @@ func (s *Server) getLiveTraffic(w http.ResponseWriter, r *http.Request) {
 		"User": u, "Events": events,
 		"AllServers":       func() []models.CaddyServer { servers, _ := models.ListCaddyServers(s.DB); return servers }(),
 		"SelectedServerID": serverID, "Section": "live_traffic",
+		"NetFilter": "", // issue #213: chosen in the browser, see net_filter
 	})
 }
 
@@ -8014,6 +8058,9 @@ func (s *Server) liveTrafficStream(w http.ResponseWriter, r *http.Request) {
 				ClientIP   string `json:"client_ip"`
 				DurationMs int64  `json:"duration_ms"`
 				BytesOut   int64  `json:"bytes_out"`
+				// LAN is the stored netclass.IsLAN result; the page's
+				// LAN / WAN / All toggle filters on it (issue #213).
+				LAN bool `json:"lan"`
 			}
 			wire := make([]wireEvent, len(events))
 			for i, e := range events {
@@ -8028,6 +8075,7 @@ func (s *Server) liveTrafficStream(w http.ResponseWriter, r *http.Request) {
 					Status:     e.Status,
 					ClientIP:   e.ClientIP,
 					DurationMs: e.DurationMs,
+					LAN:        e.ClientLAN,
 					BytesOut:   e.BytesOut,
 				}
 			}

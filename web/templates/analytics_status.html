@@ -1,5 +1,6 @@
 {{define "title"}}{{.ClassLabel}} · {{.Host}} · Analytics · CaddyUI{{end}}
 {{define "content"}}
+<div class="flex justify-end mb-2">{{template "net_filter" (dict "Root" $ "Live" false)}}</div>
 {{$srv := "all"}}{{if ne .SelectedServerID 0}}{{$srv = .SelectedServerID}}{{end}}
 {{$err := or (eq .Class "4xx") (eq .Class "5xx")}}
 <div class="flex items-center gap-2 text-xs text-ink-500 mb-2">

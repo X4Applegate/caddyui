@@ -21,6 +21,20 @@
   </div>
 </div>
 
+{{/* T-1013: Chrome distrusts ECDSA P-256 CA chains from 15 Mar 2027. */}}
+{{if .P256CAs}}
+<div class="bg-amber-50 border border-amber-200 text-amber-900 px-4 py-3 rounded-xl mb-6 text-sm max-w-3xl" data-p256-ca-warning>
+  <strong>{{.P256CAWarning}}.</strong>
+  P-256 CA certificate(s) in this chain: {{range $i, $n := .P256CAs}}{{if $i}}, {{end}}<code class="font-mono text-xs">{{$n}}</code>{{end}}.
+  Your own (leaf) key may stay P-256; only the CA keys above the leaf matter.
+</div>
+{{else if .ServedP256CAs}}
+<div class="bg-amber-50 border border-amber-200 text-amber-900 px-4 py-3 rounded-xl mb-6 text-sm max-w-3xl" data-p256-ca-warning>
+  <strong>{{.P256CAWarning}}.</strong>
+  The chain Caddy serves has P-256 CA certificate(s): {{range $i, $n := .ServedP256CAs}}{{if $i}}, {{end}}<code class="font-mono text-xs">{{$n}}</code>{{end}}.
+</div>
+{{end}}
+
 {{/* v2.39.0: a file-path certificate CaddyUI cannot read is described from
      a live TLS handshake with the node instead (see certificate_probe.go). */}}
 {{if .FromProbe}}

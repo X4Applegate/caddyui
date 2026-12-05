@@ -843,17 +843,26 @@ func (s *Server) caddyDialHost(serverID int64) string {
 	if adminURL == "" {
 		return ""
 	}
+	if strings.HasPrefix(strings.ToLower(adminURL), "unix://") {
+		return unixAdminDialHost()
+	}
 	u, err := url.Parse(adminURL)
 	if err != nil || u.Hostname() == "" {
 		return ""
 	}
-	// Unix-socket admins ("http://unix") give an empty hostname above;
-	// belt-and-braces skip them too since we can't dial :443 via a
-	// socket path.
 	if strings.EqualFold(u.Scheme, "unix") || strings.EqualFold(u.Host, "unix") {
-		return ""
+		return unixAdminDialHost()
 	}
 	return u.Hostname()
+}
+
+// unixAdminDialHost is where Caddy's HTTPS listener is dialed when its
+// admin API is a unix socket, which carries no host name (T-1012). The
+// shipped compose sets CADDYUI_CADDY_DIAL_HOST=caddy, the service name, so
+// certificate probes keep reaching the caddy container rather than the
+// site's public address. Unset, callers fall back to the public name.
+func unixAdminDialHost() string {
+	return strings.TrimSpace(os.Getenv("CADDYUI_CADDY_DIAL_HOST"))
 }
 
 // proxyHostDeploying renders the post-save "deploying" checklist page.
@@ -1452,6 +1461,9 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 		"DNSVerifyResolver": mustGetSetting(s.DB, settingDNSVerifyResolver),
 		// issue #116: resolver override for Caddy's own ACME DNS-01 challenge.
 		"ACMEDNSResolvers": mustGetSetting(s.DB, settingACMEDNSResolvers),
+		// T-1013: key type for certificates Caddy obtains.
+		"CertificateKeyType":  s.certificateKeyType(),
+		"CertificateKeyTypes": certificateKeyTypes,
 		// issue #100: fleet-wide IP blocklist.
 		"GlobalIPBlocklist": mustGetSetting(s.DB, settingGlobalIPBlocklist),
 		// issue #104: scheduled backups.
@@ -2042,6 +2054,14 @@ func (s *Server) postSettings(w http.ResponseWriter, r *http.Request) {
 	// line, de-duplicated, with relative/traversing/"/" entries dropped — so
 	// the field always shows exactly what is in effect. An empty textarea
 	// means "no extras", falling back to the built-in roots.
+	// T-1013: an unknown value is stored as "" (Caddy default) so nothing
+	// Caddy would reject can be written to its config.
+	if _, present := r.PostForm["certificate_key_type"]; present {
+		kv[settingCertificateKeyType] = normalizeCertificateKeyType(r.FormValue("certificate_key_type"))
+		if kv[settingCertificateKeyType] != "" {
+			kv[settingCertificateKeyTypeUsed] = "1"
+		}
+	}
 	if _, present := r.PostForm["certificate_read_roots"]; present {
 		fields := strings.FieldsFunc(r.FormValue("certificate_read_roots"), func(c rune) bool { return c == ',' || c == '\n' })
 		kv[settingCertificateReadRoots] = strings.Join(normalizeReadRoots(fields), "\n")

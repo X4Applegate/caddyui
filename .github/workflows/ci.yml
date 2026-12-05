@@ -42,6 +42,18 @@ jobs:
       - name: Build binary
         run: go build ./cmd/caddyui
 
+      # T-0976: caddymodules/guardedtransport is its own Go module (it imports
+      # Caddy, which CaddyUI itself must not), so `./...` above does not reach
+      # it. Its tests include an in-process Caddy that proves a hostname
+      # resolving to loopback gets 502 on the guarded transport.
+      - name: Test the caddyui_guarded transport module
+        working-directory: caddymodules/guardedtransport
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then echo "not gofmt-formatted: $unformatted"; exit 1; fi
+          go vet ./...
+          go test ./...
+
   # The release workflow's plan job decides, in shell, which names may publish
   # and which ref the build jobs check out. That logic protects :stable and
   # :latest on both images and is not covered by `go test`, so it gets its own

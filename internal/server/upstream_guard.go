@@ -5,6 +5,7 @@ package server
 import (
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"strings"
 
@@ -33,10 +34,21 @@ import (
 // delegated users can still front their own internal apps.
 //
 // This is config-time validation. Caddy dials by the configured host on every
-// request, so a determined attacker could still use DNS rebinding (resolve to a
-// public IP at save time, loopback at dial time); defeating that needs
-// per-dial enforcement Caddy does not expose here. The guard decisively closes
-// the reported literal-address exploit and best-effort-resolves hostnames.
+// request, so on its own it cannot stop DNS rebinding (a name that resolves to
+// a public IP at save time and to loopback at dial time). Stock Caddy has no
+// per-dial IP policy, so CaddyUI ships its own transport module for that
+// (T-0976): caddymodules/guardedtransport, `caddyui_guarded`, built into the
+// applegater/caddyui-caddy image. When the target Caddy has it, the sync
+// emits it for every reverse_proxy in a non-admin-owned route
+// (guarded_transport.go), and it closes any connection whose ACTUAL peer
+// address is loopback, unspecified, link-local / metadata, or a Caddy admin
+// endpoint address, before a request byte is written. On a stock Caddy this
+// save-time check is the only one, and the Caddy servers page says so
+// ("stock Caddy: DNS rebinding not guarded"). Keep the two deny sets in step:
+// ipBlockedForNonAdmin + extraBlockedIPs here, builtinDeny in the module; both
+// also refuse an IPv6 address carrying a refused IPv4 one (embeddedIPv4s here,
+// EmbeddedIPv4s in the module: NAT64 incl. local-use, SIIT, 6to4,
+// IPv4-compatible).
 
 // ipBlockedForNonAdmin reports whether a resolved IP is one a non-admin account
 // must not be able to reach as a proxy upstream.
@@ -44,10 +56,70 @@ func ipBlockedForNonAdmin(ip net.IP) bool {
 	if ip == nil {
 		return false
 	}
-	return ip.IsLoopback() || // 127.0.0.0/8, ::1
+	if ip.IsLoopback() || // 127.0.0.0/8, ::1
 		ip.IsUnspecified() || // 0.0.0.0, ::
 		ip.IsLinkLocalUnicast() || // 169.254.0.0/16 (incl. cloud metadata), fe80::/10
-		ip.IsLinkLocalMulticast()
+		ip.IsLinkLocalMulticast() {
+		return true
+	}
+	// T-0976: an IPv6 form that carries a blocked IPv4 address (NAT64,
+	// 6to4, IPv4-compatible) is blocked too, as in the dial-time module.
+	for _, v4 := range embeddedIPv4s(ip) {
+		if ipBlockedForNonAdmin(v4) || extraBlockedIP(v4) {
+			return true
+		}
+	}
+	return false
+}
+
+var (
+	nat64Prefix      = netip.MustParsePrefix("64:ff9b::/96")    // RFC 6052 well-known prefix
+	nat64LocalPrefix = netip.MustParsePrefix("64:ff9b:1::/48")  // RFC 8215 local-use NAT64
+	siitPrefix       = netip.MustParsePrefix("::ffff:0:0:0/96") // RFC 2765/6145 SIIT IPv4-translated
+	sixToFourPfx     = netip.MustParsePrefix("2002::/16")       // RFC 3056
+	v4CompatPrefix   = netip.MustParsePrefix("::/96")           // RFC 4291 IPv4-compatible (deprecated)
+)
+
+// rfc6052Layouts: the IPv4 byte positions for RFC 6052 prefix lengths /48,
+// /56, /64 and /96 (byte 8 skipped); all fit in 64:ff9b:1::/48.
+var rfc6052Layouts = [][4]int{{6, 7, 9, 10}, {7, 9, 10, 11}, {9, 10, 11, 12}, {12, 13, 14, 15}}
+
+// embeddedIPv4s returns the IPv4 addresses an IPv6 address may carry: NAT64
+// 64:ff9b::/96, local-use NAT64 64:ff9b:1::/48 (every RFC 6052 layout), SIIT
+// ::ffff:0:0/96, 6to4 2002::/16 and IPv4-compatible ::/96. A host with such a
+// path can reach that IPv4 address through it. Kept in step with
+// EmbeddedIPv4s in caddymodules/guardedtransport. Teredo and ISATAP are out
+// of scope (see there).
+func embeddedIPv4s(ip net.IP) []net.IP {
+	if ip == nil || ip.To4() != nil { // IPv4 and IPv4-mapped: nothing embedded
+		return nil
+	}
+	a, ok := netip.AddrFromSlice(ip)
+	if !ok || !a.Is6() {
+		return nil
+	}
+	b := a.As16()
+	at := func(l [4]int) net.IP { return net.IPv4(b[l[0]], b[l[1]], b[l[2]], b[l[3]]) }
+	switch {
+	case nat64LocalPrefix.Contains(a):
+		out := make([]net.IP, 0, len(rfc6052Layouts))
+		for i, l := range rfc6052Layouts {
+			// A shorter layout read from an address written in another
+			// one lands in 0.0.0.0/8 (the bytes before a /96 IPv4 are
+			// zero), which a NAT64 gateway cannot translate to; those are
+			// left out so ordinary local-use NAT64 upstreams still work.
+			// The /96 layout is always kept.
+			if v := at(l); i == len(rfc6052Layouts)-1 || v.To4()[0] != 0 {
+				out = append(out, v)
+			}
+		}
+		return out
+	case nat64Prefix.Contains(a), siitPrefix.Contains(a), v4CompatPrefix.Contains(a):
+		return []net.IP{at([4]int{12, 13, 14, 15})}
+	case sixToFourPfx.Contains(a):
+		return []net.IP{at([4]int{2, 3, 4, 5})}
+	}
+	return nil
 }
 
 // hostFromUpstream extracts the host portion from an upstream value that may be

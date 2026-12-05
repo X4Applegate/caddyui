@@ -59,6 +59,8 @@ A **user** account's proxy hosts, redirections and Advanced routes become Caddy 
 - `{env.…}`, `{file.…}` and Caddyfile `{$…}` placeholders are refused (Caddy expands them at request time, which would let a user read the Caddy process's environment — where the DNS API token usually lives — and any file the Caddy container can read); Caddyfile text containing them, or importing anything but a snippet by name, is refused *before* it is sent to Caddy
 - proxy host domains must be plain hostnames and custom health checks are limited to GET/HEAD, because CaddyUI's own probes build URLs from them
 
+**Dial-time check (guarded transport).** On a Caddy that has CaddyUI's `caddyui_guarded` module (the `applegater/caddyui-caddy` image), a non-admin route's upstream connections are also checked at connect time, so a hostname that later resolves to a forbidden address is refused (DNS rebinding). An administrator can turn this off per server (**Caddy servers** → **Guarded transport** → turn off), which is meant for going back to a stock Caddy image: the server's config then no longer references the module and non-admin upstreams are checked at save time only. The change is admin-only and written to the Activity Log. See README → "Switching Caddy images" for the order of steps and the recovery when a stock Caddy refuses to start from an `autosave.json` that uses the module.
+
 Admins are never restricted by these rules.
 
 Sign-in protection: set `max_login_attempts` (Settings → Security) to lock an address out after repeated failures; second-factor guesses are limited per login attempt and per account regardless of that setting, and a password change signs the account out everywhere.
@@ -217,27 +219,36 @@ the image probes Caddy's admin API — see `docs/dockerhub-caddy.md` → *Health
 
 ### Hardening the Caddy admin endpoint
 
-CaddyUI checks the upstreams of non-admin accounts against every address it knows for each Caddy admin endpoint. It cannot know addresses it does not see: a Caddy container on a second Docker network, or a fleet node's LAN, public or bridge address. When Caddy's admin endpoint listens on a wildcard address (`0.0.0.0:2019`, `:2019` — the example compose's `CADDY_ADMIN`), it answers on all of them and does not check the `Host` header of admin requests. If you give accounts that are not administrators access to CaddyUI, bind the admin endpoint more narrowly. The servers page shows a warning for a server whose admin endpoint answers on every interface while non-admin accounts exist.
+CaddyUI checks the upstreams of non-admin accounts against every address it knows for each Caddy admin endpoint. It cannot know addresses it does not see: a Caddy container on a second Docker network, or a fleet node's LAN, public or bridge address. When Caddy's admin endpoint listens on a wildcard address (`0.0.0.0:2019`, `:2019` — the `CADDY_ADMIN` of example compose files before the unix-socket default), it answers on all of them and does not check the `Host` header of admin requests. If you give accounts that are not administrators access to CaddyUI, bind the admin endpoint more narrowly. The servers page shows a warning for a server whose admin endpoint answers on every interface while non-admin accounts exist.
 
-- **CaddyUI and Caddy on the same host (Docker Compose):** use a unix socket on a volume shared by the two containers, and nothing listens on the network:
+- **CaddyUI and Caddy on the same host (Docker Compose) — the shipped default:** use a unix socket on a volume shared by the two containers, and nothing listens on the network:
 
   ```yaml
   services:
     caddy:
       environment:
-        CADDY_ADMIN: "unix//run/caddy-admin/admin.sock|0666"
+        CADDY_ADMIN: "unix//run/caddy-admin/admin.sock|0660"
       volumes:
         - caddy_admin:/run/caddy-admin
+      command:
+        - /bin/sh
+        - -c
+        - |
+          mkdir -p /config/caddy /run/caddy-admin
+          chgrp 10001 /run/caddy-admin && chmod 2750 /run/caddy-admin
+          [ -f /config/caddy/autosave.json ] || echo '{}' > /config/caddy/autosave.json
+          exec caddy run --config /config/caddy/autosave.json --resume --adapter json
     caddyui:
       environment:
         CADDY_ADMIN_URL: unix:///run/caddy-admin/admin.sock
+        CADDYUI_CADDY_DIAL_HOST: caddy   # certificate checks dial caddy:443
       volumes:
         - caddy_admin:/run/caddy-admin
   volumes:
     caddy_admin:
   ```
 
-  The `|0666` mode lets CaddyUI's non-root user use the socket; the volume is mounted only in these two containers. Non-admin routes can never use a unix socket.
+  The socket directory belongs to group 10001 (CaddyUI's non-root user) with the setgid bit (`2750`), so the socket Caddy creates also belongs to group 10001. Mode `0660` then lets Caddy (root) and CaddyUI use it, and no other user can. A world-writable `0666` socket is not needed. The volume is mounted only in these two containers. Non-admin routes can never use a unix socket. The `chgrp` needs Caddy to start as root (the image default). If you run the Caddy container as another user, run CaddyUI with that user's group too (`group_add`). If CaddyUI runs as `user: "0:0"` (certificate export), the socket works as it is. To move an existing install from `0.0.0.0:2019` to the socket, see the README, "Upgrading to the unix-socket admin API".
 - **Fleet nodes:** publish the admin port on the address CaddyUI reaches the node on only (for example its WireGuard address, `10.8.0.2:2019:2019`), never on every interface. `CADDY_ADMIN: 10.8.0.2:2019` works only with `network_mode: host`; in a normal (bridge) container Caddy cannot bind the host's address and exits.
 
   In a bridge container, keep Caddy's own Host check on by pinning the container's address on a network of its own and binding the admin endpoint to it, with the address CaddyUI uses as its origin:
@@ -277,11 +288,11 @@ CaddyUI checks the upstreams of non-admin accounts against every address it know
   Caddy then answers admin requests only with `Host: 10.8.0.2:2019`. Keep `CADDY_ADMIN: 0.0.0.0:2019`: if the admin block is ever lost — restoring an older snapshot that has none, for example — Caddy falls back to it, so the node stays reachable from CaddyUI (and the servers page warns about it again) instead of locking CaddyUI out.
 
   **A wrong address makes Caddy exit**, and with `--resume` it reads the same saved config on every start, so the container restart-loops (`listen tcp 172.30.0.99:2019: bind: cannot assign requested address`). To recover, move the saved config aside — `docker run --rm -v <caddy_config volume>:/config alpine mv /config/caddy/autosave.json /config/caddy/autosave.json.bad` — and start Caddy again: it comes up on the `CADDY_ADMIN` fallback with an empty config, and CaddyUI's next sync pushes the sites back.
-- **`CADDY_ADMIN` is only the default:** an `admin` block in the Caddyfile or JSON config overrides it, so check the config as well as the environment.
+- **`CADDY_ADMIN` is only the default:** an `admin` block in the Caddyfile or JSON config overrides it, so check the config as well as the environment. In a Caddyfile, delete the `admin` line, or point it at the socket: `admin "unix//run/caddy-admin/admin.sock|0660"`. In a running Caddy with `--resume`, the saved block is in `autosave.json`. Remove it with `curl -X DELETE <admin>/config/admin/listen`, or replace it with `curl -X POST -H 'Content-Type: application/json' -d '{"listen":"…"}' <admin>/config/admin`.
 - **Firewall:** in either case, do not publish port 2019, and allow it only from the CaddyUI host. A Docker-published port bypasses `ufw`; restrict it in the `DOCKER-USER` chain.
 
 ## Threat Model Notes
 
 - CaddyUI is intended for **private/internal network** deployment. Exposing it directly to the public internet without authentication hardening (strong password + TOTP) is not recommended.
-- The Caddy admin API (`CADDY_ADMIN_URL`) should not be exposed outside the Docker network. Default Docker Compose configuration keeps it on an internal bridge.
+- The Caddy admin API (`CADDY_ADMIN_URL`) should not be reachable from anything but CaddyUI. The shipped Docker Compose configuration puts it on a unix socket in a volume only Caddy and CaddyUI mount. A remote fleet node's admin port belongs on a WireGuard/private address only.
 - Database backups contain hashed passwords and TOTP secrets — protect them accordingly.

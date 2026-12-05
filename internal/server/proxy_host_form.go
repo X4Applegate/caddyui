@@ -860,5 +860,11 @@ func (s *Server) routeFieldError(r *http.Request, p *models.ProxyHost) string {
 			return s.tr(r, "proxy_host.error.trusted_proxy", "value", e)
 		}
 	}
+	// T-1010: IP lists, upstream transport/TLS options, forward proxy and
+	// health check URI values Caddy would refuse.
+	if pr := caddy.RouteValueProblems(p); len(pr) > 0 {
+		labels, values := caddy.JoinRouteValueProblems(pr)
+		return s.tr(r, "proxy_host.error.field_value", "field", labels, "value", values)
+	}
 	return ""
 }

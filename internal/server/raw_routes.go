@@ -433,58 +433,92 @@ func (s *Server) validateProposedConfig(serverID int64, proxies []models.ProxyHo
 	proxies, redirs, raws = s.withoutForeignHostClaims(0, proxies, redirs, raws) // as syncCaddyInner
 	s.syncMu.Lock()
 	defer s.syncMu.Unlock()
-	current, _, err := caddyCl.FetchConfig()
-	if err != nil {
-		return ""
-	}
-	proposed, err := deepCopyMap(current)
-	if err != nil {
-		return ""
-	}
-	// One guard for the preview; a preview notes nothing in the Activity Log
-	// (T-1004 review round 3).
-	tg := s.newTenantGuard(false)
-	previewRoutes := append(s.buildMergedRoutesG(tg, proxies, redirs, httpsRawRoutes(raws)), buildManagedCertificateRoutes(certs, s.fallbackRoute()["handle"].([]any))...)
-	previewRoutes = sortRoutesBySpecificity(previewRoutes) // v2.61.3 (issue #129): wildcard certificate routes after exact hosts
-	previewRoutes = s.withFallbackRoute(previewRoutes)     // v2.59.4 (issue #123)
-	httpRoutes := s.buildHTTPRoutesG(tg, proxies, redirs, raws)
-	crowdSecCfg := loadCrowdSecConfig(s.DB) // as syncCaddyInner (T-0966)
-	previewRoutes = protectRoutesWithCrowdSec(previewRoutes, crowdSecCfg, serverID)
-	httpRoutes = protectRoutesWithCrowdSec(httpRoutes, crowdSecCfg, serverID)
-	// issue #100: mirror the global blocklist prepend so preview validation
-	// matches what sync would push.
-	if gb := caddy.BuildGlobalBlocklistRoute(mustGetSetting(s.DB, settingGlobalIPBlocklist)); gb != nil {
-		previewRoutes = append([]any{gb}, previewRoutes...)
-		if len(httpRoutes) > 0 {
-			httpRoutes = append([]any{gb}, httpRoutes...)
+	// T-0976 review round 2 (F2): this preview's /load is applied (T-0965),
+	// so it must put non-admin routes on the guarded transport exactly as a
+	// sync does, or every save would briefly run them unguarded. The plan is
+	// armed under syncMu, like a sync's, and is not published as
+	// lastGuardPlan: what a preview leaves out is not a sync warning.
+	// T-1013/T-1023: catch-all key_type marker, recorded only after Caddy
+	// accepted the proposed config (not when the fetch was skipped).
+	var owned string
+	loaded := false
+	attempt := func() error {
+		plan := &guardedPlan{s: s, cl: caddyCl, serverID: serverID}
+		s.guardPlan.Store(plan)
+		defer s.guardPlan.Store(nil)
+		current, _, err := caddyCl.FetchConfig()
+		if err != nil {
+			return nil
 		}
-	}
-	applyRoutes(proposed, previewRoutes)
-	applyPlainHTTPServer(proposed, httpRoutes)
-	rawListenServers := s.buildRawListenServersG(tg, raws)
-	for name, srv := range rawListenServers {
-		if routes, ok := srv["routes"].([]any); ok {
-			srv["routes"] = protectRoutesWithCrowdSec(routes, crowdSecCfg, serverID)
+		proposed, err := deepCopyMap(current)
+		if err != nil {
+			return nil
 		}
-		rawListenServers[name] = srv
+		// One guard for the preview; a preview notes nothing in the Activity Log
+		// (T-1004 review round 3).
+		tg := s.newTenantGuard(false)
+		previewRoutes := append(s.buildMergedRoutesG(tg, proxies, redirs, httpsRawRoutes(raws)), buildManagedCertificateRoutes(certs, s.fallbackRoute()["handle"].([]any))...)
+		previewRoutes = sortRoutesBySpecificity(previewRoutes) // v2.61.3 (issue #129): wildcard certificate routes after exact hosts
+		previewRoutes = s.withFallbackRoute(previewRoutes)     // v2.59.4 (issue #123)
+		httpRoutes := s.buildHTTPRoutesG(tg, proxies, redirs, raws)
+		crowdSecCfg := loadCrowdSecConfig(s.DB) // as syncCaddyInner (T-0966)
+		previewRoutes = protectRoutesWithCrowdSec(previewRoutes, crowdSecCfg, serverID)
+		httpRoutes = protectRoutesWithCrowdSec(httpRoutes, crowdSecCfg, serverID)
+		// issue #100: mirror the global blocklist prepend so preview validation
+		// matches what sync would push.
+		if gb := caddy.BuildGlobalBlocklistRoute(mustGetSetting(s.DB, settingGlobalIPBlocklist)); gb != nil {
+			previewRoutes = append([]any{gb}, previewRoutes...)
+			if len(httpRoutes) > 0 {
+				httpRoutes = append([]any{gb}, httpRoutes...)
+			}
+		}
+		applyRoutes(proposed, previewRoutes)
+		applyPlainHTTPServer(proposed, httpRoutes)
+		rawListenServers := s.buildRawListenServersG(tg, raws)
+		for name, srv := range rawListenServers {
+			if routes, ok := srv["routes"].([]any); ok {
+				srv["routes"] = protectRoutesWithCrowdSec(routes, crowdSecCfg, serverID)
+			}
+			rawListenServers[name] = srv
+		}
+		applyRawListenServers(proposed, rawListenServers) // v2.36.1 (issue #64)
+		loadPEM, loadFiles := buildCertLoaders(certs)
+		applyCertLoaders(proposed, loadPEM, loadFiles)
+		applySkipCertificates(proposed, buildSkipCertificates(proxies, redirs, httpsRawRoutes(raws), certs))
+		removeUnsupportedSkipRedirects(proposed)
+		applyDisableAutomaticHTTPSRedirects(proposed, len(httpRoutes) > 0)
+		applySkipAccessLogs(proposed, buildSkipAccessLogs(proxies))
+		previewPolicies := s.buildDNSAutomationPolicies(proxies, redirs, httpsRawRoutes(raws), certs)
+		previewPolicies = withACMEKeyType(previewPolicies, s.certificateKeyType())                // T-1013
+		previewPolicies = append(previewPolicies, buildInternalTLSAutomationPolicies(proxies)...) // v2.46.0
+		applyAutomationPolicies(proposed, previewPolicies)
+		// T-1013/T-1023: Caddy applies this config, so record the marker too.
+		owned = applyCatchAllKeyType(proposed, s.certificateKeyType(), s.certificateKeyTypeWritten(serverID))
+		// Mirror syncCaddy: preview-validation must match the config we'd push
+		// for real, otherwise a raw_route edit could validate clean here but
+		// fail with errors.routes rejection at sync time.
+		applyErrorPages(proposed)
+		s.scrubGuardedTransport(serverID, caddyCl, proposed) // T-1011
+		// Applies the config when Caddy accepts it (T-0965).
+		if err := caddyCl.LoadConfig(proposed); err != nil {
+			return s.guardedLoadError(caddyCl, err, errors.New("Caddy rejected the proposed config: "+friendlyCaddyError(err.Error())))
+		}
+		loaded = true
+		return nil
 	}
-	applyRawListenServers(proposed, rawListenServers) // v2.36.1 (issue #64)
-	loadPEM, loadFiles := buildCertLoaders(certs)
-	applyCertLoaders(proposed, loadPEM, loadFiles)
-	applySkipCertificates(proposed, buildSkipCertificates(proxies, redirs, httpsRawRoutes(raws), certs))
-	removeUnsupportedSkipRedirects(proposed)
-	applyDisableAutomaticHTTPSRedirects(proposed, len(httpRoutes) > 0)
-	applySkipAccessLogs(proposed, buildSkipAccessLogs(proxies))
-	previewPolicies := s.buildDNSAutomationPolicies(proxies, redirs, httpsRawRoutes(raws), certs)
-	previewPolicies = append(previewPolicies, buildInternalTLSAutomationPolicies(proxies)...) // v2.46.0
-	applyAutomationPolicies(proposed, previewPolicies)
-	// Mirror syncCaddy: preview-validation must match the config we'd push
-	// for real, otherwise a raw_route edit could validate clean here but
-	// fail with errors.routes rejection at sync time.
-	applyErrorPages(proposed)
-	// Applies the config when Caddy accepts it (T-0965).
-	if err := caddyCl.LoadConfig(proposed); err != nil {
-		return "Caddy rejected the proposed config: " + friendlyCaddyError(err.Error())
+	err := attempt()
+	var missing *guardedModuleMissingError
+	if errors.As(err, &missing) {
+		// CaddyUI's probe confirmed the module is gone: as a sync, retry
+		// once on the plain transport.
+		s.guardedModuleRejected(serverID, missing.cl)
+		err = attempt()
+	}
+	if err != nil {
+		return err.Error()
+	}
+	if loaded {
+		s.recordCertificateKeyTypeWritten(serverID, owned)
 	}
 	return ""
 }
@@ -1121,6 +1155,10 @@ func (s *Server) syncPrometheusMetricsOnly(serverID int64, metricsCfg prometheus
 	if removeCrowdSecProbeServer(proposed) { // T-0965: leftover of the old CrowdSec check
 		log.Printf("sync(server=%d): removing leftover %s server", serverID, crowdSecProbeServerName)
 	}
+	// T-1011: with the guarded transport off for this server (or its Caddy
+	// lacking the module), no reference to the module may stay anywhere in
+	// the config, so autosave.json loads on a stock Caddy.
+	s.scrubGuardedTransport(serverID, s.caddyClient(), proposed)
 	// This /load is the apply (T-0965: it used to be called Validate). A
 	// rejected config changes nothing; the subtree writes below repeat it.
 	if err := s.caddyClient().LoadConfig(proposed); err != nil {
@@ -1164,6 +1202,7 @@ func (s *Server) syncLayer4Only(serverID int64, srv *models.CaddyServer, proxies
 	if removeCrowdSecProbeServer(proposed) {                   // T-0965: leftover of the old CrowdSec check
 		log.Printf("sync(server=%d): removing leftover %s server", serverID, crowdSecProbeServerName)
 	}
+	s.scrubGuardedTransport(serverID, s.caddyClient(), proposed) // T-1011
 	// This /load is the apply (T-0965: it used to be called Validate). A
 	// rejected config changes nothing; the subtree writes below repeat it.
 	if err := s.caddyClient().LoadConfig(proposed); err != nil {
@@ -1215,9 +1254,24 @@ func (s *Server) syncCaddyOpts(serverID int64, forceTLS, allowEmpty bool) error 
 	s.migrateTenantRawRoutesFor(serverID)
 	s.syncMu.Lock()
 	defer s.syncMu.Unlock()
+	s.lastGuardPlan.Store(nil)
 	err := s.syncCaddyInner(serverID, forceTLS, allowEmpty)
+	// T-0976 review note 1: Caddy refused the guarded transport this sync
+	// emitted on the strength of a cached probe, and a fresh probe confirmed
+	// the host went back to a stock Caddy (guardedLoadError). Retry once on
+	// the plain transport, rather than leave every route on the server
+	// undeployable until the cache expires.
+	var missing *guardedModuleMissingError
+	if errors.As(err, &missing) {
+		s.guardedModuleRejected(serverID, missing.cl)
+		s.lastGuardPlan.Store(nil)
+		err = s.syncCaddyInner(serverID, forceTLS, allowEmpty)
+	}
 	if err == nil {
 		s.clearSyncError(serverID)
+		// T-0976 review note 2: non-admin routes this sync left out
+		// because their dials cannot be checked are shown, not only logged.
+		s.recordSyncWarning(serverID, s.lastGuardPlan.Load().skips())
 		return nil
 	}
 	if s.syncHoldFor(serverID) == nil { // a post-apply hold has its own banner
@@ -1259,6 +1313,9 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool) error
 	origClient := s.caddyClient()
 	s.setCaddyClient(newCaddyClient(srv.AdminURL, srv.AdminUsername, srv.AdminPassword))
 	defer s.setCaddyClient(origClient)
+	// T-0976: non-admin routes go on the dial-time guarded transport when
+	// this server's Caddy has the module (guarded_transport.go).
+	defer s.beginGuardedSyncFor(serverID, s.caddyClient())()
 	metricsCfg := loadPrometheusMetricsConfig(s.DB)
 
 	// Use admin view for sync — all routes must be pushed to Caddy regardless of owner.
@@ -1376,7 +1433,10 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool) error
 	tlsConnPolicies := caddy.BuildTLSConnectionPolicies(proxies)
 	// DNS-01 issuance policies plus (v2.46.0) internal-CA issuance policies,
 	// pushed together into apps.tls.automation.
-	tlsAutomationPolicies := s.buildDNSAutomationPolicies(proxies, redirs, httpsRawRoutes(raws), certs)
+	// T-1013: the global Certificate key type goes on the ACME policies and
+	// on the catch-all policy ("" = Caddy default, nothing written).
+	keyType := s.certificateKeyType()
+	tlsAutomationPolicies := withACMEKeyType(s.buildDNSAutomationPolicies(proxies, redirs, httpsRawRoutes(raws), certs), keyType)
 	tlsAutomationPolicies = append(tlsAutomationPolicies, buildInternalTLSAutomationPolicies(proxies)...)
 
 	// v2.56.0 (issue #113): adapt the optional layer4 Caddyfile block through
@@ -1410,6 +1470,9 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool) error
 	applySkipAccessLogs(proposed, skipAccessLogs)
 	applyTLSConnectionPolicies(proposed, tlsConnPolicies)
 	applyAutomationPolicies(proposed, tlsAutomationPolicies)
+	// T-1023: the /load below already writes the catch-all key type, so the
+	// marker it returns is the one the automation push must start from.
+	keyTypeOwned := applyCatchAllKeyType(proposed, keyType, s.certificateKeyTypeWritten(serverID))
 	applyClientIPSettings(proposed, s.DB)
 	applyFleetAccessLog(proposed, accessLogCfg, loadAnalyticsConfig(s.DB).Enabled, serverID)
 	applyPrometheusMetrics(proposed, metricsCfg, serverID)
@@ -1423,6 +1486,7 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool) error
 	if removeCrowdSecProbeServer(proposed) { // T-0965: leftover of the old CrowdSec check
 		log.Printf("sync(server=%d): removing leftover %s server", serverID, crowdSecProbeServerName)
 	}
+	s.scrubGuardedTransport(serverID, s.caddyClient(), proposed, routes, httpRoutes, rawListenServers) // T-1011
 
 	// Apply the whole proposed config. This /load IS the apply: Caddy runs
 	// full provisioning and either switches to it or rejects it and changes
@@ -1430,8 +1494,11 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool) error
 	// validate_only). The subtree writes below then repeat the same values.
 	if err := s.caddyClient().LoadConfig(proposed); err != nil {
 		_ = models.LogActivity(s.DB, serverID, "system", "sync_validation_failed", "", err.Error(), false)
-		return fmt.Errorf("caddy rejected proposed config: %s", friendlyCaddyError(err.Error()))
+		// T-0976: a refusal of the guarded transport is retried once on
+		// the plain one by syncCaddyOpts.
+		return s.guardedLoadError(s.caddyClient(), err, fmt.Errorf("caddy rejected proposed config: %s", friendlyCaddyError(err.Error())))
 	}
+	s.recordCertificateKeyTypeWritten(serverID, keyTypeOwned)
 
 	// Snapshot current state so we can roll back if anything goes wrong later.
 	if s.autoSnapshotsEnabled() && currentJSON != "" && currentJSON != "null" {
@@ -1541,11 +1608,19 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool) error
 	// Hosts with Managed DNS selected use that provider for ACME DNS-01. The
 	// same policies were included in validation above, so a missing Caddy DNS
 	// module is reported before any subtrees are modified.
-	if len(tlsAutomationPolicies) > 0 {
-		if err := pushAutomationPoliciesVia(s.caddyClient(), tlsAutomationPolicies); err != nil {
+	// T-1013: also runs with no policies so the catch-all key type is added
+	// or removed; it writes nothing when the live automation is unchanged.
+	// Skipped, as before T-1013, when there is nothing to push and no key
+	// type was ever chosen, so a default install makes no extra admin call.
+	if s.automationPushNeeded(len(tlsAutomationPolicies), keyType) {
+		owned, err := pushAutomationPoliciesVia(s.caddyClient(), tlsAutomationPolicies, keyType, keyTypeOwned)
+		if err != nil {
 			_ = models.LogActivity(s.DB, serverID, "system", "sync_apply_automation_failed", "", err.Error(), false)
 			return fmt.Errorf("apply TLS automation policies: %w", err)
 		}
+		s.recordCertificateKeyTypeWritten(serverID, owned)
+	}
+	if len(tlsAutomationPolicies) > 0 {
 		log.Printf("caddy sync: pushed %d TLS automation polic(ies)", len(tlsAutomationPolicies))
 	}
 

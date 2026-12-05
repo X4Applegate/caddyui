@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/X4Applegate/caddyui/internal/netclass"
 )
 
 // AccessEvent is one request handled by Caddy, as shipped via the `net` log
@@ -28,6 +30,9 @@ type AccessEvent struct {
 	UserAgent  string
 	DurationMs int64
 	BytesOut   int64
+	// ClientLAN is true when ClientIP is a private/local address
+	// (netclass.IsLAN). Stored at insert time; see issue #213.
+	ClientLAN bool
 }
 
 // InsertAccessEvent stores one event. Called from the ingest goroutine per
@@ -37,9 +42,9 @@ type AccessEvent struct {
 // well under SQLite's 1000+ inserts/sec capacity.
 func InsertAccessEvent(db *sql.DB, e AccessEvent) error {
 	_, err := db.Exec(`
-        INSERT INTO access_events (ts, server_id, server_name, host, path, method, status, client_ip, user_agent, duration_ms, bytes_out)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		e.TS.Unix(), e.ServerID, e.ServerName, e.Host, e.Path, e.Method, e.Status, e.ClientIP, e.UserAgent, e.DurationMs, e.BytesOut)
+        INSERT INTO access_events (ts, server_id, server_name, host, path, method, status, client_ip, user_agent, duration_ms, bytes_out, client_lan)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		e.TS.Unix(), e.ServerID, e.ServerName, e.Host, e.Path, e.Method, e.Status, e.ClientIP, e.UserAgent, e.DurationMs, e.BytesOut, boolInt(netclass.IsLAN(e.ClientIP)))
 	return err
 }
 
@@ -112,13 +117,54 @@ func serverMatchClause(serverID int64) (string, []any) {
 	return " AND server_id = ?", []any{serverID}
 }
 
+// AccessScope packs the optional trailing scope arguments taken by the
+// analytics queries in this package (`serverIDs ...int64`): element 0 is the
+// server ID (0 = every server), element 1 the LAN / WAN filter (issue #213).
+// Callers that only scope by server keep passing a bare server ID.
+func AccessScope(serverID int64, net netclass.Filter) []int64 {
+	return []int64{serverID, int64(net)}
+}
+
+func requestedNet(scope []int64) netclass.Filter {
+	if len(scope) > 1 {
+		switch f := netclass.Filter(scope[1]); f {
+		case netclass.LAN, netclass.WAN:
+			return f
+		}
+	}
+	return netclass.All
+}
+
+// netMatchClause filters on the stored client_lan class.
+func netMatchClause(f netclass.Filter) string {
+	switch f {
+	case netclass.LAN:
+		return " AND client_lan = 1"
+	case netclass.WAN:
+		return " AND client_lan = 0"
+	}
+	return ""
+}
+
+// ScopeMatchClause is the exported form of scopeMatchClause for the few
+// hand-written analytics queries outside this package.
+func ScopeMatchClause(scope []int64) (string, []any) { return scopeMatchClause(scope) }
+
+// scopeMatchClause is serverMatchClause plus the LAN / WAN filter.
+func scopeMatchClause(scope []int64) (string, []any) {
+	clause, args := serverMatchClause(requestedServerID(scope))
+	return clause + netMatchClause(requestedNet(scope)), args
+}
+
 func AccessTotalsSince(db *sql.DB, since time.Time, host string, serverIDs ...int64) (AccessTotals, error) {
 	serverID := requestedServerID(serverIDs)
 	// The long-term rollup intentionally remains fleet-wide. Server-scoped
 	// views cover the UI's retained raw-event window and read access_events
 	// directly so a host served by multiple nodes is attributed accurately.
-	if serverID > 0 {
-		return accessTotalsFromEvents(db, since, time.Time{}, host, serverID)
+	// The rollup has no LAN / WAN split either, so a filtered view reads the
+	// raw events too (bounded by the raw-event retention window).
+	if serverID > 0 || requestedNet(serverIDs) != netclass.All {
+		return accessTotalsFromEvents(db, since, time.Time{}, host, serverIDs...)
 	}
 	todayStart := time.Now().UTC().Truncate(24 * time.Hour)
 	if !since.UTC().Before(todayStart) {
@@ -155,7 +201,7 @@ func accessTotalsFromEvents(db *sql.DB, from, to time.Time, host string, serverI
 		q += hostClause
 		args = append(args, hostArgs...)
 	}
-	if serverClause, serverArgs := serverMatchClause(requestedServerID(serverIDs)); serverClause != "" {
+	if serverClause, serverArgs := scopeMatchClause(serverIDs); serverClause != "" {
 		q += serverClause
 		args = append(args, serverArgs...)
 	}
@@ -319,7 +365,7 @@ func AccessTotalsBetween(db *sql.DB, from, to time.Time, host string, serverIDs 
 		q += hostClause
 		args = append(args, hostArgs...)
 	}
-	if serverClause, serverArgs := serverMatchClause(requestedServerID(serverIDs)); serverClause != "" {
+	if serverClause, serverArgs := scopeMatchClause(serverIDs); serverClause != "" {
 		q += serverClause
 		args = append(args, serverArgs...)
 	}
@@ -336,7 +382,7 @@ func AccessLiveVisitors(db *sql.DB, window time.Duration, serverIDs ...int64) (i
 	var n int
 	q := `SELECT COUNT(DISTINCT client_ip) FROM access_events WHERE ts >= ?`
 	args := []any{time.Now().Add(-window).Unix()}
-	if serverClause, serverArgs := serverMatchClause(requestedServerID(serverIDs)); serverClause != "" {
+	if serverClause, serverArgs := scopeMatchClause(serverIDs); serverClause != "" {
 		q += serverClause
 		args = append(args, serverArgs...)
 	}
@@ -364,13 +410,12 @@ type HostStats struct {
 // produces empty results in modernc.org/sqlite when no host filter is present.
 func TopHostsSince(db *sql.DB, since time.Time, limit int, serverIDs ...int64) ([]HostStats, error) {
 	sinceUnix := since.Unix()
-	serverID := requestedServerID(serverIDs)
 	// Step 1: aggregate by host — no correlated subquery, no alias in GROUP BY.
 	q := `SELECT host, COUNT(*) AS views, COUNT(DISTINCT client_ip) AS visitors, MAX(ts) AS last_ts
 		   FROM access_events
 		  WHERE ts >= ?`
 	args := []any{sinceUnix}
-	if serverClause, serverArgs := serverMatchClause(serverID); serverClause != "" {
+	if serverClause, serverArgs := scopeMatchClause(serverIDs); serverClause != "" {
 		q += serverClause
 		args = append(args, serverArgs...)
 	}
@@ -405,7 +450,7 @@ func TopHostsSince(db *sql.DB, since time.Time, limit int, serverIDs ...int64) (
 			  WHERE host = ? AND ts >= ?
 			`
 		pathArgs := []any{out[i].Host, sinceUnix}
-		if serverClause, serverArgs := serverMatchClause(serverID); serverClause != "" {
+		if serverClause, serverArgs := scopeMatchClause(serverIDs); serverClause != "" {
 			pathQuery += serverClause
 			pathArgs = append(pathArgs, serverArgs...)
 		}
@@ -437,11 +482,12 @@ func HostStatsForHosts(db *sql.DB, since time.Time, hosts []string, serverIDs ..
 	serverID := requestedServerID(serverIDs)
 	args := make([]any, 0, len(hosts)+4)
 	args = append(args, since.Unix())
-	innerServer := ""
-	outerServer := ""
+	netClause := netMatchClause(requestedNet(serverIDs))
+	innerServer := netClause
+	outerServer := netClause
 	if serverID > 0 {
-		innerServer = ` AND server_id = ?`
-		outerServer = ` AND server_id = ?`
+		innerServer = ` AND server_id = ?` + netClause
+		outerServer = ` AND server_id = ?` + netClause
 		args = append(args, serverID)
 	}
 	args = append(args, since.Unix())
@@ -517,7 +563,7 @@ func AccessBuckets(db *sql.DB, from, to time.Time, bucketSeconds int64, host str
 		q += hostClause
 		args = append(args, hostArgs...)
 	}
-	if serverClause, serverArgs := serverMatchClause(requestedServerID(serverIDs)); serverClause != "" {
+	if serverClause, serverArgs := scopeMatchClause(serverIDs); serverClause != "" {
 		q += serverClause
 		args = append(args, serverArgs...)
 	}
@@ -558,7 +604,7 @@ func TopPaths(db *sql.DB, since time.Time, host string, limit int, serverIDs ...
           FROM access_events
 		 WHERE ts >= ? AND host = ?`
 	args := []any{since.Unix(), host}
-	if serverClause, serverArgs := serverMatchClause(requestedServerID(serverIDs)); serverClause != "" {
+	if serverClause, serverArgs := scopeMatchClause(serverIDs); serverClause != "" {
 		q += serverClause
 		args = append(args, serverArgs...)
 	}
@@ -596,8 +642,8 @@ type StatusBuckets struct {
 // O(today-rows + days-in-window).
 func StatusBucketsSince(db *sql.DB, since time.Time, host string, serverIDs ...int64) (StatusBuckets, error) {
 	serverID := requestedServerID(serverIDs)
-	if serverID > 0 {
-		return statusBucketsFromEvents(db, since, time.Time{}, host, serverID)
+	if serverID > 0 || requestedNet(serverIDs) != netclass.All {
+		return statusBucketsFromEvents(db, since, time.Time{}, host, serverIDs...)
 	}
 	todayStart := time.Now().UTC().Truncate(24 * time.Hour)
 	if !since.UTC().Before(todayStart) {
@@ -638,7 +684,7 @@ func statusBucketsFromEvents(db *sql.DB, from, to time.Time, host string, server
 		q += hostClause
 		args = append(args, hostArgs...)
 	}
-	if serverClause, serverArgs := serverMatchClause(requestedServerID(serverIDs)); serverClause != "" {
+	if serverClause, serverArgs := scopeMatchClause(serverIDs); serverClause != "" {
 		q += serverClause
 		args = append(args, serverArgs...)
 	}
@@ -685,7 +731,7 @@ func TopClientIPs(db *sql.DB, since time.Time, host string, limit int, serverIDs
 		q += ` AND host = ?`
 		args = append(args, host)
 	}
-	if serverClause, serverArgs := serverMatchClause(requestedServerID(serverIDs)); serverClause != "" {
+	if serverClause, serverArgs := scopeMatchClause(serverIDs); serverClause != "" {
 		q += serverClause
 		args = append(args, serverArgs...)
 	}
@@ -725,7 +771,7 @@ func ResponseTimeSince(db *sql.DB, since time.Time, host string, serverIDs ...in
 		filter += " AND host = ?"
 		args = append(args, host)
 	}
-	if serverClause, serverArgs := serverMatchClause(requestedServerID(serverIDs)); serverClause != "" {
+	if serverClause, serverArgs := scopeMatchClause(serverIDs); serverClause != "" {
 		filter += serverClause
 		args = append(args, serverArgs...)
 	}
@@ -762,7 +808,7 @@ func BandwidthSince(db *sql.DB, since time.Time, host string, serverIDs ...int64
 		q += hostClause
 		args = append(args, hostArgs...)
 	}
-	if serverClause, serverArgs := serverMatchClause(requestedServerID(serverIDs)); serverClause != "" {
+	if serverClause, serverArgs := scopeMatchClause(serverIDs); serverClause != "" {
 		q += serverClause
 		args = append(args, serverArgs...)
 	}
@@ -796,7 +842,7 @@ func BandwidthBuckets(db *sql.DB, from, to time.Time, bucketSeconds int64, host 
 		q += hostClause
 		args = append(args, hostArgs...)
 	}
-	if serverClause, serverArgs := serverMatchClause(requestedServerID(serverIDs)); serverClause != "" {
+	if serverClause, serverArgs := scopeMatchClause(serverIDs); serverClause != "" {
 		q += serverClause
 		args = append(args, serverArgs...)
 	}
@@ -822,11 +868,11 @@ func BandwidthBuckets(db *sql.DB, from, to time.Time, bucketSeconds int64, host 
 // RecentAccessEvents returns the most recent `limit` access events, ordered
 // newest-first. Used by the live traffic feed page and its SSE stream.
 func RecentAccessEvents(db *sql.DB, since int64, limit int, serverIDs ...int64) ([]AccessEvent, error) {
-	q := `SELECT id, ts, server_id, server_name, host, path, method, status, client_ip, user_agent, duration_ms, bytes_out
+	q := `SELECT id, ts, server_id, server_name, host, path, method, status, client_ip, user_agent, duration_ms, bytes_out, client_lan
 	        FROM access_events
 	       WHERE id > ?`
 	args := []any{since}
-	if serverClause, serverArgs := serverMatchClause(requestedServerID(serverIDs)); serverClause != "" {
+	if serverClause, serverArgs := scopeMatchClause(serverIDs); serverClause != "" {
 		q += serverClause
 		args = append(args, serverArgs...)
 	}
@@ -841,11 +887,12 @@ func RecentAccessEvents(db *sql.DB, since int64, limit int, serverIDs ...int64) 
 	var out []AccessEvent
 	for rows.Next() {
 		var e AccessEvent
-		var ts int64
-		if err := rows.Scan(&e.ID, &ts, &e.ServerID, &e.ServerName, &e.Host, &e.Path, &e.Method, &e.Status, &e.ClientIP, &e.UserAgent, &e.DurationMs, &e.BytesOut); err != nil {
+		var ts, lan int64
+		if err := rows.Scan(&e.ID, &ts, &e.ServerID, &e.ServerName, &e.Host, &e.Path, &e.Method, &e.Status, &e.ClientIP, &e.UserAgent, &e.DurationMs, &e.BytesOut, &lan); err != nil {
 			return nil, err
 		}
 		e.TS = time.Unix(ts, 0)
+		e.ClientLAN = lan != 0
 		out = append(out, e)
 	}
 	return out, rows.Err()
@@ -863,7 +910,7 @@ func ExportAccessEvents(db *sql.DB, since time.Time, host string, limit int, ser
 		q += hostClause
 		args = append(args, hostArgs...)
 	}
-	if serverClause, serverArgs := serverMatchClause(requestedServerID(serverIDs)); serverClause != "" {
+	if serverClause, serverArgs := scopeMatchClause(serverIDs); serverClause != "" {
 		q += serverClause
 		args = append(args, serverArgs...)
 	}
@@ -905,7 +952,7 @@ func TopErrorPaths(db *sql.DB, since time.Time, host string, limit int, serverID
 		q += ` AND host = ?`
 		args = append(args, host)
 	}
-	if serverClause, serverArgs := serverMatchClause(requestedServerID(serverIDs)); serverClause != "" {
+	if serverClause, serverArgs := scopeMatchClause(serverIDs); serverClause != "" {
 		q += serverClause
 		args = append(args, serverArgs...)
 	}
@@ -1053,7 +1100,7 @@ func TopBrowsers(db *sql.DB, since time.Time, host string, limit int, serverIDs 
         FROM access_events
 		WHERE ts >= ? AND host = ?`
 	args := []any{since.Unix(), host}
-	if serverClause, serverArgs := serverMatchClause(requestedServerID(serverIDs)); serverClause != "" {
+	if serverClause, serverArgs := scopeMatchClause(serverIDs); serverClause != "" {
 		q += serverClause
 		args = append(args, serverArgs...)
 	}

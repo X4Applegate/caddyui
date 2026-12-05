@@ -1,5 +1,6 @@
 {{define "title"}}{{.Path}} · {{.Host}} · Analytics · CaddyUI{{end}}
 {{define "content"}}
+<div class="flex justify-end mb-2">{{template "net_filter" (dict "Root" $ "Live" false)}}</div>
 {{$srv := "all"}}{{if ne .SelectedServerID 0}}{{$srv = .SelectedServerID}}{{end}}
 <div class="flex items-center gap-2 text-xs text-ink-500 mb-2">
   <a href="/analytics/{{urlquery .Host}}?window={{.WindowQuery}}&amp;server={{$srv}}" class="hover:text-ink-700 inline-flex items-center gap-1">

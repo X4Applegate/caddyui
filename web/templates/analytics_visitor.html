@@ -1,5 +1,6 @@
 {{define "title"}}{{.ClientIP}} · {{.Host}} · Analytics · CaddyUI{{end}}
 {{define "content"}}
+<div class="flex justify-end mb-2">{{template "net_filter" (dict "Root" $ "Live" false)}}</div>
 {{$srv := "all"}}{{if ne .SelectedServerID 0}}{{$srv = .SelectedServerID}}{{end}}
 {{if .Blocked}}<div class="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-800">Blocked <span class="font-mono">{{.Blocked}}</span> and re-synced Caddy.</div>{{end}}
 {{if .BlockErr}}<div class="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-800">{{if eq .BlockErr "nohost"}}No managed host for <span class="font-mono">{{.Host}}</span> on this server to block on — use <strong>Block everywhere</strong> instead.{{else}}That wasn't a valid IP or CIDR — nothing was blocked.{{end}}</div>{{end}}

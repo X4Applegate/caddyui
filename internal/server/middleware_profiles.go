@@ -6,8 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/X4Applegate/caddyui/internal/caddy"
 	"log"
-	"net"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -123,10 +123,8 @@ var headerNameRe = regexp.MustCompile(`^[A-Za-z0-9!#$%&'*+.^_` + "`" + `|~-]+$`)
 // validCIDRList accepts comma/newline/space separated CIDRs or single IPs.
 func validCIDRList(raw string) (bad string) {
 	for _, f := range strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || r == '\n' || r == ' ' || r == '\t' || r == '\r' }) {
-		if _, _, err := net.ParseCIDR(f); err == nil {
-			continue
-		}
-		if net.ParseIP(f) != nil {
+		// T-1010: the same entries the route builder accepts.
+		if f == "private_ranges" || caddy.ClientIPEntryOK(f) {
 			continue
 		}
 		return f

@@ -79,7 +79,7 @@ volumes:
   caddy_config:
 ```
 
-Point CaddyUI at it with `CADDY_ADMIN_URL=http://caddy:2019`. See the [CaddyUI image](https://hub.docker.com/r/applegater/caddyui) for the full compose stack.
+Next to CaddyUI on one host, put the admin API on a unix socket in a volume shared with CaddyUI only (`CADDY_ADMIN: "unix//run/caddy-admin/admin.sock|0660"`, `CADDY_ADMIN_URL=unix:///run/caddy-admin/admin.sock`); on a remote fleet node, publish it on the node's WireGuard/private address only. See the [CaddyUI image](https://hub.docker.com/r/applegater/caddyui) for the full compose stack.
 
 **Never expose the admin API (port 2019) to the internet** — it can rewrite Caddy's whole configuration.
 

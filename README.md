@@ -52,6 +52,7 @@ run CaddyUI directly in an LXC, VM, or bare-metal host.
 
 ### Fleet deployment, certificates, layer4 routing, and hardening in v2.53 – v2.66
 
+- **LAN / WAN / All client filter** *(unreleased, [#213](https://github.com/X4Applegate/caddyui/issues/213))* — a **Clients** toggle on Analytics, the request explorer and Live traffic hides or isolates requests from private, CGNAT/Tailscale, loopback and link-local addresses (IPv4-mapped forms included). Every count, chart and top list follows it, and the choice is remembered per browser.
 - **Request explorer and latency percentiles** *(v2.66.0)* — **Analytics → Search requests** filters traffic by host, response status, user agent, path, client IP and time window in one view, so *"all 500 errors from this bot in the last hour"* is a single query rather than a chain of drill-downs. The fleet-wide status chips link into it, request-chart bars are split by response class and drill through to their own time bucket, each host lists the exact user-agent strings hitting it, and response times now report p50/p95/p99. Also fixes the response-time panel, which had been returning zeros on any real data set. French joins English and Simplified Chinese; Russian followed in v2.66.1.
 - **See who signs in with what** *(v2.68.0)* — the Users page shows, per account, whether it authenticates through your identity provider, with a password, or both. The provider is recorded on each sign-in rather than guessed from how the account was created, and accounts with no usable password are flagged **SSO only** so you know which ones would lose access if single sign-on were switched off.
 - **Sign in with Google (or any OIDC provider), restricted to your own domains** *(v2.67.0)* — CaddyUI has spoken OIDC since v2.56, so Google needs no special support: point the Issuer URL at `https://accounts.google.com` and register the callback. What v2.67.0 adds is **Allowed email domains**, because a public provider authenticates every account in the world — with auto-create on, that would be a CaddyUI account for anyone who finds your login page. List your domains and everyone else is refused, for existing accounts as well as new ones. Local password sign-in is unaffected.
@@ -80,6 +81,7 @@ run CaddyUI directly in an LXC, VM, or bare-metal host.
 - **Drill down by status class** *(v2.48.0)* — click a class in the **Status mix** card or the **HTTP status breakdown** legend to see the exact status codes within it, the top paths that produced them and the top visitors that received them (paths and IPs link on into their own drill-downs).
 - **Deeper analytics drill-down** *(v2.47.0)* — click a visitor (client IP) to see their top paths, status mix, exact error detail and user-agents, or click a path to see which visitors requested it. An **Error detail** table shows errors by exact status code + path (`404 /wp-login.php ×840`) instead of just a "4xx" total — handy for spotting probing/fuzzing.
 - **Internal CA (`tls internal`) for local services** *(v2.46.0)* — a proxy host can now be served from Caddy's built-in self-signed CA instead of ACME, for internal or local-network services where a publicly trusted certificate isn't wanted or possible. Tick **Internal CA (self-signed)** in the host's TLS section (Auto TLS only); CaddyUI issues via Caddy's `internal` issuer and skips DNS-01 for that host. No special Caddy build required — clients just need to trust Caddy's root CA.
+- **Chrome P-256 CA readiness** *(Unreleased)* — CaddyUI flags certificates whose chain has an ECDSA P-256 CA key (Chrome distrusts them from 15 Mar 2027) on the Certificates list, Inspect, the managed-certificate live status and the dashboard, and **Settings → DNS → Certificate key type** sets the ACME key type (`key_type`: P-384 recommended, RSA 2048/4096, Ed25519; default unchanged). Caddy's internal CA is P-256 — the docs show how to give it a P-384 root/intermediate if browsers trust it.
 - **Live TLS probe for file-path certificates** *(v2.39.0)* — a certificate stored as a file path inside the Caddy container now shows expiry, issuer and days left from what the node actually serves, instead of nothing; Inspect gains a **Live check** card and warns when a renewed file has not been reloaded by Caddy.
 - **Fleet sync for every certificate** *(v2.41.0)* — **Sync configuration** and **Also configure on** copy PEM and file-path certificates too (a readable file-path certificate travels as stored PEM), and hosts created on a target keep referencing the copied certificate instead of falling back to Auto TLS.
 - **Export a managed certificate to a directory** *(v2.42.0)* — mount the node's Caddy data volume, set its **Data directory** on the Caddy Fleet entry, and CaddyUI copies the chain and key out after every issuance and renewal for a mail server or any other service, with **Export now** on the certificate form.
@@ -354,13 +356,17 @@ services:
     volumes:
       - caddy_data:/data
       - caddy_config:/config
+      - caddy_admin:/run/caddy-admin   # admin API socket, shared with caddyui only
     environment:
-      CADDY_ADMIN: 0.0.0.0:2019
+      # Admin API on a unix socket: nothing listens on port 2019. Mode 0660 +
+      # group 10001 (set up below) lets CaddyUI's non-root user use it.
+      CADDY_ADMIN: "unix//run/caddy-admin/admin.sock|0660"
     command:
       - /bin/sh
       - -c
       - |
-        mkdir -p /config/caddy
+        mkdir -p /config/caddy /run/caddy-admin
+        chgrp 10001 /run/caddy-admin && chmod 2750 /run/caddy-admin
         [ -f /config/caddy/autosave.json ] || echo '{}' > /config/caddy/autosave.json
         exec caddy run --config /config/caddy/autosave.json --resume --adapter json
     networks:
@@ -376,16 +382,19 @@ services:
       - "8081:8080"
     volumes:
       - caddyui_data:/data
+      - caddy_admin:/run/caddy-admin
     environment:
       CADDYUI_DB: /data/caddyui.db
       CADDYUI_LISTEN: :8080
-      CADDY_ADMIN_URL: http://caddy:2019
+      CADDY_ADMIN_URL: unix:///run/caddy-admin/admin.sock
+      CADDYUI_CADDY_DIAL_HOST: caddy   # where certificate checks reach Caddy's :443
     networks:
       - caddyui
 
 volumes:
   caddy_data:
   caddy_config:
+  caddy_admin:
   caddyui_data:
 
 networks:
@@ -393,9 +402,29 @@ networks:
     driver: bridge
 ```
 
-> **🔒 Non-admin accounts:** `CADDY_ADMIN: 0.0.0.0:2019` keeps the example simple. If you will create accounts that are not administrators, bind the admin endpoint to a unix socket shared with CaddyUI — see [Hardening the Caddy admin endpoint](SECURITY.md#hardening-the-caddy-admin-endpoint). `CADDY_ADMIN` is only the default: an `admin` block in the Caddy config overrides it.
+> **🔒 Caddy admin API on a unix socket:** Caddy's admin API can rewrite its whole configuration, so the example keeps it off the network: it listens on a socket in the `caddy_admin` volume, which only the two containers mount, and other containers on the network cannot reach it. Earlier versions of the example used `CADDY_ADMIN: 0.0.0.0:2019`, which answers on every interface and turns off Caddy's Host check. Existing installs keep working with their current compose. To switch, see [Upgrading to the unix-socket admin API](#upgrading-to-the-unix-socket-admin-api). A Caddy on another host (a fleet node) still needs a TCP address: see [Agent mode](#agent-mode-edge-only-caddy-no-caddyui).
+
 
 > **💡 Fresh install:** On first boot Caddy has no saved config yet and would crash-loop without one. The `command` above seeds an empty `{}` config automatically on first start — you don’t need to do anything extra.
+
+#### Upgrading to the unix-socket admin API
+
+Older compose files publish nothing on 2019 but set `CADDY_ADMIN: 0.0.0.0:2019`, so any container on the same Docker network can use Caddy's admin API. They keep working after an upgrade. Nothing changes until you change them. To switch an existing install to the socket:
+
+1. **Check for a saved admin address.** `CADDY_ADMIN` is only Caddy's default: an `admin` block in the running config wins over it. Run `docker exec caddyui-caddy curl -s localhost:2019/config/admin`.
+   - If it prints `null` or no `"listen"`, go to step 2.
+   - If it shows a `"listen"`, remove it first: `docker exec caddyui-caddy curl -s -X DELETE localhost:2019/config/admin/listen`. Caddy saves the change to `autosave.json` and keeps listening on `CADDY_ADMIN` until step 2. Run the first command again. If it still shows `origins` or `enforce_origin`, those were set for the TCP address. Remove the whole block with `curl -s -X DELETE localhost:2019/config/admin`.
+   - If you start Caddy from a Caddyfile instead, delete its `admin …` line in the global options, or change it to `admin "unix//run/caddy-admin/admin.sock|0660"`.
+2. **Edit `docker-compose.yml`** as in the example above:
+   - In the `caddy` service, set the new `CADDY_ADMIN`, add the `caddy_admin:/run/caddy-admin` volume, and add the `mkdir`/`chgrp`/`chmod` lines to `command`.
+   - In the `caddyui` service, add the same volume, set `CADDY_ADMIN_URL: unix:///run/caddy-admin/admin.sock`, and add `CADDYUI_CADDY_DIAL_HOST: caddy`.
+   - Declare `caddy_admin:` under the top-level `volumes:`.
+   - Then run `docker compose up -d`.
+   - Until step 3, CaddyUI can't reach Caddy: its saved server still points at `http://caddy:2019`. Your sites keep running from Caddy's saved config.
+3. **Point CaddyUI's Primary server at the socket.** `CADDY_ADMIN_URL` only seeds the first server on a new database. Go to **System → Caddy Servers**, edit *Primary*, set **Admin URL** to `unix:///run/caddy-admin/admin.sock`, save, and use **Sync** (or restart CaddyUI with `CADDYUI_SYNC_ON_START=1`).
+4. **Verify.** `docker compose ps` shows caddy as *healthy*: the image's health check follows a unix `CADDY_ADMIN`. The Servers page shows Primary as reachable. `docker exec caddyui-caddy curl -s localhost:2019/config/` now fails, because nothing listens on 2019.
+
+From v2.68.24 on, the Servers page warns while non-admin accounts exist and a server's admin API answers on every interface (a wildcard bind such as `0.0.0.0:2019` or `:2019`). After the switch the warning is gone for that server.
 
 Open **http://localhost:8081** and complete the first-run setup (create an admin account).
 
@@ -578,7 +607,8 @@ edge.
 | `CADDYUI_DB_DSN` | *(unset)* | MariaDB DSN; required when `CADDYUI_DB_DRIVER=mariadb` |
 | `CADDYUI_LISTEN` | `:8080` | Listen address |
 | `CADDYUI_INGEST_LISTEN` | `:9019` | Structured Caddy log ingest for analytics, certificate lifecycle, and temporary runtime streams; set empty to disable all three |
-| `CADDY_ADMIN_URL` | `http://caddy:2019` | Caddy admin API base URL |
+| `CADDYUI_CADDY_DIAL_HOST` | (unset) | Host CaddyUI dials on port 443 for certificate checks when a server's admin URL is a unix socket. Global: it applies to every server whose admin URL is a unix socket, not just the local one. The shipped compose sets `caddy`. Unset, it dials the site's public name |
+| `CADDY_ADMIN_URL` | `http://caddy:2019` (code default) | Caddy admin API base URL: `http://`, `https://` or `unix:///path`. The shipped compose sets `unix:///run/caddy-admin/admin.sock`. Only seeds the first (Primary) server; change it later under System → Caddy Servers |
 | `CADDYFILE_PATH` | `/etc/caddy/Caddyfile` | Optional — path to a Caddyfile mounted into the CaddyUI container. Its `(name) { ... }` snippet definitions are auto-loaded so `import <name>` works in Advanced routes, Caddyfile paste import, and a proxy host's Advanced config; site blocks and global options in it are never used |
 | `CADDYFILE_TENANT_SNIPPETS` | *(seeded once)* | Optional — which `CADDYFILE_PATH` snippets non-admin accounts may `import`: names separated by commas or spaces, `*` for all, `none` for none. When unset, the first start of v2.68.18 or later shares exactly the snippets non-admin accounts' routes already import, and keeps that list; administrators can always import every snippet |
 | `CADDYUI_PUBLIC_URL` | _(empty)_ | Externally visible origin, e.g. `https://caddyui.example.com`. Used for the links in password-reset and invitation emails; without it the link is built from the request's `Host` header. |
@@ -699,6 +729,28 @@ web/
 ```
 
 CaddyUI stores state in SQLite by default or MariaDB when configured. It communicates with Caddy exclusively through Caddy's HTTP admin API — no SSH and no direct Caddy configuration-file manipulation.
+
+## Switching Caddy images (going back to a stock Caddy)
+
+The `applegater/caddyui-caddy` image includes CaddyUI's `caddyui_guarded` reverse-proxy transport, which checks every upstream connection of a non-admin route (DNS rebinding). A stock or custom Caddy image without that module **refuses to start** from an `autosave.json` that uses it (`unknown module: http.reverse_proxy.transport.caddyui_guarded`), and with `--resume` that file is what Caddy starts from.
+
+**Before** you switch a host to an image without the module:
+
+1. **Caddy servers** page → the server's **Guarded transport: on** line → **turn off**. CaddyUI saves the setting (admin-only, written to the Activity Log) and syncs at once: every route goes back on the plain `http` transport and the config no longer references `caddyui_guarded` anywhere.
+2. Check the page says **Guarded transport: off** and the flash says the sync succeeded.
+3. Switch the image and recreate the Caddy container. It starts from the cleaned `autosave.json`.
+
+Non-admin upstreams are then checked at save time only. Turn the setting back on after returning to `applegater/caddyui-caddy`.
+
+**Already switched and Caddy will not start?** Move the autosave aside and let CaddyUI redeploy. With the compose file above (Caddy's `/config` on the `caddy_config` volume; Compose prefixes it with the project name, see `docker volume ls`):
+
+```sh
+docker compose stop caddy
+docker run --rm -v <project>_caddy_config:/config alpine mv /config/caddy/autosave.json /config/caddy/autosave.json.guarded
+docker compose up -d caddy        # the compose command seeds an empty {} config
+```
+
+Then, on the **Caddy servers** page, turn the guarded transport off for that server: CaddyUI syncs and redeploys every route on the plain transport. (Any other sync does the same once CaddyUI's module check confirms the module is gone.) Keep `autosave.json.guarded` until the host serves again: it holds the last config. Tested end to end by `scripts/guarded-downgrade-e2e.sh`.
 
 ---
 

@@ -593,6 +593,15 @@
         class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition" />
       <p class="text-xs text-ink-500 mt-1">{{t $ "page.settings.dns_server_s"}} <strong>{{t $ "page.settings.caddy_itself"}}</strong> {{t $ "page.settings.uses_to_check_acme_dns_01_txt_record_propagation"}} <code class="font-mono">:53</code> {{t $ "page.settings.assumed_ipv6_as"}} <code class="font-mono">[::1]:53</code>{{t $ "page.settings.useful_for_split_horizon_dns_where_the_internal_r"}}</p>
     </div>
+    {{/* T-1013: key type for certificates Caddy obtains (ACME) */}}
+    <div class="pt-3 border-t border-ink-100" id="settings-certificate-key-type">
+      <label class="block text-sm font-medium text-ink-800 mb-1">Certificate key type</label>
+      <select name="certificate_key_type"
+        class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition">
+        {{range .CertificateKeyTypes}}<option value="{{.Value}}" {{if eq .Value $.CertificateKeyType}}selected{{end}}>{{.Label}}</option>{{end}}
+      </select>
+      <p class="text-xs text-ink-500 mt-1">Key type of the certificates Caddy obtains from Let's Encrypt / ZeroSSL, on every Caddy server CaddyUI syncs. <strong>P-384 is recommended</strong> (Let's Encrypt guidance, 3 Dec 2026). Saving this page syncs Caddy; servers that are offline get it on their next sync. The change only affects certificates obtained or renewed after that — existing certificates keep their key until they renew. "Caddy default" writes nothing, so Caddy keeps using ECDSA P-256. This is the key of your own certificate (the leaf); it does not change which CA chain the certificate is issued under. Internal TLS hosts are not affected. If you set <code class="font-mono">key_type</code> on a catch-all automation policy yourself, CaddyUI keeps your value: it neither overwrites nor removes it. CaddyUI only removes a key type it wrote itself when you switch back to Caddy default. A catch-all policy that uses the internal issuer is never changed.</p>
+    </div>
     <div class="pt-3 border-t border-ink-100">
       <button type="submit" class="inline-flex items-center bg-brand-600 hover:bg-brand-700 text-white font-medium text-sm px-4 py-2 rounded-lg shadow-sm transition">{{t $ "ui.save_settings"}}</button>
     </div>
