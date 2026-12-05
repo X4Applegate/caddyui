@@ -46,8 +46,11 @@ import (
 )
 
 type Server struct {
-	DB            *sql.DB
-	Caddy         *caddy.Client
+	DB    *sql.DB
+	Caddy *caddy.Client
+	// EnvAdminURL is CADDY_ADMIN_URL as configured (the client rewrites unix://
+	// URLs, so keep the original). Used by the T-1019 Primary hint.
+	EnvAdminURL   string
 	Templates     map[string]*template.Template
 	Static        fs.FS
 	CaddyfilePath string
