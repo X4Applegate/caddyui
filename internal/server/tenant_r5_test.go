@@ -57,9 +57,27 @@ func TestSyncUsesTheLastGoodAnswerWhenDNSFails(t *testing.T) {
 	if out := deployedJSON(s2.buildMergedRoutesG(s2.newTenantGuard(true), nil, nil, []models.RawRoute{tenantRaw(e, 2, "b.example.test", "app.example.test:2019")})); strings.Contains(out, "b.example.test") {
 		t.Errorf("an earlier answer that is now an admin address was deployed: %s", out)
 	}
-	// A save stays strict.
-	if msg := s2.validateRawRouteForUser(aliceUser(e), &models.RawRoute{Label: "a", Enabled: true, JSONData: rpRoute("app.example.test:80", "")}); !strings.Contains(msg, "could not be resolved in time") {
-		t.Errorf("save while the name fails: %q", msg)
+	// A save while the resolver answers SERVFAIL is judged by the earlier
+	// answer too: the admin port on it is refused, another port allowed.
+	if msg := s2.validateRawRouteForUser(aliceUser(e), &models.RawRoute{Label: "a", Enabled: true, JSONData: rpRoute("app.example.test:2019", "")}); msg == "" {
+		t.Errorf("save while the name fails: the earlier answer (now an admin address) was not checked")
+	}
+	if msg := s2.validateRawRouteForUser(aliceUser(e), &models.RawRoute{Label: "a", Enabled: true, JSONData: rpRoute("app.example.test:80", "")}); msg != "" {
+		t.Errorf("save while the name fails, other port: %q", msg)
+	}
+}
+
+// A resolver that answers SERVFAIL for a name with no earlier answer (as
+// systemd-resolved does for single-label names) does not block a save; a
+// lookup that times out still does (the user retries).
+func TestSaveAllowsANameTheResolverAnswersWithAnError(t *testing.T) {
+	installDNS(t, &dnsFake{table: map[string][]string{}, fail: map[string]bool{"intranet": true}, hang: map[string]bool{"slow.example.test": true}})
+	e := newSecEnv(t)
+	if msg := e.s.validateRawRouteForUser(aliceUser(e), &models.RawRoute{Label: "a", Enabled: true, JSONData: rpRoute("intranet:8080", "")}); msg != "" {
+		t.Errorf("SERVFAIL at save with no history refused the save: %q", msg)
+	}
+	if msg := e.s.validateRawRouteForUser(aliceUser(e), &models.RawRoute{Label: "b", Enabled: true, JSONData: rpRoute("slow.example.test:80", "")}); !strings.Contains(msg, "could not be resolved in time") {
+		t.Errorf("a lookup that timed out at save was not refused: %q", msg)
 	}
 }
 

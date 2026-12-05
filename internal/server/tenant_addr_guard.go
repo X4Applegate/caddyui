@@ -534,7 +534,11 @@ type nameEntry struct {
 	ips       []net.IP
 	notFound  bool
 	failed    bool
-	at        time.Time
+	// answered: the lookup failed with an answer from the resolver
+	// (SERVFAIL, REFUSED), not by timing out. systemd-resolved, for one,
+	// answers single-label names that way.
+	answered bool
+	at       time.Time
 }
 
 type nameStatus int
@@ -600,6 +604,7 @@ func (s *Server) startNameLookup(key nameKey) *nameEntry {
 		close(e.started)
 		ctx, cancel := context.WithTimeout(context.Background(), tenantNameLookupTimeout)
 		addrs, err := lookup(ctx, key.name)
+		ctxErr := ctx.Err()
 		cancel()
 		var dnsErr *net.DNSError
 		switch {
@@ -612,6 +617,7 @@ func (s *Server) startNameLookup(key nameKey) *nameEntry {
 			e.notFound = true
 		default:
 			e.failed = true
+			e.answered = ctxErr == nil && errors.As(err, &dnsErr) && !dnsErr.IsTimeout
 		}
 		e.at = time.Now()
 		close(e.done)
@@ -639,6 +645,18 @@ func (g *tenantGuard) entry(name string) (*nameEntry, time.Time) {
 	}
 	g.memo[key] = guardLookup{e, asked}
 	return e, asked
+}
+
+// answeredError reports whether the guard's finished lookup of name failed
+// with an answer from the resolver rather than by timing out.
+func (g *tenantGuard) answeredError(name string) bool {
+	e, _ := g.entry(name)
+	select {
+	case <-e.done:
+		return e.answered
+	default:
+		return false
+	}
 }
 
 // prefetch starts the lookups of names, in parallel.
@@ -755,8 +773,20 @@ func (g *tenantGuard) addressProblem(host, port string, hostHeader bool) string 
 	case nameNotFound:
 		return ""
 	case nameFailed, nameQueued:
-		// A save is strict: the user retries.
 		if g.mode == guardSave {
+			// A resolver that answered with an error is judged like an
+			// answer: by the name's last good answer, or, with none, like
+			// a name that does not exist (allowed — a name whose DNS the
+			// tenant controls could answer NXDOMAIN just as well). A save
+			// stays strict for a lookup that timed out or is still queued:
+			// the user retries.
+			if st == nameFailed && g.answeredError(h) {
+				if hist, ok := g.s.nameHistory(nameKey{g.owner, h}); ok {
+					ips = hist
+					break
+				}
+				return ""
+			}
 			return msgNameTimeout
 		}
 		// A sync, preview or export (round 5): the last good answer for
