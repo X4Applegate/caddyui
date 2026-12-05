@@ -41,7 +41,7 @@ func statusBucketsWhere(db *sql.DB, since time.Time, extra string, args []any, s
 	     WHERE ts >= ?`
 	qargs := append([]any{since.Unix()}, args...)
 	q += extra
-	if serverClause, serverArgs := serverMatchClause(requestedServerID(serverIDs)); serverClause != "" {
+	if serverClause, serverArgs := scopeMatchClause(serverIDs); serverClause != "" {
 		q += serverClause
 		qargs = append(qargs, serverArgs...)
 	}
@@ -59,7 +59,7 @@ func VisitorTotals(db *sql.DB, since time.Time, host, clientIP string, serverIDs
 	}
 	q := `SELECT COUNT(*) FROM access_events WHERE ts >= ? AND host = ? AND client_ip = ?`
 	args := []any{since.Unix(), host, clientIP}
-	if serverClause, serverArgs := serverMatchClause(requestedServerID(serverIDs)); serverClause != "" {
+	if serverClause, serverArgs := scopeMatchClause(serverIDs); serverClause != "" {
 		q += serverClause
 		args = append(args, serverArgs...)
 	}
@@ -77,7 +77,7 @@ func VisitorPaths(db *sql.DB, since time.Time, host, clientIP string, limit int,
 	        FROM access_events
 	       WHERE ts >= ? AND host = ? AND client_ip = ?`
 	args := []any{since.Unix(), host, clientIP}
-	if serverClause, serverArgs := serverMatchClause(requestedServerID(serverIDs)); serverClause != "" {
+	if serverClause, serverArgs := scopeMatchClause(serverIDs); serverClause != "" {
 		q += serverClause
 		args = append(args, serverArgs...)
 	}
@@ -123,7 +123,7 @@ func VisitorUserAgents(db *sql.DB, since time.Time, host, clientIP string, limit
 	        FROM access_events
 	       WHERE ts >= ? AND host = ? AND client_ip = ?`
 	args := []any{since.Unix(), host, clientIP}
-	if serverClause, serverArgs := serverMatchClause(requestedServerID(serverIDs)); serverClause != "" {
+	if serverClause, serverArgs := scopeMatchClause(serverIDs); serverClause != "" {
 		q += serverClause
 		args = append(args, serverArgs...)
 	}
@@ -155,7 +155,7 @@ func PathTotals(db *sql.DB, since time.Time, host, path string, serverIDs ...int
 	        FROM access_events
 	       WHERE ts >= ? AND host = ? AND path = ?`
 	args := []any{since.Unix(), host, path}
-	if serverClause, serverArgs := serverMatchClause(requestedServerID(serverIDs)); serverClause != "" {
+	if serverClause, serverArgs := scopeMatchClause(serverIDs); serverClause != "" {
 		q += serverClause
 		args = append(args, serverArgs...)
 	}
@@ -173,7 +173,7 @@ func PathClients(db *sql.DB, since time.Time, host, path string, limit int, serv
 	        FROM access_events
 	       WHERE ts >= ? AND host = ? AND path = ? AND client_ip != ''`
 	args := []any{since.Unix(), host, path}
-	if serverClause, serverArgs := serverMatchClause(requestedServerID(serverIDs)); serverClause != "" {
+	if serverClause, serverArgs := scopeMatchClause(serverIDs); serverClause != "" {
 		q += serverClause
 		args = append(args, serverArgs...)
 	}
@@ -239,7 +239,7 @@ func StatusClassTotals(db *sql.DB, since time.Time, host, class string, serverID
 	}
 	q := `SELECT COUNT(*), COUNT(DISTINCT client_ip) FROM access_events WHERE ts >= ? AND host = ?` + frag
 	args := append([]any{since.Unix(), host}, fragArgs...)
-	if serverClause, serverArgs := serverMatchClause(requestedServerID(serverIDs)); serverClause != "" {
+	if serverClause, serverArgs := scopeMatchClause(serverIDs); serverClause != "" {
 		q += serverClause
 		args = append(args, serverArgs...)
 	}
@@ -256,7 +256,7 @@ func StatusClassCodes(db *sql.DB, since time.Time, host, class string, limit int
 	}
 	q := `SELECT status, COUNT(*) AS cnt FROM access_events WHERE ts >= ? AND host = ?` + frag
 	args := append([]any{since.Unix(), host}, fragArgs...)
-	if serverClause, serverArgs := serverMatchClause(requestedServerID(serverIDs)); serverClause != "" {
+	if serverClause, serverArgs := scopeMatchClause(serverIDs); serverClause != "" {
 		q += serverClause
 		args = append(args, serverArgs...)
 	}
@@ -285,7 +285,7 @@ func StatusClassPaths(db *sql.DB, since time.Time, host, class string, limit int
 	}
 	q := `SELECT path, method, COUNT(*) AS views FROM access_events WHERE ts >= ? AND host = ?` + frag
 	args := append([]any{since.Unix(), host}, fragArgs...)
-	if serverClause, serverArgs := serverMatchClause(requestedServerID(serverIDs)); serverClause != "" {
+	if serverClause, serverArgs := scopeMatchClause(serverIDs); serverClause != "" {
 		q += serverClause
 		args = append(args, serverArgs...)
 	}
@@ -314,7 +314,7 @@ func StatusClassClients(db *sql.DB, since time.Time, host, class string, limit i
 	}
 	q := `SELECT client_ip, COUNT(*) AS views FROM access_events WHERE ts >= ? AND host = ? AND client_ip != ''` + frag
 	args := append([]any{since.Unix(), host}, fragArgs...)
-	if serverClause, serverArgs := serverMatchClause(requestedServerID(serverIDs)); serverClause != "" {
+	if serverClause, serverArgs := scopeMatchClause(serverIDs); serverClause != "" {
 		q += serverClause
 		args = append(args, serverArgs...)
 	}
@@ -356,7 +356,7 @@ func errorDetails(db *sql.DB, since time.Time, extra string, extraArgs []any, li
 	       WHERE ts >= ? AND status >= 400`
 	args := append([]any{since.Unix()}, extraArgs...)
 	q += extra
-	if serverClause, serverArgs := serverMatchClause(requestedServerID(serverIDs)); serverClause != "" {
+	if serverClause, serverArgs := scopeMatchClause(serverIDs); serverClause != "" {
 		q += serverClause
 		args = append(args, serverArgs...)
 	}

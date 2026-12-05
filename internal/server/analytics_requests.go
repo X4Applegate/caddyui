@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/X4Applegate/caddyui/internal/models"
+	"github.com/X4Applegate/caddyui/internal/netclass"
 )
 
 // The request explorer (issue #145).
@@ -35,6 +36,11 @@ type requestFilterForm struct {
 	Window   string
 	From     string // RFC3339-ish, from chart drill-through
 	To       string
+	// Net is the LAN / WAN / All filter (issue #213): "", "lan" or "wan".
+	// It refines a search but does not count as one on its own (see any),
+	// because the choice is remembered per browser and would otherwise turn
+	// every visit into an unfiltered firehose.
+	Net string
 }
 
 // any reports whether the operator has narrowed anything at all. An unfiltered
@@ -58,6 +64,7 @@ func parseRequestFilter(r *http.Request) requestFilterForm {
 		Window:   strings.ToLower(get("window")),
 		From:     get("from"),
 		To:       get("to"),
+		Net:      netclass.ParseFilter(get("net")).String(),
 	}
 	switch f.Status {
 	case "2xx", "3xx", "4xx", "5xx", "other":
@@ -156,6 +163,7 @@ func (s *Server) getAnalyticsRequests(w http.ResponseWriter, r *http.Request) {
 		ClientIP: f.ClientIP,
 		UASearch: f.UA,
 		ServerID: serverScopeID,
+		Net:      netclass.ParseFilter(f.Net),
 		// v2.68.3: a viewer's total, status mix and facets count only their
 		// own hosts. Filtering the rows afterwards left the counts fleet-wide.
 		Scoped:    !isAdmin,
@@ -203,6 +211,7 @@ func (s *Server) getAnalyticsRequests(w http.ResponseWriter, r *http.Request) {
 		"RangeTo":          until,
 		"AllServers":       allServers,
 		"SelectedServerID": serverScopeID,
+		"NetFilter":        f.Net,
 		"Section":          "analytics",
 	})
 }

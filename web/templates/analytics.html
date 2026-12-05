@@ -18,6 +18,7 @@
     </a>
   </div>
   <div class="flex items-center gap-2 flex-wrap">
+    {{template "net_filter" (dict "Root" $ "Live" false)}}
     {{/* Server switcher — only renders when there's more than one Caddy
          server registered. Drives the ?server=<id> filter on /analytics.
          Deliberately separate from the global server selector in the top

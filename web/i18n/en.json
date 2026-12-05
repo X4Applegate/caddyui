@@ -475,5 +475,10 @@
   "js.settings.smtp.unknown_error": "Test email failed for an unknown reason.",
   "settings.smtp.test_mail.failed": "Failed: {error}",
   "settings.smtp.test_mail.subject": "[CaddyUI] Test email",
-  "settings.smtp.test_mail.body": "This is a test notification from CaddyUI.\n\nIf you received this, your SMTP configuration is working correctly.\n\nSent at: {timestamp}\n"
+  "settings.smtp.test_mail.body": "This is a test notification from CaddyUI.\n\nIf you received this, your SMTP configuration is working correctly.\n\nSent at: {timestamp}\n",
+  "analytics.net.label": "Clients",
+  "analytics.net.all": "All",
+  "analytics.net.lan": "LAN",
+  "analytics.net.wan": "WAN",
+  "analytics.net.hint": "LAN means private (RFC 1918, IPv6 ULA), CGNAT 100.64.0.0/10, loopback and link-local client addresses, including their IPv4-mapped IPv6 forms. WAN is everything else. Your choice is remembered in this browser."
 }

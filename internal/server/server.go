@@ -7935,6 +7935,7 @@ func (s *Server) getLiveTraffic(w http.ResponseWriter, r *http.Request) {
 		"User": u, "Events": events,
 		"AllServers":       func() []models.CaddyServer { servers, _ := models.ListCaddyServers(s.DB); return servers }(),
 		"SelectedServerID": serverID, "Section": "live_traffic",
+		"NetFilter": "", // issue #213: chosen in the browser, see net_filter
 	})
 }
 
@@ -8005,6 +8006,9 @@ func (s *Server) liveTrafficStream(w http.ResponseWriter, r *http.Request) {
 				ClientIP   string `json:"client_ip"`
 				DurationMs int64  `json:"duration_ms"`
 				BytesOut   int64  `json:"bytes_out"`
+				// LAN is the stored netclass.IsLAN result; the page's
+				// LAN / WAN / All toggle filters on it (issue #213).
+				LAN bool `json:"lan"`
 			}
 			wire := make([]wireEvent, len(events))
 			for i, e := range events {
@@ -8019,6 +8023,7 @@ func (s *Server) liveTrafficStream(w http.ResponseWriter, r *http.Request) {
 					Status:     e.Status,
 					ClientIP:   e.ClientIP,
 					DurationMs: e.DurationMs,
+					LAN:        e.ClientLAN,
 					BytesOut:   e.BytesOut,
 				}
 			}

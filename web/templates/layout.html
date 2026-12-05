@@ -1062,3 +1062,87 @@ if ('serviceWorker' in navigator) {
   <span>{{.DeployError}}</span>
 </div>
 {{end}}{{end}}
+
+{{/* Issue #213: LAN / WAN / All client filter. Call with
+     (dict "Root" $ "Live" false) on the analytics pages, where the choice is
+     a ?net= query parameter applied in SQL, or "Live" true on Live traffic,
+     where it filters the streamed rows in the browser. Either way the choice
+     is remembered per browser in localStorage. */}}
+{{define "net_filter"}}
+<div id="net-filter" data-live="{{if .Live}}1{{else}}0{{end}}" data-current="{{.Root.NetFilter}}"
+     class="inline-flex items-center gap-1.5" title="{{t .Root "analytics.net.hint"}}">
+  <span class="text-xs text-ink-500 font-medium">{{t .Root "analytics.net.label"}}</span>
+  <div class="inline-flex rounded-lg border border-ink-200 bg-white p-0.5 text-xs shadow-card" role="group" aria-label="{{t .Root "analytics.net.label"}}">
+    <button type="button" data-net-choice="" class="px-3 py-1.5 rounded-md transition">{{t .Root "analytics.net.all"}}</button>
+    <button type="button" data-net-choice="lan" class="px-3 py-1.5 rounded-md transition">{{t .Root "analytics.net.lan"}}</button>
+    <button type="button" data-net-choice="wan" class="px-3 py-1.5 rounded-md transition">{{t .Root "analytics.net.wan"}}</button>
+  </div>
+</div>
+<script>
+(function() {
+  var KEY = 'caddyui.analytics.net';
+  var box = document.getElementById('net-filter');
+  if (!box) return;
+  function norm(v) { v = String(v || '').toLowerCase(); return (v === 'lan' || v === 'wan') ? v : ''; }
+  function load() { try { return localStorage.getItem(KEY); } catch (_) { return null; } }
+  function save(v) { try { localStorage.setItem(KEY, v || 'all'); } catch (_) {} }
+  function paint(cur) {
+    box.querySelectorAll('[data-net-choice]').forEach(function(b) {
+      var on = b.dataset.netChoice === cur;
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+      b.className = 'px-3 py-1.5 rounded-md transition ' + (on ? 'bg-brand-50 text-brand-700 font-medium' : 'text-ink-600 hover:bg-ink-50');
+    });
+  }
+  var live = box.dataset.live === '1';
+  var url = new URL(window.location.href);
+  var cur;
+  if (live) {
+    cur = norm(load());
+  } else if (url.searchParams.has('net')) {
+    cur = norm(url.searchParams.get('net'));
+    save(cur);
+  } else {
+    cur = norm(load());
+    if (cur) {
+      // A remembered LAN/WAN choice: reload once with it so every server-side
+      // count on the page agrees with the toggle.
+      url.searchParams.set('net', cur);
+      window.location.replace(url.pathname + url.search + url.hash);
+      return;
+    }
+  }
+  window.caddyuiNetFilter = cur;
+  paint(cur);
+  box.addEventListener('click', function(ev) {
+    var b = ev.target.closest('[data-net-choice]');
+    if (!b) return;
+    var next = norm(b.dataset.netChoice);
+    save(next);
+    if (live) {
+      window.caddyuiNetFilter = next;
+      paint(next);
+      document.dispatchEvent(new CustomEvent('caddyui:netfilter', { detail: next }));
+      return;
+    }
+    var u = new URL(window.location.href);
+    u.searchParams.set('net', next || 'all');
+    window.location.assign(u.pathname + u.search + u.hash);
+  });
+  if (live || !cur) return;
+  // Carry the choice through in-page analytics links and GET forms so a
+  // drill-down does not need the reload above.
+  document.querySelectorAll('a[href^="/analytics"]').forEach(function(a) {
+    var u = new URL(a.getAttribute('href'), window.location.origin);
+    if (u.searchParams.has('net')) return;
+    u.searchParams.set('net', cur);
+    a.setAttribute('href', u.pathname + u.search + u.hash);
+  });
+  document.querySelectorAll('form[action^="/analytics"]').forEach(function(f) {
+    if ((f.getAttribute('method') || 'get').toLowerCase() !== 'get' || f.querySelector('input[name="net"]')) return;
+    var i = document.createElement('input');
+    i.type = 'hidden'; i.name = 'net'; i.value = cur;
+    f.appendChild(i);
+  });
+})();
+</script>
+{{end}}
