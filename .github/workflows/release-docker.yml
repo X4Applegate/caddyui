@@ -1328,12 +1328,19 @@ jobs:
   #
   # Mirrors the image jobs' gating: the caddy overview publishes only when the caddy image
   # was rebuilt, so a CaddyUI-only release does not claim a new Caddy base.
+  #
+  # PUSH GATE (T-1100): this job publishes to Docker Hub, so it runs only when the plan said
+  # push=true -- the same switch every image push uses. plan sets push=true only for a real
+  # release TAG (kind != none) with push requested and credentials present, so a build-only
+  # dispatch (push=false) or a branch run never publishes the overview. Before this gate the
+  # build-only runs 47570833177 and 47571464475 on fix/t1094-caddy-deps published both Hub
+  # pages from the branch. Guarded by scripts/test-release-overview-push-gate.sh.
   overview:
     name: Publish Docker Hub overviews
     runs-on: ubuntu-latest
     needs: [plan, caddyui, caddy]
     # `caddy` is conditional, so tolerate it being skipped; fail if an upstream job failed.
-    if: always() && needs.caddyui.result == 'success' && needs.caddy.result != 'failure'
+    if: always() && needs.plan.outputs.push == 'true' && needs.caddyui.result == 'success' && needs.caddy.result != 'failure'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
