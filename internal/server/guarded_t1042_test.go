@@ -46,8 +46,9 @@ func newFakeSocketCaddy(t *testing.T, dir, name string, present bool) *fakeSocke
 		case r.URL.Path == "/adapt":
 			f.mu.Lock()
 			f.probes++
+			present := f.present
 			f.mu.Unlock()
-			if strings.Contains(string(b), "caddyui_guarded") && !f.present {
+			if strings.Contains(string(b), "caddyui_guarded") && !present {
 				w.WriteHeader(http.StatusBadRequest)
 				_, _ = io.WriteString(w, `{"error":"getting module named 'http.reverse_proxy.transport.caddyui_guarded': module not registered: http.reverse_proxy.transport.caddyui_guarded"}`)
 				return
@@ -56,7 +57,10 @@ func newFakeSocketCaddy(t *testing.T, dir, name string, present bool) *fakeSocke
 		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/config"):
 			_, _ = io.WriteString(w, `{"apps":{"http":{"servers":{"srv0":{"listen":[":443"],"routes":[]}}}}}`)
 		case r.URL.Path == "/load":
-			if strings.Contains(string(b), `"caddyui_guarded"`) && !f.present {
+			f.mu.Lock()
+			present := f.present
+			f.mu.Unlock()
+			if strings.Contains(string(b), `"caddyui_guarded"`) && !present {
 				w.WriteHeader(http.StatusBadRequest)
 				_, _ = io.WriteString(w, stockCaddyUnknownTransport)
 				return
@@ -81,6 +85,105 @@ func newFakeSocketCaddy(t *testing.T, dir, name string, present bool) *fakeSocke
 		guardedProbeMu.Unlock()
 	})
 	return f
+}
+
+func (f *fakeSocketCaddy) setPresent(v bool) {
+	f.mu.Lock()
+	f.present = v
+	f.mu.Unlock()
+}
+
+func (f *fakeSocketCaddy) lastLoad() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.loads) == 0 {
+		return ""
+	}
+	return f.loads[len(f.loads)-1]
+}
+
+// socketServer is a CaddyUI server row on a fake socket Caddy, with one
+// tenant proxy host, in a fresh database.
+func socketServer(t *testing.T, fc *fakeSocketCaddy) (*Server, int64) {
+	t.Helper()
+	conn, err := appdb.Open(filepath.Join(t.TempDir(), "caddyui.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	sid, err := models.CreateCaddyServer(conn, &models.CaddyServer{Name: "Sock", AdminURL: "unix://" + fc.path, Type: models.CaddyServerTypeManaged})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tenantID, err := models.CreateUser(conn, "tenant@example.test", "x", "Tenant", models.RoleUser)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := models.ProxyHost{Domains: "tenant.example.test", ForwardScheme: "http", ForwardHost: "app.example.com", ForwardPort: 8080,
+		Enabled: true, SSLEnabled: true, OwnerID: sql.NullInt64{Int64: tenantID, Valid: true}}
+	if _, err := models.CreateProxyHost(conn, sid, tenantID, &p); err != nil {
+		t.Fatal(err)
+	}
+	s := newRenderingTestServer(t, conn)
+	s.Caddy = caddy.New("unix://"+fc.path, "", "")
+	t.Cleanup(s.stopGuardedRetries)
+	return s, sid
+}
+
+func shortSockDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "cu1042")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
+}
+
+// Item 1: the "absent" pin after Caddy refused a guarded load is kept under
+// the socket's key, so the retry on the plain transport sees it. Pinned
+// under http://unix, the retry emitted the guarded transport again and the
+// sync failed.
+func TestGuardedLoadErrorPinKeyedBySocket(t *testing.T) {
+	fc := newFakeSocketCaddy(t, shortSockDir(t), "g.sock", true)
+	s, sid := socketServer(t, fc)
+	if err := s.syncCaddy(sid, false); err != nil {
+		t.Fatal(err)
+	}
+	if fc.loadsWith(`"protocol":"caddyui_guarded"`) == 0 {
+		t.Fatal("precondition: guarded transport not emitted")
+	}
+	fc.setPresent(false) // the host went back to a stock Caddy image
+	if err := s.syncCaddy(sid, false); err != nil {
+		t.Fatalf("sync after the module went away: %v", err)
+	}
+	last := fc.lastLoad()
+	if !strings.Contains(last, "tenant.example.test") || strings.Contains(last, "caddyui_guarded") {
+		t.Errorf("last load did not fall back to the plain transport: %.200s", last)
+	}
+	if p, k := guardedTransportCached(caddy.EndpointKey("unix://" + fc.path)); !k || p {
+		t.Errorf("socket cached present=%v known=%v, want absent", p, k)
+	}
+}
+
+// Item 1: the scrub of a stock Caddy's config looks the answer up under the
+// socket's key: an administrator's route naming caddyui_guarded is put back
+// on plain http instead of failing the load.
+func TestGuardedScrubKeyedBySocket(t *testing.T) {
+	fc := newFakeSocketCaddy(t, shortSockDir(t), "s.sock", false)
+	s, sid := socketServer(t, fc)
+	rr := models.RawRoute{Label: "adm", Enabled: true,
+		JSONData: `{"match":[{"host":["raw.example.test"]}],"handle":[{"handler":"reverse_proxy","transport":{"protocol":"caddyui_guarded"},"upstreams":[{"dial":"10.9.9.9:80"}]}]}`}
+	if _, err := models.CreateRawRoute(s.DB, sid, 0, &rr); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.syncCaddy(sid, false); err != nil {
+		t.Fatalf("sync of a stock socket Caddy: %v", err)
+	}
+	last := fc.lastLoad()
+	if !strings.Contains(last, "10.9.9.9:80") || strings.Contains(last, "caddyui_guarded") {
+		t.Errorf("admin route not scrubbed: %.200s", last)
+	}
 }
 
 func (f *fakeSocketCaddy) loadsWith(s string) int {
