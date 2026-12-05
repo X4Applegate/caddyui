@@ -82,7 +82,7 @@ func TestShippedComposeAdminOnUnixSocket(t *testing.T) {
 			t.Errorf("caddy service lacks %q", want)
 		}
 	}
-	for _, want := range []string{shippedAdminURL, shippedAdminVol} {
+	for _, want := range []string{shippedAdminURL, shippedAdminVol, "CADDYUI_CADDY_DIAL_HOST: caddy"} {
 		if !strings.Contains(uiSvc, want) {
 			t.Errorf("caddyui service lacks %q", want)
 		}

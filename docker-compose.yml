@@ -99,6 +99,9 @@ services:
       CADDYUI_DB: /data/caddyui.db
       CADDYUI_LISTEN: :8080
       CADDY_ADMIN_URL: unix:///run/caddy-admin/admin.sock
+      # A socket URL names no host, so tell CaddyUI where Caddy's HTTPS
+      # listener is for certificate checks (the caddy service name).
+      CADDYUI_CADDY_DIAL_HOST: caddy
       CADDYFILE_PATH: /etc/caddy/Caddyfile
       # Push DB state to Caddy on every startup so `docker compose restart`
       # rehydrates routes from the CaddyUI DB. Safe: SyncCaddy bails out when

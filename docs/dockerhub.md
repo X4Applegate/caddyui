@@ -74,6 +74,7 @@ services:
       - caddy_admin:/run/caddy-admin
     environment:
       CADDY_ADMIN_URL: unix:///run/caddy-admin/admin.sock
+      CADDYUI_CADDY_DIAL_HOST: caddy   # where certificate checks reach Caddy's :443
 
 volumes:
   caddy_data:
@@ -343,7 +344,8 @@ Every refresh is gated on a human review before it is published, and a rebuild t
 
 | Environment variable | Default | Purpose |
 |---|---|---|
-| `CADDY_ADMIN_URL` | `http://caddy:2019` | Caddy's admin API: `http(s)://host:port` or `unix:///path` (the compose above uses `unix:///run/caddy-admin/admin.sock`). Only seeds the first server; change it later under System → Caddy Servers |
+| `CADDYUI_CADDY_DIAL_HOST` | (unset) | Host dialed on :443 for certificate checks when the admin URL is a unix socket. The compose above sets `caddy` |
+| `CADDY_ADMIN_URL` | `http://caddy:2019` (code default) | Caddy's admin API: `http(s)://host:port` or `unix:///path` (the compose above uses `unix:///run/caddy-admin/admin.sock`). Only seeds the first server; change it later under System → Caddy Servers |
 | `CADDYUI_DB_DRIVER` | `sqlite` | Database backend: `sqlite` or `mariadb` |
 | `CADDYUI_DB` | `/data/caddyui.db` | SQLite database path |
 | `CADDYUI_DB_DSN` | (none) | MariaDB DSN; required when `CADDYUI_DB_DRIVER=mariadb` |

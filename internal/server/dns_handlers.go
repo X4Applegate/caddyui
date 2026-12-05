@@ -843,17 +843,26 @@ func (s *Server) caddyDialHost(serverID int64) string {
 	if adminURL == "" {
 		return ""
 	}
+	if strings.HasPrefix(strings.ToLower(adminURL), "unix://") {
+		return unixAdminDialHost()
+	}
 	u, err := url.Parse(adminURL)
 	if err != nil || u.Hostname() == "" {
 		return ""
 	}
-	// Unix-socket admins ("http://unix") give an empty hostname above;
-	// belt-and-braces skip them too since we can't dial :443 via a
-	// socket path.
 	if strings.EqualFold(u.Scheme, "unix") || strings.EqualFold(u.Host, "unix") {
-		return ""
+		return unixAdminDialHost()
 	}
 	return u.Hostname()
+}
+
+// unixAdminDialHost is where Caddy's HTTPS listener is dialed when its
+// admin API is a unix socket, which carries no host name (T-1012). The
+// shipped compose sets CADDYUI_CADDY_DIAL_HOST=caddy, the service name, so
+// certificate probes keep reaching the caddy container rather than the
+// site's public address. Unset, callers fall back to the public name.
+func unixAdminDialHost() string {
+	return strings.TrimSpace(os.Getenv("CADDYUI_CADDY_DIAL_HOST"))
 }
 
 // proxyHostDeploying renders the post-save "deploying" checklist page.

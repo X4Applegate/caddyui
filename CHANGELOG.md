@@ -18,6 +18,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
   - **To switch, follow the README's "Upgrading to the unix-socket admin API".**
     1. Remove any `admin` listen address saved in `autosave.json`: `curl -X DELETE …/config/admin/listen`. A Caddyfile `admin` line also wins over `CADDY_ADMIN`; delete it or point it at the socket.
     2. Apply the compose changes and run `docker compose up -d`.
+    - Add `CADDYUI_CADDY_DIAL_HOST: caddy` to the caddyui service. A socket URL names no host, so without it certificate checks (live status, the custom certificate check, the deploy checklist) dial the site's public name instead of the caddy container.
     3. Set the *Primary* server's Admin URL to `unix:///run/caddy-admin/admin.sock` under System → Caddy Servers. `CADDY_ADMIN_URL` only seeds the first server of a new database.
   - The Servers-page warning from 2.68.24 still flags any server whose admin API answers on every interface (`0.0.0.0:2019`, `:2019`) while non-admin accounts exist.
 

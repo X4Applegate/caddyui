@@ -239,6 +239,7 @@ CaddyUI checks the upstreams of non-admin accounts against every address it know
     caddyui:
       environment:
         CADDY_ADMIN_URL: unix:///run/caddy-admin/admin.sock
+        CADDYUI_CADDY_DIAL_HOST: caddy   # certificate checks dial caddy:443
       volumes:
         - caddy_admin:/run/caddy-admin
   volumes:

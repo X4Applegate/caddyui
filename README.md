@@ -385,6 +385,7 @@ services:
       CADDYUI_DB: /data/caddyui.db
       CADDYUI_LISTEN: :8080
       CADDY_ADMIN_URL: unix:///run/caddy-admin/admin.sock
+      CADDYUI_CADDY_DIAL_HOST: caddy   # where certificate checks reach Caddy's :443
     networks:
       - caddyui
 
@@ -410,13 +411,14 @@ Older compose files publish nothing on 2019 but set `CADDY_ADMIN: 0.0.0.0:2019`,
 
 1. **Check for a saved admin address.** `CADDY_ADMIN` is only Caddy's default: an `admin` block in the running config wins over it. Run `docker exec caddyui-caddy curl -s localhost:2019/config/admin`.
    - If it prints `null` or no `"listen"`, go to step 2.
-   - If it shows a `"listen"`, remove it first: `docker exec caddyui-caddy curl -s -X DELETE localhost:2019/config/admin/listen`. Caddy saves the change to `autosave.json` and keeps listening on `CADDY_ADMIN` until step 2.
+   - If it shows a `"listen"`, remove it first: `docker exec caddyui-caddy curl -s -X DELETE localhost:2019/config/admin/listen`. Caddy saves the change to `autosave.json` and keeps listening on `CADDY_ADMIN` until step 2. Run the first command again. If it still shows `origins` or `enforce_origin`, those were set for the TCP address. Remove the whole block with `curl -s -X DELETE localhost:2019/config/admin`.
    - If you start Caddy from a Caddyfile instead, delete its `admin …` line in the global options, or change it to `admin "unix//run/caddy-admin/admin.sock|0660"`.
 2. **Edit `docker-compose.yml`** as in the example above:
    - In the `caddy` service, set the new `CADDY_ADMIN`, add the `caddy_admin:/run/caddy-admin` volume, and add the `mkdir`/`chgrp`/`chmod` lines to `command`.
-   - In the `caddyui` service, add the same volume and set `CADDY_ADMIN_URL: unix:///run/caddy-admin/admin.sock`.
+   - In the `caddyui` service, add the same volume, set `CADDY_ADMIN_URL: unix:///run/caddy-admin/admin.sock`, and add `CADDYUI_CADDY_DIAL_HOST: caddy`.
    - Declare `caddy_admin:` under the top-level `volumes:`.
    - Then run `docker compose up -d`.
+   - Until step 3, CaddyUI can't reach Caddy: its saved server still points at `http://caddy:2019`. Your sites keep running from Caddy's saved config.
 3. **Point CaddyUI's Primary server at the socket.** `CADDY_ADMIN_URL` only seeds the first server on a new database. Go to **System → Caddy Servers**, edit *Primary*, set **Admin URL** to `unix:///run/caddy-admin/admin.sock`, save, and use **Sync** (or restart CaddyUI with `CADDYUI_SYNC_ON_START=1`).
 4. **Verify.** `docker compose ps` shows caddy as *healthy*: the image's health check follows a unix `CADDY_ADMIN`. The Servers page shows Primary as reachable. `docker exec caddyui-caddy curl -s localhost:2019/config/` now fails, because nothing listens on 2019.
 
@@ -603,7 +605,8 @@ edge.
 | `CADDYUI_DB_DSN` | *(unset)* | MariaDB DSN; required when `CADDYUI_DB_DRIVER=mariadb` |
 | `CADDYUI_LISTEN` | `:8080` | Listen address |
 | `CADDYUI_INGEST_LISTEN` | `:9019` | Structured Caddy log ingest for analytics, certificate lifecycle, and temporary runtime streams; set empty to disable all three |
-| `CADDY_ADMIN_URL` | `http://caddy:2019` | Caddy admin API base URL: `http://`, `https://` or `unix:///path`. The shipped compose sets `unix:///run/caddy-admin/admin.sock`. Only seeds the first (Primary) server; change it later under System → Caddy Servers |
+| `CADDYUI_CADDY_DIAL_HOST` | (unset) | Host CaddyUI dials on port 443 for certificate checks when a server's admin URL is a unix socket. The shipped compose sets `caddy`. Unset, it dials the site's public name |
+| `CADDY_ADMIN_URL` | `http://caddy:2019` (code default) | Caddy admin API base URL: `http://`, `https://` or `unix:///path`. The shipped compose sets `unix:///run/caddy-admin/admin.sock`. Only seeds the first (Primary) server; change it later under System → Caddy Servers |
 | `CADDYFILE_PATH` | `/etc/caddy/Caddyfile` | Optional — path to a Caddyfile mounted into the CaddyUI container. Its `(name) { ... }` snippet definitions are auto-loaded so `import <name>` works in Advanced routes, Caddyfile paste import, and a proxy host's Advanced config; site blocks and global options in it are never used |
 | `CADDYFILE_TENANT_SNIPPETS` | *(seeded once)* | Optional — which `CADDYFILE_PATH` snippets non-admin accounts may `import`: names separated by commas or spaces, `*` for all, `none` for none. When unset, the first start of v2.68.18 or later shares exactly the snippets non-admin accounts' routes already import, and keeps that list; administrators can always import every snippet |
 | `CADDYUI_PUBLIC_URL` | _(empty)_ | Externally visible origin, e.g. `https://caddyui.example.com`. Used for the links in password-reset and invitation emails; without it the link is built from the request's `Host` header. |
