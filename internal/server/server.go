@@ -3112,8 +3112,9 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 		DismissedUnused:     dismissedUnused,
 		DismissedTOTPPolicy: mustGetSetting(s.DB, settingTOTPPolicyDismissed) == "1",
 		CertificateExpiry:   s.customCertificateExpiries(certs),
-		P256CAHosts:         s.p256CAHosts(certs),
-		Now:                 time.Now(),
+		P256CAHosts: mergeHostNames(s.p256CAHosts(certs), // T-1022: plus ACME/auto-managed hosts
+			managedP256CAHosts(s.managedChainProbesFor(sid), certs, hosts, redirs, raws)),
+		Now: time.Now(),
 	})
 
 	s.render(w, r, "dashboard.html", map[string]any{

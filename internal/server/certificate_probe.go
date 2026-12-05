@@ -342,6 +342,9 @@ func (s *Server) refreshCertificateProbes(serverID int64) (int, error) {
 		cert     models.Certificate
 	}
 	var jobs []job
+	// T-1022: names of ACME-managed certificates and auto-managed domains,
+	// per managed server, for the stored chain probe.
+	chainJobs := map[int64][]string{}
 	for _, srv := range servers {
 		if srv.Type != models.CaddyServerTypeManaged || (serverID != 0 && srv.ID != serverID) {
 			continue
@@ -355,14 +358,32 @@ func (s *Server) refreshCertificateProbes(serverID int64) (int, error) {
 				jobs = append(jobs, job{serverID: srv.ID, cert: c})
 			}
 		}
-	}
-	if len(jobs) == 0 {
-		return 0, nil
+		names, err := s.managedChainJobs(srv.ID)
+		if err != nil {
+			return 0, fmt.Errorf("%s: %w", srv.Name, err)
+		}
+		chainJobs[srv.ID] = names
 	}
 	sem := make(chan struct{}, customCertificateProbeWorkers)
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	var failures []string
+	chainResults := map[int64]map[string]managedChainResult{}
+	for sid, names := range chainJobs {
+		chainResults[sid] = map[string]managedChainResult{}
+		for _, name := range names {
+			wg.Add(1)
+			go func(sid int64, name string) {
+				defer wg.Done()
+				sem <- struct{}{}
+				defer func() { <-sem }()
+				res := s.probeManagedChain(sid, name)
+				mu.Lock()
+				chainResults[sid][name] = res
+				mu.Unlock()
+			}(sid, name)
+		}
+	}
 	for _, j := range jobs {
 		wg.Add(1)
 		go func(j job) {
@@ -377,6 +398,11 @@ func (s *Server) refreshCertificateProbes(serverID int64) (int, error) {
 		}(j)
 	}
 	wg.Wait()
+	for sid, results := range chainResults {
+		if err := s.storeManagedChainProbes(sid, results); err != nil {
+			failures = append(failures, fmt.Sprintf("chain probe server %d: %v", sid, err))
+		}
+	}
 	if len(failures) > 0 {
 		return len(jobs), fmt.Errorf("store probe results: %s", strings.Join(failures, "; "))
 	}

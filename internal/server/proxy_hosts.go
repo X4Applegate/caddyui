@@ -1953,6 +1953,8 @@ type autoDomainView struct {
 	CertificateName string
 	UsesWildcard    bool
 	Lifecycle       *models.CertificateLifecycleStatus
+	// T-1022: P-256 CAs in the chain Caddy served at the last stored probe.
+	P256CAs []string
 }
 
 func certificateLifecycleForDomains(states []models.CertificateLifecycleStatus, domains []string) *models.CertificateLifecycleStatus {

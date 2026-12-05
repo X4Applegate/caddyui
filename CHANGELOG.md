@@ -7,6 +7,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+### Added
+
+- **ACME and auto-managed hosts are checked for P-256 CA chains too.** The scheduled certificate probe (every 30 minutes, and the Refresh status button) now also connects to every ACME-managed certificate and every auto-TLS host on each managed server and stores the chain Caddy serves. The Certificates list shows the "P-256 CA in chain" badge on those rows, and the dashboard recommendation names those hosts as well, limited to hosts and certificates the viewer can already see. A host whose served certificate doesn't cover its name is not flagged.
+
 ## [2.69.1] - 2026-12-04 - Stricter check of non-admin expression matchers
 
 Patch release: CaddyUI only. `applegater/caddyui-caddy` is unchanged; keep v2.69.0.
