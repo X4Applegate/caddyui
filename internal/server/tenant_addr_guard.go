@@ -154,6 +154,9 @@ type guardShared struct {
 	// followUp marks a follow-up sync: a name still queued with no earlier
 	// answer skips its row (tenant_followup.go).
 	followUp bool
+	// la is the sync's Upstream Local Address lookups (T-1018).
+	laOnce sync.Once
+	la     *localAddrSync
 }
 
 // guardLookup is a guard's lookup of one name: the shared lookup and when
