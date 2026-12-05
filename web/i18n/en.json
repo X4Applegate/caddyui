@@ -728,6 +728,7 @@
   "page.live_traffic.all_servers": "All servers",
   "page.live_traffic.all_statuses": "All statuses",
   "page.live_traffic.0_rows": "0 rows",
+  "page.live_traffic.no_rows_match_the_filters": "No rows match the filters",
   "page.live_traffic.bytes_out": "Bytes Out",
   "page.live_traffic.showing_up_to_500_most_recent_rows_older_rows_pr": "Showing up to 500 most recent rows · older rows pruned automatically",
   "page.server_logs.checking": "Checking…",

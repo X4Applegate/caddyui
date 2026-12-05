@@ -85,6 +85,8 @@
       </svg>
       <p class="text-sm">{{t $ "page.observe.no_traffic_yet_waiting_for_requests"}}</p>
     </div>
+    {{/* T-1024: rows are loaded, but the host / status / LAN filters hide them all. */}}
+    <p id="no-match-state" class="py-10 text-center text-sm text-gray-400 dark:text-gray-500" style="display:none">{{t $ "page.live_traffic.no_rows_match_the_filters"}}</p>
   </div>
   <p class="text-xs text-gray-400 dark:text-gray-600 text-right">{{t $ "page.live_traffic.showing_up_to_500_most_recent_rows_older_rows_pr"}}</p>
 </div>
@@ -100,6 +102,7 @@
   const filterStatus = document.getElementById('filter-status');
   const filterServer = document.getElementById('filter-server');
   const emptyState = document.getElementById('empty-state');
+  const noMatchState = document.getElementById('no-match-state');
 
   let paused = false;
   let cursor = 0;
@@ -131,11 +134,14 @@
   updateCount();
 
   function updateCount() {
-    // T-1024: count only rows the host / status / LAN filters leave visible.
-    let total = 0;
-    tbody.querySelectorAll('tr.event-row').forEach(tr => { if (tr.style.display !== 'none') total++; });
-    countEl.textContent = (total === 1 ? {{t $ "js.traffic.one_row"}} : {{t $ "js.traffic.rows"}}).replace('{count}', String(total));
+    // T-1024: the counter shows only rows the host / status / LAN filters
+    // leave visible. "No traffic yet" goes by every loaded row, so a filter
+    // that hides them all says so instead.
+    let total = 0, visible = 0;
+    tbody.querySelectorAll('tr.event-row').forEach(tr => { total++; if (tr.style.display !== 'none') visible++; });
+    countEl.textContent = (visible === 1 ? {{t $ "js.traffic.one_row"}} : {{t $ "js.traffic.rows"}}).replace('{count}', String(visible));
     if (emptyState) emptyState.style.display = total > 0 ? 'none' : '';
+    if (noMatchState) noMatchState.style.display = total > 0 && visible === 0 ? '' : 'none';
   }
 
   function methodClass(m) {
