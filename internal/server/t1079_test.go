@@ -485,3 +485,38 @@ func TestT1079TrialNotRememberedAsAccepted(t *testing.T) {
 		t.Errorf("accepted rows after a failed final load = %v, want %v (a check's load was remembered)", got, want)
 	}
 }
+
+// A path that does not try the row on Caddy first, here the REST API's
+// enable toggle of a row saved disabled, reaches the same check: the sync
+// it runs leaves out the row, deploys the rest and succeeds, within the
+// full pass's interval.
+func TestT1079ToggleOnOfRefusedRowIsIsolated(t *testing.T) {
+	f := newGuardedFixture(t, true)
+	addHost(t, f, f.adminID, "admin.example.test")
+	addHost(t, f, f.tenantID, "a.example.test")
+	id, err := models.CreateRawRoute(f.conn, f.sid, f.tenantID, &models.RawRoute{Label: "x", JSONData: t1079BadRoute, Enabled: false})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.syncCaddy(f.sid, false); err != nil {
+		t.Fatal(err)
+	}
+	markIsolatedNow(f)
+	f.refuseLoadContaining = []string{"refused-marker("}
+	tu, _ := f.users(t)
+	rec := httptest.NewRecorder()
+	f.s.apiV1ToggleRawRoute(rec, rawJSONRequest(t, f, http.MethodPost, "", tu, id))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"enabled":true`) {
+		t.Fatalf("toggle: %d %s", rec.Code, rec.Body.String())
+	}
+	if e := f.s.syncErrorFor(f.sid); e != nil {
+		t.Fatalf("the toggle's sync failed for the whole server: %+v", e)
+	}
+	if strings.Contains(f.lastLoad, "refused-marker") || !strings.Contains(f.lastLoad, "a.example.test") {
+		t.Fatal("wrong rows deployed")
+	}
+	w := f.s.syncWarningFor(f.sid)
+	if w == nil || len(w.Skipped) != 1 || w.Skipped[0].Why != caddy.GuardSkipCaddyRefused {
+		t.Fatalf("banner: %+v", w)
+	}
+}
