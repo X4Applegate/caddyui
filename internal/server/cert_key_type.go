@@ -3,6 +3,7 @@
 package server
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/X4Applegate/caddyui/internal/models"
@@ -64,19 +65,29 @@ func (s *Server) certificateKeyType() string {
 	return normalizeCertificateKeyType(raw)
 }
 
-// withACMEKeyType stamps keyType onto every policy whose issuers are all
-// ACME (the DNS-01 policies). Internal-CA policies are left alone: the
-// setting is about publicly issued certificates. A no-op for "".
+// withACMEKeyType returns policies with keyType stamped onto every policy
+// whose issuers are all ACME (the DNS-01 policies). Internal-CA policies are
+// left alone: the setting is about publicly issued certificates. A no-op for
+// "". T-1023: a stamped policy is a shallow copy, so the caller's maps are
+// never changed (safe if the policies are ever cached or shared).
 func withACMEKeyType(policies []map[string]any, keyType string) []map[string]any {
 	if keyType == "" {
 		return policies
 	}
-	for _, p := range policies {
-		if policyIsACMEOnly(p) {
-			p["key_type"] = keyType
+	out := make([]map[string]any, len(policies))
+	for i, p := range policies {
+		if !policyIsACMEOnly(p) {
+			out[i] = p
+			continue
 		}
+		cp := make(map[string]any, len(p)+1)
+		for k, v := range p {
+			cp[k] = v
+		}
+		cp["key_type"] = keyType
+		out[i] = cp
 	}
-	return policies
+	return out
 }
 
 func policyIsACMEOnly(p map[string]any) bool {
@@ -93,39 +104,76 @@ func policyIsACMEOnly(p map[string]any) bool {
 	return true
 }
 
-// applyCatchAllKeyType sets keyType on the automation catch-all policy (the
-// one without subjects) so hosts that use Caddy's default HTTP-01/TLS-ALPN
-// issuance get the key type too. Caddy allows only one catch-all policy:
-//   - keyType set, no catch-all: append {"key_type": keyType} — with no
-//     issuers Caddy fills in its default issuers, exactly as for the implicit
-//     default policy, so only the key type changes;
-//   - keyType set, one catch-all: set its key_type, keep everything else;
-//   - keyType "" : remove a catch-all that holds nothing but key_type (the
-//     one this function added), otherwise remove a key_type value that is
-//     one of ours from the catch-all. Leaves the config untouched if there
-//     is no automation at all.
+// settingCertificateKeyTypeWrittenPrefix + server ID holds the key_type
+// value CaddyUI last wrote on that server's catch-all policy (T-1023), ""
+// when it wrote none. It is the ownership marker: CaddyUI only ever removes
+// or replaces a catch-all key_type equal to it, so a key_type an admin set
+// by hand is never touched.
+const settingCertificateKeyTypeWrittenPrefix = "certificate_key_type_written_"
+
+func certificateKeyTypeWrittenKey(serverID int64) string {
+	return settingCertificateKeyTypeWrittenPrefix + strconv.FormatInt(serverID, 10)
+}
+
+func (s *Server) certificateKeyTypeWritten(serverID int64) string {
+	if s == nil || s.DB == nil {
+		return ""
+	}
+	return mustGetSetting(s.DB, certificateKeyTypeWrittenKey(serverID))
+}
+
+// recordCertificateKeyTypeWritten stores the marker after Caddy accepted the
+// config. Only writes when the value changes.
+func (s *Server) recordCertificateKeyTypeWritten(serverID int64, owned string) {
+	if s == nil || s.DB == nil || owned == s.certificateKeyTypeWritten(serverID) {
+		return
+	}
+	if owned == "" {
+		_ = models.DeleteSetting(s.DB, certificateKeyTypeWrittenKey(serverID))
+		return
+	}
+	_ = models.SetSetting(s.DB, certificateKeyTypeWrittenKey(serverID), owned)
+}
+
+// applyCatchAllKeyType reconciles keyType onto the automation catch-all
+// policy (the one without subjects) so hosts that use Caddy's default
+// HTTP-01/TLS-ALPN issuance get the key type too. owned is the key_type
+// CaddyUI wrote there last time ("" = none); the return value is the new
+// marker to store. Caddy allows only one catch-all policy.
 //
-// A catch-all policy with on_demand or other fields an admin wrote is kept
-// as is apart from key_type.
-func applyCatchAllKeyType(cfg map[string]any, keyType string) {
+// keyType set:
+//   - no catch-all: append {"key_type": keyType} — with no issuers Caddy
+//     fills in its default issuers, so only the key type changes;
+//   - catch-all whose key_type is empty or owned: set it;
+//   - catch-all with some other key_type: an admin set it; keep it.
+//
+// keyType "" : remove the catch-all key_type only when it equals owned (and
+// drop the policy if key_type was all it held). A different value means an
+// admin changed it; CaddyUI keeps it and gives up ownership.
+//
+// A catch-all with a non-ACME issuer (internal / local_certs) is left alone
+// and the marker is kept, so a key_type CaddyUI wrote before an issuer
+// change can still be cleaned up if the issuer changes back. Other fields
+// an admin wrote are always kept.
+func applyCatchAllKeyType(cfg map[string]any, keyType, owned string) string {
 	apps, _ := cfg["apps"].(map[string]any)
 	if apps == nil {
 		if keyType == "" {
-			return
+			return ""
 		}
 		apps = ensureMap(cfg, "apps")
 	}
 	tlsApp, _ := apps["tls"].(map[string]any)
 	if tlsApp == nil {
 		if keyType == "" {
-			return
+			return ""
 		}
 		tlsApp = ensureMap(apps, "tls")
 	}
 	automation, _ := tlsApp["automation"].(map[string]any)
 	if automation == nil {
 		if keyType == "" {
-			return
+			return ""
 		}
 		automation = ensureMap(tlsApp, "automation")
 	}
@@ -141,37 +189,37 @@ func applyCatchAllKeyType(cfg map[string]any, keyType string) {
 			break
 		}
 	}
-	if catchAll >= 0 {
-		// An admin's catch-all with a non-ACME issuer (internal / local_certs)
-		// is not about publicly issued certificates: leave it alone.
-		if m := policies[catchAll].(map[string]any); m["issuers"] != nil && !policyIsACMEOnly(m) {
-			return
-		}
-	}
-	if keyType != "" {
-		if catchAll < 0 {
-			automation["policies"] = append(policies, map[string]any{"key_type": keyType})
-			return
-		}
-		policies[catchAll].(map[string]any)["key_type"] = keyType
-		return
-	}
 	if catchAll < 0 {
-		return
+		if keyType == "" {
+			return ""
+		}
+		automation["policies"] = append(policies, map[string]any{"key_type": keyType})
+		return keyType
 	}
 	m := policies[catchAll].(map[string]any)
-	kt, _ := m["key_type"].(string)
-	if kt == "" || normalizeCertificateKeyType(kt) != kt {
-		return // not a value CaddyUI writes; an admin set it, keep it
+	if m["issuers"] != nil && !policyIsACMEOnly(m) {
+		return owned
+	}
+	current, _ := m["key_type"].(string)
+	if current != "" && current != owned {
+		return "" // an admin's value: never ours to change or remove
+	}
+	if keyType != "" {
+		m["key_type"] = keyType
+		return keyType
+	}
+	if current == "" {
+		return ""
 	}
 	if len(m) == 1 {
 		automation["policies"] = append(policies[:catchAll:catchAll], policies[catchAll+1:]...)
 		if len(automation["policies"].([]any)) == 0 {
 			delete(automation, "policies")
 		}
-		return
+		return ""
 	}
 	delete(m, "key_type")
+	return ""
 }
 
 // automationPushNeeded reports whether the sync must run the automation

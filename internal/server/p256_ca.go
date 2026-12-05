@@ -79,10 +79,8 @@ func parsePEMChain(pemData string) []*x509.Certificate {
 // certificate: the PEM chain CaddyUI can read, else the chain the node
 // served in the last probe.
 func (s *Server) customCertificateP256CAs(c models.Certificate, roots []string) []string {
-	if pemData, err := customCertificatePEM(c, roots); err == nil {
-		if chain := parsePEMChain(pemData); len(chain) > 0 {
-			return p256CAsInChain(chain)
-		}
+	if res := parsedCustomCertificate(c, roots); res.ok { // T-1023: cached per fingerprint
+		return res.p256CAs
 	}
 	if p := s.certificateProbeFor(c.ID); p.HasCertificate() {
 		return p.P256CAs

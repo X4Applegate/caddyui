@@ -4649,7 +4649,12 @@ func (s *Server) pushAutomationPolicies(r *http.Request, incoming []map[string]a
 	if len(incoming) == 0 {
 		return nil
 	}
-	return pushAutomationPoliciesVia(s.caddyForRequest(r), incoming, s.certificateKeyType())
+	serverID := s.currentServerID(r)
+	owned, err := pushAutomationPoliciesVia(s.caddyForRequest(r), incoming, s.certificateKeyType(), s.certificateKeyTypeWritten(serverID))
+	if err == nil {
+		s.recordCertificateKeyTypeWritten(serverID, owned)
+	}
+	return err
 }
 
 func applyAutomationPolicies(cfg map[string]any, incoming []map[string]any) {
@@ -4672,13 +4677,13 @@ func applyAutomationPolicies(cfg map[string]any, incoming []map[string]any) {
 // T-1013: keyType ("" = Caddy default) is also reconciled onto the catch-all
 // policy (applyCatchAllKeyType). Nothing is written when there are no
 // incoming policies and the key type leaves the live automation unchanged.
-func pushAutomationPoliciesVia(cl *caddy.Client, incoming []map[string]any, keyType string) error {
+func pushAutomationPoliciesVia(cl *caddy.Client, incoming []map[string]any, keyType, owned string) (string, error) {
 	if cl == nil {
-		return nil
+		return owned, nil
 	}
 	cfg, _, err := cl.FetchConfig()
 	if err != nil {
-		return fmt.Errorf("fetch config: %w", err)
+		return owned, fmt.Errorf("fetch config: %w", err)
 	}
 	if cfg == nil {
 		cfg = map[string]any{}
@@ -4688,15 +4693,15 @@ func pushAutomationPoliciesVia(cl *caddy.Client, incoming []map[string]any, keyT
 	tlsAppExists := tlsApp != nil
 	before, _ := json.Marshal(tlsApp["automation"])
 	applyAutomationPolicies(cfg, incoming)
-	applyCatchAllKeyType(cfg, keyType)
+	newOwned := applyCatchAllKeyType(cfg, keyType, owned)
 	apps, _ = cfg["apps"].(map[string]any)
 	tlsApp, _ = apps["tls"].(map[string]any)
 	if tlsApp == nil {
-		return nil // nothing to write: no incoming policies, Caddy default key type
+		return newOwned, nil // nothing to write: no incoming policies, Caddy default key type
 	}
 	after, _ := json.Marshal(tlsApp["automation"])
 	if len(incoming) == 0 && string(before) == string(after) {
-		return nil
+		return newOwned, nil
 	}
 	automation, _ := tlsApp["automation"].(map[string]any)
 	if automation == nil {
@@ -4707,9 +4712,9 @@ func pushAutomationPoliciesVia(cl *caddy.Client, incoming []map[string]any, keyT
 	// cannot traverse a missing parent, so POST /config/apps/tls/automation
 	// fails with "invalid traversal path". Create the TLS app in that case.
 	if !tlsAppExists {
-		return cl.PutPath("/config/apps/tls", tlsApp)
+		return newOwned, cl.PutPath("/config/apps/tls", tlsApp)
 	}
-	return cl.PutPath("/config/apps/tls/automation", automation)
+	return newOwned, cl.PutPath("/config/apps/tls/automation", automation)
 }
 
 // settingTOTPPolicyDismissed records that an admin has acknowledged the

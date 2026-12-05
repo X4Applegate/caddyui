@@ -296,19 +296,25 @@ func TestWithACMEKeyTypeOnlyTouchesACMEPolicies(t *testing.T) {
 		{"subjects": []any{"b.example"}, "issuers": []any{map[string]any{"module": "internal"}}},
 	}
 	policies = append(policies, map[string]any{"subjects": []any{"z.example"}, "issuers": []any{map[string]any{"module": "zerossl"}, map[string]any{"module": "acme"}}})
-	withACMEKeyType(policies, "")
-	if _, ok := policies[0]["key_type"]; ok {
+	out := withACMEKeyType(policies, "")
+	if _, ok := out[0]["key_type"]; ok {
 		t.Fatal("Caddy default must write nothing")
 	}
-	withACMEKeyType(policies, "p384")
-	if policies[0]["key_type"] != "p384" {
-		t.Fatalf("ACME policy key_type = %v", policies[0]["key_type"])
+	out = withACMEKeyType(policies, "p384")
+	if out[0]["key_type"] != "p384" {
+		t.Fatalf("ACME policy key_type = %v", out[0]["key_type"])
 	}
-	if _, ok := policies[1]["key_type"]; ok {
+	if _, ok := out[1]["key_type"]; ok {
 		t.Fatal("internal-CA policy must not get key_type")
 	}
-	if policies[2]["key_type"] != "p384" {
+	if out[2]["key_type"] != "p384" {
 		t.Fatal("ZeroSSL + ACME policy should get key_type")
+	}
+	// T-1023: the input maps are not changed.
+	for i, p := range policies {
+		if _, ok := p["key_type"]; ok {
+			t.Fatalf("input policy %d was mutated: %v", i, p)
+		}
 	}
 }
 
@@ -323,41 +329,39 @@ func automationPolicies(cfg map[string]any) []any {
 func TestApplyCatchAllKeyType(t *testing.T) {
 	// Default on an empty config: nothing created.
 	cfg := map[string]any{}
-	applyCatchAllKeyType(cfg, "")
-	if len(cfg) != 0 {
-		t.Fatalf("default created config: %v", cfg)
+	if owned := applyCatchAllKeyType(cfg, "", ""); owned != "" || len(cfg) != 0 {
+		t.Fatalf("default created config: %v (owned %q)", cfg, owned)
 	}
-	// Set: a catch-all is appended after subject policies.
+	// Set: a catch-all is appended after subject policies, and is ours.
 	cfg = map[string]any{"apps": map[string]any{"tls": map[string]any{"automation": map[string]any{
 		"policies": []any{map[string]any{"subjects": []any{"a.example"}}},
 	}}}}
-	applyCatchAllKeyType(cfg, "p384")
+	owned := applyCatchAllKeyType(cfg, "p384", "")
 	p := automationPolicies(cfg)
-	if len(p) != 2 || p[1].(map[string]any)["key_type"] != "p384" || p[1].(map[string]any)["subjects"] != nil {
-		t.Fatalf("policies after set = %v", p)
+	if owned != "p384" || len(p) != 2 || p[1].(map[string]any)["key_type"] != "p384" || p[1].(map[string]any)["subjects"] != nil {
+		t.Fatalf("policies after set = %v (owned %q)", p, owned)
 	}
-	// Idempotent: a second call does not add a second catch-all.
-	applyCatchAllKeyType(cfg, "rsa4096")
+	// Idempotent: a second call changes our value, no second catch-all.
+	owned = applyCatchAllKeyType(cfg, "rsa4096", owned)
 	p = automationPolicies(cfg)
-	if len(p) != 2 || p[1].(map[string]any)["key_type"] != "rsa4096" {
+	if owned != "rsa4096" || len(p) != 2 || p[1].(map[string]any)["key_type"] != "rsa4096" {
 		t.Fatalf("policies after change = %v", p)
 	}
 	// Back to default: the catch-all CaddyUI added goes away again.
-	applyCatchAllKeyType(cfg, "")
-	p = automationPolicies(cfg)
-	if len(p) != 1 {
+	owned = applyCatchAllKeyType(cfg, "", owned)
+	if p = automationPolicies(cfg); owned != "" || len(p) != 1 {
 		t.Fatalf("policies after revert = %v", p)
 	}
 	// An admin's catch-all keeps its other fields; only key_type changes.
 	cfg = map[string]any{"apps": map[string]any{"tls": map[string]any{"automation": map[string]any{
 		"policies": []any{map[string]any{"on_demand": true}},
 	}}}}
-	applyCatchAllKeyType(cfg, "p384")
+	owned = applyCatchAllKeyType(cfg, "p384", "")
 	p = automationPolicies(cfg)
 	if len(p) != 1 || p[0].(map[string]any)["on_demand"] != true || p[0].(map[string]any)["key_type"] != "p384" {
 		t.Fatalf("admin catch-all = %v", p)
 	}
-	applyCatchAllKeyType(cfg, "")
+	owned = applyCatchAllKeyType(cfg, "", owned)
 	p = automationPolicies(cfg)
 	if len(p) != 1 || p[0].(map[string]any)["on_demand"] != true || p[0].(map[string]any)["key_type"] != nil {
 		t.Fatalf("admin catch-all after revert = %v", p)
@@ -366,17 +370,58 @@ func TestApplyCatchAllKeyType(t *testing.T) {
 	cfg = map[string]any{"apps": map[string]any{"tls": map[string]any{"automation": map[string]any{
 		"policies": []any{map[string]any{"issuers": []any{map[string]any{"module": "internal"}}}},
 	}}}}
-	applyCatchAllKeyType(cfg, "p384")
+	applyCatchAllKeyType(cfg, "p384", "")
 	if p = automationPolicies(cfg); len(p) != 1 || p[0].(map[string]any)["key_type"] != nil {
 		t.Fatalf("internal catch-all changed: %v", p)
 	}
-	// A key_type CaddyUI never writes is left alone on revert.
-	cfg = map[string]any{"apps": map[string]any{"tls": map[string]any{"automation": map[string]any{
-		"policies": []any{map[string]any{"key_type": "p256"}},
+}
+
+// T-1023: a key_type an admin set by hand is never changed or removed,
+// even when it is one of the values CaddyUI offers.
+func TestApplyCatchAllKeyTypeKeepsHandSetValue(t *testing.T) {
+	for _, hand := range []string{"p384", "rsa2048", "p256"} {
+		cfg := map[string]any{"apps": map[string]any{"tls": map[string]any{"automation": map[string]any{
+			"policies": []any{map[string]any{"key_type": hand}},
+		}}}}
+		if owned := applyCatchAllKeyType(cfg, "", ""); owned != "" {
+			t.Fatalf("%s: owned = %q", hand, owned)
+		}
+		if p := automationPolicies(cfg); len(p) != 1 || p[0].(map[string]any)["key_type"] != hand {
+			t.Fatalf("%s: hand-set catch-all removed on default: %v", hand, p)
+		}
+		if owned := applyCatchAllKeyType(cfg, "rsa4096", ""); owned != "" {
+			t.Fatalf("%s: took ownership of a hand-set value", hand)
+		}
+		if p := automationPolicies(cfg); p[0].(map[string]any)["key_type"] != hand {
+			t.Fatalf("%s: hand-set value overwritten: %v", hand, p)
+		}
+	}
+	// An admin who edits CaddyUI's value takes it over: revert leaves it.
+	cfg := map[string]any{"apps": map[string]any{"tls": map[string]any{"automation": map[string]any{
+		"policies": []any{map[string]any{"key_type": "rsa2048"}},
 	}}}}
-	applyCatchAllKeyType(cfg, "")
-	if p = automationPolicies(cfg); len(p) != 1 || p[0].(map[string]any)["key_type"] != "p256" {
-		t.Fatalf("admin p256 catch-all removed: %v", p)
+	if owned := applyCatchAllKeyType(cfg, "", "p384"); owned != "" {
+		t.Fatalf("owned = %q", owned)
+	}
+	if p := automationPolicies(cfg); len(p) != 1 || p[0].(map[string]any)["key_type"] != "rsa2048" {
+		t.Fatalf("edited value removed: %v", p)
+	}
+}
+
+// T-1023: when an admin switches the catch-all to the internal issuer, the
+// marker survives, so CaddyUI can still remove its value once the issuer
+// goes back to ACME.
+func TestApplyCatchAllKeyTypeMarkerSurvivesInternalIssuer(t *testing.T) {
+	cfg := map[string]any{}
+	owned := applyCatchAllKeyType(cfg, "p384", "")
+	m := automationPolicies(cfg)[0].(map[string]any)
+	m["issuers"] = []any{map[string]any{"module": "internal"}}
+	if owned = applyCatchAllKeyType(cfg, "", owned); owned != "p384" || m["key_type"] != "p384" {
+		t.Fatalf("internal: owned %q, policy %v", owned, m)
+	}
+	m["issuers"] = []any{map[string]any{"module": "acme"}}
+	if owned = applyCatchAllKeyType(cfg, "", owned); owned != "" || m["key_type"] != nil {
+		t.Fatalf("back to acme: owned %q, policy %v", owned, m)
 	}
 }
 
@@ -402,14 +447,15 @@ func TestPushAutomationPoliciesKeyType(t *testing.T) {
 	defer admin.Close()
 	cl := caddy.New(admin.URL, "", "")
 
-	if err := pushAutomationPoliciesVia(cl, nil, ""); err != nil {
+	if _, err := pushAutomationPoliciesVia(cl, nil, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if len(posts) != 0 {
 		t.Fatalf("Caddy default with nothing to change posted %v", posts)
 	}
-	if err := pushAutomationPoliciesVia(cl, nil, "p384"); err != nil {
-		t.Fatal(err)
+	owned, err := pushAutomationPoliciesVia(cl, nil, "p384", "")
+	if err != nil || owned != "p384" {
+		t.Fatalf("owned %q, err %v", owned, err)
 	}
 	if len(posts) != 1 || posts[0] != "/config/apps/tls/automation" {
 		t.Fatalf("posts = %v", posts)
@@ -420,14 +466,28 @@ func TestPushAutomationPoliciesKeyType(t *testing.T) {
 	}
 	// Reverting removes it again.
 	live["apps"].(map[string]any)["tls"] = map[string]any{"automation": posted}
-	if err := pushAutomationPoliciesVia(cl, nil, ""); err != nil {
-		t.Fatal(err)
+	if owned, err = pushAutomationPoliciesVia(cl, nil, "", owned); err != nil || owned != "" {
+		t.Fatalf("owned %q, err %v", owned, err)
 	}
 	if len(posts) != 2 {
 		t.Fatalf("revert did not post: %v", posts)
 	}
 	if p, _ := posted["policies"].([]any); len(p) != 0 {
 		t.Fatalf("revert left policies: %v", posted)
+	}
+	// T-1023: an admin changed CaddyUI's value by hand: nothing is posted
+	// and CaddyUI gives up ownership.
+	live["apps"].(map[string]any)["tls"] = map[string]any{"automation": map[string]any{"policies": []any{map[string]any{"key_type": "rsa2048"}}}}
+	if owned, err = pushAutomationPoliciesVia(cl, nil, "", "p384"); err != nil || owned != "" {
+		t.Fatalf("hand-edited: owned %q, err %v", owned, err)
+	}
+	if len(posts) != 2 {
+		t.Fatalf("hand-edited value was posted: %v", posts)
+	}
+	// The TLS app is gone altogether: nothing of ours is left to own.
+	delete(live["apps"].(map[string]any), "tls")
+	if owned, err = pushAutomationPoliciesVia(cl, nil, "", "p384"); err != nil || owned != "" || len(posts) != 2 {
+		t.Fatalf("no tls app: owned %q, err %v, posts %v", owned, err, posts)
 	}
 }
 
@@ -457,7 +517,7 @@ func TestCertificateKeyTypesValidateInRealCaddy(t *testing.T) {
 			}, kt.Value)
 			policies = append(policies, buildInternalTLSAutomationPolicies([]models.ProxyHost{{Enabled: true, SSLEnabled: true, InternalTLS: true, Domains: "b.example.test"}})...)
 			applyAutomationPolicies(cfg, policies)
-			applyCatchAllKeyType(cfg, kt.Value)
+			applyCatchAllKeyType(cfg, kt.Value, "")
 			raw, _ := json.Marshal(cfg)
 			path := filepath.Join(t.TempDir(), "caddy.json")
 			if err := os.WriteFile(path, raw, 0o600); err != nil {

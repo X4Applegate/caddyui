@@ -485,11 +485,9 @@ func (s *Server) customCertificateExpiries(certs []models.Certificate) map[int64
 		if !isCustomCertificate(c) {
 			continue
 		}
-		if pemData, err := customCertificatePEM(c, roots); err == nil {
-			if leaf := parsePEMLeaf(pemData); leaf != nil {
-				out[c.ID] = leaf.NotAfter
-				continue
-			}
+		if res := parsedCustomCertificate(c, roots); res.hasLeaf { // T-1023: cached per fingerprint
+			out[c.ID] = res.notAfter
+			continue
 		}
 		if p := s.certificateProbeFor(c.ID); p.HasCertificate() {
 			out[c.ID] = *p.NotAfter

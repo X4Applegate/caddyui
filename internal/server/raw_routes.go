@@ -479,7 +479,8 @@ func (s *Server) validateProposedConfig(serverID int64, proxies []models.ProxyHo
 	previewPolicies = withACMEKeyType(previewPolicies, s.certificateKeyType())                // T-1013
 	previewPolicies = append(previewPolicies, buildInternalTLSAutomationPolicies(proxies)...) // v2.46.0
 	applyAutomationPolicies(proposed, previewPolicies)
-	applyCatchAllKeyType(proposed, s.certificateKeyType()) // T-1013
+	// T-1013/T-1023: Caddy applies this config, so record the marker too.
+	owned := applyCatchAllKeyType(proposed, s.certificateKeyType(), s.certificateKeyTypeWritten(serverID))
 	// Mirror syncCaddy: preview-validation must match the config we'd push
 	// for real, otherwise a raw_route edit could validate clean here but
 	// fail with errors.routes rejection at sync time.
@@ -488,6 +489,7 @@ func (s *Server) validateProposedConfig(serverID int64, proxies []models.ProxyHo
 	if err := caddyCl.LoadConfig(proposed); err != nil {
 		return "Caddy rejected the proposed config: " + friendlyCaddyError(err.Error())
 	}
+	s.recordCertificateKeyTypeWritten(serverID, owned)
 	return ""
 }
 
@@ -1415,7 +1417,9 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool) error
 	applySkipAccessLogs(proposed, skipAccessLogs)
 	applyTLSConnectionPolicies(proposed, tlsConnPolicies)
 	applyAutomationPolicies(proposed, tlsAutomationPolicies)
-	applyCatchAllKeyType(proposed, keyType)
+	// T-1023: the /load below already writes the catch-all key type, so the
+	// marker it returns is the one the automation push must start from.
+	keyTypeOwned := applyCatchAllKeyType(proposed, keyType, s.certificateKeyTypeWritten(serverID))
 	applyClientIPSettings(proposed, s.DB)
 	applyFleetAccessLog(proposed, accessLogCfg, loadAnalyticsConfig(s.DB).Enabled, serverID)
 	applyPrometheusMetrics(proposed, metricsCfg, serverID)
@@ -1438,6 +1442,7 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool) error
 		_ = models.LogActivity(s.DB, serverID, "system", "sync_validation_failed", "", err.Error(), false)
 		return fmt.Errorf("caddy rejected proposed config: %s", friendlyCaddyError(err.Error()))
 	}
+	s.recordCertificateKeyTypeWritten(serverID, keyTypeOwned)
 
 	// Snapshot current state so we can roll back if anything goes wrong later.
 	if s.autoSnapshotsEnabled() && currentJSON != "" && currentJSON != "null" {
@@ -1552,10 +1557,12 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool) error
 	// Skipped, as before T-1013, when there is nothing to push and no key
 	// type was ever chosen, so a default install makes no extra admin call.
 	if s.automationPushNeeded(len(tlsAutomationPolicies), keyType) {
-		if err := pushAutomationPoliciesVia(s.caddyClient(), tlsAutomationPolicies, keyType); err != nil {
+		owned, err := pushAutomationPoliciesVia(s.caddyClient(), tlsAutomationPolicies, keyType, keyTypeOwned)
+		if err != nil {
 			_ = models.LogActivity(s.DB, serverID, "system", "sync_apply_automation_failed", "", err.Error(), false)
 			return fmt.Errorf("apply TLS automation policies: %w", err)
 		}
+		s.recordCertificateKeyTypeWritten(serverID, owned)
 	}
 	if len(tlsAutomationPolicies) > 0 {
 		log.Printf("caddy sync: pushed %d TLS automation polic(ies)", len(tlsAutomationPolicies))
