@@ -136,8 +136,8 @@ func TestIsolationReusesFirstGuard(t *testing.T) {
 	f := newGuardedFixture(t, true)
 	var lookups atomic.Int32
 	orig := localAddrLookup
-	localAddrLookup = func(host string) error {
-		if host == "la.example.test" {
+	localAddrLookup = func(n caddy.LocalAddrName) error {
+		if n.Host == "la.example.test" {
 			lookups.Add(1)
 		}
 		return nil
