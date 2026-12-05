@@ -59,13 +59,17 @@ const (
 	GuardSkipProxyProtocol       = "PROXY protocol to the upstream cannot be checked for DNS rebinding"
 	GuardSkipPlaceholderSNI      = "a placeholder upstream TLS server name cannot be checked for DNS rebinding"
 	GuardSkipHTTP3               = "HTTP/3 to the upstream cannot be checked for DNS rebinding"
+	// GuardSkipProbeUnknown: CaddyUI could not ask this Caddy whether it has
+	// the guarded transport module and has no earlier answer, so the route is
+	// held back rather than sent on the plain transport (T-1021).
+	GuardSkipProbeUnknown = "CaddyUI could not confirm that this Caddy can check its upstream connections; it is deployed on the next sync that can"
 	// GuardSkipGeneric replaces, when shown, any stored reason that is not
 	// one of the above (a record written by an earlier build).
 	GuardSkipGeneric = "its upstream connections cannot be checked for DNS rebinding"
 )
 
 // GuardSkipReasons is every reason ApplyGuardedTransport can return.
-var GuardSkipReasons = []string{GuardSkipUnreadableTransport, GuardSkipOtherTransport, GuardSkipProxyProtocol, GuardSkipPlaceholderSNI, GuardSkipHTTP3}
+var GuardSkipReasons = []string{GuardSkipUnreadableTransport, GuardSkipOtherTransport, GuardSkipProxyProtocol, GuardSkipPlaceholderSNI, GuardSkipHTTP3, GuardSkipProbeUnknown}
 
 // ApplyGuardedTransport rewrites every reverse_proxy handler in route — at
 // any depth: subroutes, handle_response routes — to the guarded transport,

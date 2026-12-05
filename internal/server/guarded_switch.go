@@ -109,6 +109,11 @@ func (s *Server) guardedStates(servers []models.CaddyServer) map[int64]string {
 // logs it, and syncs the server so the change reaches Caddy (and its
 // autosave.json) at once.
 func (s *Server) setGuardedTransportHandler(w http.ResponseWriter, r *http.Request) {
+	// T-1021 item 6: defence in depth; the route group is admin-only too.
+	if !isAdminUser(s.currentUser(r)) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
 	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	if err != nil || id <= 0 {
 		http.Error(w, "invalid id", http.StatusBadRequest)

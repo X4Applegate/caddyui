@@ -59,10 +59,14 @@ type guardedPlan struct {
 	cl *caddy.Client
 	// serverID is the CaddyUI server being synced (0: unknown). Its
 	// "Use the guarded transport" setting is read once, at resolve (T-1011).
-	serverID  int64
-	once      sync.Once
-	active    bool
-	denyCIDRs []string
+	serverID int64
+	once     sync.Once
+	active   bool
+	// failClosed: the module probe got no answer and nothing is cached, so
+	// non-admin routes are held back this sync (T-1021 item 1) instead of
+	// going out on the plain transport.
+	failClosed bool
+	denyCIDRs  []string
 	// emitted is set once a route has been put on the guarded transport, so
 	// a /load refusal can be pinned on the module (guardedModuleMissingError).
 	emitted atomic.Bool
@@ -112,10 +116,15 @@ func (p *guardedPlan) resolve() {
 			return
 		}
 		present, known := guardedTransportAvailable(p.cl)
+		if !known {
+			// T-1021 item 1: fail closed. Without an answer the plain
+			// transport could be a downgrade on a Caddy that has the module.
+			log.Printf("caddy sync: %s: could not ask whether Caddy has the caddyui_guarded transport module and no earlier answer is cached: non-admin routes are held back this sync", p.cl.AdminURL)
+			p.failClosed = true
+			return
+		}
 		if !present {
-			if known {
-				log.Printf("caddy sync: %s has no caddyui_guarded transport module: non-admin upstreams are checked at save time only (DNS rebinding not guarded)", p.cl.AdminURL)
-			}
+			log.Printf("caddy sync: %s has no caddyui_guarded transport module: non-admin upstreams are checked at save time only (DNS rebinding not guarded)", p.cl.AdminURL)
 			return
 		}
 		p.active = true
@@ -135,8 +144,8 @@ var guardedTransportProbe = func(cl *caddy.Client) (present, known bool) {
 
 // guardedTransportAvailable reports whether the Caddy behind cl has the
 // guarded transport module, probing at most once per guardedProbeTTL. When
-// Caddy cannot be asked, the last known answer is used, else "absent" (which
-// is today's behaviour, not a weaker one).
+// Caddy cannot be asked, the last known answer is used, else known=false,
+// which the sync treats as "hold non-admin routes back" (T-1021).
 func guardedTransportAvailable(cl *caddy.Client) (present, known bool) {
 	if cl == nil {
 		return false, false
@@ -239,8 +248,9 @@ func (s *Server) guardedLoadError(cl *caddy.Client, loadErr, wrapped error) erro
 // confirmed the module is gone (guardedLoadError already pinned "absent"),
 // so the sync is retried once on the plain transport — the fallback:
 // save-time check only, and the Caddy servers page says so.
-func (s *Server) guardedModuleRejected(serverID int64, cl *caddy.Client) {
-	detail := "this Caddy no longer has the caddyui_guarded transport module (confirmed by CaddyUI's module probe): retrying the sync once with the plain http transport; non-admin upstreams are checked at save time only on this server until the module is back"
+// op names what is retried: "sync" or "save preview" (T-1021 item 5).
+func (s *Server) guardedModuleRejected(serverID int64, cl *caddy.Client, op string) {
+	detail := "this Caddy no longer has the caddyui_guarded transport module (confirmed by CaddyUI's module probe): retrying the " + op + " once with the plain http transport; non-admin upstreams are checked at save time only on this server until the module is back"
 	log.Printf("caddy sync: server %d (%s): %s", serverID, cl.AdminURL, detail)
 	if s != nil && s.DB != nil {
 		_ = models.LogActivity(s.DB, serverID, "system", "sync_guarded_module_missing", "", detail, false)
@@ -288,6 +298,11 @@ func (s *Server) applyGuardedTransport(owner sql.NullInt64, what string, route a
 		return route, true
 	}
 	plan.resolve()
+	if plan.failClosed {
+		log.Printf("caddy sync: %s: route held back for a non-admin owner: module probe unanswered", what)
+		plan.skip(owner, what, caddy.GuardSkipProbeUnknown)
+		return nil, false
+	}
 	if !plan.active {
 		return route, true
 	}

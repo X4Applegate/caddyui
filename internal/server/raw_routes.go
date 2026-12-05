@@ -511,7 +511,7 @@ func (s *Server) validateProposedConfig(serverID int64, proxies []models.ProxyHo
 	if errors.As(err, &missing) {
 		// CaddyUI's probe confirmed the module is gone: as a sync, retry
 		// once on the plain transport.
-		s.guardedModuleRejected(serverID, missing.cl)
+		s.guardedModuleRejected(serverID, missing.cl, "save preview")
 		err = attempt()
 	}
 	if err != nil {
@@ -1263,7 +1263,7 @@ func (s *Server) syncCaddyOpts(serverID int64, forceTLS, allowEmpty bool) error 
 	// undeployable until the cache expires.
 	var missing *guardedModuleMissingError
 	if errors.As(err, &missing) {
-		s.guardedModuleRejected(serverID, missing.cl)
+		s.guardedModuleRejected(serverID, missing.cl, "sync")
 		s.lastGuardPlan.Store(nil)
 		err = s.syncCaddyInner(serverID, forceTLS, allowEmpty)
 	}
