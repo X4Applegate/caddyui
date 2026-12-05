@@ -2726,12 +2726,12 @@ func buildDashboardRecommendations(in dashboardRecommendationInput) []dashboardR
 	}
 
 	if in.GlobalMaintenance {
-		add("critical", "Global maintenance mode is active", "Every proxy host is serving the maintenance response until this is turned off and Caddy is synced.", "/settings/general", "Open settings")
+		add("critical", "Global maintenance mode is active", "Every proxy host is serving the maintenance response until this is turned off and Caddy is synced.", "/settings/general", "dashboard.recommendation.action.open_settings")
 	} else if in.MaintenanceCount > 0 {
-		add("warning", "Proxy hosts are in maintenance", fmt.Sprintf("%d enabled proxy host(s) are currently serving maintenance responses.", in.MaintenanceCount), "/proxy-hosts?status=maintenance", "Review hosts")
+		add("warning", "Proxy hosts are in maintenance", fmt.Sprintf("%d enabled proxy host(s) are currently serving maintenance responses.", in.MaintenanceCount), "/proxy-hosts?status=maintenance", "dashboard.recommendation.action.review_hosts")
 	}
 	if in.DownCount > 0 {
-		add("critical", "Upstreams are down", fmt.Sprintf("%d enabled proxy host(s) have failing health checks.", in.DownCount), "/proxy-hosts", "View health")
+		add("critical", "Upstreams are down", fmt.Sprintf("%d enabled proxy host(s) have failing health checks.", in.DownCount), "/proxy-hosts", "dashboard.recommendation.action.view_health")
 	}
 
 	sslOff := 0
@@ -2766,13 +2766,13 @@ func buildDashboardRecommendations(in dashboardRecommendationInput) []dashboardR
 		}
 	}
 	if sslOff > 0 {
-		add("warning", "Enabled hosts have SSL off", fmt.Sprintf("%d enabled proxy host(s) are reachable without Caddy-managed TLS.", sslOff), "/proxy-hosts", "Review TLS")
+		add("warning", "Enabled hosts have SSL off", fmt.Sprintf("%d enabled proxy host(s) are reachable without Caddy-managed TLS.", sslOff), "/proxy-hosts", "dashboard.recommendation.action.review_tls")
 	}
 	if incompleteDNS > 0 {
-		add("warning", "Managed DNS is incomplete", fmt.Sprintf("%d resource(s) have a DNS provider selected but no zone saved yet.", incompleteDNS), "/proxy-hosts", "Review DNS")
+		add("warning", "Managed DNS is incomplete", fmt.Sprintf("%d resource(s) have a DNS provider selected but no zone saved yet.", incompleteDNS), "/proxy-hosts", "dashboard.recommendation.action.review_dns")
 	}
 	if missingProfiles > 0 {
-		add("critical", "DNS profile references are missing", fmt.Sprintf("%d resource(s) reference a deleted or unavailable DNS credential profile.", missingProfiles), "/settings/dns", "Fix profiles")
+		add("critical", "DNS profile references are missing", fmt.Sprintf("%d resource(s) reference a deleted or unavailable DNS credential profile.", missingProfiles), "/settings/dns", "dashboard.recommendation.action.fix_profiles")
 	}
 
 	expiringSoon := 0
@@ -2801,9 +2801,9 @@ func buildDashboardRecommendations(in dashboardRecommendationInput) []dashboardR
 		}
 	}
 	if expired > 0 {
-		add("critical", "Custom certificates are expired", fmt.Sprintf("%d custom certificate(s) are already expired.", expired), "/certificates", "Review certs")
+		add("critical", "Custom certificates are expired", fmt.Sprintf("%d custom certificate(s) are already expired.", expired), "/certificates", "dashboard.recommendation.action.review_certs")
 	} else if expiringSoon > 0 {
-		add("warning", "Custom certificates expire soon", fmt.Sprintf("%d custom certificate(s) expire within 30 days.", expiringSoon), "/certificates", "Review certs")
+		add("warning", "Custom certificates expire soon", fmt.Sprintf("%d custom certificate(s) expire within 30 days.", expiringSoon), "/certificates", "dashboard.recommendation.action.review_certs")
 	}
 	unusedFingerprint := unusedCertificateFingerprint(in.Certificates, referencedCerts)
 	if in.IsAdmin && len(unusedCustomCerts) > 0 && unusedFingerprint != in.DismissedUnused {
@@ -2812,16 +2812,16 @@ func buildDashboardRecommendations(in dashboardRecommendationInput) []dashboardR
 			"Unused custom certificates",
 			fmt.Sprintf("%d certificate(s) are not assigned to any resource: %s.", len(unusedCustomCerts), summarizeCertificateNames(unusedCustomCerts, 3)),
 			"/certificates?usage=unused",
-			"Show unused",
+			"dashboard.recommendation.action.show_unused",
 		)
 	}
 
 	resourceCount := len(in.ProxyHosts) + len(in.RedirectionHosts) + len(in.RawRoutes)
 	if resourceCount > 0 {
 		if in.LastSync == nil {
-			add("warning", "No successful sync recorded", "Resources exist, but the activity log has no successful Caddy sync for this server.", "/", "Sync Caddy")
+			add("warning", "No successful sync recorded", "Resources exist, but the activity log has no successful Caddy sync for this server.", "/", "dashboard.recommendation.action.sync_caddy")
 		} else if now.Sub(*in.LastSync) > 7*24*time.Hour {
-			add("info", "Last sync is over a week old", fmt.Sprintf("Last successful sync was %s ago.", humanDuration(now.Sub(*in.LastSync))), "/", "Sync Caddy")
+			add("info", "Last sync is over a week old", fmt.Sprintf("Last successful sync was %s ago.", humanDuration(now.Sub(*in.LastSync))), "/", "dashboard.recommendation.action.sync_caddy")
 		}
 	}
 
@@ -2836,17 +2836,17 @@ func buildDashboardRecommendations(in dashboardRecommendationInput) []dashboardR
 				"Two-factor authentication is not required",
 				"Requiring TOTP enrolment for everyone reduces account-takeover risk. Dismiss this if you have decided against it.",
 				"/settings/security",
-				"Open security",
+				"dashboard.recommendation.action.open_security",
 				"/dashboard/recommendations/two-factor-policy/dismiss",
 			)
 		}
 		if !in.AdminAllowlistSet {
-			add("info", "Admin IP allowlist is empty", "Restricting CaddyUI to trusted IPs or CIDRs can reduce exposure for homelab installs.", "/settings/security", "Open security")
+			add("info", "Admin IP allowlist is empty", "Restricting CaddyUI to trusted IPs or CIDRs can reduce exposure for homelab installs.", "/settings/security", "dashboard.recommendation.action.open_security")
 		}
 		if len(in.Snapshots) == 0 {
-			add("warning", "No config snapshots yet", "Take a manual snapshot so there is a known-good Caddy config to restore.", "/snapshots", "Take snapshot")
+			add("warning", "No config snapshots yet", "Take a manual snapshot so there is a known-good Caddy config to restore.", "/snapshots", "dashboard.recommendation.action.take_snapshot")
 		} else if !in.AutoSnapshots {
-			add("info", "Auto-snapshots are disabled", "Manual snapshots still work, but pre-sync restore points will not be captured automatically.", "/snapshots", "Review snapshots")
+			add("info", "Auto-snapshots are disabled", "Manual snapshots still work, but pre-sync restore points will not be captured automatically.", "/snapshots", "dashboard.recommendation.action.review_snapshots")
 		}
 	}
 
@@ -4863,8 +4863,13 @@ func (s *Server) listSnapshots(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	user := s.currentUser(r)
+	lang := s.requestLocale(r, user)
+	for i := range snaps {
+		snaps[i].Note = snapshotDisplayNote(lang, snaps[i])
+	}
 	s.render(w, r, "snapshots.html", map[string]any{
-		"User":          s.currentUser(r),
+		"User":          user,
 		"Snapshots":     snaps,
 		"AutoSnapshots": s.autoSnapshotsEnabled(),
 		"Section":       "snapshots",
@@ -5157,6 +5162,7 @@ func (s *Server) getSnapshotDiff(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	snap.Note = snapshotDisplayNote(s.requestLocale(r, cu), *snap)
 	s.render(w, r, "snapshot_diff.html", map[string]any{
 		"User":        cu,
 		"Snapshot":    snap,

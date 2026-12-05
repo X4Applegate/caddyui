@@ -3,16 +3,16 @@
 <div class="enterprise-page onboarding-page">
   <header class="enterprise-page-header">
     <div>
-      <div class="enterprise-page-header__eyebrow">Guided setup</div>
-      <h1>Prepare your Caddy environment</h1>
-      <p>Follow the operating sequence once, then use the same workflow whenever you add a server or publish a service.</p>
+      <div class="enterprise-page-header__eyebrow">{{t $ "page.onboarding.guided_setup"}}</div>
+      <h1>{{t $ "page.admin.prepare_your_caddy_environment"}}</h1>
+      <p>{{t $ "page.onboarding.follow_the_operating_sequence_once_then_use_the_s"}}</p>
     </div>
     <div class="enterprise-page-header__actions">
-      <a href="/" class="ui-button ui-button--secondary">Open operations</a>
+      <a href="/" class="ui-button ui-button--secondary">{{t $ "page.onboarding.open_operations"}}</a>
       {{if ne .User.Role "viewer"}}
       <a href="/proxy-hosts/new" class="ui-button ui-button--primary">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-        Publish a service
+        {{t $ "create.publish_service"}}
       </a>
       {{end}}
     </div>
@@ -24,34 +24,34 @@
         {{.CompletedSteps}} of 4 required foundations ready
       </span>
       <h2 id="setup-progress-title">{{if eq .CompletedSteps 4}}Environment ready for operations{{else}}Finish the recommended foundation{{end}}</h2>
-      <p>CaddyUI checks real configuration state, so this page remains useful as an environment readiness review—not just a one-time tutorial.</p>
+      <p>{{t $ "page.onboarding.caddyui_checks_real_configuration_state_so_this_p"}}</p>
     </div>
-    <div class="onboarding-progress" role="progressbar" aria-valuemin="0" aria-valuemax="4" aria-valuenow="{{.CompletedSteps}}" aria-label="Setup progress">
+    <div class="onboarding-progress" role="progressbar" aria-valuemin="0" aria-valuemax="4" aria-valuenow="{{.CompletedSteps}}" aria-label="{{t $ "page.onboarding.aria-label.setup_progress"}}">
       <div class="onboarding-progress__track">
         <span style="width: {{mulDivInt .CompletedSteps 100 4}}%"></span>
       </div>
       <div class="onboarding-progress__meta">
         <span>{{mulDivInt .CompletedSteps 100 4}}% complete</span>
-        <span>DNS automation is optional</span>
+        <span>{{t $ "page.onboarding.dns_automation_is_optional"}}</span>
       </div>
     </div>
   </section>
 
   <div class="onboarding-layout">
-    <ol class="onboarding-steps" aria-label="Environment setup steps">
+    <ol class="onboarding-steps" aria-label="{{t $ "page.onboarding.aria-label.environment_setup_steps"}}">
       <li class="onboarding-step onboarding-step--complete">
         <div class="onboarding-step__rail"><span>1</span></div>
         <article class="ui-panel onboarding-step__card">
           <div class="onboarding-step__header">
             <div>
-              <div class="onboarding-step__kicker">Identity</div>
-              <h2>Administrator account</h2>
+              <div class="onboarding-step__kicker">{{t $ "page.onboarding.identity"}}</div>
+              <h2>{{t $ "page.admin.administrator_account"}}</h2>
             </div>
-            <span class="ui-status ui-status--success">Ready</span>
+            <span class="ui-status ui-status--success">{{t $ "page.onboarding.ready"}}</span>
           </div>
-          <p>Your first administrator account is active. Account-level security is handled separately in step four.</p>
+          <p>{{t $ "page.onboarding.your_first_administrator_account_is_active_accou"}}</p>
           <div class="onboarding-step__context">
-            <span class="onboarding-context-label">Signed in as</span>
+            <span class="onboarding-context-label">{{t $ "page.onboarding.signed_in_as"}}</span>
             <strong>{{.User.Email}}</strong>
           </div>
         </article>
@@ -62,19 +62,19 @@
         <article class="ui-panel onboarding-step__card">
           <div class="onboarding-step__header">
             <div>
-              <div class="onboarding-step__kicker">Control plane</div>
-              <h2>Connect and verify Caddy</h2>
+              <div class="onboarding-step__kicker">{{t $ "page.onboarding.control_plane"}}</div>
+              <h2>{{t $ "page.admin.connect_and_verify_caddy"}}</h2>
             </div>
-            {{if .ServerConnected}}<span class="ui-status ui-status--success">Online</span>
-            {{else if and .CurrentServer (eq .CurrentServer.Status "offline")}}<span class="ui-status ui-status--danger">Offline</span>
-            {{else if .CurrentServer}}<span class="ui-status ui-status--warning">Waiting for health check</span>
-            {{else}}<span class="ui-status ui-status--danger">Not configured</span>{{end}}
+            {{if .ServerConnected}}<span class="ui-status ui-status--success">{{t $ "status.online"}}</span>
+            {{else if and .CurrentServer (eq .CurrentServer.Status "offline")}}<span class="ui-status ui-status--danger">{{t $ "status.offline"}}</span>
+            {{else if .CurrentServer}}<span class="ui-status ui-status--warning">{{t $ "page.onboarding.waiting_for_health_check"}}</span>
+            {{else}}<span class="ui-status ui-status--danger">{{t $ "profile.totp.not_configured"}}</span>{{end}}
           </div>
-          <p>CaddyUI needs a reachable Caddy admin API before it can validate and deploy configuration.</p>
+          <p>{{t $ "page.onboarding.caddyui_needs_a_reachable_caddy_admin_api_before"}}</p>
           {{if .CurrentServer}}
           <div class="onboarding-server-context">
             <div>
-              <span class="onboarding-context-label">Environment</span>
+              <span class="onboarding-context-label">{{t $ "page.servers.environment"}}</span>
               <strong>{{.CurrentServer.Name}}</strong>
             </div>
             <code>{{.CurrentServer.AdminURL}}</code>
@@ -82,8 +82,8 @@
           {{end}}
           {{if eq .User.Role "admin"}}
           <div class="onboarding-step__actions">
-            {{if .CurrentServer}}<a href="/servers/{{.CurrentServer.ID}}/edit" class="ui-button ui-button--secondary">Review connection</a>{{end}}
-            <a href="/servers" class="ui-section-header__action">Manage Caddy fleet →</a>
+            {{if .CurrentServer}}<a href="/servers/{{.CurrentServer.ID}}/edit" class="ui-button ui-button--secondary">{{t $ "page.onboarding.review_connection"}}</a>{{end}}
+            <a href="/servers" class="ui-section-header__action">{{t $ "page.onboarding.manage_caddy_fleet"}}</a>
           </div>
           {{end}}
         </article>
@@ -94,19 +94,19 @@
         <article class="ui-panel onboarding-step__card">
           <div class="onboarding-step__header">
             <div>
-              <div class="onboarding-step__kicker">Optional capability</div>
-              <h2>Configure DNS credentials</h2>
+              <div class="onboarding-step__kicker">{{t $ "page.onboarding.optional_capability"}}</div>
+              <h2>{{t $ "page.admin.configure_dns_credentials"}}</h2>
             </div>
-            {{if .DNSConfigured}}<span class="ui-status ui-status--success">Configured</span>
-            {{else}}<span class="ui-status ui-status--neutral">Optional</span>{{end}}
+            {{if .DNSConfigured}}<span class="ui-status ui-status--success">{{t $ "page.onboarding.configured"}}</span>
+            {{else}}<span class="ui-status ui-status--neutral">{{t $ "page.onboarding.optional"}}</span>{{end}}
           </div>
-          <p>Saved provider profiles let CaddyUI create DNS records and let Caddy complete DNS-01 challenges for wildcard certificates.</p>
+          <p>{{t $ "page.onboarding.saved_provider_profiles_let_caddyui_create_dns_r"}}</p>
           {{if eq .User.Role "admin"}}
           <div class="onboarding-step__actions">
             <a href="/settings/dns" class="ui-button {{if .DNSConfigured}}ui-button--secondary{{else}}ui-button--primary{{end}}">
               {{if .DNSConfigured}}Review DNS profiles{{else}}Add DNS provider{{end}}
             </a>
-            <a href="/docs#proxy-hosts" class="ui-section-header__action">How automation works →</a>
+            <a href="/docs#proxy-hosts" class="ui-section-header__action">{{t $ "page.onboarding.how_automation_works"}}</a>
           </div>
           {{end}}
         </article>
@@ -117,18 +117,18 @@
         <article class="ui-panel onboarding-step__card">
           <div class="onboarding-step__header">
             <div>
-              <div class="onboarding-step__kicker">Security</div>
-              <h2>Protect the administrator account</h2>
+              <div class="onboarding-step__kicker">{{t $ "ui.security"}}</div>
+              <h2>{{t $ "page.admin.protect_the_administrator_account"}}</h2>
             </div>
-            {{if .TOTPEnabled}}<span class="ui-status ui-status--success">Protected</span>
-            {{else}}<span class="ui-status ui-status--warning">Recommended</span>{{end}}
+            {{if .TOTPEnabled}}<span class="ui-status ui-status--success">{{t $ "page.onboarding.protected"}}</span>
+            {{else}}<span class="ui-status ui-status--warning">{{t $ "page.onboarding.recommended"}}</span>{{end}}
           </div>
-          <p>Enable TOTP and save the recovery codes before putting CaddyUI on a shared or internet-reachable network.</p>
+          <p>{{t $ "page.onboarding.enable_totp_and_save_the_recovery_codes_before_p"}}</p>
           <div class="onboarding-step__actions">
             <a href="/totp/setup" class="ui-button {{if .TOTPEnabled}}ui-button--secondary{{else}}ui-button--primary{{end}}">
               {{if .TOTPEnabled}}Review two-factor auth{{else}}Enable two-factor auth{{end}}
             </a>
-            {{if eq .User.Role "admin"}}<a href="/settings/security" class="ui-section-header__action">Security policy →</a>{{end}}
+            {{if eq .User.Role "admin"}}<a href="/settings/security" class="ui-section-header__action">{{t $ "page.onboarding.security_policy"}}</a>{{end}}
           </div>
         </article>
       </li>
@@ -138,20 +138,20 @@
         <article class="ui-panel onboarding-step__card">
           <div class="onboarding-step__header">
             <div>
-              <div class="onboarding-step__kicker">Traffic</div>
-              <h2>Publish your first service</h2>
+              <div class="onboarding-step__kicker">{{t $ "nav.section.traffic"}}</div>
+              <h2>{{t $ "page.admin.publish_your_first_service"}}</h2>
             </div>
             {{if .ProxyCount}}<span class="ui-status ui-status--success">{{.ProxyCount}} configured</span>
-            {{else}}<span class="ui-status ui-status--info">Next step</span>{{end}}
+            {{else}}<span class="ui-status ui-status--info">{{t $ "page.onboarding.next_step"}}</span>{{end}}
           </div>
-          <p>The guided publishing workflow checks the public hostname, upstream target, TLS/DNS automation, and deployment scope before saving.</p>
+          <p>{{t $ "page.onboarding.the_guided_publishing_workflow_checks_the_public"}}</p>
           {{if ne .User.Role "viewer"}}
           <div class="onboarding-step__actions">
-            <a href="/proxy-hosts/new" class="ui-button ui-button--primary">Publish a service</a>
-            <a href="/proxy-hosts/new?mode=advanced" class="ui-section-header__action">Open advanced editor →</a>
+            <a href="/proxy-hosts/new" class="ui-button ui-button--primary">{{t $ "create.publish_service"}}</a>
+            <a href="/proxy-hosts/new?mode=advanced" class="ui-section-header__action">{{t $ "page.onboarding.open_advanced_editor"}}</a>
           </div>
           {{else}}
-          <div class="onboarding-step__actions"><a href="/proxy-hosts" class="ui-button ui-button--secondary">View proxy hosts</a></div>
+          <div class="onboarding-step__actions"><a href="/proxy-hosts" class="ui-button ui-button--secondary">{{t $ "page.onboarding.view_proxy_hosts"}}</a></div>
           {{end}}
         </article>
       </li>
@@ -163,23 +163,23 @@
           <span class="onboarding-principles__icon" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="m9 12 2 2 4-4"/></svg>
           </span>
-          <div><h2>Enterprise guardrails</h2><p>What the interface means everywhere.</p></div>
+          <div><h2>{{t $ "page.onboarding.enterprise_guardrails"}}</h2><p>{{t $ "page.onboarding.what_the_interface_means_everywhere"}}</p></div>
         </div>
         <dl class="semantic-legend">
-          <div><dt><span class="semantic-dot semantic-dot--action"></span>Blue</dt><dd>Primary action or current context</dd></div>
-          <div><dt><span class="semantic-dot semantic-dot--success"></span>Green</dt><dd>Healthy, enabled, or completed</dd></div>
-          <div><dt><span class="semantic-dot semantic-dot--warning"></span>Amber</dt><dd>Pending, degraded, or maintenance</dd></div>
-          <div><dt><span class="semantic-dot semantic-dot--danger"></span>Red</dt><dd>Failure, offline, or destructive</dd></div>
-          <div><dt><span class="semantic-dot semantic-dot--automation"></span>Violet</dt><dd>TLS, automation, or managed policy</dd></div>
-          <div><dt><span class="semantic-dot semantic-dot--neutral"></span>Gray</dt><dd>Disabled, unknown, or informational</dd></div>
+          <div><dt><span class="semantic-dot semantic-dot--action"></span>{{t $ "page.onboarding.blue"}}</dt><dd>{{t $ "page.onboarding.primary_action_or_current_context"}}</dd></div>
+          <div><dt><span class="semantic-dot semantic-dot--success"></span>{{t $ "page.onboarding.green"}}</dt><dd>{{t $ "page.onboarding.healthy_enabled_or_completed"}}</dd></div>
+          <div><dt><span class="semantic-dot semantic-dot--warning"></span>{{t $ "page.onboarding.amber"}}</dt><dd>{{t $ "page.onboarding.pending_degraded_or_maintenance"}}</dd></div>
+          <div><dt><span class="semantic-dot semantic-dot--danger"></span>{{t $ "page.onboarding.red"}}</dt><dd>{{t $ "page.onboarding.failure_offline_or_destructive"}}</dd></div>
+          <div><dt><span class="semantic-dot semantic-dot--automation"></span>Violet</dt><dd>{{t $ "page.onboarding.tls_automation_or_managed_policy"}}</dd></div>
+          <div><dt><span class="semantic-dot semantic-dot--neutral"></span>{{t $ "page.onboarding.gray"}}</dt><dd>{{t $ "page.onboarding.disabled_unknown_or_informational"}}</dd></div>
         </dl>
       </section>
 
       <section class="ui-panel onboarding-operating-model">
-        <div class="onboarding-step__kicker">Operating model</div>
-        <h2>Plan → Validate → Deploy → Observe</h2>
-        <p>Creation workflows gather intent first, validate connectivity and policy second, then show a deployment review before changing Caddy.</p>
-        <a href="/docs" class="ui-section-header__action">Read the operations guide →</a>
+        <div class="onboarding-step__kicker">{{t $ "page.onboarding.operating_model"}}</div>
+        <h2>{{t $ "page.onboarding.plan_validate_deploy_observe"}}</h2>
+        <p>{{t $ "page.onboarding.creation_workflows_gather_intent_first_validate_c"}}</p>
+        <a href="/docs" class="ui-section-header__action">{{t $ "page.onboarding.read_the_operations_guide"}}</a>
       </section>
     </aside>
   </div>

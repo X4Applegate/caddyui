@@ -2,29 +2,29 @@
 {{define "content"}}
 <header class="enterprise-page-header">
   <div>
-    <div class="enterprise-page-header__eyebrow">Traffic · application delivery</div>
+    <div class="enterprise-page-header__eyebrow">{{t $ "page.proxy_hosts.traffic_application_delivery"}}</div>
     <h1>{{t $ "page.proxy_hosts.heading"}}</h1>
-    <p>Publish public hostnames to upstream applications, then monitor health, TLS policy, ownership, and deployment state.</p>
+    <p>{{t $ "page.proxy_hosts.publish_public_hostnames_to_upstream_application"}}</p>
   </div>
   <div class="enterprise-page-header__actions">
     <a href="/caddyfile-import" class="ui-button ui-button--secondary">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4 shrink-0"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></svg>
-      <span>Paste Caddyfile</span>
+      <span>{{t $ "nav.paste_caddyfile"}}</span>
     </a>
     <label class="ui-button ui-button--secondary cursor-pointer">
       <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l4-4m0 0l4 4m-4-4v12"/>
       </svg>
-      Import JSON
+      {{t $ "page.traffic.import_json"}}
       <input type="file" accept=".json" class="hidden" onchange="document.getElementById('import-ph-form').submit()"
         name="config_file" form="import-ph-form">
     </label>
-    <a href="/proxy-hosts/export-all.json" download title="Download every proxy host on this server as a JSON array (use Import JSON to restore)"
+    <a href="/proxy-hosts/export-all.json" download title="{{t $ "page.proxy_hosts.title.download_every_proxy_host_on_this_server_as_a_js"}}"
        class="ui-button ui-button--quiet">
       <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/>
       </svg>
-      Export JSON
+      {{t $ "page.proxy_hosts.export_json"}}
     </a>
     {{/* v2.12.49: Caddyfile export — round-trips through the existing
          /caddyfile-import paste flow for the directives it contains.
@@ -32,17 +32,17 @@
          server, with non-Caddyfile-representable settings (maintenance
          windows, basic-auth users, etc.) listed as a # Notes block per
          site so the user can re-set them after a round-trip. */}}
-    <a href="/proxy-hosts/export-all.caddyfile" download title="Download every enabled proxy host, redirection, and raw route on this server as a Caddyfile"
+    <a href="/proxy-hosts/export-all.caddyfile" download title="{{t $ "page.proxy_hosts.title.download_every_enabled_proxy_host_redirection_an"}}"
        class="ui-button ui-button--quiet">
       <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
       </svg>
-      Export Caddyfile
+      {{t $ "page.proxy_hosts.export_caddyfile"}}
     </a>
     <form id="import-ph-form" method="post" action="/proxy-hosts/import" enctype="multipart/form-data" class="hidden"></form>
     <a href="/proxy-hosts/new" class="ui-button ui-button--primary">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4 shrink-0"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-      Publish service
+      {{t $ "dashboard.publish_service"}}
     </a>
   </div>
 </header>
@@ -50,25 +50,25 @@
 
 {{/* Status filter tabs */}}
 <div class="flex items-center gap-1 bg-ink-100 rounded-lg p-1 text-xs mb-4 w-fit">
-  <a href="/proxy-hosts" class="px-3 py-1.5 rounded-md transition {{if eq .StatusFilter ""}}bg-white shadow-sm font-medium text-ink-800{{else}}text-ink-500 hover:text-ink-700{{end}}">All</a>
-  <a href="/proxy-hosts?status=enabled" class="px-3 py-1.5 rounded-md transition {{if eq .StatusFilter "enabled"}}bg-white shadow-sm font-medium text-ink-800{{else}}text-ink-500 hover:text-ink-700{{end}}">Enabled</a>
-  <a href="/proxy-hosts?status=disabled" class="px-3 py-1.5 rounded-md transition {{if eq .StatusFilter "disabled"}}bg-white shadow-sm font-medium text-ink-800{{else}}text-ink-500 hover:text-ink-700{{end}}">Disabled</a>
+  <a href="/proxy-hosts" class="px-3 py-1.5 rounded-md transition {{if eq .StatusFilter ""}}bg-white shadow-sm font-medium text-ink-800{{else}}text-ink-500 hover:text-ink-700{{end}}">{{t $ "page.proxy_hosts.all"}}</a>
+  <a href="/proxy-hosts?status=enabled" class="px-3 py-1.5 rounded-md transition {{if eq .StatusFilter "enabled"}}bg-white shadow-sm font-medium text-ink-800{{else}}text-ink-500 hover:text-ink-700{{end}}">{{t $ "ui.enabled"}}</a>
+  <a href="/proxy-hosts?status=disabled" class="px-3 py-1.5 rounded-md transition {{if eq .StatusFilter "disabled"}}bg-white shadow-sm font-medium text-ink-800{{else}}text-ink-500 hover:text-ink-700{{end}}">{{t $ "ui.disabled"}}</a>
   <a href="/proxy-hosts?status=maintenance" class="px-3 py-1.5 rounded-md transition {{if eq .StatusFilter "maintenance"}}bg-white shadow-sm font-medium text-amber-700{{else}}text-ink-500 hover:text-ink-700{{end}}">Maintenance</a>
 </div>
 
 {{if .ActiveTag}}
 <div class="flex items-center gap-2 mb-3 text-sm">
-  <span class="text-ink-500">Filtered by tag:</span>
+  <span class="text-ink-500">{{t $ "page.proxy_hosts.filtered_by_tag"}}</span>
   <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-purple-100 text-purple-700 border border-purple-200">
     <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 20l4-16m2 16l4-16M6 9h14M4 15h14"/></svg>
     {{.ActiveTag}}
   </span>
-  <a href="/proxy-hosts" class="text-xs text-ink-400 hover:text-ink-600 transition">× clear</a>
+  <a href="/proxy-hosts" class="text-xs text-ink-400 hover:text-ink-600 transition">{{t $ "page.proxy_hosts.clear"}}</a>
 </div>
 {{end}}
 
 <div class="mb-3">
-  <input id="proxy-search" type="search" placeholder="Filter by domain, host, tag, or notes…" autocomplete="off"
+  <input id="proxy-search" type="search" placeholder="{{t $ "page.traffic.filter_by_domain_host_tag_or_notes"}}" autocomplete="off"
     class="w-full rounded-lg border border-ink-200 px-3 py-2.5 text-sm bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition" />
 </div>
 
@@ -85,7 +85,7 @@
              Without this, an "off" host with older history kept showing
              stale green/red status forever. */}}
         {{if eq .MonitorMode "off"}}
-          <span class="inline-block w-2 h-2 rounded-full bg-ink-300 shrink-0" title="Public: monitoring off for this host"></span>
+          <span class="inline-block w-2 h-2 rounded-full bg-ink-300 shrink-0" title="{{t $ "page.proxy_hosts.title.public_monitoring_off_for_this_host"}}"></span>
         {{else}}
           {{with index $.HealthMap $hostID}}
             {{if .OK}}
@@ -94,7 +94,7 @@
               <a href="/proxy-hosts/{{$hostID}}/health" class="inline-block w-2 h-2 rounded-full bg-red-500 shrink-0" title="Public: down — {{.ErrorMsg}} ({{fmtRel .CheckedAt}})"></a>
             {{end}}
           {{else}}
-            <span class="inline-block w-2 h-2 rounded-full bg-ink-300 shrink-0" title="Public health: no check yet"></span>
+            <span class="inline-block w-2 h-2 rounded-full bg-ink-300 shrink-0" title="{{t $ "page.proxy_hosts.title.public_health_no_check_yet"}}"></span>
           {{end}}
         {{end}}
         {{/* v2.35.1 (issue #39 follow-up, round 2): the dot itself used to be
@@ -104,11 +104,11 @@
              standalone, always-present button, visible to any viewer (health
              status is read-only, not an edit action) regardless of dot state
              or MonitorMode. */}}
-        <a href="/proxy-hosts/{{$hostID}}/health" class="inline-flex items-center justify-center w-4 h-4 text-ink-300 hover:text-ink-600 transition shrink-0" title="View public health history">
+        <a href="/proxy-hosts/{{$hostID}}/health" class="inline-flex items-center justify-center w-4 h-4 text-ink-300 hover:text-ink-600 transition shrink-0" title="{{t $ "page.proxy_hosts.title.view_public_health_history"}}">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-3 h-3"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
         </a>
         {{if index $.NeedsSync .ID}}
-        <span class="inline-block w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0" title="Modified since last sync — click Sync Caddy to apply"></span>
+        <span class="inline-block w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0" title="{{t $ "page.proxy_hosts.title.modified_since_last_sync_click_sync_caddy_to_app"}}"></span>
         {{end}}
         {{if .Color}}<span class="inline-block w-2.5 h-2.5 rounded-full mr-1 shrink-0 {{colorDotClass .Color}}" title="{{.Color}}"></span>{{end}}
         {{range splitDomains .Domains}}
@@ -118,14 +118,14 @@
       <div class="flex items-center gap-1.5 shrink-0">
         <form method="post" action="/proxy-hosts/{{.ID}}/toggle">
           {{if .Enabled}}
-            <button class="badge badge--enabled"><span class="badge__dot"></span>enabled</button>
+            <button class="badge badge--enabled"><span class="badge__dot"></span>{{t $ "page.proxy_hosts.enabled"}}</button>
           {{else}}
-            <button class="badge badge--disabled"><span class="badge__dot"></span>disabled</button>
+            <button class="badge badge--disabled"><span class="badge__dot"></span>{{t $ "page.proxy_hosts.disabled"}}</button>
           {{end}}
         </form>
         {{if .MaintenanceMode}}
         <form method="post" action="/proxy-hosts/{{.ID}}/maintenance">
-          <button title="Click to disable maintenance mode" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-amber-50 text-amber-700">
+          <button title="{{t $ "page.proxy_hosts.title.click_to_disable_maintenance_mode"}}" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-amber-50 text-amber-700">
             <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
             Maintenance
           </button>
@@ -134,21 +134,21 @@
       </div>
     </div>
     <div class="flex items-center gap-1.5 text-xs font-mono text-ink-500 mb-2">
-      <span class="health-dot w-2 h-2 rounded-full bg-ink-300 shrink-0" title="Port: checking..."></span>
-      <span class="app-dot w-2 h-2 rounded-full bg-ink-300 shrink-0" title="App: checking..."></span>
+      <span class="health-dot w-2 h-2 rounded-full bg-ink-300 shrink-0" title="{{t $ "js.health.port_checking"}}"></span>
+      <span class="app-dot w-2 h-2 rounded-full bg-ink-300 shrink-0" title="{{t $ "js.health.app_checking"}}"></span>
       {{.ForwardScheme}}://{{.ForwardHost}}:{{.ForwardPort}}
     </div>
     <div class="flex items-center justify-between gap-2">
       <div class="flex items-center gap-1.5 flex-wrap">
         {{if .CertificateID}}
-          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-blue-50 text-blue-700">custom SSL</span>
+          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-blue-50 text-blue-700">{{t $ "page.proxy_hosts.custom_ssl"}}</span>
         {{else if .SSLEnabled}}
-          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-brand-50 text-brand-700">auto SSL</span>
+          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-brand-50 text-brand-700">{{t $ "page.proxy_hosts.auto_ssl"}}</span>
         {{else}}
-          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-ink-100 text-ink-500">no SSL</span>
+          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-ink-100 text-ink-500">{{t $ "page.proxy_hosts.no_ssl"}}</span>
         {{end}}
-        {{if .BasicAuthEnabled}}<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-purple-50 text-purple-700">auth</span>{{end}}
-        {{if .CFDNSRecordID}}<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-orange-50 text-orange-700" title="DNS managed by Cloudflare"><svg class="w-2.5 h-2.5" viewBox="0 0 32 20" fill="currentColor"><path d="M22.1 8.6c-.2-.8-.8-1.4-1.6-1.6C19.9 4.1 17.2 2 14 2c-2.6 0-4.9 1.3-6.3 3.3-.4-.1-.9-.2-1.3-.2C4 5.1 2 7.1 2 9.5c0 .2 0 .4.1.6H2C.9 10.1 0 11 0 12.1s.9 2 2 2h20c1.1 0 2-.9 2-2 0-1-.7-1.8-1.6-1.9.1-.3.1-.7-.3-1.6z"/></svg>CF DNS</span>{{end}}
+        {{if .BasicAuthEnabled}}<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-purple-50 text-purple-700">{{t $ "page.proxy_hosts.auth"}}</span>{{end}}
+        {{if .CFDNSRecordID}}<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-orange-50 text-orange-700" title="{{t $ "page.proxy_hosts.title.dns_managed_by_cloudflare"}}"><svg class="w-2.5 h-2.5" viewBox="0 0 32 20" fill="currentColor"><path d="M22.1 8.6c-.2-.8-.8-1.4-1.6-1.6C19.9 4.1 17.2 2 14 2c-2.6 0-4.9 1.3-6.3 3.3-.4-.1-.9-.2-1.3-.2C4 5.1 2 7.1 2 9.5c0 .2 0 .4.1.6H2C.9 10.1 0 11 0 12.1s.9 2 2 2h20c1.1 0 2-.9 2-2 0-1-.7-1.8-1.6-1.9.1-.3.1-.7-.3-1.6z"/></svg>{{t $ "page.proxy_hosts.cf_dns"}}</span>{{end}}
         {{if eq $.User.Role "admin"}}
           {{if .OwnerEmail}}<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-ink-100 text-ink-600">{{.OwnerEmail}}</span>{{else}}<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-ink-100 text-ink-400">global</span>{{end}}
         {{end}}
@@ -156,7 +156,7 @@
              read-only — badge them so it's clear this row belongs to a
              team member, not themselves. */}}
         {{if and (ne $.User.Role "admin") .OwnerID.Valid (ne .OwnerID.Int64 $.ViewerID)}}
-          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-amber-50 text-amber-700" title="Shared via group">
+          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-amber-50 text-amber-700" title="{{t $ "page.proxy_hosts.title.shared_via_group"}}">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-3 h-3"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/></svg>
             Team: {{.OwnerEmail}}
           </span>
@@ -177,9 +177,9 @@
              (updateProxyHost 403s a non-owner) — hiding the buttons is
              just so teammate rows don't tease a click that will fail. */}}
         {{if $canEdit}}
-        <a href="/proxy-hosts/{{.ID}}/edit" class="text-sm font-medium text-brand-600 hover:text-brand-700 transition">Edit</a>
+        <a href="/proxy-hosts/{{.ID}}/edit" class="text-sm font-medium text-brand-600 hover:text-brand-700 transition">{{t $ "ui.edit"}}</a>
         <form method="post" action="/proxy-hosts/{{.ID}}/delete" onsubmit="return confirm('Delete this proxy host?')">
-          <button class="text-sm font-medium text-red-500 hover:text-red-700 transition">Delete</button>
+          <button class="text-sm font-medium text-red-500 hover:text-red-700 transition">{{t $ "ui.delete"}}</button>
         </form>
         {{end}}
       </div>
@@ -197,16 +197,16 @@
         {{end}}
       </div>
       {{if .Enabled}}
-        <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-brand-50 text-brand-700 shrink-0"><span class="w-1.5 h-1.5 rounded-full bg-brand-500"></span>enabled</span>
+        <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-brand-50 text-brand-700 shrink-0"><span class="w-1.5 h-1.5 rounded-full bg-brand-500"></span>{{t $ "page.proxy_hosts.enabled"}}</span>
       {{else}}
-        <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-ink-100 text-ink-500 shrink-0"><span class="w-1.5 h-1.5 rounded-full bg-ink-400"></span>disabled</span>
+        <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-ink-100 text-ink-500 shrink-0"><span class="w-1.5 h-1.5 rounded-full bg-ink-400"></span>{{t $ "page.proxy_hosts.disabled"}}</span>
       {{end}}
     </div>
     <div class="flex items-center justify-between">
       <div class="flex items-center gap-1.5 flex-wrap">
-        <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-purple-100 text-purple-700">Advanced</span>
+        <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-purple-100 text-purple-700">{{t $ "dashboard.activity.type.advanced"}}</span>
         {{if .IsTeamRow}}
-        <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-amber-50 text-amber-700" title="Shared via group">
+        <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-amber-50 text-amber-700" title="{{t $ "page.proxy_hosts.title.shared_via_group"}}">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-3 h-3"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/></svg>
           Team: {{.OwnerEmail}}
         </span>
@@ -214,9 +214,9 @@
       </div>
       <div class="flex items-center gap-3">
         {{if .CanEdit}}
-        <a href="/raw-routes/{{.ID}}/edit" class="text-sm font-medium text-purple-600 hover:text-purple-700 transition">Edit</a>
+        <a href="/raw-routes/{{.ID}}/edit" class="text-sm font-medium text-purple-600 hover:text-purple-700 transition">{{t $ "ui.edit"}}</a>
         <form method="post" action="/raw-routes/{{.ID}}/delete" onsubmit="return confirm('Delete this advanced route?')">
-          <button class="text-sm font-medium text-red-500 hover:text-red-700 transition">Delete</button>
+          <button class="text-sm font-medium text-red-500 hover:text-red-700 transition">{{t $ "ui.delete"}}</button>
         </form>
         {{end}}
       </div>
@@ -231,79 +231,79 @@
     <div class="w-14 h-14 mx-auto bg-brand-50 rounded-2xl flex items-center justify-center mb-4">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-7 h-7 text-brand-600"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
     </div>
-    <h3 class="text-ink-900 font-semibold text-base">Reverse-proxy a public hostname to an upstream</h3>
+    <h3 class="text-ink-900 font-semibold text-base">{{t $ "page.proxy_hosts.reverse_proxy_a_public_hostname_to_an_upstream"}}</h3>
     <p class="text-sm text-ink-500 mt-1.5 max-w-md mx-auto">
-      Your first proxy host points <code class="font-mono text-xs bg-ink-100 px-1 rounded">example.com</code>
-      at something like <code class="font-mono text-xs bg-ink-100 px-1 rounded">localhost:3000</code>
-      with automatic HTTPS. Pick the on-ramp that fits.
+      {{t $ "page.proxy_hosts.your_first_proxy_host_points"}} <code class="font-mono text-xs bg-ink-100 px-1 rounded">example.com</code>
+      {{t $ "page.proxy_hosts.at_something_like"}} <code class="font-mono text-xs bg-ink-100 px-1 rounded">localhost:3000</code>
+      {{t $ "page.proxy_hosts.with_automatic_https_pick_the_on_ramp_that_fits"}}
     </p>
     <div class="mt-6 grid grid-cols-1 sm:grid-cols-3 gap-2 text-sm">
       <a href="/proxy-hosts/new" class="inline-flex flex-col items-center gap-1.5 px-3 py-3 rounded-lg bg-brand-600 hover:bg-brand-700 text-white font-medium transition">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-        <span>Create one</span>
+        <span>{{t $ "page.proxy_hosts.create_one"}}</span>
       </a>
       <a href="/caddyfile-import" class="inline-flex flex-col items-center gap-1.5 px-3 py-3 rounded-lg bg-white border border-ink-200 hover:border-brand-300 hover:bg-brand-50/30 text-ink-700 font-medium transition">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></svg>
-        <span>Paste Caddyfile</span>
+        <span>{{t $ "nav.paste_caddyfile"}}</span>
       </a>
       {{if eq .User.Role "admin"}}
       <a href="/import" class="inline-flex flex-col items-center gap-1.5 px-3 py-3 rounded-lg bg-white border border-ink-200 hover:border-brand-300 hover:bg-brand-50/30 text-ink-700 font-medium transition">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-        <span>Import live config</span>
+        <span>{{t $ "page.proxy_hosts.import_live_config"}}</span>
       </a>
       {{end}}
     </div>
-    <a href="/docs#proxy-hosts" class="inline-block mt-5 text-xs text-ink-500 hover:text-brand-600 transition">Read the docs →</a>
+    <a href="/docs#proxy-hosts" class="inline-block mt-5 text-xs text-ink-500 hover:text-brand-600 transition">{{t $ "page.proxy_hosts.read_the_docs"}}</a>
   </div>
   {{end}}
 </div>
 
 {{/* ── Bulk action bar (hidden until checkboxes selected) ── */}}
 <div id="bulk-bar" class="hidden fixed bottom-6 left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 bg-gray-900 dark:bg-gray-800 text-white px-5 py-3 rounded-2xl shadow-xl text-sm">
-  <span id="bulk-count" class="font-medium">0 selected</span>
+  <span id="bulk-count" class="font-medium">{{t $ "page.proxy_hosts.0_selected"}}</span>
   <div class="w-px h-4 bg-white/20"></div>
   <form method="post" action="/proxy-hosts/bulk-toggle" id="bulk-form-enable">
     <input type="hidden" name="action" value="enable">
     <div id="bulk-enable-ids"></div>
-    <button type="submit" class="px-3 py-1.5 rounded-lg bg-green-600 hover:bg-green-700 text-white font-medium transition">Enable</button>
+    <button type="submit" class="px-3 py-1.5 rounded-lg bg-green-600 hover:bg-green-700 text-white font-medium transition">{{t $ "ui.enable"}}</button>
   </form>
   <form method="post" action="/proxy-hosts/bulk-toggle" id="bulk-form-disable">
     <input type="hidden" name="action" value="disable">
     <div id="bulk-disable-ids"></div>
-    <button type="submit" class="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white font-medium transition">Disable</button>
+    <button type="submit" class="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white font-medium transition">{{t $ "ui.disable"}}</button>
   </form>
   <form method="post" action="/proxy-hosts/bulk-delete" id="bulk-form-delete"
         onsubmit="return confirm('Delete selected proxy hosts? This cannot be undone.')">
     <div id="bulk-delete-ids"></div>
-    <button type="submit" class="px-3 py-1.5 rounded-lg bg-red-700 hover:bg-red-800 text-white font-medium transition">Delete</button>
+    <button type="submit" class="px-3 py-1.5 rounded-lg bg-red-700 hover:bg-red-800 text-white font-medium transition">{{t $ "ui.delete"}}</button>
   </form>
   <div class="w-px h-4 bg-white/20"></div>
   <form method="post" action="/proxy-hosts/bulk-certificate" id="bulk-form-certificate"
         class="flex items-center gap-2"
         onsubmit="return confirm('Apply this certificate setting to selected proxy hosts?')">
     <div id="bulk-cert-ids"></div>
-    <label for="bulk-certificate-id" class="sr-only">Certificate</label>
+    <label for="bulk-certificate-id" class="sr-only">{{t $ "ui.certificate"}}</label>
     <select id="bulk-certificate-id" name="certificate_id"
             class="rounded-lg border border-white/20 bg-gray-800 text-white text-sm px-2 py-1.5 focus:outline-none focus:ring-2 focus:ring-brand-400">
-      <option value="0">Auto / ACME</option>
+      <option value="0">{{t $ "page.proxy_hosts.auto_acme"}}</option>
       {{range .Certificates}}
       <option value="{{.ID}}">{{.Name}} — {{.Domains}}</option>
       {{end}}
     </select>
-    <button type="submit" class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-medium transition">Apply Cert</button>
+    <button type="submit" class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-medium transition">{{t $ "page.traffic.apply_cert"}}</button>
   </form>
   <div class="w-px h-4 bg-white/20"></div>
   <form method="post" action="/proxy-hosts/bulk-maintenance" id="bulk-form-maint-enable">
     <input type="hidden" name="action" value="enable">
     <div id="bulk-maint-enable-ids"></div>
-    <button type="submit" class="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-medium transition">Enable Maintenance</button>
+    <button type="submit" class="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-medium transition">{{t $ "page.traffic.enable_maintenance"}}</button>
   </form>
   <form method="post" action="/proxy-hosts/bulk-maintenance" id="bulk-form-maint-disable">
     <input type="hidden" name="action" value="disable">
     <div id="bulk-maint-disable-ids"></div>
-    <button type="submit" class="px-3 py-1.5 rounded-lg bg-amber-800 hover:bg-amber-900 text-white font-medium transition">Disable Maintenance</button>
+    <button type="submit" class="px-3 py-1.5 rounded-lg bg-amber-800 hover:bg-amber-900 text-white font-medium transition">{{t $ "page.traffic.disable_maintenance"}}</button>
   </form>
-  <button id="bulk-clear" type="button" class="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 transition">Clear</button>
+  <button id="bulk-clear" type="button" class="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 transition">{{t $ "ui.clear"}}</button>
 </div>
 
 {{/* ── Desktop table ──
@@ -328,12 +328,12 @@
     <thead class="bg-ink-100 text-left">
       <tr class="text-xs uppercase tracking-wider text-ink-500">
         <th class="pl-5 py-3 w-14"><input type="checkbox" id="select-all" class="w-4 h-4 rounded border-gray-300 ml-6"></th>
-        <th class="px-5 py-3 font-medium">Source</th>
-        <th class="px-5 py-3 font-medium">Destination</th>
+        <th class="px-5 py-3 font-medium">{{t $ "ui.source"}}</th>
+        <th class="px-5 py-3 font-medium">{{t $ "ui.destination"}}</th>
         <th class="px-5 py-3 font-medium">SSL</th>
-        {{if eq .User.Role "admin"}}<th class="px-5 py-3 font-medium">Owner</th>{{end}}
-        <th class="px-5 py-3 font-medium">Status</th>
-        <th class="px-5 py-3 font-medium text-center sticky right-0 bg-ink-100 shadow-[-6px_0_8px_-4px_rgba(0,0,0,0.06)] z-10">Actions</th>
+        {{if eq .User.Role "admin"}}<th class="px-5 py-3 font-medium">{{t $ "ui.owner"}}</th>{{end}}
+        <th class="px-5 py-3 font-medium">{{t $ "ui.status"}}</th>
+        <th class="px-5 py-3 font-medium text-center sticky right-0 bg-ink-100 shadow-[-6px_0_8px_-4px_rgba(0,0,0,0.06)] z-10">{{t $ "ui.actions"}}</th>
       </tr>
     </thead>
     <tbody>
@@ -343,7 +343,7 @@
         <td class="pl-5 py-3 w-14">
           <div class="flex items-center gap-2">
             {{/* v2.11.11: drag handle for row reordering. */}}
-            <span class="drag-handle text-ink-300 hover:text-ink-500 cursor-grab" draggable="true" title="Drag to reorder" data-row-id="{{.ID}}">
+            <span class="drag-handle text-ink-300 hover:text-ink-500 cursor-grab" draggable="true" title="{{t $ "page.proxy_hosts.title.drag_to_reorder"}}" data-row-id="{{.ID}}">
               <svg viewBox="0 0 24 24" fill="currentColor" class="w-4 h-4"><circle cx="9" cy="6" r="1.4"/><circle cx="15" cy="6" r="1.4"/><circle cx="9" cy="12" r="1.4"/><circle cx="15" cy="12" r="1.4"/><circle cx="9" cy="18" r="1.4"/><circle cx="15" cy="18" r="1.4"/></svg>
             </span>
             <input type="checkbox" class="bulk-check w-4 h-4 rounded border-gray-300" value="{{.ID}}">
@@ -357,7 +357,7 @@
                  Without this, an "off" host with older history kept showing
                  stale green/red status forever. */}}
             {{if eq .MonitorMode "off"}}
-              <span class="inline-block w-2 h-2 rounded-full bg-ink-300 shrink-0" title="Public: monitoring off for this host"></span>
+              <span class="inline-block w-2 h-2 rounded-full bg-ink-300 shrink-0" title="{{t $ "page.proxy_hosts.title.public_monitoring_off_for_this_host"}}"></span>
             {{else}}
               {{with index $.HealthMap $hostID}}
                 {{if .OK}}
@@ -366,18 +366,18 @@
                   <a href="/proxy-hosts/{{$hostID}}/health" class="inline-block w-2 h-2 rounded-full bg-red-500 shrink-0" title="Public: down — {{.ErrorMsg}} ({{fmtRel .CheckedAt}})"></a>
                 {{end}}
               {{else}}
-                <span class="inline-block w-2 h-2 rounded-full bg-ink-300 shrink-0" title="Public health: no check yet"></span>
+                <span class="inline-block w-2 h-2 rounded-full bg-ink-300 shrink-0" title="{{t $ "page.proxy_hosts.title.public_health_no_check_yet"}}"></span>
               {{end}}
             {{end}}
             {{/* v2.35.1 (issue #39 follow-up, round 2) — see the matching
                  comment in the card view above. Always-present, unlike the
                  dot, which stopped being clickable once monitoring is off or
                  there's no data yet. */}}
-            <a href="/proxy-hosts/{{$hostID}}/health" class="inline-flex items-center justify-center w-4 h-4 text-ink-300 hover:text-ink-600 transition shrink-0" title="View public health history">
+            <a href="/proxy-hosts/{{$hostID}}/health" class="inline-flex items-center justify-center w-4 h-4 text-ink-300 hover:text-ink-600 transition shrink-0" title="{{t $ "page.proxy_hosts.title.view_public_health_history"}}">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-3 h-3"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
             </a>
             {{if index $.NeedsSync .ID}}
-            <span class="inline-block w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0" title="Modified since last sync — click Sync Caddy to apply"></span>
+            <span class="inline-block w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0" title="{{t $ "page.proxy_hosts.title.modified_since_last_sync_click_sync_caddy_to_app"}}"></span>
             {{end}}
             {{if .Color}}<span class="inline-block w-2.5 h-2.5 rounded-full mr-1 shrink-0 {{colorDotClass .Color}}" title="{{.Color}}"></span>{{end}}
             {{range splitDomains .Domains}}<span class="inline-flex items-center gap-0.5">
@@ -386,19 +386,19 @@
                    this row — teammate-visible rows (group peer) drop the
                    pencil so non-owners don't chase a 403. */}}
               {{if $canEdit}}
-              <a href="/proxy-hosts/{{$hostID}}/edit" title="Edit proxy host" class="inline-flex items-center justify-center w-6 h-6 rounded text-ink-400 hover:text-brand-600 hover:bg-ink-100 transition" aria-label="Edit {{.}}">
+              <a href="/proxy-hosts/{{$hostID}}/edit" title="{{t $ "dashboard.proxies.edit"}}" class="inline-flex items-center justify-center w-6 h-6 rounded text-ink-400 hover:text-brand-600 hover:bg-ink-100 transition" aria-label="Edit {{.}}">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-3.5 h-3.5"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
               </a>
               {{end}}
             </span>{{end}}
           </div>
-          {{if .CFDNSRecordID}}<span class="inline-flex items-center gap-1 mt-1 px-1.5 py-0.5 rounded text-xs font-medium bg-orange-50 text-orange-600" title="DNS A record managed by Cloudflare (record: {{.CFDNSRecordID}})"><svg class="w-2.5 h-2.5 shrink-0" viewBox="0 0 32 20" fill="currentColor"><path d="M22.1 8.6c-.2-.8-.8-1.4-1.6-1.6C19.9 4.1 17.2 2 14 2c-2.6 0-4.9 1.3-6.3 3.3-.4-.1-.9-.2-1.3-.2C4 5.1 2 7.1 2 9.5c0 .2 0 .4.1.6H2C.9 10.1 0 11 0 12.1s.9 2 2 2h20c1.1 0 2-.9 2-2 0-1-.7-1.8-1.6-1.9.1-.3.1-.7-.3-1.6z"/></svg>CF DNS</span>{{end}}
+          {{if .CFDNSRecordID}}<span class="inline-flex items-center gap-1 mt-1 px-1.5 py-0.5 rounded text-xs font-medium bg-orange-50 text-orange-600" title="DNS A record managed by Cloudflare (record: {{.CFDNSRecordID}})"><svg class="w-2.5 h-2.5 shrink-0" viewBox="0 0 32 20" fill="currentColor"><path d="M22.1 8.6c-.2-.8-.8-1.4-1.6-1.6C19.9 4.1 17.2 2 14 2c-2.6 0-4.9 1.3-6.3 3.3-.4-.1-.9-.2-1.3-.2C4 5.1 2 7.1 2 9.5c0 .2 0 .4.1.6H2C.9 10.1 0 11 0 12.1s.9 2 2 2h20c1.1 0 2-.9 2-2 0-1-.7-1.8-1.6-1.9.1-.3.1-.7-.3-1.6z"/></svg>{{t $ "page.proxy_hosts.cf_dns"}}</span>{{end}}
           {{/* v2.7.4: team chip on desktop — user-role sees this on rows
                they only reach via group membership. Mirrors the mobile
                chip but sits in the Source cell so the teammate relationship
                is readable without scanning across to a dedicated column. */}}
           {{if and (ne $.User.Role "admin") .OwnerID.Valid (ne .OwnerID.Int64 $.ViewerID)}}
-          <span class="inline-flex items-center gap-1 mt-1 px-1.5 py-0.5 rounded text-xs font-medium bg-amber-50 text-amber-700" title="Shared via group">
+          <span class="inline-flex items-center gap-1 mt-1 px-1.5 py-0.5 rounded text-xs font-medium bg-amber-50 text-amber-700" title="{{t $ "page.proxy_hosts.title.shared_via_group"}}">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-2.5 h-2.5 shrink-0"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/></svg>
             Team: {{.OwnerEmail}}
           </span>
@@ -415,17 +415,17 @@
         </td>
         <td class="px-5 py-3 font-mono text-xs text-ink-600">
           <span class="inline-flex items-center gap-1.5">
-            <span class="health-dot w-2 h-2 rounded-full bg-ink-300 shrink-0" title="Port: checking..."></span>
-            <span class="app-dot w-2 h-2 rounded-full bg-ink-300 shrink-0" title="App: checking..."></span>
+            <span class="health-dot w-2 h-2 rounded-full bg-ink-300 shrink-0" title="{{t $ "js.health.port_checking"}}"></span>
+            <span class="app-dot w-2 h-2 rounded-full bg-ink-300 shrink-0" title="{{t $ "js.health.app_checking"}}"></span>
             {{.ForwardScheme}}://{{.ForwardHost}}:{{.ForwardPort}}
           </span>
           {{/* v2.33.0: node-local hosts are pinned to this Caddy and skipped by
                fleet sync. Shown next to the upstream because the upstream is
                the reason they're pinned. */}}
           {{if .NodeLocal}}
-          <span class="inline-flex items-center gap-1 ml-1 px-1.5 py-0.5 rounded text-[11px] font-medium bg-ink-100 text-ink-600 align-middle" title="Node-local: never synced to other Caddy servers">
+          <span class="inline-flex items-center gap-1 ml-1 px-1.5 py-0.5 rounded text-[11px] font-medium bg-ink-100 text-ink-600 align-middle" title="{{t $ "page.proxy_hosts.title.node_local_never_synced_to_other_caddy_servers"}}">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-2.5 h-2.5 shrink-0"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-            node-local
+            {{t $ "page.proxy_hosts.node_local"}}
           </span>
           {{end}}
         </td>
@@ -433,14 +433,14 @@
           {{if .CertificateID}}
             <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-blue-50 text-blue-700">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-3 h-3"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-              custom
+              {{t $ "page.proxy_hosts.custom"}}
             </span>
-            {{if .SSLForced}}<span class="ml-1 text-xs text-ink-400" title="HTTP redirects to HTTPS">· forced</span>{{else}}<span class="ml-1 text-xs text-ink-300" title="HTTP and HTTPS both work (Force SSL is off)">· open</span>{{end}}
+            {{if .SSLForced}}<span class="ml-1 text-xs text-ink-400" title="{{t $ "page.proxy_hosts.title.http_redirects_to_https"}}">{{t $ "page.proxy_hosts.forced"}}</span>{{else}}<span class="ml-1 text-xs text-ink-300" title="{{t $ "page.proxy_hosts.title.http_and_https_both_work_force_ssl_is_off"}}">{{t $ "page.proxy_hosts.open"}}</span>{{end}}
           {{else if .SSLEnabled}}
-            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-brand-50 text-brand-700">auto</span>
-            {{if .SSLForced}}<span class="ml-1 text-xs text-ink-400" title="HTTP redirects to HTTPS">· forced</span>{{else}}<span class="ml-1 text-xs text-ink-300" title="HTTP and HTTPS both work (Force SSL is off)">· open</span>{{end}}
+            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-brand-50 text-brand-700">{{t $ "page.snapshots.auto"}}</span>
+            {{if .SSLForced}}<span class="ml-1 text-xs text-ink-400" title="{{t $ "page.proxy_hosts.title.http_redirects_to_https"}}">{{t $ "page.proxy_hosts.forced"}}</span>{{else}}<span class="ml-1 text-xs text-ink-300" title="{{t $ "page.proxy_hosts.title.http_and_https_both_work_force_ssl_is_off"}}">{{t $ "page.proxy_hosts.open"}}</span>{{end}}
           {{else}}
-            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-ink-100 text-ink-500">off</span>
+            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-ink-100 text-ink-500">{{t $ "page.snapshots.off"}}</span>
           {{end}}
         </td>
         {{if eq $.User.Role "admin"}}
@@ -452,21 +452,21 @@
           <div class="flex items-center gap-1.5 flex-wrap">
             <form method="post" action="/proxy-hosts/{{.ID}}/toggle" class="inline">
               {{if .Enabled}}
-                <button title="Click to disable" class="badge badge--enabled cursor-pointer"><span class="badge__dot"></span>enabled</button>
+                <button title="{{t $ "page.proxy_hosts.title.click_to_disable"}}" class="badge badge--enabled cursor-pointer"><span class="badge__dot"></span>{{t $ "page.proxy_hosts.enabled"}}</button>
               {{else}}
-                <button title="Click to enable" class="badge badge--disabled cursor-pointer"><span class="badge__dot"></span>disabled</button>
+                <button title="{{t $ "page.proxy_hosts.title.click_to_enable"}}" class="badge badge--disabled cursor-pointer"><span class="badge__dot"></span>{{t $ "page.proxy_hosts.disabled"}}</button>
               {{end}}
             </form>
             {{if .MaintenanceMode}}
             <form method="post" action="/proxy-hosts/{{.ID}}/maintenance" class="inline">
-              <button title="Click to disable maintenance mode" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-amber-50 text-amber-700 cursor-pointer hover:bg-amber-100 transition">
+              <button title="{{t $ "page.proxy_hosts.title.click_to_disable_maintenance_mode"}}" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-amber-50 text-amber-700 cursor-pointer hover:bg-amber-100 transition">
                 <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
                 Maintenance
               </button>
             </form>
             {{end}}
             {{if index $.HostRequestsToday .ID}}
-            <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-brand-50 text-brand-700" title="Requests today">
+            <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-brand-50 text-brand-700" title="{{t $ "page.proxy_hosts.title.requests_today"}}">
               <svg class="w-2.5 h-2.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 12l3-3 3 3 4-4M8 21l4-4 4 4M3 4h18M4 4h16v12a1 1 0 01-1 1H5a1 1 0 01-1-1V4z"/></svg>
               {{index $.HostRequestsToday .ID}}
             </span>
@@ -483,10 +483,10 @@
             {{if $canEdit}}
             <a href="/proxy-hosts/{{.ID}}/edit" class="inline-flex items-center gap-1 px-3 py-1 rounded-md border border-brand-200 text-xs font-medium text-brand-600 hover:bg-brand-50 hover:border-brand-300 transition">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-3 h-3"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
-              Edit
+              {{t $ "ui.edit"}}
             </a>
             <form method="post" action="/proxy-hosts/{{.ID}}/clone" class="inline">
-              <button type="submit" title="Clone this proxy host"
+              <button type="submit" title="{{t $ "page.proxy_hosts.title.clone_this_proxy_host"}}"
                 class="p-1.5 text-gray-400 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-900/20 rounded-lg transition"
                 onclick="return confirm('Clone this proxy host?')">
                 <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -496,7 +496,7 @@
             </form>
             <a href="/proxy-hosts/{{.ID}}/export.json" download
                class="p-1.5 text-gray-400 hover:text-green-600 hover:bg-green-50 dark:hover:bg-green-900/20 rounded-lg transition"
-               title="Export as JSON" aria-label="Export as JSON">
+               title="{{t $ "page.proxy_hosts.aria-label.export_as_json"}}" aria-label="{{t $ "page.proxy_hosts.aria-label.export_as_json"}}">
               <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/>
               </svg>
@@ -506,7 +506,7 @@
                  Caddyfile without the rest of the server going along. */}}
             <a href="/proxy-hosts/{{.ID}}/export.caddyfile" download
                class="p-1.5 text-gray-400 hover:text-brand-600 hover:bg-brand-50 dark:hover:bg-brand-900/20 rounded-lg transition"
-               title="Export as Caddyfile" aria-label="Export as Caddyfile">
+               title="{{t $ "page.proxy_hosts.aria-label.export_as_caddyfile"}}" aria-label="{{t $ "page.proxy_hosts.aria-label.export_as_caddyfile"}}">
               <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
               </svg>
@@ -514,7 +514,7 @@
             <form method="post" action="/proxy-hosts/{{.ID}}/delete" onsubmit="return confirm('Delete this proxy host?')">
               <button class="inline-flex items-center gap-1 px-3 py-1 rounded-md border border-red-200 text-xs font-medium text-red-600 hover:bg-red-50 hover:border-red-300 transition">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-3 h-3"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
-                Delete
+                {{t $ "ui.delete"}}
               </button>
             </form>
             {{else}}
@@ -535,7 +535,7 @@
               {{range splitDomains .Hosts}}<span class="inline-flex items-center gap-0.5">
                 <a href="https://{{.}}" target="_blank" rel="noopener noreferrer" class="domain-pill">{{.}}</a>
                 {{if $advCanEdit}}
-                <a href="/raw-routes/{{$rawID}}/edit" title="Edit advanced route" class="inline-flex items-center justify-center w-6 h-6 rounded text-ink-400 hover:text-purple-600 hover:bg-purple-100 transition" aria-label="Edit {{.}}">
+                <a href="/raw-routes/{{$rawID}}/edit" title="{{t $ "dashboard.raw.edit"}}" class="inline-flex items-center justify-center w-6 h-6 rounded text-ink-400 hover:text-purple-600 hover:bg-purple-100 transition" aria-label="Edit {{.}}">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-3.5 h-3.5"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
                 </a>
                 {{end}}
@@ -545,30 +545,30 @@
             <span class="inline-flex items-center gap-1">
               <span class="text-ink-400 text-xs font-mono">{{.Label}}</span>
               {{if $advCanEdit}}
-              <a href="/raw-routes/{{$rawID}}/edit" title="Edit advanced route" class="inline-flex items-center justify-center w-6 h-6 rounded text-ink-400 hover:text-purple-600 hover:bg-purple-100 transition" aria-label="Edit">
+              <a href="/raw-routes/{{$rawID}}/edit" title="{{t $ "dashboard.raw.edit"}}" class="inline-flex items-center justify-center w-6 h-6 rounded text-ink-400 hover:text-purple-600 hover:bg-purple-100 transition" aria-label="{{t $ "ui.edit"}}">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-3.5 h-3.5"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
               </a>
               {{end}}
             </span>
           {{end}}
           {{if .IsTeamRow}}
-          <span class="inline-flex items-center gap-1 mt-1 px-1.5 py-0.5 rounded text-xs font-medium bg-amber-50 text-amber-700" title="Shared via group">
+          <span class="inline-flex items-center gap-1 mt-1 px-1.5 py-0.5 rounded text-xs font-medium bg-amber-50 text-amber-700" title="{{t $ "page.proxy_hosts.title.shared_via_group"}}">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-2.5 h-2.5 shrink-0"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/></svg>
             Team: {{.OwnerEmail}}
           </span>
           {{end}}
         </td>
         <td class="px-5 py-3">
-          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-purple-100 text-purple-700">Advanced</span>
+          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-purple-100 text-purple-700">{{t $ "dashboard.activity.type.advanced"}}</span>
           <span class="text-ink-500 text-xs ml-2">{{.Summary}}</span>
         </td>
         <td class="px-5 py-3 text-ink-400 text-xs">—</td>
         {{if eq $.User.Role "admin"}}<td class="px-5 py-3 text-xs text-ink-500">{{if .OwnerEmail}}{{.OwnerEmail}}{{else}}<span class="text-ink-400">global</span>{{end}}</td>{{end}}
         <td class="px-5 py-3">
           {{if .Enabled}}
-            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-brand-50 text-brand-700"><span class="w-1.5 h-1.5 rounded-full bg-brand-500"></span>enabled</span>
+            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-brand-50 text-brand-700"><span class="w-1.5 h-1.5 rounded-full bg-brand-500"></span>{{t $ "page.proxy_hosts.enabled"}}</span>
           {{else}}
-            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-ink-100 text-ink-500"><span class="w-1.5 h-1.5 rounded-full bg-ink-400"></span>disabled</span>
+            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-ink-100 text-ink-500"><span class="w-1.5 h-1.5 rounded-full bg-ink-400"></span>{{t $ "page.proxy_hosts.disabled"}}</span>
           {{end}}
         </td>
         <td class="px-5 py-3 sticky right-0 bg-purple-50 shadow-[-6px_0_8px_-4px_rgba(0,0,0,0.06)]">
@@ -576,12 +576,12 @@
             {{if $advCanEdit}}
             <a href="/raw-routes/{{.ID}}/edit" class="inline-flex items-center gap-1 px-3 py-1 rounded-md border border-purple-200 text-xs font-medium text-purple-600 hover:bg-purple-50 hover:border-purple-300 transition">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-3 h-3"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
-              Edit
+              {{t $ "ui.edit"}}
             </a>
             <form method="post" action="/raw-routes/{{.ID}}/delete" onsubmit="return confirm('Delete this advanced route? It will stop being sent to Caddy on next sync.')">
               <button class="inline-flex items-center gap-1 px-3 py-1 rounded-md border border-red-200 text-xs font-medium text-red-600 hover:bg-red-50 hover:border-red-300 transition">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-3 h-3"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
-                Delete
+                {{t $ "ui.delete"}}
               </button>
             </form>
             {{else}}
@@ -597,9 +597,9 @@
           <div class="w-12 h-12 mx-auto bg-ink-100 rounded-full flex items-center justify-center mb-3">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-6 h-6 text-ink-400"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
           </div>
-          <div class="text-ink-600 text-sm font-medium">No proxy hosts yet</div>
-          <div class="text-ink-400 text-xs mt-1">Route a public hostname to an upstream service.</div>
-          <a href="/proxy-hosts/new" class="inline-block mt-3 text-brand-600 hover:text-brand-700 text-sm font-medium">+ Create your first</a>
+          <div class="text-ink-600 text-sm font-medium">{{t $ "dashboard.proxies.empty"}}</div>
+          <div class="text-ink-400 text-xs mt-1">{{t $ "page.proxy_hosts.route_a_public_hostname_to_an_upstream_service"}}</div>
+          <a href="/proxy-hosts/new" class="inline-block mt-3 text-brand-600 hover:text-brand-700 text-sm font-medium">{{t $ "page.proxy_hosts.create_your_first"}}</a>
         </td>
       </tr>
       {{end}}
@@ -609,18 +609,18 @@
 
 {{if .AdvancedRows}}
 <p class="text-xs text-ink-400 mt-3">
-  Advanced routes are shown here for visibility. Manage them on the
-  <a href="/raw-routes" class="text-brand-600 hover:text-brand-700">Advanced</a> page.
+  {{t $ "page.proxy_hosts.advanced_routes_are_shown_here_for_visibility_ma"}}
+  <a href="/raw-routes" class="text-brand-600 hover:text-brand-700">{{t $ "dashboard.activity.type.advanced"}}</a> page.
 </p>
 {{end}}
 
 <!-- Upstream health panel (fetched live via JS) -->
 <div class="mt-6 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl shadow-sm p-4" id="upstream-health-panel">
   <div class="flex items-center justify-between mb-3">
-    <div class="text-sm font-medium text-gray-800 dark:text-gray-200">Live upstream status</div>
-    <button onclick="fetchUpstreams()" class="text-xs text-gray-400 hover:text-gray-600 dark:hover:text-gray-300">↻ Refresh</button>
+    <div class="text-sm font-medium text-gray-800 dark:text-gray-200">{{t $ "page.proxy_hosts.live_upstream_status"}}</div>
+    <button onclick="fetchUpstreams()" class="text-xs text-gray-400 hover:text-gray-600 dark:hover:text-gray-300">{{t $ "page.proxy_hosts.refresh"}}</button>
   </div>
-  <div id="upstream-health-list" class="text-xs text-gray-500 dark:text-gray-400">Click Refresh to load detailed Caddy upstream status.</div>
+  <div id="upstream-health-list" class="text-xs text-gray-500 dark:text-gray-400">{{t $ "page.proxy_hosts.click_refresh_to_load_detailed_caddy_upstream_st"}}</div>
 </div>
 
 <script>

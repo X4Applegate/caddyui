@@ -10,6 +10,29 @@ import (
 	"testing"
 )
 
+// englishTemplateText expands literal translation calls so structural tests can
+// still verify the English copy in its original location in the markup.
+func englishTemplateText(t *testing.T, body []byte) string {
+	t.Helper()
+	raw, err := FS.ReadFile("i18n/en.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var catalog map[string]string
+	if err := json.Unmarshal(raw, &catalog); err != nil {
+		t.Fatal(err)
+	}
+	call := regexp.MustCompile(`\{\{t \$ "([^"]+)"\}\}`)
+	return call.ReplaceAllStringFunc(string(body), func(m string) string {
+		key := call.FindStringSubmatch(m)[1]
+		value, ok := catalog[key]
+		if !ok {
+			t.Fatalf("missing English key %q", key)
+		}
+		return value
+	})
+}
+
 func TestToastAutoConversionRequiresExplicitMarker(t *testing.T) {
 	appJS, err := FS.ReadFile("static/app.js")
 	if err != nil {
@@ -35,7 +58,7 @@ func TestSettingsGuidanceStaysInline(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read settings.html: %v", err)
 	}
-	html := string(settingsHTML)
+	html := englishTemplateText(t, settingsHTML)
 	for _, guidance := range []string{
 		"Pick a big enough model.",
 		"Before each domain works:",
@@ -646,8 +669,9 @@ func TestCertificateExportIsSurfaced(t *testing.T) {
 		if err != nil {
 			t.Fatalf("read %s: %v", file, err)
 		}
+		text := englishTemplateText(t, body)
 		for _, m := range markers {
-			if !strings.Contains(string(body), m) {
+			if !strings.Contains(text, m) {
 				t.Errorf("%s missing %q", file, m)
 			}
 		}
@@ -707,8 +731,9 @@ func TestLiveCertificateProbeIsSurfaced(t *testing.T) {
 		if err != nil {
 			t.Fatalf("read %s: %v", file, err)
 		}
+		text := englishTemplateText(t, body)
 		for _, m := range markers {
-			if !strings.Contains(string(body), m) {
+			if !strings.Contains(text, m) {
 				t.Errorf("%s missing %q", file, m)
 			}
 		}
@@ -890,7 +915,7 @@ func TestPublicHealthDotHonorsMonitoringOff(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read proxy_hosts.html: %v", err)
 	}
-	list := string(listHTML)
+	list := englishTemplateText(t, listHTML)
 	if n := strings.Count(list, `{{if eq .MonitorMode "off"}}`); n != 2 {
 		t.Errorf("proxy_hosts.html has %d MonitorMode-off guards on the Public dot, want 2 (card view + table view)", n)
 	}

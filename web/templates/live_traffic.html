@@ -4,19 +4,19 @@
 <div class="p-6 space-y-4">
   <div class="flex items-center justify-between">
     <div>
-      <h1 class="text-xl font-semibold text-gray-900 dark:text-white">Live Traffic Feed</h1>
-      <p class="text-sm text-gray-500 dark:text-gray-400 mt-0.5">Real-time access log stream — updates every 2 seconds</p>
+      <h1 class="text-xl font-semibold text-gray-900 dark:text-white">{{t $ "page.observe.live_traffic_feed"}}</h1>
+      <p class="text-sm text-gray-500 dark:text-gray-400 mt-0.5">{{t $ "page.observe.real_time_access_log_stream_updates_every_2_seconds"}}</p>
     </div>
     <div class="flex items-center gap-3">
       <span id="status-dot" class="inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full bg-green-50 text-green-700 dark:bg-green-900/20 dark:text-green-400 font-medium">
         <span class="w-1.5 h-1.5 rounded-full bg-green-500 animate-pulse"></span>
-        Live
+        {{t $ "js.live_traffic.live"}}
       </span>
       <button id="pause-btn" class="text-sm px-3 py-1.5 rounded-lg border border-gray-300 dark:border-gray-700 text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors">
-        Pause
+        {{t $ "page.observe.pause"}}
       </button>
-      <button id="clear-btn" title="Hides everything seen so far on this browser (for this server filter); it stays hidden after a reload. New requests keep streaming. Nothing is deleted from Analytics." class="text-sm px-3 py-1.5 rounded-lg border border-gray-300 dark:border-gray-700 text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors">
-        Clear
+      <button id="clear-btn" title="{{t $ "page.live_traffic.title.hides_everything_seen_so_far_on_this_browser_for"}}" class="text-sm px-3 py-1.5 rounded-lg border border-gray-300 dark:border-gray-700 text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors">
+        {{t $ "ui.clear"}}
       </button>
     </div>
   </div>
@@ -24,19 +24,19 @@
   <!-- Filter bar -->
   <div class="flex items-center gap-3">
     <select id="filter-server" class="text-sm px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500">
-      <option value="all" {{if eq .SelectedServerID 0}}selected{{end}}>All servers</option>
+      <option value="all" {{if eq .SelectedServerID 0}}selected{{end}}>{{t $ "page.live_traffic.all_servers"}}</option>
       {{range .AllServers}}<option value="{{.ID}}" {{if eq $.SelectedServerID .ID}}selected{{end}}>{{.Name}}</option>{{end}}
     </select>
-    <input id="filter-host" type="text" placeholder="Filter by host…"
+    <input id="filter-host" type="text" placeholder="{{t $ "ui.filter_by_host"}}"
       class="text-sm px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-900 dark:text-white w-48 focus:outline-none focus:ring-2 focus:ring-blue-500">
     <select id="filter-status" class="text-sm px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500">
-      <option value="">All statuses</option>
+      <option value="">{{t $ "page.live_traffic.all_statuses"}}</option>
       <option value="2">2xx</option>
       <option value="3">3xx</option>
       <option value="4">4xx</option>
       <option value="5">5xx</option>
     </select>
-    <span id="row-count" class="text-xs text-gray-500 dark:text-gray-400 ml-auto">0 rows</span>
+    <span id="row-count" class="text-xs text-gray-500 dark:text-gray-400 ml-auto">{{t $ "page.live_traffic.0_rows"}}</span>
   </div>
 
   <!-- Table -->
@@ -44,15 +44,15 @@
     <table class="w-full text-sm min-w-[1080px]">
       <thead class="border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/50">
         <tr class="text-left text-xs text-gray-500 dark:text-gray-400 uppercase tracking-wide">
-          <th class="px-4 py-3 font-medium">Time</th>
-          <th class="px-4 py-3 font-medium">Server</th>
-          <th class="px-4 py-3 font-medium">Method</th>
-          <th class="px-4 py-3 font-medium">Host</th>
-          <th class="px-4 py-3 font-medium">Path</th>
-          <th class="px-4 py-3 font-medium">Status</th>
-          <th class="px-4 py-3 font-medium">Client IP</th>
-          <th class="px-4 py-3 font-medium">Duration</th>
-          <th class="px-4 py-3 font-medium">Bytes Out</th>
+          <th class="px-4 py-3 font-medium">{{t $ "ui.time"}}</th>
+          <th class="px-4 py-3 font-medium">{{t $ "ui.server"}}</th>
+          <th class="px-4 py-3 font-medium">{{t $ "ui.method"}}</th>
+          <th class="px-4 py-3 font-medium">{{t $ "ui.host"}}</th>
+          <th class="px-4 py-3 font-medium">{{t $ "ui.path"}}</th>
+          <th class="px-4 py-3 font-medium">{{t $ "ui.status"}}</th>
+          <th class="px-4 py-3 font-medium">{{t $ "page.observe.client_ip"}}</th>
+          <th class="px-4 py-3 font-medium">{{t $ "ui.duration"}}</th>
+          <th class="px-4 py-3 font-medium">{{t $ "page.live_traffic.bytes_out"}}</th>
         </tr>
       </thead>
       <tbody id="traffic-tbody" class="divide-y divide-gray-100 dark:divide-gray-800 font-mono text-xs">
@@ -82,10 +82,10 @@
       <svg class="w-10 h-10 mx-auto mb-3 opacity-40" fill="none" stroke="currentColor" viewBox="0 0 24 24">
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/>
       </svg>
-      <p class="text-sm">No traffic yet — waiting for requests…</p>
+      <p class="text-sm">{{t $ "page.observe.no_traffic_yet_waiting_for_requests"}}</p>
     </div>
   </div>
-  <p class="text-xs text-gray-400 dark:text-gray-600 text-right">Showing up to 500 most recent rows · older rows pruned automatically</p>
+  <p class="text-xs text-gray-400 dark:text-gray-600 text-right">{{t $ "page.live_traffic.showing_up_to_500_most_recent_rows_older_rows_pr"}}</p>
 </div>
 
 <script>
@@ -131,7 +131,7 @@
   function updateCount() {
     const rows = tbody.querySelectorAll('tr.event-row');
     const total = rows.length;
-    countEl.textContent = total + ' row' + (total !== 1 ? 's' : '');
+    countEl.textContent = (total === 1 ? {{t $ "js.traffic.one_row"}} : {{t $ "js.traffic.rows"}}).replace('{count}', String(total));
     if (emptyState) emptyState.style.display = total > 0 ? 'none' : '';
   }
 
@@ -234,7 +234,7 @@
     es.onopen = () => {
       if (dot) { dot.className = 'w-1.5 h-1.5 rounded-full bg-green-500 animate-pulse'; }
       label.className = 'inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full bg-green-50 text-green-700 dark:bg-green-900/20 dark:text-green-400 font-medium';
-      label.childNodes[1].textContent = ' Live';
+      label.childNodes[1].textContent = ' ' + {{t $ "js.traffic.live"}};
     };
 
     es.onmessage = (ev) => {
@@ -257,7 +257,7 @@
     es.onerror = () => {
       if (dot) { dot.className = 'w-1.5 h-1.5 rounded-full bg-red-500'; }
       label.className = 'inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full bg-red-50 text-red-700 dark:bg-red-900/20 dark:text-red-400 font-medium';
-      label.childNodes[1].textContent = ' Disconnected';
+      label.childNodes[1].textContent = ' ' + {{t $ "js.traffic.disconnected"}};
       // Auto-reconnect is built into EventSource.
     };
   }
@@ -276,7 +276,7 @@
 
   pauseBtn.addEventListener('click', () => {
     paused = !paused;
-    pauseBtn.textContent = paused ? 'Resume' : 'Pause';
+    pauseBtn.textContent = paused ? {{t $ "js.traffic.resume"}} : {{t $ "js.traffic.pause"}};
     if (!paused) connect(); // re-subscribe with current cursor
   });
 
