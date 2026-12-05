@@ -122,9 +122,17 @@ func TestTenantSaveRefusesBadHostMatchersAtAnyDepth(t *testing.T) {
 			t.Errorf("control %d: status %d, want 201: %s", i, rec.Code, rec.Body.String())
 		}
 	}
+	// T-1061: an administrator is refused a name Caddy itself refuses (the
+	// whole server config would not load), with a message naming it ...
 	rec := e.apiJSON(t, "admin", http.MethodPost, "/api/v1/raw-routes", map[string]any{"label": "adm", "json_data": round3Probes()["subroute repeated"], "enabled": true})
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "listed twice") {
+		t.Errorf("admin, a name Caddy refuses: status %d, want 400 naming it: %s", rec.Code, rec.Body.String())
+	}
+	// ... but not held to the non-admin rules: a Unicode name, which a
+	// non-admin may not write, is saved.
+	rec = e.apiJSON(t, "admin", http.MethodPost, "/api/v1/raw-routes", map[string]any{"label": "adm2", "json_data": `{"match":[{"host":["adm.test"]}],"handle":[{"handler":"subroute","routes":[{"match":[{"host":["bücher.adm.test","b.adm.test"]}],"handle":[{"handler":"static_response","body":"x"}]}]}]}`, "enabled": true})
 	if rec.Code != http.StatusCreated {
-		t.Errorf("admin: status %d, want 201 (administrators are not restricted): %s", rec.Code, rec.Body.String())
+		t.Errorf("admin: status %d, want 201 (administrators are not held to the non-admin rules): %s", rec.Code, rec.Body.String())
 	}
 }
 
