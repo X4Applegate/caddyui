@@ -7,6 +7,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+## [2.69.5] - 2026-12-05 - Caddy image rebuilt with the 2.69.4 dependency updates, code-scanning fixes
+
+Patch release. `applegater/caddyui-caddy` is rebuilt as v2.69.5 because `Dockerfile.caddy` changed. CaddyUI itself changes only by the code-scanning fixes under Fixed. This release closes no advisory that was open in the v2.69.0 Caddy image (see Security). To update a Caddy container, pull the image and recreate the container (`docker compose pull caddy && docker compose up -d --force-recreate caddy`, or Re-pull image and recreate in Portainer), then check `docker exec caddy sh -c 'caddy build-info' | grep -E 'otel/sdk/log|klauspost/compress'` shows v1.48.0 and v1.20.5.
+
 ### Security
 
 - **Caddy image: advisory status of the OpenTelemetry, klauspost/compress and x/net updates from 2.69.4 ([#220](https://github.com/X4Applegate/caddyui/pull/220)).** That PR updated `caddymodules/guardedtransport/go.mod` to clear `GO-2026-6974` / `CVE-2026-128085` and `GO-2026-6975` / `CVE-2026-128086` (OpenTelemetry), `GO-2026-6865` / `CVE-2026-116591` (klauspost/compress) and `GO-2026-6860` / `GO-2026-6866` (x/net). The published `applegater/caddyui-caddy` v2.69.0 image already had the fixed versions of all five, through its own pins: OpenTelemetry v1.47.0, klauspost/compress v1.20.4 and x/net v0.62.0. govulncheck had flagged the module's own go.mod, which still listed Caddy's older versions. `govulncheck -mode=binary` reports 0 findings on v2.69.0 and 0 on the new image. As a control, the stock `caddy:2.11.9` binary reports 7, including all five. So this image closes no advisory that was open in v2.69.0. None of the four fleet hosts uses this code: their running Caddy configs (read 2026-12-05) have no `tracing` handler, no metrics or OTLP export, and no `encode` (gzip or zstd). [[T-1094]] [[T-1035]]
