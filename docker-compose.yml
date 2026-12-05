@@ -20,8 +20,20 @@ services:
       - caddy_data:/data
       - caddy_config:/config
       - caddy_logs:/var/log/caddy
+      # Caddy's admin API lives on a unix socket in this volume, which only
+      # caddy and caddyui mount. Nothing listens on port 2019, so no other
+      # container or host can reach the admin API over the network.
+      - caddy_admin:/run/caddy-admin
     environment:
-      CADDY_ADMIN: 0.0.0.0:2019
+      # Admin API on a unix socket, mode 0660 (owner + group only). The
+      # command below makes the socket directory group 10001 (caddyui's
+      # group) with the setgid bit, so the socket Caddy creates belongs to
+      # group 10001 and CaddyUI's non-root user can use it. Other users can't
+      # use it. 0666 is not needed. Remote fleet nodes need a TCP admin
+      # address instead. See SECURITY.md, "Hardening the Caddy admin endpoint".
+      # Upgrading from the old 0.0.0.0:2019 default: see the README,
+      # "Upgrading to the unix-socket admin API".
+      CADDY_ADMIN: "unix//run/caddy-admin/admin.sock|0660"
       # Timezone for Caddy access logs and cert-renewal timestamps. Any
       # IANA zone name works (America/New_York, Europe/London, Asia/Tokyo,
       # UTC, …). Defaults to UTC when unset. CaddyUI honors the same
@@ -34,7 +46,10 @@ services:
       - /bin/sh
       - -c
       - |
-        mkdir -p /config/caddy
+        mkdir -p /config/caddy /run/caddy-admin
+        # Socket directory: root-owned, group caddyui (10001), setgid so the
+        # socket inherits the group; group can enter, nobody else can.
+        chgrp 10001 /run/caddy-admin && chmod 2750 /run/caddy-admin
         [ -f /config/caddy/autosave.json ] || echo '{}' > /config/caddy/autosave.json
         exec caddy run --config /config/caddy/autosave.json --resume --adapter json
     networks:
@@ -59,6 +74,8 @@ services:
       - "8081:8080"
     volumes:
       - caddyui_data:/data
+      # The Caddy admin socket (see CADDY_ADMIN on the caddy service).
+      - caddy_admin:/run/caddy-admin
       # Mount the same Caddyfile Caddy reads so paste-import can auto-load
       # snippet definitions. Read-only — caddyui never writes it.
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
@@ -81,7 +98,7 @@ services:
     environment:
       CADDYUI_DB: /data/caddyui.db
       CADDYUI_LISTEN: :8080
-      CADDY_ADMIN_URL: http://caddy:2019
+      CADDY_ADMIN_URL: unix:///run/caddy-admin/admin.sock
       CADDYFILE_PATH: /etc/caddy/Caddyfile
       # Push DB state to Caddy on every startup so `docker compose restart`
       # rehydrates routes from the CaddyUI DB. Safe: SyncCaddy bails out when
@@ -106,6 +123,7 @@ volumes:
   caddy_data:
   caddy_config:
   caddy_logs:
+  caddy_admin:
   caddyui_data:
 
 networks:

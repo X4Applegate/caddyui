@@ -51,13 +51,17 @@ services:
     volumes:
       - caddy_data:/data
       - caddy_config:/config
+      - caddy_admin:/run/caddy-admin   # admin API socket, shared with caddyui only
     environment:
-      CADDY_ADMIN: 0.0.0.0:2019
+      # Admin API on a unix socket, not the network. Mode 0660 + group 10001
+      # (CaddyUI's user, set up below) — no other user or container can use it.
+      CADDY_ADMIN: "unix//run/caddy-admin/admin.sock|0660"
     command:
       - /bin/sh
       - -c
       - |
-        mkdir -p /config/caddy
+        mkdir -p /config/caddy /run/caddy-admin
+        chgrp 10001 /run/caddy-admin && chmod 2750 /run/caddy-admin
         [ -f /config/caddy/autosave.json ] || echo '{}' > /config/caddy/autosave.json
         exec caddy run --config /config/caddy/autosave.json --resume --adapter json
 
@@ -67,16 +71,20 @@ services:
     ports: ["8080:8080"]
     volumes:
       - caddyui_data:/data    # named volume — no chown needed
+      - caddy_admin:/run/caddy-admin
     environment:
-      CADDY_ADMIN_URL: http://caddy:2019
+      CADDY_ADMIN_URL: unix:///run/caddy-admin/admin.sock
 
 volumes:
   caddy_data:
   caddy_config:
+  caddy_admin:
   caddyui_data:
 ```
 
 > **💡 Fresh install:** On first boot Caddy has no saved config yet. The `command` above seeds an empty `{}` config automatically so Caddy starts cleanly without any extra steps. Without `--resume`, admin-API pushes from CaddyUI would be lost on every `docker compose restart`.
+
+> **🔒 Upgrading from `CADDY_ADMIN: 0.0.0.0:2019`:** older examples put the admin API on every interface of the caddy container, so any container on the network could rewrite Caddy's config. Old compose files keep working. To switch to the socket, see [Upgrading to the unix-socket admin API](https://github.com/X4Applegate/caddyui#upgrading-to-the-unix-socket-admin-api): remove a saved `admin` listen address first, then change the compose, then set the Primary server's Admin URL to `unix:///run/caddy-admin/admin.sock`.
 
 > **DNS-01 note:** Managed ACME certificates require a Caddy build containing the matching `caddy-dns` provider module, and the stock `caddy:2-alpine` image does not include those modules. The example above therefore uses the prebuilt **[`applegater/caddyui-caddy`](https://hub.docker.com/r/applegater/caddyui-caddy)** image — every DNS provider CaddyUI supports, the CrowdSec bouncer, rate limiting and layer4, on the current Caddy, for `amd64` and `arm64`. Prefer your own build? [`Dockerfile.caddy`](https://github.com/X4Applegate/caddyui/blob/main/Dockerfile.caddy) is its source, or supply any compatible Caddy build.
 
@@ -335,7 +343,7 @@ Every refresh is gated on a human review before it is published, and a rebuild t
 
 | Environment variable | Default | Purpose |
 |---|---|---|
-| `CADDY_ADMIN_URL` | `http://caddy:2019` | Caddy's admin API (the docker service name in the same compose network) |
+| `CADDY_ADMIN_URL` | `http://caddy:2019` | Caddy's admin API: `http(s)://host:port` or `unix:///path` (the compose above uses `unix:///run/caddy-admin/admin.sock`). Only seeds the first server; change it later under System → Caddy Servers |
 | `CADDYUI_DB_DRIVER` | `sqlite` | Database backend: `sqlite` or `mariadb` |
 | `CADDYUI_DB` | `/data/caddyui.db` | SQLite database path |
 | `CADDYUI_DB_DSN` | (none) | MariaDB DSN; required when `CADDYUI_DB_DRIVER=mariadb` |

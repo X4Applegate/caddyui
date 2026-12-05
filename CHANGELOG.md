@@ -7,6 +7,20 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+### Security
+
+- **The shipped `docker-compose.yml` now runs Caddy's admin API on a unix socket instead of `0.0.0.0:2019`.** On a wildcard address, Caddy turns off its Host check for admin requests. So any container that could reach the caddy container on port 2019 could rewrite Caddy's configuration. Now the API listens on `/run/caddy-admin/admin.sock`, in a `caddy_admin` volume that only `caddy` and `caddyui` mount. Nothing listens on port 2019.
+  - Socket permissions: the socket has mode `0660`. The `caddy` command makes the socket directory group 10001 (CaddyUI's user) with the setgid bit, so the socket belongs to that group. It is not world-writable.
+  - Health: the image health check follows the socket and reports healthy.
+  - Docs: the README, `docs/dockerhub.md` and SECURITY.md examples match the new default. Remote fleet nodes still use TCP on a WireGuard/private address.
+- **Upgrade notes:**
+  - **Existing installs keep working with their current compose.** Nothing changes until you edit it.
+  - **To switch, follow the README's "Upgrading to the unix-socket admin API".**
+    1. Remove any `admin` listen address saved in `autosave.json`: `curl -X DELETE …/config/admin/listen`. A Caddyfile `admin` line also wins over `CADDY_ADMIN`; delete it or point it at the socket.
+    2. Apply the compose changes and run `docker compose up -d`.
+    3. Set the *Primary* server's Admin URL to `unix:///run/caddy-admin/admin.sock` under System → Caddy Servers. `CADDY_ADMIN_URL` only seeds the first server of a new database.
+  - The Servers-page warning from 2.68.24 still flags any server whose admin API answers on every interface (`0.0.0.0:2019`, `:2019`) while non-admin accounts exist.
+
 ## [2.68.24] - 2026-12-04 - Security fixes for non-admin accounts
 
 ### Security
