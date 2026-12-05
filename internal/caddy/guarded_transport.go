@@ -66,10 +66,19 @@ const (
 	// GuardSkipGeneric replaces, when shown, any stored reason that is not
 	// one of the above (a record written by an earlier build).
 	GuardSkipGeneric = "its upstream connections cannot be checked for DNS rebinding"
+	// GuardSkipCaddyRefused: Caddy refused the server's configuration and
+	// CaddyUI traced the refusal to this non-admin route, so it was left out
+	// and the rest deployed (T-1032). Caddy's own text is never shown here:
+	// a tenant can partly control it.
+	GuardSkipCaddyRefused = "this Caddy refused its configuration, so it was left out and the rest of the server was deployed; open it and save it again to see why"
+	// GuardSkipNotChecked: Caddy refused the server's configuration and
+	// CaddyUI ran out of checks before it could test this route (T-1032).
+	GuardSkipNotChecked = "this Caddy refused part of this server's configuration and CaddyUI could not test this route in time; sync the server again to deploy it"
 )
 
-// GuardSkipReasons is every reason ApplyGuardedTransport can return.
-var GuardSkipReasons = []string{GuardSkipUnreadableTransport, GuardSkipOtherTransport, GuardSkipProxyProtocol, GuardSkipPlaceholderSNI, GuardSkipHTTP3, GuardSkipProbeUnknown}
+// GuardSkipReasons is every reason the "not deployed" banner may show:
+// ApplyGuardedTransport's and the sync's own (T-1021, T-1032).
+var GuardSkipReasons = []string{GuardSkipUnreadableTransport, GuardSkipOtherTransport, GuardSkipProxyProtocol, GuardSkipPlaceholderSNI, GuardSkipHTTP3, GuardSkipProbeUnknown, GuardSkipCaddyRefused, GuardSkipNotChecked}
 
 // ApplyGuardedTransport rewrites every reverse_proxy handler in route — at
 // any depth: subroutes, handle_response routes — to the guarded transport,

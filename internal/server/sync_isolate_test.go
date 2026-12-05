@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package server
+
+// T-1032: an existing non-admin row Caddy refuses is left out of the sync
+// instead of failing it for the whole server.
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/X4Applegate/caddyui/internal/caddy"
+	"github.com/X4Applegate/caddyui/internal/models"
+)
+
+func addHost(t *testing.T, f *guardedFixture, owner int64, domain string) {
+	t.Helper()
+	p := f.host(owner, domain, nil)
+	if _, err := models.CreateProxyHost(f.conn, f.sid, owner, &p); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRefusedTenantRouteIsIsolated(t *testing.T) {
+	f := newGuardedFixture(t, true)
+	addHost(t, f, f.adminID, "admin.example.test")
+	for i := 0; i < 9; i++ {
+		addHost(t, f, f.tenantID, fmt.Sprintf("t%d.example.test", i))
+	}
+	f.refuseLoadContaining = []string{"t6.example.test"}
+	if err := f.s.syncCaddy(f.sid, false); err != nil {
+		t.Fatalf("sync failed for the whole server: %v", err)
+	}
+	last := f.lastLoad
+	if strings.Contains(last, "t6.example.test") {
+		t.Fatal("refused row deployed")
+	}
+	for _, d := range []string{"admin.example.test", "t0.example.test", "t5.example.test", "t8.example.test"} {
+		if !strings.Contains(last, d) {
+			t.Errorf("%s missing from the final config", d)
+		}
+	}
+	w := f.s.syncWarningFor(f.sid)
+	if w == nil || len(w.Skipped) != 1 || w.Skipped[0].Why != caddy.GuardSkipCaddyRefused || w.Skipped[0].What != "proxy host t6.example.test" || w.Skipped[0].OwnerID != f.tenantID {
+		t.Fatalf("banner: %+v", w)
+	}
+	for _, k := range w.Skipped {
+		if strings.Contains(k.Why, "script") {
+			t.Fatal("Caddy's text reached the banner")
+		}
+	}
+	// Fixed: the next sync deploys it and clears the banner.
+	f.refuseLoadContaining = nil
+	if err := f.s.syncCaddy(f.sid, false); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(f.lastLoad, "t6.example.test") || f.s.syncWarningFor(f.sid) != nil {
+		t.Error("row not deployed / banner not cleared after the fix")
+	}
+}
+
+// A refusal caused by an administrator's row still fails the sync, and
+// nothing is left out.
+func TestRefusedAdminRouteStillFails(t *testing.T) {
+	f := newGuardedFixture(t, true)
+	addHost(t, f, f.adminID, "admin.example.test")
+	addHost(t, f, f.tenantID, "t.example.test")
+	f.refuseLoadContaining = []string{"admin.example.test"}
+	if err := f.s.syncCaddy(f.sid, false); err == nil {
+		t.Fatal("sync succeeded although Caddy refuses the admin row")
+	}
+	if f.lastLoad != "" {
+		t.Error("a config was loaded although the refusal is the admin's")
+	}
+	if f.s.syncWarningFor(f.sid) != nil {
+		t.Error("banner written for a failed sync")
+	}
+}
+
+// The check budget: rows still untested are left out with their own reason.
+func TestIsolationBudget(t *testing.T) {
+	f := newGuardedFixture(t, true)
+	addHost(t, f, f.adminID, "admin.example.test")
+	n := 40
+	var bad []string
+	for i := 0; i < n; i++ {
+		d := fmt.Sprintf("b%02d.example.test", i)
+		addHost(t, f, f.tenantID, d)
+		if i%3 == 0 {
+			bad = append(bad, `"`+d+`"`)
+		}
+	}
+	f.refuseLoadContaining = bad
+	if err := f.s.syncCaddy(f.sid, false); err != nil {
+		t.Fatal(err)
+	}
+	if f.loads > 1+1+maxIsolationLoads+1 {
+		t.Errorf("%d loads, over budget", f.loads)
+	}
+	w := f.s.syncWarningFor(f.sid)
+	reasons := map[string]int{}
+	for _, k := range w.Skipped {
+		reasons[k.Why]++
+	}
+	if reasons[caddy.GuardSkipNotChecked] == 0 || reasons[caddy.GuardSkipCaddyRefused] == 0 {
+		t.Errorf("reasons: %v", reasons)
+	}
+	for _, b := range bad {
+		if strings.Contains(f.lastLoad, b) {
+			t.Errorf("refused row %s deployed", b)
+		}
+	}
+}

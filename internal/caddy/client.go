@@ -262,6 +262,14 @@ func (c *Client) LoadConfig(cfg map[string]any) error {
 	return c.send(http.MethodPost, "/load", cfg)
 }
 
+// IsLoadRefusal reports whether err is Caddy answering a POST /load with
+// 400 Bad Request: it read the config and refused it (an unknown module, a
+// field it cannot provision), as opposed to an unreachable admin API, an
+// auth failure or a server error (T-1032).
+func IsLoadRefusal(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "caddy POST /load status 400:")
+}
+
 // RestoreError reports that ProbeLoad could not put the original config back,
 // so the server may still be running the probe config. Probe is Caddy's
 // rejection of the probe, or nil when the probe was accepted.

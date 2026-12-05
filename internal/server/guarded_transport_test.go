@@ -38,6 +38,24 @@ type guardedFixture struct {
 	failLoad          bool // every /load fails for an unrelated reason
 	// current, when set, is the config GET /config answers (T-1011).
 	current string
+	// T-1032: a /load naming any of these is refused with 400; loads
+	// counts every /load, lastLoad is the last one accepted.
+	refuseLoadContaining []string
+	loads                int
+	lastLoad             string
+}
+
+func (f *guardedFixture) refuseLoad(b string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.loads++
+	for _, x := range f.refuseLoadContaining {
+		if strings.Contains(b, x) {
+			return true
+		}
+	}
+	f.lastLoad = b
+	return false
 }
 
 // stockCaddyUnknownTransport is what Caddy v2.11.9 without the module answers
@@ -72,6 +90,9 @@ func newGuardedFixture(t *testing.T, modulePresent bool) *guardedFixture {
 				return
 			}
 			_, _ = io.WriteString(w, `{"apps":{"http":{"servers":{"srv0":{"listen":[":443"],"routes":[]}}}}}`)
+		case r.URL.Path == "/load" && f.refuseLoad(string(b)):
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, `{"error":"loading config: tenant-controlled text <script>"}`)
 		case r.URL.Path == "/load" && f.failLoadNow():
 			w.WriteHeader(http.StatusBadRequest)
 			_, _ = io.WriteString(w, `{"error":"loading config: loading certificates: open /certs/x.pem: no such file or directory"}`)
