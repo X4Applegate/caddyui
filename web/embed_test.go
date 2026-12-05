@@ -953,3 +953,33 @@ func TestPublicHealthDotHonorsMonitoringOff(t *testing.T) {
 		t.Error("proxy_host_form.html's monitoring section no longer mentions the Public dot/check")
 	}
 }
+
+// TestLiveTrafficEmptyStatesAreDistinct guards T-1024: with rows loaded but a
+// host / status / LAN filter hiding all of them, Live traffic says "No rows
+// match the filters" rather than "No traffic yet". The "no traffic" state goes
+// by every loaded row; the counter and the no-match line go by visible rows.
+func TestLiveTrafficEmptyStatesAreDistinct(t *testing.T) {
+	raw, err := FS.ReadFile("templates/live_traffic.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := string(raw)
+	for _, m := range []string{
+		`id="empty-state"`,
+		`id="no-match-state"`,
+		`{{t $ "page.live_traffic.no_rows_match_the_filters"}}`,
+		`emptyState.style.display = total > 0 ? 'none' : ''`,
+		`noMatchState.style.display = total > 0 && visible === 0 ? '' : 'none'`,
+		`.replace('{count}', String(visible))`,
+	} {
+		if !strings.Contains(body, m) {
+			t.Errorf("live_traffic.html missing %q", m)
+		}
+	}
+	if strings.Contains(body, `emptyState.style.display = visible`) {
+		t.Error(`live_traffic.html bases "No traffic yet" on the visible rows`)
+	}
+	if !strings.Contains(englishTemplateText(t, raw), "No rows match the filters") {
+		t.Error("live_traffic.html no-match line does not render its English text")
+	}
+}
