@@ -193,8 +193,8 @@
 #     and prometheus/client_golang v1.25.0 each require v1.20.1 and nothing in
 #     the graph requires higher -- so without this line the build stays on the
 #     vulnerable version. Unlike the crowdsec floor above, removing it
-#     regressed the image. (Since T-1094 it is no longer the ONLY holder:
-#     our own caddymodules/guardedtransport now requires v1.20.5 too -- see
+#     regressed the image. (Since T-1035 (#220) it is no longer the ONLY holder:
+#     our own caddymodules/guardedtransport requires v1.20.5 too -- see
 #     below. It stays, because that go.mod is re-tidied against each new
 #     Caddy version and could fall back to whatever Caddy requires.)
 #     The module ROOT carries a Go package

@@ -384,8 +384,8 @@ check "17b ...and read as two divergences"           "2" "$(out | grep -c '\[DIV
 run "$REPO/Dockerfile.caddy" "$WORK/G17b3" --strict
 check "17b ...which --strict (publish) refuses"      "1" "$(rc)"
 # T-1094 raised the sdk/log pin v1.47.0 -> v1.48.0. The old pin is now BELOW
-# it, so a build that lost guardedtransport's otel requirement and fell back
-# to v1.47.0 must stop rather than pass on the previous pin.
+# it, so a linked v1.47.0 (whatever the cause) must stop the build rather
+# than pass on the previous pin.
 mk_g17 "$WORK/G17b4" v1.47.0 v0.59.0
 run "$REPO/Dockerfile.caddy" "$WORK/G17b4"
 check "17b sdk/log at the pre-T-1094 pin v1.47.0 -> rc=1" "1" "$(rc)"
