@@ -350,24 +350,28 @@ func (s *Server) refreshCertificateProbes(serverID int64) (int, error) {
 		if srv.Type != models.CaddyServerTypeManaged || (serverID != 0 && srv.ID != serverID) {
 			continue
 		}
+		// T-1028: a DB error skips only this server (review r2 finding 4).
 		certs, err := models.ListCertificates(s.DB, srv.ID)
 		if err != nil {
-			return 0, fmt.Errorf("%s: list certificates: %w", srv.Name, err)
-		}
-		for _, c := range certs {
-			if isCustomCertificate(c) {
-				jobs = append(jobs, job{serverID: srv.ID, cert: c})
+			chainErrs = append(chainErrs, fmt.Sprintf("%s: list certificates: %v", srv.Name, err))
+		} else {
+			for _, c := range certs {
+				if isCustomCertificate(c) {
+					jobs = append(jobs, job{serverID: srv.ID, cert: c})
+				}
 			}
 		}
 		// T-1022: a DB error here skips only this server's chain probe
 		// (review r1 finding 2); a pass inside managedChainMinGap is skipped
-		// so the Refresh button cannot re-dial every host back to back.
-		if last, ok := s.chainProbeAt[srv.ID]; ok && time.Since(last) < managedChainMinGap {
-			continue
-		}
+		// so the Refresh button cannot re-dial every host back to back —
+		// unless a current name has no stored result yet (T-1028).
 		names, err := s.managedChainJobs(srv.ID)
 		if err != nil {
 			chainErrs = append(chainErrs, fmt.Sprintf("%s: chain probe: %v", srv.Name, err))
+			continue
+		}
+		if last, ok := s.chainProbeAt[srv.ID]; ok && time.Since(last) < managedChainMinGap &&
+			!managedChainProbeStale(s.managedChainProbesFor(srv.ID), names) {
 			continue
 		}
 		chainJobs[srv.ID] = names
@@ -415,6 +419,11 @@ func (s *Server) refreshCertificateProbes(serverID int64) (int, error) {
 			continue
 		}
 		s.chainProbeAt[sid] = time.Now()
+	}
+	if serverID == 0 {
+		if err := s.cleanupManagedChainProbes(servers); err != nil {
+			failures = append(failures, fmt.Sprintf("chain probe cleanup: %v", err))
+		}
 	}
 	failures = append(failures, chainErrs...)
 	if len(failures) > 0 {

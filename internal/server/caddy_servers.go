@@ -489,6 +489,7 @@ func (s *Server) deleteServer(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	_ = models.DeleteSetting(s.DB, managedChainProbeKey(id)) // T-1028
 	_ = models.LogActivity(s.DB, s.currentServerID(r), s.currentUserEmail(r), "server_delete", fmt.Sprintf("server:%d", id), c.Name, true)
 	http.Redirect(w, r, "/servers", http.StatusSeeOther)
 }

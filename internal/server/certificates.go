@@ -183,7 +183,7 @@ func (s *Server) listCertificates(w http.ResponseWriter, r *http.Request) {
 		if isCustomCertificate(c) {
 			view.P256CAs = s.customCertificateP256CAs(c, readRoots) // T-1013
 		} else if c.Source == models.CertSourceManaged {
-			view.P256CAs = managedChainP256(chainProbes, managedCertificateProbeName(c)) // T-1022
+			view.P256CAs, view.P256CheckedAt = managedCertificateChainP256(chainProbes, c) // T-1022, T-1028
 		}
 		if exp != nil {
 			view.ExpiresAt = exp
@@ -201,7 +201,8 @@ func (s *Server) listCertificates(w http.ResponseWriter, r *http.Request) {
 	// #65): Advanced routes are included — see collectAutoManagedDomains.
 	autoDomains := collectAutoManagedDomains(certs, lifecycleStates, allHosts, allRedirs, allRoutes)
 	for i := range autoDomains {
-		autoDomains[i].P256CAs = managedChainP256(chainProbes, autoDomains[i].Domain) // T-1022
+		autoDomains[i].P256CAs = managedChainP256(chainProbes, autoDomains[i].Domain)            // T-1022
+		autoDomains[i].P256CheckedAt = managedChainCheckedAt(chainProbes, autoDomains[i].Domain) // T-1028
 	}
 
 	pbAPIKey, _ := models.GetSetting(s.DB, settingPBAPIKey)

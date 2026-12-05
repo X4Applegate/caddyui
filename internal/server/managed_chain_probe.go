@@ -65,7 +65,10 @@ func managedChainProbeNames(certs []models.Certificate, hosts []models.ProxyHost
 	}
 	for _, c := range certs {
 		if c.Source == models.CertSourceManaged {
-			add(managedCertificateProbeName(c))
+			// T-1028: every name on the certificate, not one stand-in.
+			for _, n := range managedCertificateProbeNames(c) {
+				add(n)
+			}
 		}
 	}
 	for _, d := range collectAutoManagedDomains(certs, nil, hosts, redirs, raws) {
@@ -166,6 +169,71 @@ func (s *Server) managedChainProbesFor(serverID int64) map[string]managedChainRe
 	return out
 }
 
+// managedCertificateProbeNames lists every name to dial for an ACME-managed
+// certificate (T-1028, review r1 finding 3): wildcards become a synthetic
+// child name, as managedCertificateProbeName does.
+func managedCertificateProbeNames(c models.Certificate) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, d := range c.DomainList() {
+		d = normalizeProbeName(d)
+		if strings.HasPrefix(d, "*.") {
+			d = "caddyui-probe." + strings.TrimPrefix(d, "*.")
+		}
+		if d != "" && !seen[d] {
+			seen[d] = true
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// managedCertificateChainP256 unions the stored P-256 CAs over every name on
+// a managed certificate and returns the newest check time among the names
+// that were probed (zero if none was).
+func managedCertificateChainP256(probes map[string]managedChainResult, c models.Certificate) ([]string, time.Time) {
+	seen := map[string]bool{}
+	var cas []string
+	var at time.Time
+	for _, n := range managedCertificateProbeNames(c) {
+		r, ok := probes[n]
+		if !ok {
+			continue
+		}
+		if r.CheckedAt.After(at) {
+			at = r.CheckedAt
+		}
+		for _, ca := range r.P256CAs {
+			if !seen[ca] {
+				seen[ca] = true
+				cas = append(cas, ca)
+			}
+		}
+	}
+	return cas, at
+}
+
+// managedChainCheckedAt is when name was last probed (zero if never).
+func managedChainCheckedAt(probes map[string]managedChainResult, name string) time.Time {
+	name = normalizeProbeName(name)
+	if strings.HasPrefix(name, "*.") {
+		name = "caddyui-probe." + strings.TrimPrefix(name, "*.")
+	}
+	return probes[name].CheckedAt
+}
+
+// managedChainProbeStale reports whether a current name has no stored
+// result, so a Refresh inside managedChainMinGap still probes a host or
+// certificate added since the last pass (T-1028, review r2 finding 2).
+func managedChainProbeStale(stored map[string]managedChainResult, names []string) bool {
+	for _, n := range names {
+		if _, ok := stored[n]; !ok {
+			return true
+		}
+	}
+	return false
+}
+
 // managedChainP256 looks up the stored P-256 CAs for a managed certificate
 // or auto-managed domain.
 func managedChainP256(probes map[string]managedChainResult, name string) []string {
@@ -185,12 +253,26 @@ func managedP256CAHosts(probes map[string]managedChainResult, certs []models.Cer
 	}
 	var out []string
 	for _, c := range certs {
-		if c.Source != models.CertSourceManaged || len(managedChainP256(probes, managedCertificateProbeName(c))) == 0 {
+		if c.Source != models.CertSourceManaged {
 			continue
 		}
-		// One ACME certificate has one chain, so the name dialled stands
-		// for every name on it.
-		out = append(out, c.DomainList()...)
+		// T-1028: each name is judged by its own dial; a name never
+		// probed falls back to the certificate's other names, which
+		// share one chain.
+		cas, _ := managedCertificateChainP256(probes, c)
+		if len(cas) == 0 {
+			continue
+		}
+		for _, d := range c.DomainList() {
+			n := normalizeProbeName(d)
+			if strings.HasPrefix(n, "*.") {
+				n = "caddyui-probe." + strings.TrimPrefix(n, "*.")
+			}
+			if r, ok := probes[n]; ok && r.Error == "" && len(r.P256CAs) == 0 {
+				continue
+			}
+			out = append(out, d)
+		}
 	}
 	for _, d := range collectAutoManagedDomains(certs, nil, hosts, redirs, raws) {
 		if len(managedChainP256(probes, d.Domain)) > 0 {
@@ -198,6 +280,45 @@ func managedP256CAHosts(probes map[string]managedChainResult, certs []models.Cer
 		}
 	}
 	return out
+}
+
+// cleanupManagedChainProbes drops stored chain probes for servers that are
+// gone or no longer managed (T-1028, review r1 finding 8).
+func (s *Server) cleanupManagedChainProbes(servers []models.CaddyServer) error {
+	keep := map[string]bool{}
+	for _, srv := range servers {
+		if srv.Type == models.CaddyServerTypeManaged {
+			keep[managedChainProbeKey(srv.ID)] = true
+		}
+	}
+	rows, err := s.DB.Query("SELECT `key` FROM settings WHERE `key` LIKE ?", managedChainProbeSettingPrefix+"%")
+	if err != nil {
+		return err
+	}
+	var drop []string
+	for rows.Next() {
+		var k string
+		if err := rows.Scan(&k); err != nil {
+			rows.Close()
+			return err
+		}
+		if !keep[k] && strings.HasPrefix(k, managedChainProbeSettingPrefix) {
+			drop = append(drop, k)
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, k := range drop {
+		if err := models.DeleteSetting(s.DB, k); err != nil {
+			return err
+		}
+		if id, err := strconv.ParseInt(strings.TrimPrefix(k, managedChainProbeSettingPrefix), 10, 64); err == nil {
+			delete(s.chainProbeAt, id)
+		}
+	}
+	return nil
 }
 
 // mergeHostNames sorts and de-duplicates host name lists.
