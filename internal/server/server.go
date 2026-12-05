@@ -186,7 +186,11 @@ type Server struct {
 	// v2.39.0: live TLS probes of custom (PEM / file-path) certificates, see
 	// certificate_probe.go. certProbeTargetFn lets tests point the dial at a
 	// local listener instead of <admin host>:443.
-	certProbeRunMu    sync.Mutex
+	certProbeRunMu sync.Mutex
+	// T-1022: when each server's ACME/auto-host chain probe last ran
+	// (guarded by certProbeRunMu), so the Refresh button cannot re-dial
+	// every host back to back.
+	chainProbeAt      map[int64]time.Time
 	certProbeTargetFn func(serverID int64, probeName string) string
 	// v2.42.0: serializes certificate export passes (certificate_export.go).
 	certExportRunMu sync.Mutex
@@ -3112,8 +3116,9 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 		DismissedUnused:     dismissedUnused,
 		DismissedTOTPPolicy: mustGetSetting(s.DB, settingTOTPPolicyDismissed) == "1",
 		CertificateExpiry:   s.customCertificateExpiries(certs),
-		P256CAHosts:         s.p256CAHosts(certs),
-		Now:                 time.Now(),
+		P256CAHosts: mergeHostNames(s.p256CAHosts(certs), // T-1022: plus ACME/auto-managed hosts
+			managedP256CAHosts(s.managedChainProbesFor(sid), certs, hosts, redirs, raws)),
+		Now: time.Now(),
 	})
 
 	s.render(w, r, "dashboard.html", map[string]any{
