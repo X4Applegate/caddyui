@@ -399,7 +399,11 @@ func (s *Server) previewRawRouteValidate(serverID int64, rr *models.RawRoute) st
 	replaced := false
 	for i, existing := range raws {
 		if existing.ID == rr.ID && rr.ID != 0 {
-			raws[i] = *rr
+			q := *rr // T-1095: see previewProxyHostValidate
+			if q.CreatedAt.IsZero() {
+				q.CreatedAt = existing.CreatedAt
+			}
+			raws[i] = q
 			replaced = true
 			break
 		}

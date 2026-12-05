@@ -59,7 +59,14 @@ func (s *Server) previewProxyHostValidate(serverID int64, p *models.ProxyHost) s
 	replaced := false
 	for i := range proxies {
 		if p.ID != 0 && proxies[i].ID == p.ID {
-			proxies[i] = *p
+			// T-1095: an edited row keeps its creation time, which orders
+			// it among the account's rows (planTenantRateBudget), as the
+			// sync after the save does; the form's row has none.
+			q := *p
+			if q.CreatedAt.IsZero() {
+				q.CreatedAt = proxies[i].CreatedAt
+			}
+			proxies[i] = q
 			replaced = true
 			break
 		}
@@ -79,7 +86,11 @@ func (s *Server) previewRedirectValidate(serverID int64, rh *models.RedirectionH
 	replaced := false
 	for i := range redirs {
 		if rh.ID != 0 && redirs[i].ID == rh.ID {
-			redirs[i] = *rh
+			q := *rh // T-1095: see previewProxyHostValidate
+			if q.CreatedAt.IsZero() {
+				q.CreatedAt = redirs[i].CreatedAt
+			}
+			redirs[i] = q
 			replaced = true
 			break
 		}
