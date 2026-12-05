@@ -264,8 +264,8 @@ type ProxyHost struct {
 	TLSHandshakeTimeoutSec int // only applies when ForwardScheme=https or UpstreamTLSMinVersion is set
 	// v2.9.48: expect_continue_timeout_sec — wait for upstream 100-Continue (0 = disabled/no wait)
 	ExpectContinueTimeoutSec int // useful for large file uploads behind a reverse proxy
-	// v2.9.49: response_buffers_kb — per-connection response streaming buffer size (0 = Caddy default)
-	ResponseBuffersKB int // sets Caddy reverse_proxy.response_buffers; distinct from BufferResponses bool
+	// v2.9.49: response_buffers_kb — buffer up to N KB of each upstream response (0 = no buffering)
+	ResponseBuffersKB int // sets Caddy reverse_proxy.response_buffers, the same field BufferResponses uses; this wins
 	// v2.9.50: upstream_max_idle_conns — total idle connections across all upstream hosts (0 = Caddy default)
 	UpstreamMaxIdleConns int // transport.keep_alive.max_idle_conns; complement to per-host KeepaliveConns
 	// v2.9.51: upstream_keep_alive_probe_sec — interval for TCP keepalive probes to upstreams (0 = no probing)

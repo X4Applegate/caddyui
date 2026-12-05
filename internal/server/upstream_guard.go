@@ -3,12 +3,10 @@
 package server
 
 import (
-	"context"
 	"fmt"
 	"net"
 	"net/url"
 	"strings"
-	"time"
 
 	"github.com/X4Applegate/caddyui/internal/caddy"
 	"github.com/X4Applegate/caddyui/internal/models"
@@ -69,46 +67,37 @@ func hostFromUpstream(raw string) string {
 
 // upstreamHostBlockedForNonAdmin classifies a single upstream host string.
 // adminHost, when non-empty, is the configured Caddy admin endpoint host and is
-// blocked outright (covers a remote admin endpoint that isn't loopback).
+// blocked outright (covers a remote admin endpoint that isn't loopback). The
+// full check of a non-admin's addresses is tenantGuard.dialProblem.
 func upstreamHostBlockedForNonAdmin(host, adminHost string) bool {
-	set := map[string]bool{}
-	if adminHost != "" {
-		set[strings.ToLower(adminHost)] = true
-	}
-	return upstreamHostBlockedForNonAdminSet(host, set)
-}
-
-// upstreamHostBlockedForNonAdminSet is upstreamHostBlockedForNonAdmin against a
-// SET of admin endpoint hosts (the primary Caddy plus every registered fleet
-// node), so a tenant cannot aim at another node's admin API.
-func upstreamHostBlockedForNonAdminSet(host string, adminHosts map[string]bool) bool {
-	h := strings.ToLower(hostFromUpstream(host))
-	if h == "" {
-		return false
-	}
-	// Name-based loopback aliases that never resolve through ParseIP.
-	if h == "localhost" || strings.HasSuffix(h, ".localhost") {
-		return true
-	}
-	if adminHosts[h] {
-		return true
-	}
-	if ip := net.ParseIP(h); ip != nil {
-		return ipBlockedForNonAdmin(ip) || extraBlockedIP(ip)
-	}
-	// Hostname: best-effort resolve and block if ANY address is internal.
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	addrs, err := net.DefaultResolver.LookupIPAddr(ctx, h)
-	if err != nil {
-		return false // unresolvable → don't block on an IP basis
-	}
-	for _, a := range addrs {
-		if ipBlockedForNonAdmin(a.IP) || extraBlockedIP(a.IP) {
-			return true
+	g := (&Server{}).newTenantGuard(false)
+	d := &adminDeny{names: map[string]bool{}, ips: map[string]bool{}, ipPorts: map[string]map[uint16]bool{}}
+	if h := normalizeGuardHost(adminHost); h != "" {
+		d.names[h] = true
+		if ip := parseGuardIP(h); ip != nil {
+			d.ips[ip.String()] = true
 		}
 	}
-	return false
+	g.denyOnce.Do(func() { g.deny = d })
+	return g.addressProblem(hostFromUpstream(host), "", false) != ""
+}
+
+// normalizeGuardHost is a host name as the guard compares it: trimmed, lower
+// case, without trailing dots.
+func normalizeGuardHost(h string) string {
+	return strings.TrimRight(strings.ToLower(strings.TrimSpace(h)), ".")
+}
+
+// parseGuardIP parses an IP address, also one with an IPv6 zone
+// ("fe80::1%eth0"), which net.ParseIP does not read.
+func parseGuardIP(h string) net.IP {
+	if ip := net.ParseIP(h); ip != nil {
+		return ip
+	}
+	if i := strings.IndexByte(h, '%'); i > 0 {
+		return net.ParseIP(h[:i])
+	}
+	return nil
 }
 
 // adminHostFromURL parses the host (no port) out of a Caddy admin URL. Returns
@@ -135,21 +124,23 @@ func (s *Server) validateProxyUpstreamsForUser(cu *models.User, p *models.ProxyH
 	if msg := s.certificateRefusal(cu, p.CertificateID); msg != "" { // v2.57.1
 		return msg
 	}
-	if msg := s.tenantProbeViolation(p); msg != "" { // v2.57.1
+	g := s.newSaveGuard(userID(cu))                      // one guard (and lookup memo) for the save
+	if msg := s.tenantProbeViolationG(g, p); msg != "" { // v2.57.1
 		return msg
 	}
-	adminHosts := s.adminHostSet()
 	candidates := make([]string, 0, 4)
 	candidates = append(candidates, p.ForwardHost)
 	candidates = append(candidates, p.ExtraUpstreamList()...)
-	if p.UpstreamHostOverride != "" {
+	// The Host override may also be the request's own Host
+	// (requestHostPlaceholders, T-1004 review).
+	if p.UpstreamHostOverride != "" && !requestHostPlaceholders[strings.TrimSpace(p.UpstreamHostOverride)] {
 		candidates = append(candidates, p.UpstreamHostOverride)
 	}
 	for _, c := range candidates {
 		if strings.TrimSpace(c) == "" {
 			continue
 		}
-		if why := dialBlockedForTenant(c, adminHosts); why != "" {
+		if why := g.dialProblem(c, false); why != "" {
 			return fmt.Sprintf("Upstream %q is not allowed: %s. Ask an administrator if this upstream is legitimate.", strings.TrimSpace(c), why)
 		}
 	}
@@ -160,7 +151,7 @@ func (s *Server) validateProxyUpstreamsForUser(cu *models.User, p *models.ProxyH
 	// fields that become upstreams or handlers indirectly — additional upstream
 	// rules, forward-proxy and forward-auth URLs, custom headers, advanced
 	// config — are held to the same rules.
-	if msg := s.validateTenantRoute(caddy.BuildProxyRoute(*p, nil)); msg != "" {
+	if msg := s.validateTenantRouteG(g, caddy.BuildProxyRoute(*p, nil)); msg != "" {
 		return msg
 	}
 	return ""
@@ -168,7 +159,20 @@ func (s *Server) validateProxyUpstreamsForUser(cu *models.User, p *models.ProxyH
 
 // validateTenantRoute is tenantRouteViolation phrased for a form error.
 func (s *Server) validateTenantRoute(route any) string {
-	if why := s.tenantRouteViolation(route); why != "" {
+	return s.validateTenantRouteG(s.newSaveGuard(0), route)
+}
+
+// userID is cu's id, or 0.
+func userID(cu *models.User) int64 {
+	if cu == nil {
+		return 0
+	}
+	return cu.ID
+}
+
+// validateTenantRouteG is validateTenantRoute within one save's guard.
+func (s *Server) validateTenantRouteG(g *tenantGuard, route any) string {
+	if why := s.tenantRouteViolationG(g, route); why != "" {
 		return "Not allowed for a non-admin account: " + why + ". Ask an administrator."
 	}
 	return ""

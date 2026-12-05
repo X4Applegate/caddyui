@@ -6,6 +6,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -155,5 +158,35 @@ func TestBuildWAFDirectivesPlacesPreDirectivesBeforeTheRuleSet(t *testing.T) {
 	want := "Include @coraza.conf-recommended\nSecAction \"id:1,pass,nolog\"\nSecRuleEngine DetectionOnly\nSecRuleRemoveById 1\n"
 	if noCRS != want {
 		t.Errorf("CRS off rendered\n%q\nwant\n%q", noCRS, want)
+	}
+}
+
+// T-0981: a WAF profile with the Core Rule Set off must still load. The
+// handler always mounts the embedded files (so @coraza.conf-recommended
+// resolves) but loads CRS rules only when CRS is on.
+func TestWAFWithoutCRSLoadsInCaddy(t *testing.T) {
+	for _, crs := range []bool{false, true} {
+		h := BuildWAFHandler(&models.WAFSettings{Mode: models.WAFModeBlock, CRS: crs, Paranoia: 1,
+			Directives: `SecRule ARGS:probe "@streq evil" "id:1001,phase:1,deny,status:403"`})
+		if h["load_owasp_crs"] != true {
+			t.Fatalf("crs=%v: load_owasp_crs must be true so @ includes resolve", crs)
+		}
+		if d := h["directives"].(string); strings.Contains(d, "@owasp_crs") != crs {
+			t.Fatalf("crs=%v: CRS include present=%v:\n%s", crs, !crs, d)
+		}
+	}
+	bin := imageCaddy(t)
+	for _, crs := range []bool{false, true} {
+		h := BuildWAFHandler(&models.WAFSettings{Mode: models.WAFModeBlock, CRS: crs, Paranoia: 1})
+		cfg := map[string]any{"apps": map[string]any{"http": map[string]any{"servers": map[string]any{
+			"s": map[string]any{"listen": []any{":18095"}, "routes": []any{map[string]any{"handle": []any{h}}}}}}}}
+		b, _ := json.Marshal(cfg)
+		fn := filepath.Join(t.TempDir(), "waf.json")
+		if err := os.WriteFile(fn, b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := exec.Command(bin, "validate", "--config", fn).CombinedOutput(); err != nil {
+			t.Fatalf("crs=%v: caddy validate failed: %s", crs, out)
+		}
 	}
 }

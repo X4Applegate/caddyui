@@ -393,6 +393,8 @@ networks:
     driver: bridge
 ```
 
+> **🔒 Non-admin accounts:** `CADDY_ADMIN: 0.0.0.0:2019` keeps the example simple. If you will create accounts that are not administrators, bind the admin endpoint to a unix socket shared with CaddyUI — see [Hardening the Caddy admin endpoint](SECURITY.md#hardening-the-caddy-admin-endpoint). `CADDY_ADMIN` is only the default: an `admin` block in the Caddy config overrides it.
+
 > **💡 Fresh install:** On first boot Caddy has no saved config yet and would crash-loop without one. The `command` above seeds an empty `{}` config automatically on first start — you don’t need to do anything extra.
 
 Open **http://localhost:8081** and complete the first-run setup (create an admin account).
@@ -516,6 +518,10 @@ services:
     image: applegater/caddyui-caddy:stable
     container_name: caddy
     restart: unless-stopped
+    environment:
+      # Listen inside the container so the published port below reaches the
+      # admin API (unset, Caddy listens on the container's own localhost).
+      CADDY_ADMIN: 0.0.0.0:2019
     # --resume is required so admin-API pushes persist across Caddy restarts.
     command:
       - /bin/sh
@@ -525,8 +531,11 @@ services:
         [ -f /config/caddy/autosave.json ] || echo '{}' > /config/caddy/autosave.json
         exec caddy run --config /config/caddy/autosave.json --resume --adapter json
     ports:
-      # Bind the admin API to your private tunnel IP (WireGuard / Tailscale).
-      # Do NOT expose :2019 on a public interface.
+      # Publish the admin API on your private tunnel IP only (WireGuard /
+      # Tailscale). Do NOT expose :2019 on a public interface. (Setting
+      # CADDY_ADMIN to that IP works only with network_mode: host; in this
+      # bridge container Caddy cannot bind it. With non-admin accounts, see
+      # SECURITY.md, "Hardening the Caddy admin endpoint".)
       - "10.8.0.2:2019:2019"
       - "80:80"
       - "443:443"

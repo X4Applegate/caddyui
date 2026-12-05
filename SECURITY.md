@@ -54,7 +54,8 @@ CaddyUI has three roles: **admin**, **user** (a customer or teammate who manages
 A **user** account's proxy hosts, redirections and Advanced routes become Caddy routes that run with Caddy's full power, so CaddyUI inspects the *generated* route for every non-admin-owned resource, both when it is saved and again whenever the config is built (so a row stored by any path — UI, REST API, import, AI tool, clone — is covered):
 
 - upstreams may not be loopback, link-local, cloud-metadata or any registered Caddy node's admin API, and may not use unix sockets, placeholders or dial-syntax tricks; the `Host` override and forward-proxy / forward-auth URLs are held to the same rule
-- `file_server`, `templates`, `acme_server` and dynamic upstreams are refused
+- a Caddy node's admin API is recognised by its host name and by its addresses (the IP in its URL, or every address its name has resolved to): every port of a private address, the admin port of a public one. When that admin port is 80 or 443 on a public address and the server record has admin credentials, only the name is refused (an admin API behind authentication on a web port shares the address with every site on it); without credentials that port is refused like any other admin port. While a node's admin name has never been answered by DNS, non-admin accounts cannot save new upstreams on private addresses or on that node's admin port; stored routes stay deployed
+- `file_server`, `templates`, `acme_server`, dynamic upstreams and a custom upstream DNS resolver are refused
 - `{env.…}`, `{file.…}` and Caddyfile `{$…}` placeholders are refused (Caddy expands them at request time, which would let a user read the Caddy process's environment — where the DNS API token usually lives — and any file the Caddy container can read); Caddyfile text containing them, or importing anything but a snippet by name, is refused *before* it is sent to Caddy
 - proxy host domains must be plain hostnames and custom health checks are limited to GET/HEAD, because CaddyUI's own probes build URLs from them
 
@@ -213,6 +214,71 @@ Revisit this if a release can carry a migration that owners opt into explicitly 
 major version whose upgrade notes include the `chown` above). `DS-0026` (no `HEALTHCHECK`) is fixed:
 the image probes Caddy's admin API — see `docs/dockerhub-caddy.md` → *Health check*.
 ---
+
+### Hardening the Caddy admin endpoint
+
+CaddyUI checks the upstreams of non-admin accounts against every address it knows for each Caddy admin endpoint. It cannot know addresses it does not see: a Caddy container on a second Docker network, or a fleet node's LAN, public or bridge address. When Caddy's admin endpoint listens on a wildcard address (`0.0.0.0:2019`, `:2019` — the example compose's `CADDY_ADMIN`), it answers on all of them and does not check the `Host` header of admin requests. If you give accounts that are not administrators access to CaddyUI, bind the admin endpoint more narrowly. The servers page shows a warning for a server whose admin endpoint answers on every interface while non-admin accounts exist.
+
+- **CaddyUI and Caddy on the same host (Docker Compose):** use a unix socket on a volume shared by the two containers, and nothing listens on the network:
+
+  ```yaml
+  services:
+    caddy:
+      environment:
+        CADDY_ADMIN: "unix//run/caddy-admin/admin.sock|0666"
+      volumes:
+        - caddy_admin:/run/caddy-admin
+    caddyui:
+      environment:
+        CADDY_ADMIN_URL: unix:///run/caddy-admin/admin.sock
+      volumes:
+        - caddy_admin:/run/caddy-admin
+  volumes:
+    caddy_admin:
+  ```
+
+  The `|0666` mode lets CaddyUI's non-root user use the socket; the volume is mounted only in these two containers. Non-admin routes can never use a unix socket.
+- **Fleet nodes:** publish the admin port on the address CaddyUI reaches the node on only (for example its WireGuard address, `10.8.0.2:2019:2019`), never on every interface. `CADDY_ADMIN: 10.8.0.2:2019` works only with `network_mode: host`; in a normal (bridge) container Caddy cannot bind the host's address and exits.
+
+  In a bridge container, keep Caddy's own Host check on by pinning the container's address on a network of its own and binding the admin endpoint to it, with the address CaddyUI uses as its origin:
+
+  ```yaml
+  services:
+    caddy:
+      image: applegater/caddyui-caddy:stable
+      environment:
+        # Fallback only: used whenever the config has no admin block (see below).
+        CADDY_ADMIN: 0.0.0.0:2019
+      ports:
+        - "10.8.0.2:2019:2019"   # the WireGuard address only
+        - "80:80"
+        - "443:443"
+      networks:
+        edge:
+          ipv4_address: 172.30.0.10
+      healthcheck:
+        disable: true            # the image's check cannot reach a pinned admin address
+      # command / volumes as in the README (autosave.json, --resume)
+  networks:
+    edge:
+      ipam:
+        config:
+          - subnet: 172.30.0.0/24   # any subnet no other Docker network uses
+  ```
+
+  Then set the admin block once, from the node, through the admin API (Caddy saves it to `autosave.json`, and CaddyUI keeps it when it pushes config):
+
+  ```sh
+  curl -X POST -H 'Content-Type: application/json' \
+    -d '{"listen":"172.30.0.10:2019","origins":["10.8.0.2:2019"]}' \
+    http://10.8.0.2:2019/config/admin
+  ```
+
+  Caddy then answers admin requests only with `Host: 10.8.0.2:2019`. Keep `CADDY_ADMIN: 0.0.0.0:2019`: if the admin block is ever lost — restoring an older snapshot that has none, for example — Caddy falls back to it, so the node stays reachable from CaddyUI (and the servers page warns about it again) instead of locking CaddyUI out.
+
+  **A wrong address makes Caddy exit**, and with `--resume` it reads the same saved config on every start, so the container restart-loops (`listen tcp 172.30.0.99:2019: bind: cannot assign requested address`). To recover, move the saved config aside — `docker run --rm -v <caddy_config volume>:/config alpine mv /config/caddy/autosave.json /config/caddy/autosave.json.bad` — and start Caddy again: it comes up on the `CADDY_ADMIN` fallback with an empty config, and CaddyUI's next sync pushes the sites back.
+- **`CADDY_ADMIN` is only the default:** an `admin` block in the Caddyfile or JSON config overrides it, so check the config as well as the environment.
+- **Firewall:** in either case, do not publish port 2019, and allow it only from the CaddyUI host. A Docker-published port bypasses `ufw`; restrict it in the `DOCKER-USER` chain.
 
 ## Threat Model Notes
 

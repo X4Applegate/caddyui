@@ -84,9 +84,13 @@ func (s *Server) listServersPage(w http.ResponseWriter, r *http.Request) {
 		"Servers":        servers,
 		"IngestTargets":  ingestTargets,
 		"IngestWarnings": ingestWarnings,
-		"Section":        "servers",
-		"Flash":          strings.TrimSpace(r.URL.Query().Get("flash")),
-		"Error":          strings.TrimSpace(r.URL.Query().Get("error")),
+		// T-1004: admin endpoints that check no Host header, while
+		// non-admin accounts exist.
+		"AdminBindWarnings": s.adminBindWarnings(servers),
+		"AdminBindDocsURL":  adminBindDocsURL,
+		"Section":           "servers",
+		"Flash":             strings.TrimSpace(r.URL.Query().Get("flash")),
+		"Error":             strings.TrimSpace(r.URL.Query().Get("error")),
 	})
 }
 

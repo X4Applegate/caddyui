@@ -1437,7 +1437,7 @@ func (s *Server) apiTestUpstream(w http.ResponseWriter, r *http.Request) {
 			json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "invalid host or port"})
 			return
 		}
-		if why := dialBlockedForTenant(net.JoinHostPort(host, port), s.adminHostSet()); why != "" {
+		if why := s.newSaveGuard(userID(s.currentUser(r))).dialProblem(net.JoinHostPort(host, port), false); why != "" {
 			w.Header().Set("Content-Type", "application/json")
 			json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "Not allowed for a non-admin account: " + why})
 			return
