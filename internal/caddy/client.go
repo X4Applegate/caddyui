@@ -91,6 +91,31 @@ func New(adminURL, username, password string) *Client {
 	return c
 }
 
+// EndpointKey names the admin endpoint c talks to, for per-endpoint state
+// such as the guarded transport probe cache: unix://<socket path> for a unix
+// socket, else the AdminURL without a trailing slash. AdminURL alone cannot
+// be used: every unix socket client has AdminURL http://unix, so state of
+// one Caddy would be taken for another's (T-1042).
+func (c *Client) EndpointKey() string {
+	if c == nil {
+		return ""
+	}
+	if c.socketPath != "" {
+		return "unix://" + c.socketPath
+	}
+	return strings.TrimRight(c.AdminURL, "/")
+}
+
+// EndpointKey is (*Client).EndpointKey for a stored admin URL, without
+// building a client: New(adminURL, "", "").EndpointKey() == EndpointKey(adminURL).
+func EndpointKey(adminURL string) string {
+	adminURL = strings.TrimRight(adminURL, "/")
+	if strings.HasPrefix(adminURL, "unix://") {
+		return "unix://" + strings.TrimPrefix(adminURL, "unix://")
+	}
+	return adminURL
+}
+
 // applyAuth attaches HTTP Basic Auth to req when credentials are configured.
 func (c *Client) applyAuth(req *http.Request) {
 	if c.Username != "" || c.Password != "" {

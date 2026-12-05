@@ -59,7 +59,7 @@ func (s *Server) guardedTransportDisabled(serverID int64) bool {
 func (s *Server) scrubGuardedTransport(serverID int64, cl *caddy.Client, proposed map[string]any, also ...any) {
 	off := s.guardedTransportDisabled(serverID)
 	if !off && cl != nil {
-		if present, known := guardedTransportCached(cl.AdminURL); known && !present {
+		if present, known := guardedTransportCached(cl.EndpointKey()); known && !present {
 			off = true
 		}
 	}
@@ -94,7 +94,7 @@ func (s *Server) guardedStates(servers []models.CaddyServer) map[int64]string {
 		case s.guardedTransportDisabled(sr.ID):
 			out[sr.ID] = "off"
 		default:
-			if present, known := guardedTransportCached(sr.AdminURL); known && !present {
+			if present, known := guardedTransportCached(caddy.EndpointKey(sr.AdminURL)); known && !present {
 				out[sr.ID] = "unavailable"
 			} else {
 				out[sr.ID] = "on"

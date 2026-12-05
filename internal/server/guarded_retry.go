@@ -3,6 +3,7 @@
 package server
 
 import (
+	"errors"
 	"log"
 	"slices"
 	"sync"
@@ -20,8 +21,9 @@ import (
 // synced by hand. A sync that succeeded but held routes back for that reason
 // queues one delayed retry sync; the retries back off and stop after
 // len(guardedRetryDelays) attempts, or as soon as a sync deploys them.
-// The retries also feed guardedProbeOddLimit: a Caddy that keeps answering
-// the probe with an unrecognised error is taken as stock after a few syncs.
+// The retries also feed guardedProbeOddLimit: a Caddy that answers the probe
+// guardedProbeOddLimit times with an unrecognised error, without a
+// recognised answer in between, is taken as stock after a few syncs.
 
 // guardedRetryDelays is the wait before each retry; a variable for tests.
 var guardedRetryDelays = []time.Duration{30 * time.Second, 2 * time.Minute, 5 * time.Minute, 15 * time.Minute}
@@ -29,6 +31,9 @@ var guardedRetryDelays = []time.Duration{30 * time.Second, 2 * time.Minute, 5 * 
 type guardedRetryState struct {
 	timer    *time.Timer
 	attempts int // retries already queued
+	// exhaustedLogged: "still held back" was logged for this round (T-1042):
+	// once per round, not on every later sync that holds routes back.
+	exhaustedLogged bool
 }
 
 type guardedRetries struct {
@@ -77,8 +82,14 @@ func (s *Server) noteGuardedSyncResult(serverID int64, err error, skipped []guar
 	if st.timer != nil {
 		return // one retry queued already
 	}
-	if st.attempts >= len(guardedRetryDelays) {
-		log.Printf("caddy sync: server %d: non-admin routes still held back after %d automatic retries; sync the server again to deploy them", serverID, st.attempts)
+	// T-1042: read under r.mu once, when arming; the timer never reads
+	// guardedRetryDelays.
+	total := len(guardedRetryDelays)
+	if st.attempts >= total {
+		if !st.exhaustedLogged {
+			st.exhaustedLogged = true
+			log.Printf("caddy sync: server %d: non-admin routes still held back after %d automatic retries; sync the server again to deploy them", serverID, st.attempts)
+		}
 		return
 	}
 	d := guardedRetryDelays[st.attempts]
@@ -97,6 +108,10 @@ func (s *Server) noteGuardedSyncResult(serverID int64, err error, skipped []guar
 			return
 		}
 		if srv, err := models.GetCaddyServer(s.DB, serverID); err != nil || srv == nil {
+			if err == nil {
+				err = errors.New("server not found")
+			}
+			log.Printf("caddy sync: server %d: automatic retry %d not run: reading the server failed: %v", serverID, n, err)
 			r.mu.Lock()
 			if r.by[serverID] == st {
 				delete(r.by, serverID)
@@ -104,13 +119,17 @@ func (s *Server) noteGuardedSyncResult(serverID int64, err error, skipped []guar
 			r.mu.Unlock()
 			return
 		}
-		log.Printf("caddy sync: server %d: automatic retry %d of %d for non-admin routes held back on an unanswered module probe", serverID, n, len(guardedRetryDelays))
+		log.Printf("caddy sync: server %d: automatic retry %d of %d for non-admin routes held back on an unanswered module probe", serverID, n, total)
 		if err := s.syncCaddy(serverID, false); err != nil {
 			log.Printf("caddy sync: server %d: automatic retry %d failed: %v", serverID, n, err)
 		}
 	})
 	st.timer = t
 }
+
+// StopGuardedRetries cancels every queued automatic retry sync and queues no
+// more. main calls it on shutdown, before the HTTP server stops (T-1042).
+func (s *Server) StopGuardedRetries() { s.stopGuardedRetries() }
 
 // stopGuardedRetries cancels every queued retry and queues no more (shutdown,
 // tests).

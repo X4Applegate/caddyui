@@ -119,12 +119,12 @@ func (p *guardedPlan) resolve() {
 		if !known {
 			// T-1021 item 1: fail closed. Without an answer the plain
 			// transport could be a downgrade on a Caddy that has the module.
-			log.Printf("caddy sync: %s: could not ask whether Caddy has the caddyui_guarded transport module and no earlier answer is cached: non-admin routes are held back this sync", p.cl.AdminURL)
+			log.Printf("caddy sync: %s: could not ask whether Caddy has the caddyui_guarded transport module and no earlier answer is cached: non-admin routes are held back this sync", p.cl.EndpointKey())
 			p.failClosed = true
 			return
 		}
 		if !present {
-			log.Printf("caddy sync: %s has no caddyui_guarded transport module: non-admin upstreams are checked at save time only (DNS rebinding not guarded)", p.cl.AdminURL)
+			log.Printf("caddy sync: %s has no caddyui_guarded transport module: non-admin upstreams are checked at save time only (DNS rebinding not guarded)", p.cl.EndpointKey())
 			return
 		}
 		p.active = true
@@ -134,18 +134,21 @@ func (p *guardedPlan) resolve() {
 
 var (
 	guardedProbeMu    sync.Mutex
-	guardedProbeCache = map[string]guardedProbe{} // by admin URL
-	// guardedProbeOdd counts, by admin URL, probes in a row that Caddy
-	// answered with an error CaddyUI does not recognise (T-1033).
+	guardedProbeCache = map[string]guardedProbe{} // by (*caddy.Client).EndpointKey
+	// guardedProbeOdd counts, by endpoint key, probes that Caddy answered
+	// with an error CaddyUI does not recognise, since the last recognised
+	// answer (T-1033).
 	guardedProbeOdd = map[string]int{}
 )
 
-// guardedProbeOddLimit: after this many probes in a row that a reachable
-// Caddy answered with an unrecognised error, the module is treated as absent
+// guardedProbeOddLimit: after this many probes that a reachable Caddy
+// answered with an unrecognised error, without a recognised answer in
+// between, the module is treated as absent
 // — save-time check only, and the Caddy servers page says "stock Caddy" —
 // which is no weaker than a stock Caddy. Without it such a Caddy (another
 // version's wording, no Caddyfile adapter) would hold non-admin routes back
-// for ever (T-1033 item 2). An unreachable Caddy never counts.
+// for ever (T-1033 item 2). An unreachable Caddy never counts, and does not
+// reset the count either: only a recognised answer does (T-1042).
 const guardedProbeOddLimit = 3
 
 // guardedTransportProbe is the module probe; a variable so tests can stub it.
@@ -159,13 +162,17 @@ var guardedTransportProbe = func(cl *caddy.Client) (present, known, answered boo
 // guarded transport module, probing at most once per guardedProbeTTL. When
 // Caddy cannot be asked, the last known answer is used, else known=false,
 // which the sync treats as "hold non-admin routes back" (T-1021). A Caddy
-// that answers guardedProbeOddLimit probes in a row with an unrecognised
-// error is taken as not having the module (T-1033).
+// that answers guardedProbeOddLimit probes with an unrecognised error,
+// without a recognised answer in between, is taken as not having the module
+// (T-1033). Unrecognised answers never override a remembered answer.
 func guardedTransportAvailable(cl *caddy.Client) (present, known bool) {
 	if cl == nil {
 		return false, false
 	}
-	key := cl.AdminURL
+	// T-1042: by endpoint, not AdminURL: every unix socket client has
+	// AdminURL http://unix, so one stock Caddy's answer would decide for a
+	// Caddy with the module on another socket.
+	key := cl.EndpointKey()
 	guardedProbeMu.Lock()
 	c, ok := guardedProbeCache[key]
 	guardedProbeMu.Unlock()
@@ -186,7 +193,7 @@ func guardedTransportAvailable(cl *caddy.Client) (present, known bool) {
 	if answered {
 		guardedProbeOdd[key]++
 		if n := guardedProbeOdd[key]; n >= guardedProbeOddLimit {
-			log.Printf("caddy sync: %s answered the caddyui_guarded module probe %d times in a row with an error CaddyUI does not recognise: treating it as a stock Caddy (non-admin upstreams checked at save time only)", key, n)
+			log.Printf("caddy sync: %s answered the caddyui_guarded module probe %d times with an error CaddyUI does not recognise, without a recognised answer in between: treating it as a stock Caddy (non-admin upstreams checked at save time only)", key, n)
 			guardedProbeCache[key] = guardedProbe{present: false, known: true, at: time.Now()}
 			return false, true
 		}
@@ -194,12 +201,13 @@ func guardedTransportAvailable(cl *caddy.Client) (present, known bool) {
 	return false, false
 }
 
-// guardedTransportCached is the last known probe answer for adminURL, without
-// probing (for page rendering).
-func guardedTransportCached(adminURL string) (present, known bool) {
+// guardedTransportCached is the last known probe answer for the admin
+// endpoint named by key (caddy.EndpointKey of a stored admin URL, or
+// (*caddy.Client).EndpointKey), without probing (for page rendering).
+func guardedTransportCached(key string) (present, known bool) {
 	guardedProbeMu.Lock()
 	defer guardedProbeMu.Unlock()
-	c, ok := guardedProbeCache[adminURL]
+	c, ok := guardedProbeCache[key]
 	return c.present, ok && c.known
 }
 
@@ -257,13 +265,13 @@ func (s *Server) guardedLoadError(cl *caddy.Client, loadErr, wrapped error) erro
 	}
 	present, known, _ := guardedTransportProbe(cl) // fresh: never the cache
 	if !known || present {
-		log.Printf("caddy sync: %s refused a load that names the caddyui_guarded module, but the module probe says present=%v known=%v: not falling back to the plain transport", cl.AdminURL, present, known)
+		log.Printf("caddy sync: %s refused a load that names the caddyui_guarded module, but the module probe says present=%v known=%v: not falling back to the plain transport", cl.EndpointKey(), present, known)
 		// T-1011 (T-1009 round-3 note 1): tell the operator the way out
 		// instead of failing silently until a probe gets through.
 		return fmt.Errorf("%w. %s", wrapped, guardedRefusedHint)
 	}
 	guardedProbeMu.Lock()
-	guardedProbeCache[cl.AdminURL] = guardedProbe{present: false, known: true, at: time.Now()}
+	guardedProbeCache[cl.EndpointKey()] = guardedProbe{present: false, known: true, at: time.Now()} // T-1042: by endpoint
 	guardedProbeMu.Unlock()
 	return &guardedModuleMissingError{cl: cl, err: wrapped}
 }
@@ -275,7 +283,7 @@ func (s *Server) guardedLoadError(cl *caddy.Client, loadErr, wrapped error) erro
 // op names what is retried: "sync" or "save preview" (T-1021 item 5).
 func (s *Server) guardedModuleRejected(serverID int64, cl *caddy.Client, op string) {
 	detail := "this Caddy no longer has the caddyui_guarded transport module (confirmed by CaddyUI's module probe): retrying the " + op + " once with the plain http transport; non-admin upstreams are checked at save time only on this server until the module is back"
-	log.Printf("caddy sync: server %d (%s): %s", serverID, cl.AdminURL, detail)
+	log.Printf("caddy sync: server %d (%s): %s", serverID, cl.EndpointKey(), detail)
 	if s != nil && s.DB != nil {
 		_ = models.LogActivity(s.DB, serverID, "system", "sync_guarded_module_missing", "", detail, false)
 	}
@@ -445,7 +453,7 @@ func rebindingNotes(servers []models.CaddyServer) map[int64]string {
 		if sr.Type != models.CaddyServerTypeManaged {
 			continue
 		}
-		if present, known := guardedTransportCached(sr.AdminURL); known && !present {
+		if present, known := guardedTransportCached(caddy.EndpointKey(sr.AdminURL)); known && !present { // T-1042
 			out[sr.ID] = "stock Caddy: DNS rebinding not guarded"
 		}
 	}
