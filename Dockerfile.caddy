@@ -673,7 +673,8 @@ COPY --from=builder /usr/bin/caddy /usr/bin/caddy
 # manage, whatever the proxy ports are doing.
 #
 # WHERE IT CONNECTS. The admin address comes from CADDY_ADMIN, the variable the
-# shipped docker-compose.yml sets (0.0.0.0:2019) and Caddy itself reads; unset
+# shipped docker-compose.yml sets (unix//run/caddy-admin/admin.sock|0660 since
+# T-1012; 0.0.0.0:2019 before) and Caddy itself reads; unset
 # means Caddy's default, localhost:2019. A wildcard host (0.0.0.0, [::], empty)
 # is probed on 127.0.0.1 ([::1] under `tcp6/`, which listens IPv6-only) --
 # inside the container that reaches the same listener. Every network-address
