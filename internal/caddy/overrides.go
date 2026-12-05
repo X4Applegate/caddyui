@@ -11,13 +11,12 @@ import "reflect"
 // Caddy and hands the resulting handler fields here to be folded into the
 // generated handler.
 
-// MergeReverseProxyOverrides deep-merges overrides into the first
-// reverse_proxy handler found in route (descending into subroutes).
-// "handler" and "upstreams" are never taken from overrides — the upstream
+// MergeReverseProxyOverrides deep-merges overrides into the route's own
+// reverse_proxy handler (findReverseProxyHandler). "handler" and "upstreams" are never taken from overrides — the upstream
 // comes from Forward host / port. Nested maps merge key by key with the
 // override winning on conflicts; any other value replaces the generated one
-// outright. Returns false when route has no reverse_proxy handler (for
-// example a host in maintenance mode), in which case nothing changes.
+// outright. Returns false when route has no reverse_proxy handler of its
+// own, in which case nothing changes.
 func MergeReverseProxyOverrides(route map[string]any, overrides map[string]any) bool {
 	if len(overrides) == 0 {
 		return false
@@ -35,25 +34,19 @@ func MergeReverseProxyOverrides(route map[string]any, overrides map[string]any) 
 	return true
 }
 
+// findReverseProxyHandler returns the route's own reverse_proxy, the one
+// BuildProxyRoute generates from Forward host / port and appends to the
+// top of the handler chain after every other handler: the last top-level
+// handler that is a reverse_proxy. A reverse_proxy inside a subroute (an
+// Additional Upstream Rule's, or a handle block's from Advanced config) is
+// never it (T-1086); up to v2.69.4 the first one found, at any depth, was
+// taken, so an Additional Upstream Rule's proxy received the Advanced
+// reverse_proxy block meant for the host's own.
 func findReverseProxyHandler(route map[string]any) map[string]any {
 	handlers, _ := route["handle"].([]any)
-	for _, h := range handlers {
-		hm, ok := h.(map[string]any)
-		if !ok {
-			continue
-		}
-		switch hm["handler"] {
-		case "reverse_proxy":
+	for i := len(handlers) - 1; i >= 0; i-- {
+		if hm, ok := handlers[i].(map[string]any); ok && hm["handler"] == "reverse_proxy" {
 			return hm
-		case "subroute":
-			routes, _ := hm["routes"].([]any)
-			for _, r := range routes {
-				if rm, ok := r.(map[string]any); ok {
-					if found := findReverseProxyHandler(rm); found != nil {
-						return found
-					}
-				}
-			}
 		}
 	}
 	return nil
