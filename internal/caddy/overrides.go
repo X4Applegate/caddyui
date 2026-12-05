@@ -12,11 +12,18 @@ import "reflect"
 // generated handler.
 
 // MergeReverseProxyOverrides deep-merges overrides into the route's own
-// reverse_proxy handler (findReverseProxyHandler). "handler" and "upstreams" are never taken from overrides — the upstream
-// comes from Forward host / port. Nested maps merge key by key with the
-// override winning on conflicts; any other value replaces the generated one
-// outright. Returns false when route has no reverse_proxy handler of its
-// own, in which case nothing changes.
+// reverse_proxy handler (findReverseProxyHandler). "handler" and
+// "upstreams" are never taken from overrides — the upstream comes from
+// Forward host / port. Nested maps merge key by key with the override
+// winning on conflicts; any other value replaces the generated one
+// outright. A transport whose protocol differs from the generated one's
+// (fastcgi, say, over the generated http) replaces the generated transport
+// whole (T-1082): the generated keys (tls for an https upstream,
+// keep_alive, versions, ...) are http transport fields, and under another
+// transport Caddy refuses the whole config ("unknown field"). The
+// Caddyfile export writes such a transport the same way (writeTransportBlock).
+// Returns false when route has no reverse_proxy handler of its own, in
+// which case nothing changes.
 func MergeReverseProxyOverrides(route map[string]any, overrides map[string]any) bool {
 	if len(overrides) == 0 {
 		return false
@@ -29,9 +36,27 @@ func MergeReverseProxyOverrides(route map[string]any, overrides map[string]any) 
 		if k == "handler" || k == "upstreams" {
 			continue
 		}
+		if k == "transport" && transportProtocolChanges(rp[k], v) {
+			rp[k] = copyJSONTree(v)
+			continue
+		}
 		rp[k] = mergeValue(rp[k], v)
 	}
 	return true
+}
+
+// transportProtocolChanges reports whether the Advanced config's transport
+// adv names a protocol other than the generated transport gen's (T-1082).
+// An adv without a protocol (Caddy's adapter always writes one) merges.
+func transportProtocolChanges(gen, adv any) bool {
+	g, _ := gen.(map[string]any)
+	a, _ := adv.(map[string]any)
+	if g == nil || a == nil {
+		return false
+	}
+	ap, ok := a["protocol"].(string)
+	gp, _ := g["protocol"].(string)
+	return ok && ap != gp
 }
 
 // findReverseProxyHandler returns the route's own reverse_proxy, the one
