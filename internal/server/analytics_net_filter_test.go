@@ -125,6 +125,13 @@ func TestAnalyticsNetFilterRetentionHint(t *testing.T) {
 		if c.want && !strings.Contains(body, "Window longer than raw-event retention (3 d)") {
 			t.Errorf("%s: hint does not carry the retention days", c.path)
 		}
+		// Not tooltip-only: focusable, with the explanation as visually hidden text.
+		if c.want && !strings.Contains(body, `id="net-retention-hint" tabindex="0"`) {
+			t.Errorf("%s: hint is not keyboard-focusable", c.path)
+		}
+		if c.want && !strings.Contains(body, `<span class="sr-only"> LAN and WAN figures are counted`) {
+			t.Errorf("%s: hint explanation is tooltip-only", c.path)
+		}
 	}
 	hostPage := func(query string) string {
 		req := httptest.NewRequest("GET", "/analytics/mine.example.com?"+query, nil)

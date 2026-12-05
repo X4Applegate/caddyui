@@ -1092,7 +1092,9 @@ if ('serviceWorker' in navigator) {
   {{- /* T-1024: name the cards that read the rollup; they differ per page. */}}
   {{- $hint := t $.Root "analytics.net.retention_hint"}}
   {{- if $.HostPage}}{{$hint = t $.Root "analytics.net.retention_hint_host"}}{{end}}
-  <span id="net-retention-hint" class="text-xs text-amber-700 dark:text-amber-400" title="{{$hint}}">&#9888; {{t $.Root "analytics.net.retention_short" "days" .}}</span>
+  {{- /* Focusable, with the explanation as visually hidden text, so keyboard
+       and screen-reader users get it as well, not only a mouse tooltip. */}}
+  <span id="net-retention-hint" tabindex="0" class="text-xs text-amber-700 dark:text-amber-400 cursor-help rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400" title="{{$hint}}"><span aria-hidden="true">&#9888;</span> {{t $.Root "analytics.net.retention_short" "days" .}}<span class="sr-only"> {{$hint}}</span></span>
   {{- end}}
 </div>
 <script>
