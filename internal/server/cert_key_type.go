@@ -19,6 +19,13 @@ import (
 // only affects certificates obtained or renewed after the change.
 const settingCertificateKeyType = "certificate_key_type"
 
+// settingCertificateKeyTypeUsed is "1" once a key type other than Caddy
+// default has been saved. Until then a sync with no Managed DNS policies
+// skips the automation step entirely (no extra admin API read), exactly as
+// before T-1013; afterwards it also runs to remove the catch-all key type
+// when the setting goes back to Caddy default.
+const settingCertificateKeyTypeUsed = "certificate_key_type_used"
+
 // certificateKeyTypes are the values Caddy's automation policy accepts for
 // key_type (caddytls.AutomationPolicy.KeyType), in the order the select
 // shows them. "" is Caddy's default.
@@ -134,6 +141,13 @@ func applyCatchAllKeyType(cfg map[string]any, keyType string) {
 			break
 		}
 	}
+	if catchAll >= 0 {
+		// An admin's catch-all with a non-ACME issuer (internal / local_certs)
+		// is not about publicly issued certificates: leave it alone.
+		if m := policies[catchAll].(map[string]any); m["issuers"] != nil && !policyIsACMEOnly(m) {
+			return
+		}
+	}
 	if keyType != "" {
 		if catchAll < 0 {
 			automation["policies"] = append(policies, map[string]any{"key_type": keyType})
@@ -158,4 +172,11 @@ func applyCatchAllKeyType(cfg map[string]any, keyType string) {
 		return
 	}
 	delete(m, "key_type")
+}
+
+// automationPushNeeded reports whether the sync must run the automation
+// push: there are policies, a key type is set, or one was set before (so a
+// catch-all key type may need removing).
+func (s *Server) automationPushNeeded(policies int, keyType string) bool {
+	return policies > 0 || keyType != "" || mustGetSetting(s.DB, settingCertificateKeyTypeUsed) == "1"
 }

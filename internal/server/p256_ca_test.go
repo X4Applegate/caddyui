@@ -358,6 +358,14 @@ func TestApplyCatchAllKeyType(t *testing.T) {
 	if len(p) != 1 || p[0].(map[string]any)["on_demand"] != true || p[0].(map[string]any)["key_type"] != nil {
 		t.Fatalf("admin catch-all after revert = %v", p)
 	}
+	// A catch-all with the internal issuer is not touched.
+	cfg = map[string]any{"apps": map[string]any{"tls": map[string]any{"automation": map[string]any{
+		"policies": []any{map[string]any{"issuers": []any{map[string]any{"module": "internal"}}}},
+	}}}}
+	applyCatchAllKeyType(cfg, "p384")
+	if p = automationPolicies(cfg); len(p) != 1 || p[0].(map[string]any)["key_type"] != nil {
+		t.Fatalf("internal catch-all changed: %v", p)
+	}
 	// A key_type CaddyUI never writes is left alone on revert.
 	cfg = map[string]any{"apps": map[string]any{"tls": map[string]any{"automation": map[string]any{
 		"policies": []any{map[string]any{"key_type": "p256"}},
@@ -468,5 +476,23 @@ func TestCertificateKeyTypesValidateInRealCaddy(t *testing.T) {
 	cmd.Env = append(os.Environ(), "XDG_DATA_HOME="+t.TempDir(), "XDG_CONFIG_HOME="+t.TempDir(), "HOME="+t.TempDir())
 	if err := cmd.Run(); err == nil {
 		t.Fatal("caddy accepted key_type rsa8192; the validate check proves nothing")
+	}
+}
+
+// A default install (no Managed DNS policies, key type never chosen) makes
+// no extra Caddy admin call during sync.
+func TestAutomationPushNeeded(t *testing.T) {
+	s := newProbeTestServer(t, "127.0.0.1:1")
+	if s.automationPushNeeded(0, "") {
+		t.Fatal("default install should skip the automation push")
+	}
+	if !s.automationPushNeeded(1, "") || !s.automationPushNeeded(0, "p384") {
+		t.Fatal("policies or a key type must push")
+	}
+	if err := models.SetSetting(s.DB, settingCertificateKeyTypeUsed, "1"); err != nil {
+		t.Fatal(err)
+	}
+	if !s.automationPushNeeded(0, "") {
+		t.Fatal("after a key type was used, reverting must still push to clean up")
 	}
 }

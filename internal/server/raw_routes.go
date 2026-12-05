@@ -1549,9 +1549,13 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool) error
 	// module is reported before any subtrees are modified.
 	// T-1013: also runs with no policies so the catch-all key type is added
 	// or removed; it writes nothing when the live automation is unchanged.
-	if err := pushAutomationPoliciesVia(s.caddyClient(), tlsAutomationPolicies, keyType); err != nil {
-		_ = models.LogActivity(s.DB, serverID, "system", "sync_apply_automation_failed", "", err.Error(), false)
-		return fmt.Errorf("apply TLS automation policies: %w", err)
+	// Skipped, as before T-1013, when there is nothing to push and no key
+	// type was ever chosen, so a default install makes no extra admin call.
+	if s.automationPushNeeded(len(tlsAutomationPolicies), keyType) {
+		if err := pushAutomationPoliciesVia(s.caddyClient(), tlsAutomationPolicies, keyType); err != nil {
+			_ = models.LogActivity(s.DB, serverID, "system", "sync_apply_automation_failed", "", err.Error(), false)
+			return fmt.Errorf("apply TLS automation policies: %w", err)
+		}
 	}
 	if len(tlsAutomationPolicies) > 0 {
 		log.Printf("caddy sync: pushed %d TLS automation polic(ies)", len(tlsAutomationPolicies))

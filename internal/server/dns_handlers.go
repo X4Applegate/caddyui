@@ -2049,6 +2049,9 @@ func (s *Server) postSettings(w http.ResponseWriter, r *http.Request) {
 	// Caddy would reject can be written to its config.
 	if _, present := r.PostForm["certificate_key_type"]; present {
 		kv[settingCertificateKeyType] = normalizeCertificateKeyType(r.FormValue("certificate_key_type"))
+		if kv[settingCertificateKeyType] != "" {
+			kv[settingCertificateKeyTypeUsed] = "1"
+		}
 	}
 	if _, present := r.PostForm["certificate_read_roots"]; present {
 		fields := strings.FieldsFunc(r.FormValue("certificate_read_roots"), func(c rune) bool { return c == ',' || c == '\n' })
