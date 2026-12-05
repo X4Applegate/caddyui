@@ -87,6 +87,10 @@ func TestAccessQueriesHonourNetFilter(t *testing.T) {
 	if len(hs) != 1 || hs[0].Views != len(wan) {
 		t.Errorf("HostStatsForHosts(server 1, WAN) = %+v", hs)
 	}
+	hs0, _ := models.HostStatsForHosts(conn, since, []string{"a.test"}, lanScope...)
+	if len(hs0) != 1 || hs0[0].Views != len(lan) {
+		t.Errorf("HostStatsForHosts(all servers, LAN) = %+v", hs0)
+	}
 	buckets, _ := models.AccessBuckets(conn, since, now.Add(time.Minute), 3600, "", lanScope...)
 	sum := 0
 	for _, b := range buckets {

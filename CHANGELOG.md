@@ -7,6 +7,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+### Added
+
+- **Analytics: LAN / WAN / All client filter** ([#213](https://github.com/X4Applegate/caddyui/issues/213)). Analytics, the per-host and drill-down pages, the request explorer and Live traffic get a **Clients: All · LAN · WAN** toggle, so your own network's requests (health checks, family devices, the VPN) no longer swamp the numbers. LAN means a private (RFC 1918 or IPv6 ULA `fc00::/7`), CGNAT (`100.64.0.0/10`, which includes Tailscale), loopback or link-local (`169.254.0.0/16`, `fe80::/10`) client address, including the IPv4-mapped IPv6 form of each (`::ffff:192.168.1.5`). Everything else, including an empty or unreadable address, is WAN. Every count, chart, top list and the CSV export follow the toggle. Live traffic filters in the browser. The choice is remembered per browser.
+  - Each event's class is stored when it arrives. On upgrade, CaddyUI classifies the events you already have once at startup (on a 650,000-event database this took about half a second).
+  - With LAN or WAN picked, the long-window totals and status mix are read from the raw events instead of the daily rollup, which has no LAN / WAN split. They therefore cover the raw-event retention window (Settings → Analytics, 30 days by default), the same as a single-server view.
+
 ## [2.68.24] - 2026-12-04 - Security fixes for non-admin accounts
 
 ### Security
