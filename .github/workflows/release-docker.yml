@@ -62,6 +62,14 @@
 #   push     off by default; on = publish to Docker Hub
 #   caddy    also rebuild applegater/caddyui-caddy
 #
+# A release run (tag push, or push=on) first passes the code-scanning gate
+# (T-1098, scripts/code-scanning-gate.sh): CodeQL must have analysed the
+# released commit on main in both languages (the gate waits up to 20 minutes
+# for that) and main must have no unacknowledged open alerts. The gate script
+# and its ack file come from main, so re-publishing a tag older than the gate
+# (version=<old tag>, push=on) runs today's gate rather than failing with
+# exit 127; it still needs a CodeQL analysis of that tag's commit on main.
+#
 # "An existing tag" is ENFORCED, not just advised (T-0755). A release-shaped
 # name that is not a tag in this repository fails the plan job, and a verified
 # release is passed downstream as refs/tags/<version> so no same-named branch
@@ -153,12 +161,28 @@ jobs:
       # with push=on; a build-only dispatch publishes nothing and skips it.
       # Escape hatch, with reason and expiry: scripts/code-scanning-acks.txt.
       # Fails closed if the API cannot be read.
+      #
+      # The gate first waits (up to 20 minutes) for CodeQL to finish analysing
+      # THIS commit on main in both languages, because at tag time the newest
+      # finished analysis is usually of the previous commit.
+      #
+      # The script and the ack file are taken from origin/main (fetch-depth: 0
+      # above), NOT from the ref being released: a dispatch with version=<a
+      # tag older than the gate> would otherwise exit 127 because that tag has
+      # no scripts/code-scanning-gate.sh.
       - name: Refuse to release while main has open code-scanning alerts
         if: github.event_name == 'push' || inputs.push
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
-        run: ./scripts/code-scanning-gate.sh --ref refs/heads/main
+        run: |
+          set -euo pipefail
+          sha="$(git rev-parse HEAD^{commit})"
+          gate_dir="$RUNNER_TEMP/code-scanning-gate"
+          mkdir -p "$gate_dir"
+          git show origin/main:scripts/code-scanning-gate.sh > "$gate_dir/code-scanning-gate.sh"
+          git show origin/main:scripts/code-scanning-acks.txt > "$gate_dir/code-scanning-acks.txt"
+          bash "$gate_dir/code-scanning-gate.sh" --ref refs/heads/main --sha "$sha"
 
       - name: Work out version, tags and whether to push
         id: p

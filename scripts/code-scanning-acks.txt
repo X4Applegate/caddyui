@@ -14,8 +14,10 @@
 #   alert-number  the number in the alert URL (.../code-scanning/<number>)
 #   rule=         REQUIRED and must match the alert's rule id, so an ack can
 #                 never silently cover a different finding.
-#   expires=      REQUIRED. No permanent acknowledgements; after this date the
-#                 alert blocks releases again.
+#   expires=      REQUIRED. A real date (YYYY-MM-DD) at most 90 days ahead;
+#                 9999-12-31 or 2026-99-99 make the gate refuse this file.
+#                 After this date the alert blocks releases again; renew the
+#                 line if it still applies.
 #   ref=          optional task id for the decision.
 #   reason=       REQUIRED, LAST, runs to end of line. Say why it may ship.
 #
