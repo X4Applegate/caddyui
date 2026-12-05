@@ -3485,6 +3485,11 @@ func (s *Server) updateRedirectionHost(w http.ResponseWriter, r *http.Request) {
 		s.renderRedirectionHostFormError(w, r, rh, errMsg)
 		return
 	}
+	// T-1079 review H1: the preview builds the row as its owner's: the
+	// stored owner (previewOwner), or the one an administrator assigns.
+	if o, ok := formOwnerChoice(r, isAdmin); ok {
+		rh.OwnerID = o
+	}
 	if errMsg := s.previewMessageFor(r, s.previewRedirectValidate(s.currentServerID(r), rh)); errMsg != "" { // v2.42.1 (issue #74)
 		s.renderRedirectionHostFormError(w, r, rh, errMsg)
 		return

@@ -2417,6 +2417,11 @@ func (s *Server) updateProxyHost(w http.ResponseWriter, r *http.Request) {
 	needCreate := p.DNSProvider != "" && p.DNSZoneID != "" && !p.DNSSkipRecord &&
 		(p.DNSRecordID == "" || providerChanged || profileChanged || zoneChanged || domainChanged || recordModeChanged)
 
+	// T-1079 review H1: the preview builds the row as its owner's: the
+	// stored owner (previewOwner), or the one an administrator assigns.
+	if o, ok := formOwnerChoice(r, isAdmin); ok {
+		p.OwnerID = o
+	}
 	if errMsg := s.previewMessageFor(r, s.previewProxyHostValidate(s.currentServerID(r), p)); errMsg != "" { // v2.42.1 (issue #74)
 		s.renderProxyHostFormError(w, r, p, errMsg)
 		return
