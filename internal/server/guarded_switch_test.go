@@ -5,6 +5,7 @@ package server
 import (
 	"context"
 	"errors"
+	"github.com/X4Applegate/caddyui/internal/auth"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -157,6 +158,8 @@ func guardedSwitchRequestTo(s *Server, id, enabled string) *httptest.ResponseRec
 	rc := chi.NewRouteContext()
 	rc.URLParams.Add("id", id)
 	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rc))
+	// T-1021 item 6: the handler checks for an administrator itself.
+	req = req.WithContext(context.WithValue(req.Context(), auth.ContextUserKey, &models.User{ID: 1, Role: models.RoleAdmin}))
 	w := httptest.NewRecorder()
 	s.setGuardedTransportHandler(w, req)
 	return w
@@ -213,7 +216,7 @@ func TestGuardedRefusalUnconfirmedTellsTheOperator(t *testing.T) {
 	s.guardPlan.Store(plan)
 	defer s.guardPlan.Store(nil)
 	old := guardedTransportProbe
-	guardedTransportProbe = func(*caddy.Client) (bool, bool) { return false, false }
+	guardedTransportProbe = func(*caddy.Client) (bool, bool, bool) { return false, false, false }
 	defer func() { guardedTransportProbe = old }()
 	err := s.guardedLoadError(cl, errString(stockCaddyUnknownTransport), errString("caddy rejected proposed config"))
 	if err == nil || !strings.Contains(err.Error(), "Use the guarded transport") {
@@ -321,6 +324,22 @@ func TestGuardedSwitchOffScrubsAdminRawRoutesInEveryWrite(t *testing.T) {
 	if n := pushedMention(f, "caddyui_guarded"); n != 0 {
 		t.Errorf("%d writes to Caddy still name caddyui_guarded with the switch off", n)
 	}
+	// T-1021 item 8: the own-listener route also reaches Caddy in a write
+	// of its own after the /load; that write is checked on its own.
+	f.mu.Lock()
+	sub := 0
+	for _, b := range f.pushed {
+		if strings.Contains(b, "own.example.test") && !strings.Contains(b, `"apps"`) {
+			sub++
+			if strings.Contains(b, "caddyui_guarded") {
+				t.Errorf("subtree write names caddyui_guarded: %.200s", b)
+			}
+		}
+	}
+	f.mu.Unlock()
+	if sub == 0 {
+		t.Error("no subtree write carried the own-listener route; the check above proved nothing")
+	}
 }
 
 // The subtree values are scrubbed on their own too, also when they are not
@@ -335,9 +354,28 @@ func TestScrubGuardedTransportAlsoValues(t *testing.T) {
 	}
 	routes := []any{g()}
 	listen := map[string]map[string]any{"raw_7070": {"routes": []any{g()}}}
-	f.s.scrubGuardedTransport(f.sid, f.s.caddyClient(), map[string]any{}, routes, listen)
-	if caddy.ReferencesGuardedTransport(routes) || caddy.ReferencesGuardedTransport(listen["raw_7070"]) {
+	// T-1021 item 8: also a value nested in a subroute, and a proposed
+	// config that shares nothing with them, so only the explicit subtree
+	// scrub can clean them.
+	nested := []any{map[string]any{"handler": "subroute", "routes": []any{map[string]any{"handle": []any{g()}}}}}
+	proposed := map[string]any{"apps": map[string]any{"http": map[string]any{"servers": map[string]any{"srv0": map[string]any{"routes": []any{map[string]any{"handle": []any{g()}}}}}}}}
+	f.s.scrubGuardedTransport(f.sid, f.s.caddyClient(), proposed, routes, listen, nested)
+	if caddy.ReferencesGuardedTransport(routes) || caddy.ReferencesGuardedTransport(listen["raw_7070"]) || caddy.ReferencesGuardedTransport(nested) {
 		t.Error("subtree values still use caddyui_guarded")
+	}
+	if caddy.ReferencesGuardedTransport(proposed) {
+		t.Error("proposed config still uses caddyui_guarded")
+	}
+
+	// Control: with the switch on, the same call leaves every value alone,
+	// so the checks above are the scrub's doing and not the fixture's.
+	if err := models.DeleteSetting(f.conn, guardedOffKey(f.sid)); err != nil {
+		t.Fatal(err)
+	}
+	routes2, listen2 := []any{g()}, map[string]map[string]any{"raw_7070": {"routes": []any{g()}}}
+	f.s.scrubGuardedTransport(f.sid, f.s.caddyClient(), map[string]any{}, routes2, listen2)
+	if !caddy.ReferencesGuardedTransport(routes2) || !caddy.ReferencesGuardedTransport(listen2["raw_7070"]) {
+		t.Error("switch on: subtree values were scrubbed anyway")
 	}
 }
 
