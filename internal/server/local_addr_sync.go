@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/X4Applegate/caddyui/internal/caddy"
 	"github.com/X4Applegate/caddyui/internal/models"
@@ -77,6 +78,14 @@ func (l *localAddrSync) prefetch(proxies []models.ProxyHost) {
 	var admin, tenant []string
 	queued := map[string]bool{}
 	perOwner := map[int64]int{}
+	tenantOwner := map[int64]bool{}
+	for _, p := range proxies {
+		if p.OwnerID.Valid {
+			if _, ok := tenantOwner[p.OwnerID.Int64]; !ok {
+				tenantOwner[p.OwnerID.Int64] = l.s.isTenantOwner(p.OwnerID)
+			}
+		}
+	}
 	l.mu.Lock()
 	for _, isTenant := range []bool{false, true} {
 		for _, p := range proxies {
@@ -90,7 +99,7 @@ func (l *localAddrSync) prefetch(proxies []models.ProxyHost) {
 			if _, done := l.memo[host]; done {
 				continue
 			}
-			if l.s.isTenantOwner(p.OwnerID) != isTenant {
+			if (p.OwnerID.Valid && tenantOwner[p.OwnerID.Int64]) != isTenant {
 				continue
 			}
 			if isTenant {
@@ -119,6 +128,7 @@ func (l *localAddrSync) prefetch(proxies []models.ProxyHost) {
 		work <- n
 	}
 	close(work)
+	stop := make(chan struct{})
 	lookup := localAddrLookup // a worker past the deadline keeps this one
 	var wg sync.WaitGroup
 	workers := min(localAddrWorkers, len(names))
@@ -127,6 +137,11 @@ func (l *localAddrSync) prefetch(proxies []models.ProxyHost) {
 		go func() {
 			defer wg.Done()
 			for n := range work {
+				select {
+				case <-stop: // past the deadline: leave the rest
+					return
+				default:
+				}
 				err := lookup(n)
 				rmu.Lock()
 				results[n] = err
@@ -142,6 +157,7 @@ func (l *localAddrSync) prefetch(proxies []models.ProxyHost) {
 		timer.Stop()
 	case <-timer.C:
 	}
+	close(stop)
 
 	rmu.Lock()
 	l.mu.Lock()
@@ -199,7 +215,11 @@ func (l *localAddrSync) note(p *models.ProxyHost, state localAddrState) {
 func localAddrLabel(p *models.ProxyHost) string {
 	s := strings.Join(p.DomainList(), ", ")
 	if len(s) > 200 {
-		s = s[:200] + "…"
+		n := 200
+		for n > 0 && !utf8.RuneStart(s[n]) {
+			n--
+		}
+		s = s[:n] + "…"
 	}
 	return s
 }
