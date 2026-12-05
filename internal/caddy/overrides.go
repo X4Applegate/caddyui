@@ -69,7 +69,7 @@ func transportProtocolChanges(gen, adv any) bool {
 // top of the handler chain after every other handler: the last top-level
 // handler that is a reverse_proxy. A reverse_proxy inside a subroute (an
 // Additional Upstream Rule's, or a handle block's from Advanced config) is
-// never it (T-1086); up to v2.69.4 the first one found, at any depth, was
+// never it (T-1086); up to v2.69.5 the first one found, at any depth, was
 // taken, so an Additional Upstream Rule's proxy received the Advanced
 // reverse_proxy block meant for the host's own.
 func findReverseProxyHandler(route map[string]any) map[string]any {
