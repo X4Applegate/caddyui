@@ -331,6 +331,14 @@ func (s *Server) apiV1CreateProxyHost(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusConflict, msg)
 		return
 	}
+	// T-1103: as the form does (and the raw-route API since T-1079), a
+	// non-admin's host is tried on Caddy before it is stored.
+	resync, msg := s.apiProxyHostPreview(r, cu, serverID, ph)
+	if msg != "" {
+		writeJSONError(w, http.StatusBadRequest, msg)
+		return
+	}
+	defer resync.unlessSynced()
 	newID, err := models.CreateProxyHost(s.DB, serverID, ownerID, ph)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
@@ -339,6 +347,7 @@ func (s *Server) apiV1CreateProxyHost(w http.ResponseWriter, r *http.Request) {
 	ph.ID = newID
 	ph.ServerID = serverID
 	_ = models.LogActivity(s.DB, serverID, cu.Email, "proxy_create", fmt.Sprintf("proxy:%d", newID), ph.Domains, true)
+	resync.synced()
 	s.trySyncCaddy(serverID, false)
 	created, _ := models.GetProxyHost(s.DB, newID)
 	if created == nil {
@@ -502,11 +511,18 @@ func (s *Server) apiV1UpdateProxyHost(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusConflict, msg)
 		return
 	}
+	resync, msg := s.apiProxyHostPreview(r, cu, existing.ServerID, existing) // T-1103
+	if msg != "" {
+		writeJSONError(w, http.StatusBadRequest, msg)
+		return
+	}
+	defer resync.unlessSynced()
 	if err := models.UpdateProxyHost(s.DB, existing); err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	_ = models.LogActivity(s.DB, existing.ServerID, s.currentUserEmail(r), "proxy_update", fmt.Sprintf("proxy:%d", id), existing.Domains, true)
+	resync.synced()
 	s.trySyncCaddy(existing.ServerID, existing.CertificateID != 0)
 	updated, _ := models.GetProxyHost(s.DB, id)
 	if updated == nil {
@@ -563,17 +579,29 @@ func (s *Server) apiV1ToggleProxyHost(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusForbidden, "forbidden")
 		return
 	}
+	resync := &previewResync{done: true}
 	if !ph.Enabled {
 		if msg := s.tenantDomainClaimProblem(s.currentUser(r), ph.ServerID, claimProxy, ph.ID, ph.DomainList()); msg != "" {
 			writeJSONError(w, http.StatusConflict, msg)
 			return
 		}
+		// T-1103: switching a non-admin's host on is tried on Caddy first.
+		// Switching off only removes routes and is not previewed.
+		on := *ph
+		on.Enabled = true
+		var msg string
+		if resync, msg = s.apiProxyHostPreview(r, s.currentUser(r), ph.ServerID, &on); msg != "" {
+			writeJSONError(w, http.StatusBadRequest, msg)
+			return
+		}
 	}
+	defer resync.unlessSynced()
 	ph.Enabled = !ph.Enabled
 	if err := models.UpdateProxyHost(s.DB, ph); err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	resync.synced()
 	s.trySyncCaddy(ph.ServerID, false)
 	writeJSON(w, http.StatusOK, map[string]any{"id": id, "enabled": ph.Enabled})
 }
@@ -733,12 +761,19 @@ func (s *Server) apiV1CreateRedirectionHost(w http.ResponseWriter, r *http.Reque
 		writeJSONError(w, http.StatusConflict, msg)
 		return
 	}
+	resync, msg := s.apiRedirectPreview(r, cu, serverID, rh) // T-1103
+	if msg != "" {
+		writeJSONError(w, http.StatusBadRequest, msg)
+		return
+	}
+	defer resync.unlessSynced()
 	newID, err := models.CreateRedirectionHost(s.DB, serverID, ownerID, rh)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	_ = models.LogActivity(s.DB, serverID, cu.Email, "redirect_create", fmt.Sprintf("redir:%d", newID), rh.Domains, true)
+	resync.synced()
 	s.trySyncCaddy(serverID, false)
 	created, _ := models.GetRedirectionHost(s.DB, newID)
 	if created == nil {
@@ -822,11 +857,18 @@ func (s *Server) apiV1UpdateRedirectionHost(w http.ResponseWriter, r *http.Reque
 		writeJSONError(w, http.StatusConflict, msg)
 		return
 	}
+	resync, msg := s.apiRedirectPreview(r, s.currentUser(r), s.currentServerID(r), existing) // T-1103
+	if msg != "" {
+		writeJSONError(w, http.StatusBadRequest, msg)
+		return
+	}
+	defer resync.unlessSynced()
 	if err := models.UpdateRedirectionHost(s.DB, existing); err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	_ = models.LogActivity(s.DB, s.currentServerID(r), s.currentUserEmail(r), "redirect_update", fmt.Sprintf("redir:%d", id), existing.Domains, true)
+	resync.synced()
 	s.trySyncCaddy(s.currentServerID(r), false)
 	updated, _ := models.GetRedirectionHost(s.DB, id)
 	if updated == nil {
@@ -878,18 +920,29 @@ func (s *Server) apiV1ToggleRedirectionHost(w http.ResponseWriter, r *http.Reque
 		writeJSONError(w, http.StatusForbidden, "forbidden")
 		return
 	}
+	resync := &previewResync{done: true}
 	if !existing.Enabled {
 		if msg := s.tenantDomainClaimProblem(s.currentUser(r), 0, claimRedirect, existing.ID, existing.DomainList()); msg != "" {
 			writeJSONError(w, http.StatusConflict, msg)
 			return
 		}
+		// T-1103: switching a non-admin's redirect on is tried on Caddy first.
+		on := *existing
+		on.Enabled = true
+		var msg string
+		if resync, msg = s.apiRedirectPreview(r, s.currentUser(r), s.currentServerID(r), &on); msg != "" {
+			writeJSONError(w, http.StatusBadRequest, msg)
+			return
+		}
 	}
+	defer resync.unlessSynced()
 	enabled, err := models.ToggleRedirectionHost(s.DB, id)
 	if err != nil {
 		writeJSONError(w, http.StatusNotFound, "not found or error: "+err.Error())
 		return
 	}
 	rh, _ := models.GetRedirectionHost(s.DB, id)
+	resync.synced()
 	if rh != nil {
 		s.syncCaddy(s.currentServerID(r), false)
 	}
@@ -1448,6 +1501,39 @@ func (s *Server) apiRawRoutePreview(r *http.Request, cu *models.User, serverID i
 		rr.OwnerID = sql.NullInt64{Int64: cu.ID, Valid: true}
 	}
 	if msg := s.messageFor(r, s.previewRawRouteValidate(serverID, rr)); msg != "" {
+		return nil, msg
+	}
+	return s.resyncAfterPreview(serverID), ""
+}
+
+// apiProxyHostPreview (T-1103) is apiRawRoutePreview for a proxy host: the
+// form's Caddy preview (previewProxyHostValidate), run for a non-admin's
+// REST save or enable. An administrator's API call is not previewed.
+func (s *Server) apiProxyHostPreview(r *http.Request, cu *models.User, serverID int64, ph *models.ProxyHost) (*previewResync, string) {
+	if isAdminUser(cu) {
+		return &previewResync{done: true}, ""
+	}
+	row := *ph
+	if !row.OwnerID.Valid && row.ID == 0 && cu != nil {
+		// A new row is built as the sync builds it: as this account's.
+		row.OwnerID = sql.NullInt64{Int64: cu.ID, Valid: true}
+	}
+	if msg := s.messageFor(r, s.previewProxyHostValidate(serverID, &row)); msg != "" {
+		return nil, msg
+	}
+	return s.resyncAfterPreview(serverID), ""
+}
+
+// apiRedirectPreview (T-1103) is apiProxyHostPreview for a redirection.
+func (s *Server) apiRedirectPreview(r *http.Request, cu *models.User, serverID int64, rh *models.RedirectionHost) (*previewResync, string) {
+	if isAdminUser(cu) {
+		return &previewResync{done: true}, ""
+	}
+	row := *rh
+	if !row.OwnerID.Valid && row.ID == 0 && cu != nil {
+		row.OwnerID = sql.NullInt64{Int64: cu.ID, Valid: true}
+	}
+	if msg := s.messageFor(r, s.previewRedirectValidate(serverID, &row)); msg != "" {
 		return nil, msg
 	}
 	return s.resyncAfterPreview(serverID), ""
