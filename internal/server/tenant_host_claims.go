@@ -169,11 +169,13 @@ func hostMatcherValuesProblem(values []string) string {
 	return ""
 }
 
-// matcherSetsHostProblem checks the host matchers of a route's "match" (a
-// list of matcher sets) and, recursively, of its "not" matchers, with
-// hostMatcherValuesProblem. tenantRouteViolationG calls it for every route
-// at any depth (subroutes, handle_response routes); host() in an
-// expression is checked by the CEL guard (celHostArgsProblem).
+// matcherSetsHostProblem checks the host matchers of a list of request
+// matcher sets (a route's "match", reverse_proxy's "retry_match", any
+// field of requestMatcherSetFields) and, recursively, of its "not"
+// matchers, with hostMatcherValuesProblem. tenantRouteViolationG calls it
+// for every such field at any depth (subroutes and their errors routes,
+// handle_response routes); host() in an expression is checked by the CEL
+// guard (celHostArgsProblem).
 func matcherSetsHostProblem(v any) string {
 	for _, set := range asAnySlice(v) {
 		m, ok := set.(map[string]any)

@@ -152,17 +152,20 @@ func (s *Server) tenantRouteViolationG(g *tenantGuard, route any) string {
 		}
 		switch t := v.(type) {
 		case map[string]any:
-			// T-1010: the file matcher and CEL file() are admin-only.
-			if m, ok := t["match"]; ok {
-				if why := matcherSetsFileProblem(m); why != "" {
-					reason = why
-					return
-				}
-				// T-1043 round 3: a host name Caddy refuses when the
-				// config loads, in any route at any depth.
-				if why := matcherSetsHostProblem(m); why != "" {
-					reason = why
-					return
+			// Every field that holds request matcher sets, not only a
+			// route's "match" (T-1043 round 4: reverse_proxy's
+			// retry_match, a rate_limit zone's match, a "not" matcher;
+			// tenant_matcher_sets.go): the file matcher and CEL file()
+			// and ph() (T-1010), and a host name Caddy refuses when the
+			// config loads (T-1043 round 3), at any depth. A response
+			// matcher also has the key "match"; it is an object, not a
+			// list of matcher sets, and passes.
+			for _, k := range requestMatcherSetKeys {
+				if m, ok := t[k]; ok {
+					if why := requestMatcherSetsProblem(m); why != "" {
+						reason = why
+						return
+					}
 				}
 			}
 			if h, _ := t["handler"].(string); h != "" {
