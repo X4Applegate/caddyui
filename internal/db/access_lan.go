@@ -66,6 +66,11 @@ func migrateAccessClientLAN(db *sql.DB) error {
 	if hasMarker && top <= watermark {
 		return nil
 	}
+	// No events yet: nothing to classify, and writing the marker would make
+	// a fresh database non-empty, which the SQLite -> MariaDB copy refuses.
+	if top == 0 {
+		return nil
+	}
 	start := time.Now()
 	n, err := backfillAccessClientLANFrom(db, watermark, top)
 	if err != nil {

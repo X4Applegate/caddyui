@@ -62,7 +62,8 @@ func TestAccessClientLANBackfillWatermark(t *testing.T) {
 	if _, err := conn.Exec(`INSERT INTO access_events (ts, client_ip, client_lan) VALUES (1, '10.0.0.1', 0)`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := conn.Exec("UPDATE settings SET value = (SELECT MAX(id) FROM access_events) WHERE `key` = ?", accessLANBackfillKey); err != nil {
+	// A fresh database has no marker yet (no events), so insert it.
+	if _, err := conn.Exec("INSERT INTO settings (`key`, value) SELECT ?, MAX(id) FROM access_events", accessLANBackfillKey); err != nil {
 		t.Fatal(err)
 	}
 	// Written "by an older binary" after the marker.
@@ -94,5 +95,22 @@ func TestAccessClientLANBackfillWatermark(t *testing.T) {
 	_ = conn.QueryRow("SELECT value FROM settings WHERE `key` = ?", accessLANBackfillKey).Scan(&marker)
 	if marker != "3" {
 		t.Fatalf("marker = %q, want 3", marker)
+	}
+}
+
+// A fresh database must stay empty of settings rows: the SQLite -> MariaDB
+// copy refuses a non-empty destination (CI MariaDB integration, v2.69.0).
+func TestAccessClientLANBackfillLeavesFreshDatabaseEmpty(t *testing.T) {
+	conn, err := Open(filepath.Join(t.TempDir(), "caddyui.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	var n int
+	if err := conn.QueryRow("SELECT COUNT(*) FROM settings WHERE `key` = ?", accessLANBackfillKey).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatalf("fresh database has the %s marker; want none", accessLANBackfillKey)
 	}
 }
