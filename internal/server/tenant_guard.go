@@ -56,6 +56,28 @@ var neutralisedPlaceholderRe = regexp.MustCompile(`(?i)\{(\s*)(env|file)(\s*)\.`
 
 func containsDangerousPlaceholder(s string) bool { return dangerousPlaceholderRe.MatchString(s) }
 
+// T-1045: {http.request.body} and {http.request.body_base64} copy the whole
+// request body into Caddy's memory, with no limit unless a request_body
+// max_size handler ran first (Caddy v2.11.9 modules/caddyhttp/replacer.go,
+// readRequestBodyForPlaceholder), and a route's matchers run before any of
+// its handlers. log_append's {http.response.body} and
+// {http.response.body_base64} buffer the whole response the same way
+// (logging/logappend.go). In a non-admin's route, any request to the
+// account's host could make the shared Caddy hold as much memory as the
+// client sends, so they are admin-only wherever Caddy could expand them:
+// any string or key of the route, and ph() in an expression. The match is
+// loose (any case, spaces, any name that starts so): a spelling Caddy does
+// not expand is refused too, which costs nothing.
+var bodyPlaceholderRe = regexp.MustCompile(`(?i)\{\s*http\.(?:request|response)\.body`)
+
+const tenantBodyPlaceholderReason = "the {http.request.body} and {http.response.body} placeholders copy a whole request or response body into the Caddy server's memory and are admin-only"
+
+func containsBodyPlaceholder(s string) bool { return bodyPlaceholderRe.MatchString(s) }
+
+// bodyPlaceholderName reports whether a placeholder name (as in ph()) is
+// one of the body placeholders.
+func bodyPlaceholderName(name string) bool { return containsBodyPlaceholder("{" + name) }
+
 // forbiddenTenantHandlers are Caddy handlers a non-admin may never use, with
 // why: they read files from the Caddy container (file_server, templates), run
 // an ACME CA (acme_server), or serve data about the whole server (metrics).
@@ -231,6 +253,10 @@ func (s *Server) tenantRouteViolationG(g *tenantGuard, route any) string {
 					reason = "{env.…}, {file.…} and {$…} placeholders read the Caddy server's environment and files and are admin-only"
 					return
 				}
+				if containsBodyPlaceholder(k) { // T-1045
+					reason = tenantBodyPlaceholderReason
+					return
+				}
 				walk(child)
 			}
 		case []any:
@@ -244,6 +270,8 @@ func (s *Server) tenantRouteViolationG(g *tenantGuard, route any) string {
 		case string:
 			if containsDangerousPlaceholder(t) {
 				reason = "{env.…}, {file.…} and {$…} placeholders read the Caddy server's environment and files and are admin-only"
+			} else if containsBodyPlaceholder(t) { // T-1045
+				reason = tenantBodyPlaceholderReason
 			}
 		}
 	}
