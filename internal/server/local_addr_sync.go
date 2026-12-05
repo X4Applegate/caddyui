@@ -37,6 +37,10 @@ import (
 // subset of the same hosts and reuses these answers. Administrators' names
 // are looked up first; a non-admin owner gets at most localAddrOwnerNames
 // distinct names per sync, the rest count as not resolving (T-1031 review).
+// Non-admin owners' names are queued round-robin, one owner's at a time,
+// and no owner holds more than its share of the workers at once (T-1087),
+// so a few owners whose names never answer cannot use up the budget of the
+// rest.
 
 // localAddrLookup is replaceable in tests.
 var localAddrLookup = caddy.ResolveLocalAddrName
@@ -120,9 +124,11 @@ func (g *tenantGuard) localAddrs() *localAddrSync {
 // prefetchNames looks up, in parallel and under one deadline, the given
 // names that this sync has not looked up yet, administrators' first, with
 // at most localAddrOwnerNames distinct names per non-admin owner per sync
-// (a name already looked up does not count again).
+// (a name already looked up does not count again). Non-admin owners' names
+// follow round-robin: each owner's first name, in the order the owners
+// first appear, then each one's second, and so on (T-1087).
 func (l *localAddrSync) prefetchNames(cands []localAddrName) {
-	var admin, tenant []caddy.LocalAddrName
+	var admin []caddy.LocalAddrName
 	queued := map[caddy.LocalAddrName]bool{}
 	tenantOwner := map[int64]bool{}
 	for _, c := range cands {
@@ -132,39 +138,55 @@ func (l *localAddrSync) prefetchNames(cands []localAddrName) {
 			}
 		}
 	}
+	var owners []int64                            // non-admin owners, in order of first appearance
+	perOwner := map[int64][]caddy.LocalAddrName{} // their names, in order
 	l.mu.Lock()
-	for _, isTenant := range []bool{false, true} {
-		for _, c := range cands {
-			host := c.name
-			if host.Host == "" || queued[host] {
-				continue
-			}
-			if _, done := l.memo[host]; done {
-				continue
-			}
-			if (c.owner.Valid && tenantOwner[c.owner.Int64]) != isTenant {
-				continue
-			}
-			if isTenant {
-				if l.perOwner[c.owner.Int64] >= localAddrOwnerNames {
-					l.memo[host] = errLocalAddrOwnerCap
-					continue
-				}
-				l.perOwner[c.owner.Int64]++
-				tenant = append(tenant, host)
-			} else {
-				admin = append(admin, host)
-			}
-			queued[host] = true
+	for _, c := range cands {
+		host := c.name
+		if host.Host == "" || queued[host] {
+			continue
 		}
+		if _, done := l.memo[host]; done {
+			continue
+		}
+		if !c.owner.Valid || !tenantOwner[c.owner.Int64] {
+			admin = append(admin, host)
+			queued[host] = true
+			continue
+		}
+		o := c.owner.Int64
+		if l.perOwner[o] >= localAddrOwnerNames {
+			l.memo[host] = errLocalAddrOwnerCap
+			continue
+		}
+		l.perOwner[o]++
+		if _, seen := perOwner[o]; !seen {
+			owners = append(owners, o)
+		}
+		perOwner[o] = append(perOwner[o], host)
+		queued[host] = true
 	}
 	l.mu.Unlock()
-	names := append(admin, tenant...)
+	names := admin
+	owner := make([]int64, len(admin)) // 0: an administrator's, no share
+	for round := 0; ; round++ {
+		more := false
+		for _, o := range owners {
+			if round < len(perOwner[o]) {
+				names = append(names, perOwner[o][round])
+				owner = append(owner, o)
+				more = true
+			}
+		}
+		if !more {
+			break
+		}
+	}
 	if len(names) == 0 {
 		return
 	}
 
-	results := lookupLocalAddrNames(names)
+	results := lookupLocalAddrQueue(names, owner)
 	l.mu.Lock()
 	for n, err := range results {
 		l.memo[n] = err
@@ -178,35 +200,90 @@ func (l *localAddrSync) prefetchNames(cands []localAddrName) {
 // the order given. The sync (prefetchNames) and the save check
 // (advancedLocalAddrProblem) both use it.
 func lookupLocalAddrNames(names []caddy.LocalAddrName) map[caddy.LocalAddrName]error {
+	return lookupLocalAddrQueue(names, nil)
+}
+
+// lookupLocalAddrQueue is lookupLocalAddrNames where owner[i], when not 0,
+// is the non-admin owner names[i] is looked up for (T-1087). No owner has
+// more than its share of the workers (localAddrWorkers over the number of
+// owners in the queue, at least one) looking up its names at once: a
+// worker takes the first name, in queue order, whose owner is under its
+// share, so one owner's names that never answer hold its share and no
+// more. A name with owner 0 (an administrator's) has no share.
+func lookupLocalAddrQueue(names []caddy.LocalAddrName, owner []int64) map[caddy.LocalAddrName]error {
 	out := make(map[caddy.LocalAddrName]error, len(names))
 	if len(names) == 0 {
 		return out
 	}
-	results := map[caddy.LocalAddrName]error{}
-	var rmu sync.Mutex
-	work := make(chan caddy.LocalAddrName, len(names))
-	for _, n := range names {
-		work <- n
+	ownerOf := func(i int) int64 {
+		if i < len(owner) {
+			return owner[i]
+		}
+		return 0
 	}
-	close(work)
-	stop := make(chan struct{})
+	workers := min(localAddrWorkers, len(names))
+	owners := map[int64]bool{}
+	for i := range names {
+		if o := ownerOf(i); o != 0 {
+			owners[o] = true
+		}
+	}
+	share := workers
+	if len(owners) > 0 {
+		share = max(1, workers/len(owners))
+	}
+	var mu sync.Mutex // guards everything below
+	results := map[caddy.LocalAddrName]error{}
+	taken := make([]bool, len(names))
+	first := 0 // names before it are all taken
+	busy := map[int64]int{}
+	stopped := false
+	// next takes the next name a worker may look up, or -1: none is left,
+	// or every one left is an owner's at its share (the worker then stops;
+	// the owner's own workers go on with its names).
+	next := func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		if stopped {
+			return -1
+		}
+		for first < len(names) && taken[first] {
+			first++
+		}
+		for i := first; i < len(names); i++ {
+			if taken[i] {
+				continue
+			}
+			o := ownerOf(i)
+			if o != 0 && busy[o] >= share {
+				continue
+			}
+			taken[i] = true
+			if o != 0 {
+				busy[o]++
+			}
+			return i
+		}
+		return -1
+	}
 	lookup := localAddrLookup // a worker past the deadline keeps this one
 	var wg sync.WaitGroup
-	workers := min(localAddrWorkers, len(names))
 	for range workers {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for n := range work {
-				select {
-				case <-stop: // past the deadline: leave the rest
+			for {
+				i := next()
+				if i < 0 {
 					return
-				default:
 				}
-				err := lookup(n)
-				rmu.Lock()
-				results[n] = err
-				rmu.Unlock()
+				err := lookup(names[i])
+				mu.Lock()
+				results[names[i]] = err
+				if o := ownerOf(i); o != 0 {
+					busy[o]--
+				}
+				mu.Unlock()
 			}
 		}()
 	}
@@ -218,10 +295,10 @@ func lookupLocalAddrNames(names []caddy.LocalAddrName) map[caddy.LocalAddrName]e
 		timer.Stop()
 	case <-timer.C:
 	}
-	close(stop)
 
-	rmu.Lock()
-	defer rmu.Unlock()
+	mu.Lock()
+	defer mu.Unlock()
+	stopped = true // past the deadline: leave the rest
 	for _, n := range names {
 		if err, ok := results[n]; ok {
 			out[n] = err
