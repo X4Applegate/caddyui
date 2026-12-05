@@ -7,11 +7,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+### Security
+
+- **The save check of a new non-admin proxy host, redirect or Advanced route now builds it as that account's row.** Before a form save, CaddyUI loads the proposed configuration into Caddy to see whether Caddy accepts it. Caddy has no validate-only load, so that configuration is live until the save's own sync replaces it a moment later, or until CaddyUI restores the previous one when the save fails. A new row had no owner yet at that point, so it was loaded as an administrator's row would be: without the non-admin checks that apply at sync, and with its upstreams on the plain transport instead of the guarded one. It is now built as the account's row, the way the sync builds it. [[T-1079]]
+
 ### Fixed
+
 - **"Add X-Request-Hostname" sent the literal text `{http.request.hostname}`** to the upstream instead of the host name. Broken since v2.10.0; it now sends the request's host (`{http.request.host}`).
 - **Trailing slash "Remove" redirected to the literal text `{http.regexp.capture.1}`** instead of the path without its trailing slash. Broken since v2.10.0; it now redirects `/a/b/` to `/a/b` (the query string is not kept, as before).
 - **Redirection hosts with "Strip path prefix" redirected to a broken Location** (`{http.request.uri.path.suffix-after.…}{http.request.uri.search}` as literal text). Broken since v2.10.0. The prefix is now removed by a rewrite just before the redirect, whole path segments only (`/old` strips `/old/a` but not `/older`), and the query string is kept: `/old/a?x=1` → `https://new.example.com/a?x=1`.
 - A new test checks every `{http.*}` placeholder CaddyUI emits against the placeholders Caddy v2.11.9 knows, so a misspelt placeholder fails the build instead of shipping.
+- **A non-admin route that Caddy refuses no longer fails a server's syncs for up to 10 minutes.** Since 2.69.4, CaddyUI finds and leaves out the non-admin routes Caddy refuses, but it ran that check pass at most once per server every 10 minutes. A route saved in the meantime through a path that does not try it on Caddy first (the REST API, an enable toggle, a fleet copy) made every sync of that server fail until the next pass. Now, when Caddy refuses a sync, CaddyUI first checks only the non-admin rows that were added or changed since Caddy last accepted that server's configuration. The rows Caddy accepted then stay deployed during this check, so it has no 10-minute limit. The full pass, still limited to once every 10 minutes, runs only when this check cannot explain the refusal, for example after a Caddy upgrade. Also, a non-admin's Advanced route created or updated through the REST API is now tried on Caddy first, as the form does, and the API answers 400 when Caddy refuses it; an administrator's API save is not checked this way, as before. No stored rows are affected. [[T-1079]]
 
 ## [2.69.5] - 2026-12-05 - Caddy image rebuilt with the 2.69.4 dependency updates, code-scanning fixes
 

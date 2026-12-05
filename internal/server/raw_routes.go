@@ -3,6 +3,7 @@
 package server
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -539,6 +540,23 @@ func (s *Server) createRawRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.applyRawDNSFormSelection(rr)
+	cu := s.currentUser(r)
+	var rrOwnerID int64
+	if cu != nil && cu.Role != models.RoleAdmin {
+		rrOwnerID = cu.ID
+	} else if cu != nil && cu.Role == models.RoleAdmin {
+		// v2.7.3: admin can assign this raw route to a specific user at create
+		// time. Same pattern as proxy/redirect handlers.
+		if v := strings.TrimSpace(r.FormValue("owner_id")); v != "" {
+			if parsed, err := strconv.ParseInt(v, 10, 64); err == nil && parsed >= 0 {
+				rrOwnerID = parsed
+			}
+		}
+	}
+	// T-1079: the preview builds the new row as the sync will, as its
+	// owner's; without an owner it was built as an administrator's row,
+	// unguarded, and an accepted preview is live (T-0965).
+	rr.OwnerID = sql.NullInt64{Int64: rrOwnerID, Valid: rrOwnerID != 0}
 	if errMsg := s.previewMessageFor(r, s.previewRawRouteValidate(s.currentServerID(r), rr)); errMsg != "" {
 		s.renderRawRouteFormError(w, r, rr, errMsg)
 		return
@@ -557,19 +575,6 @@ func (s *Server) createRawRoute(w http.ResponseWriter, r *http.Request) {
 	if errMsg := s.validateManagedDNSRecordTarget(s.currentServerID(r), rr.DNSProvider, rr.DNSZoneID, rr.DNSSkipRecord); errMsg != "" && len(rawRouteHosts(*rr)) > 0 {
 		s.renderRawRouteFormError(w, r, rr, errMsg)
 		return
-	}
-	cu := s.currentUser(r)
-	var rrOwnerID int64
-	if cu != nil && cu.Role != models.RoleAdmin {
-		rrOwnerID = cu.ID
-	} else if cu != nil && cu.Role == models.RoleAdmin {
-		// v2.7.3: admin can assign this raw route to a specific user at create
-		// time. Same pattern as proxy/redirect handlers.
-		if v := strings.TrimSpace(r.FormValue("owner_id")); v != "" {
-			if parsed, err := strconv.ParseInt(v, 10, 64); err == nil && parsed >= 0 {
-				rrOwnerID = parsed
-			}
-		}
 	}
 	id, err := models.CreateRawRoute(s.DB, s.currentServerID(r), rrOwnerID, rr)
 	if err != nil {
@@ -1545,6 +1550,7 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool, iso *
 	if iso.isTrial() {
 		return nil // T-1032: the trial only asks whether Caddy accepts it
 	}
+	s.rememberAccepted(serverID, iso) // T-1079: Caddy accepted these rows
 	s.recordCertificateKeyTypeWritten(serverID, keyTypeOwned)
 
 	// Snapshot current state so we can roll back if anything goes wrong later.
