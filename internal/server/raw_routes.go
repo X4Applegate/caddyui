@@ -399,7 +399,11 @@ func (s *Server) previewRawRouteValidate(serverID int64, rr *models.RawRoute) st
 	replaced := false
 	for i, existing := range raws {
 		if existing.ID == rr.ID && rr.ID != 0 {
-			raws[i] = *rr
+			q := *rr // T-1095: see previewProxyHostValidate
+			if q.CreatedAt.IsZero() {
+				q.CreatedAt = existing.CreatedAt
+			}
+			raws[i] = q
 			replaced = true
 			break
 		}
@@ -1426,8 +1430,11 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool, iso *
 	s.planTenantRateBudget(tg, proxies, raws)
 	s.startFollowUpGuard(serverID, tg)
 	// Rows deployed unverified get one follow-up sync (round 6).
+	// T-1084: nor is a run whose config Caddy did not load (the first run
+	// of an isolation pass): it deployed nothing; the final run schedules
+	// the follow-up for what it deploys.
 	defer func() {
-		if !iso.isTrial() { // T-1032: a trial load is not the sync
+		if !iso.isTrial() && !iso.loadFailed() { // T-1032: a trial load is not the sync
 			s.scheduleTenantFollowUp(serverID, tg)
 		}
 	}()
@@ -1527,6 +1534,9 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool, iso *
 	// nothing (T-0965: it used to be called Validate, but Caddy ignores
 	// validate_only). The subtree writes below then repeat the same values.
 	if err := s.caddyClient().LoadConfig(proposed); err != nil {
+		if iso != nil {
+			iso.notLoaded = true // T-1084
+		}
 		if !iso.isTrial() {
 			_ = models.LogActivity(s.DB, serverID, "system", "sync_validation_failed", "", err.Error(), false)
 		}
@@ -1766,10 +1776,11 @@ func (s *Server) validateProxyAdvanced(caddyCl *caddy.Client, p *models.ProxyHos
 		// And the host's own reverse_proxy with the settings the text merges
 		// into it (MergeReverseProxyOverrides: health checks, transport,
 		// headers), as the sync builds it.
-		// (The per-host rate limit's size is refused with its own message
-		// by validateProxyUpstreamsForUser; here it is built as the sync
-		// would deploy it.)
-		merged := caddy.BuildProxyRoute(clampTenantPerHostRateLimit(*p), handlers)
+		// (The per-host rate limit's size and the buffering fields are
+		// refused with their own messages by validateProxyUpstreamsForUser;
+		// here they are built as the sync would deploy them. A buffer size
+		// the Advanced text sets is still checked here.)
+		merged := caddy.BuildProxyRoute(clampTenantProxyBuffers(clampTenantPerHostRateLimit(*p)), handlers)
 		caddy.MergeReverseProxyOverrides(merged, overrides)
 		if msg := s.validateTenantRoute(merged); msg != "" {
 			return msg

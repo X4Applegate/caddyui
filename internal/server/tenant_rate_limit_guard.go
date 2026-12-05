@@ -91,7 +91,8 @@ import (
 // caddy-ratelimit v0.1.0, keyed on the client IP: each key costs 240 KB of
 // Go heap at 10,000 (resident: about 9 KB for a client that sends one
 // request, up to the full ring for one that sends 10,000), against 23 MB of
-// heap per key at 1,000,000, the form's limit for an administrator.
+// heap per key at 1,000,000, the form's limit for an administrator until
+// T-1091 (now caddy.MaxRateLimitEvents, 100,000: 2.3 MB per key).
 const tenantRateLimitMaxEvents = 10000
 
 // tenantRateLimitMaxWindow is the longest window of a non-admin's zone: the
@@ -370,10 +371,11 @@ func clampTenantPerHostRateLimit(p models.ProxyHost) models.ProxyHost {
 }
 
 // proxyForBuild is p as its route is built for Caddy: a non-admin owner's
-// per-host rate limit clamped (clampTenantPerHostRateLimit).
+// per-host rate limit clamped (clampTenantPerHostRateLimit), and its
+// request and response buffering (clampTenantProxyBuffers, T-1091).
 func (s *Server) proxyForBuild(p models.ProxyHost) models.ProxyHost {
-	if p.RateLimitEnabled && s.isTenantOwner(p.OwnerID) {
-		return clampTenantPerHostRateLimit(p)
+	if (p.RateLimitEnabled || p.RequestBuffersKB > 0 || p.ResponseBuffersKB > 0 || p.BufferResponses) && s.isTenantOwner(p.OwnerID) {
+		return clampTenantProxyBuffers(clampTenantPerHostRateLimit(p))
 	}
 	return p
 }
@@ -454,28 +456,39 @@ func caddyParseDuration(s string) (time.Duration, error) {
 // (its per-host rate limit after clampTenantPerHostRateLimit, and its
 // Advanced config's handlers, as adapted for this sync), an Advanced
 // route's entries. When an account is over, its newest rows that have zones
-// are held, one at a time, until the rest fit: the newest row whose zones
-// add to the total (a row that only names zones older rows already have,
-// at no larger max_events, adds nothing and is not held); rows without
-// zones are never held. Every enabled row counts, also one held for another reason, so the
-// budget can only count more than is deployed. Held rows are not deployed
-// by any route builder (sanitizeTenantRoute, tenantSafeRawEntries) and are
+// are held, one at a time, until the rest fit (rateBudgetHolds). Every
+// enabled row counts, also one held for another reason, so the budget can
+// only count more than is deployed. Held rows are not deployed by any
+// route builder (sanitizeTenantRoute, tenantSafeRawEntries) and are
 // recorded as tenant_route_skipped with this reason.
+//
+// T-1095: the owners are read with one read of the users table
+// (ownerTenancy). When that read fails, no row is held: the budget never
+// holds an administrator's row because CaddyUI could not tell it was one
+// (the other non-admin checks still read such an owner as a non-admin). An
+// owner whose account was deleted counts as a non-admin, as everywhere
+// else; deleting an administrator's account now gives its rows to the
+// administrator who deleted it (deleteUser), so an administrator's rows no
+// longer end up with an unknown owner.
 func (s *Server) planTenantRateBudget(g *tenantGuard, proxies []models.ProxyHost, raws []models.RawRoute) {
 	if g == nil {
 		return
 	}
 	g.rbOnce.Do(func() {
-		type row struct {
-			key     string
-			created time.Time
-			rank    int
-			id      int64
-			costs   map[string]int
+		o := s.newOwnerTenancy()
+		if s != nil && s.DB != nil && !o.usersKnown() {
+			log.Printf("caddy sync: the users table could not be read; no row is held for the account rate-limit budget")
+			return
 		}
-		byOwner := map[int64][]row{}
+		tenant := func(owner sql.NullInt64) bool {
+			if s == nil || s.DB == nil {
+				return s.isTenantOwner(owner)
+			}
+			return o.tenant(owner)
+		}
+		byOwner := map[int64][]budgetRow{}
 		for _, p := range proxies {
-			if !p.Enabled || len(p.DomainList()) == 0 || !s.isTenantOwner(p.OwnerID) {
+			if !p.Enabled || len(p.DomainList()) == 0 || !tenant(p.OwnerID) {
 				continue
 			}
 			var adv []any
@@ -504,11 +517,11 @@ func (s *Server) planTenantRateBudget(g *tenantGuard, proxies []models.ProxyHost
 			costs := map[string]int{}
 			rateLimitZoneCosts(v, tenantRateLimitZonePrefix(p.OwnerID.Int64), costs)
 			if len(costs) > 0 {
-				byOwner[p.OwnerID.Int64] = append(byOwner[p.OwnerID.Int64], row{models.FleetResourceProxy + ":" + strconv.FormatInt(p.ID, 10), p.CreatedAt, 0, p.ID, costs})
+				byOwner[p.OwnerID.Int64] = append(byOwner[p.OwnerID.Int64], budgetRow{models.FleetResourceProxy + ":" + strconv.FormatInt(p.ID, 10), p.CreatedAt, 0, p.ID, costs})
 			}
 		}
 		for _, rr := range raws {
-			if !rr.Enabled || !s.isTenantOwner(rr.OwnerID) {
+			if !rr.Enabled || !tenant(rr.OwnerID) {
 				continue
 			}
 			v, err := jsonRoundTrip(rawRouteEntries(rr))
@@ -518,74 +531,136 @@ func (s *Server) planTenantRateBudget(g *tenantGuard, proxies []models.ProxyHost
 			costs := map[string]int{}
 			rateLimitZoneCosts(v, tenantRateLimitZonePrefix(rr.OwnerID.Int64), costs)
 			if len(costs) > 0 {
-				byOwner[rr.OwnerID.Int64] = append(byOwner[rr.OwnerID.Int64], row{models.FleetResourceRawRoute + ":" + strconv.FormatInt(rr.ID, 10), rr.CreatedAt, 1, rr.ID, costs})
+				byOwner[rr.OwnerID.Int64] = append(byOwner[rr.OwnerID.Int64], budgetRow{models.FleetResourceRawRoute + ":" + strconv.FormatInt(rr.ID, 10), rr.CreatedAt, 1, rr.ID, costs})
 			}
 		}
 		held := map[string]bool{}
 		for owner, rows := range byOwner {
-			// Oldest first: created, then proxy hosts before Advanced
-			// routes, then id.
-			sort.Slice(rows, func(i, j int) bool {
-				a, b := rows[i], rows[j]
-				if !a.created.Equal(b.created) {
-					return a.created.Before(b.created)
-				}
-				if a.rank != b.rank {
-					return a.rank < b.rank
-				}
-				return a.id < b.id
-			})
-			out := make([]bool, len(rows))
-			total := func() int {
-				all := map[string]int{}
-				for i, r := range rows {
-					if !out[i] {
-						for name, c := range r.costs {
-							all[name] = max(all[name], c)
-						}
-					}
-				}
-				return zoneCostSum(all)
-			}
-			// lowers: holding row i lowers the total (a zone of its own,
-			// or a larger max_events than the other rows give a shared
-			// name). A row that adds nothing is not held for the budget.
-			lowers := func(i int) bool {
-				for name, c := range rows[i].costs {
-					other := 0
-					for j, r := range rows {
-						if j != i && !out[j] {
-							other = max(other, r.costs[name])
-						}
-					}
-					if c > other {
-						return true
-					}
-				}
-				return false
-			}
-			for total() > tenantRateLimitAccountEvents {
-				pick := -1
-				for i := len(rows) - 1; i >= 0 && pick < 0; i-- {
-					if !out[i] && lowers(i) {
-						pick = i
-					}
-				}
-				for i := len(rows) - 1; i >= 0 && pick < 0; i-- {
-					if !out[i] { // only rows sharing names are left
-						pick = i
-					}
-				}
-				if pick < 0 {
-					break
-				}
-				out[pick] = true
-				held[rows[pick].key] = true
-				log.Printf("caddy sync: %s of owner %d held: the account's rate limits on this server would allow more than %d requests per window together", rows[pick].key, owner, tenantRateLimitAccountEvents)
+			sort.SliceStable(rows, func(i, j int) bool { return budgetRowOlder(rows[i], rows[j]) })
+			for _, i := range rateBudgetHolds(rows, tenantRateLimitAccountEvents) {
+				held[rows[i].key] = true
+				log.Printf("caddy sync: %s of owner %d held: the account's rate limits on this server would allow more than %d requests per window together", rows[i].key, owner, tenantRateLimitAccountEvents)
 			}
 		}
 		g.rb = held
 	})
+}
+
+// budgetRow is one row of an account with rate-limit zones, for
+// planTenantRateBudget: its zones' costs by deployed name.
+type budgetRow struct {
+	key     string
+	created time.Time
+	rank    int // 0 a proxy host, 1 an Advanced route
+	id      int64
+	costs   map[string]int
+}
+
+// budgetRowOlder orders an account's rows oldest first: by creation time,
+// then proxy hosts before Advanced routes, then id. A row not saved yet (id
+// 0: the row a preview checks) is the newest, as it is once saved
+// (T-1095): sorted as the oldest, it made the preview hold older rows that
+// the sync then deploys.
+func budgetRowOlder(a, b budgetRow) bool {
+	if (a.id == 0) != (b.id == 0) {
+		return b.id == 0
+	}
+	if !a.created.Equal(b.created) {
+		return a.created.Before(b.created)
+	}
+	if a.rank != b.rank {
+		return a.rank < b.rank
+	}
+	return a.id < b.id
+}
+
+// zoneTally is one zone name's costs over an account's rows not held:
+// how many rows give it each cost, and the largest (what the name counts).
+type zoneTally struct {
+	n   map[int]int
+	max int
+}
+
+// rateBudgetHolds returns the indexes of the rows (sorted oldest first) to
+// hold, in the order they are held, so that the zones of the rest allow at
+// most limit requests per window together (each zone name counted once, at
+// its largest max_events). It holds the newest row whose zones add to the
+// total (a zone of its own, or a larger max_events than the other rows
+// give a shared name); a row that only names zones other rows already
+// have, at no larger max_events, is not held while one that adds is left.
+// When only such rows are left, the newest is held.
+//
+// T-1095: the total and each name's largest cost are kept as running
+// tallies, updated as rows are held, so a hold costs one pass over the
+// rows rather than a recount of all of them for each row looked at (1,000
+// rows sharing zones took 2.15 s under the sync lock).
+func rateBudgetHolds(rows []budgetRow, limit int) []int {
+	tally := map[string]*zoneTally{}
+	total := 0
+	for _, r := range rows {
+		for name, c := range r.costs {
+			t := tally[name]
+			if t == nil {
+				t = &zoneTally{n: map[int]int{}}
+				tally[name] = t
+			}
+			t.n[c]++
+			if c > t.max {
+				total += c - t.max
+				t.max = c
+			}
+		}
+	}
+	out := make([]bool, len(rows))
+	// lowers: holding row i lowers the total: for some name, it alone gives
+	// the name's largest cost.
+	lowers := func(i int) bool {
+		for name, c := range rows[i].costs {
+			if t := tally[name]; c > 0 && c == t.max && t.n[c] == 1 {
+				return true
+			}
+		}
+		return false
+	}
+	hold := func(i int) {
+		out[i] = true
+		for name, c := range rows[i].costs {
+			t := tally[name]
+			if t.n[c]--; t.n[c] > 0 {
+				continue
+			}
+			delete(t.n, c)
+			if c != t.max {
+				continue
+			}
+			next := 0
+			for k := range t.n {
+				next = max(next, k)
+			}
+			total -= t.max - next
+			t.max = next
+		}
+	}
+	var held []int
+	for total > limit {
+		pick := -1
+		for i := len(rows) - 1; i >= 0 && pick < 0; i-- {
+			if !out[i] && lowers(i) {
+				pick = i
+			}
+		}
+		for i := len(rows) - 1; i >= 0 && pick < 0; i-- {
+			if !out[i] { // only rows sharing names are left
+				pick = i
+			}
+		}
+		if pick < 0 {
+			break
+		}
+		hold(pick)
+		held = append(held, pick)
+	}
+	return held
 }
 
 // rateBudgetHeld reports whether planTenantRateBudget held the row ref.

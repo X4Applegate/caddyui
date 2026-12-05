@@ -66,6 +66,12 @@ var forbiddenTenantHandlers = map[string]string{
 	// metrics serves the Prometheus metrics of the whole Caddy process:
 	// every site's request counts and every upstream's address.
 	"metrics": "serves the metrics of every site on the Caddy server",
+	// T-1091: intercept reads a response one of its handle_response
+	// entries matches into memory, whole, with no limit (Caddy v2.11.9
+	// intercept.go ServeHTTP), and a non-admin's own upstream chooses the
+	// response: one 700 MiB response got Caddy killed in a 1 GiB scope.
+	// reverse_proxy's own handle_response streams and stays allowed.
+	"intercept": "keeps whole responses in the Caddy server's memory with no size limit",
 }
 
 // obscureIPHostRe matches host spellings that some resolvers read as an IPv4
@@ -265,6 +271,10 @@ func (s *Server) tenantRouteViolationG(g *tenantGuard, route any) string {
 func reverseProxyViolation(h map[string]any, g *tenantGuard) string {
 	if _, ok := h["dynamic_upstreams"]; ok {
 		return "dynamic upstreams are admin-only"
+	}
+	// T-1091: how much of a body Caddy may hold in memory.
+	if why := reverseProxyBufferProblem(h); why != "" {
+		return why
 	}
 	check := dialCheck(g)
 	checkHost := hostHeaderCheck(g)
@@ -2031,7 +2041,7 @@ func (s *Server) validateRedirectionForUser(cu *models.User, rh *models.Redirect
 		return fmt.Sprintf("%s: \"%s\" is not an IP address or CIDR range Caddy accepts.", labels, values)
 	}
 	if isAdminUser(cu) {
-		return ""
+		return adminDomainListProblem(rh.DomainList()) // T-1061
 	}
 	if msg := s.certificateRefusal(cu, rh.CertificateID); msg != "" {
 		return msg
@@ -2060,8 +2070,11 @@ func (s *Server) validateRedirectionForUser(cu *models.User, rh *models.Redirect
 // non-admin it covers the Caddyfile text (env/file placeholders, file imports)
 // and every route in the JSON that will be pushed to Caddy.
 func (s *Server) validateRawRouteForUser(cu *models.User, rr *models.RawRoute) string {
-	if isAdminUser(cu) || rr == nil {
+	if rr == nil {
 		return ""
+	}
+	if isAdminUser(cu) {
+		return adminRawRouteHostProblem(rr.JSONData) // T-1061
 	}
 	if msg := s.certificateRefusal(cu, rr.CertificateID); msg != "" {
 		return msg
