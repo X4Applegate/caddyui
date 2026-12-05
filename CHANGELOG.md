@@ -7,6 +7,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+## [2.68.24] - 2026-12-04 - Security fixes for non-admin accounts
+
 ### Security
 
 - **Non-admin accounts: stricter checks on route JSON.** Field names must be written the way Caddy spells them (lower case). Routes that spell them otherwise are refused on save and are not deployed. Names that are data, such as header and variable names, are not affected. Administrators' routes are unchanged.
