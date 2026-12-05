@@ -72,7 +72,15 @@ func TestTenantRateLimitRefusals(t *testing.T) {
 		"key nested":           {rlRoute(rlZone(`"key":"{http.request.uri{http.request.host}}","window":"1m","max_events":1`)), `"key"`},
 		"key split by allowed": {rlRoute(rlZone(`"key":"{http.request.bo{http.request.host}dy}","window":"1m","max_events":1`)), `"key"`},
 		"key escaped braces":   {rlRoute(rlZone(`"key":"\\{http.request.body\\}","window":"1m","max_events":1`)), `"key"`},
-		"key lone brace":       {rlRoute(rlZone(`"key":"{http.request.host}}","window":"1m","max_events":1`)), `"key"`},
+		"key lone brace":       {rlRoute(rlZone(`"key":"{http.vars.client_ip}}","window":"1m","max_events":1`)), `"key"`},
+		// Round 3: the Host keeps the client's spelling (any case).
+		"key host":       {rlRoute(rlZone(`"key":"{http.request.host}","window":"1m","max_events":10`)), `"key"`},
+		"key host mixed": {rlRoute(rlZone(`"key":"api:{http.request.host}/{http.vars.client_ip}","window":"1m","max_events":10`)), `"key"`},
+		// Round 3: zones per route, and what they allow together.
+		"9 zones":            {rlRoute(`"rate_limits":{"z1":{"window":"1m","max_events":1},"z2":{"window":"1m","max_events":1},"z3":{"window":"1m","max_events":1},"z4":{"window":"1m","max_events":1},"z5":{"window":"1m","max_events":1},"z6":{"window":"1m","max_events":1},"z7":{"window":"1m","max_events":1},"z8":{"window":"1m","max_events":1},"z9":{"window":"1m","max_events":1}}`), "at most 8 rate_limit zones"},
+		"9 zones over 2":     {`{"match":[{"host":["rl.alice.test"]}],"handle":[{"handler":"rate_limit","rate_limits":{"z1":{"window":"1m","max_events":1},"z2":{"window":"1m","max_events":1},"z3":{"window":"1m","max_events":1},"z4":{"window":"1m","max_events":1},"z5":{"window":"1m","max_events":1}}},{"handler":"subroute","routes":[{"handle":[{"handler":"rate_limit","rate_limits":{"z6":{"window":"1m","max_events":1},"z7":{"window":"1m","max_events":1},"z8":{"window":"1m","max_events":1},"z9":{"window":"1m","max_events":1}}}]}]}]}`, "at most 8 rate_limit zones"},
+		"sum over 10000":     {rlRoute(`"rate_limits":{"a":{"window":"1m","max_events":6000},"b":{"window":"1m","max_events":4001}}`), "at most 10,000 requests per window"},
+		"sum over 2 handler": {`{"match":[{"host":["rl.alice.test"]}],"handle":[{"handler":"rate_limit","rate_limits":{"a":{"window":"1m","max_events":10000}}},{"handler":"rate_limit","rate_limits":{"b":{"window":"1m","max_events":1}}}]}`, "at most 10,000 requests per window"},
 		// An escaped allowed placeholder is literal text to Caddy (one
 		// bucket for every client): refused as written.
 		"key escaped allowed": {rlRoute(rlZone(`"key":"\\{http.vars.client_ip}","window":"1m","max_events":1`)), `"key"`},
@@ -121,12 +129,15 @@ func TestTenantRateLimitRefusals(t *testing.T) {
 	// Controls: an account's own zone names and normal matchers, the
 	// settings a non-admin may use, and the form's largest values.
 	for name, js := range map[string]string{
-		"own zone, matchers":   rlRoute(`"rate_limits":{"api":{"key":"{http.vars.client_ip}","window":"1m","max_events":10,"match":[{"path":["/api/*"]},{"method":["POST"],"not":[{"header":{"X-Internal":["1"]}}]}]},"login":{"key":"{http.request.remote.host}","window":"10m","max_events":5,"match":[{"path":["/login"]}]}}`),
-		"window 1d, 10000":     rlRoute(rlZone(`"key":"k","window":"1d","max_events":10000`)),
-		"window 24h in ns":     rlRoute(rlZone(`"key":"k","window":86400000000000,"max_events":1`)),
-		"key remote.host":      rlRoute(rlZone(`"key":"{http.request.remote.host}","window":"1m","max_events":10`)),
-		"key host":             rlRoute(rlZone(`"key":"{http.request.host}","window":"1m","max_events":10`)),
-		"key mixed":            rlRoute(rlZone(`"key":"api:{http.request.host}/{http.vars.client_ip}","window":"1m","max_events":10`)),
+		"own zone, matchers": rlRoute(`"rate_limits":{"api":{"key":"{http.vars.client_ip}","window":"1m","max_events":10,"match":[{"path":["/api/*"]},{"method":["POST"],"not":[{"header":{"X-Internal":["1"]}}]}]},"login":{"key":"{http.request.remote.host}","window":"10m","max_events":5,"match":[{"path":["/login"]}]}}`),
+		"window 1d, 10000":   rlRoute(rlZone(`"key":"k","window":"1d","max_events":10000`)),
+		"window 24h in ns":   rlRoute(rlZone(`"key":"k","window":86400000000000,"max_events":1`)),
+		"key remote.host":    rlRoute(rlZone(`"key":"{http.request.remote.host}","window":"1m","max_events":10`)),
+		"key mixed":          rlRoute(rlZone(`"key":"api:{http.request.remote.host}/{http.vars.client_ip}","window":"1m","max_events":10`)),
+		// Round 3 controls: 8 zones within 10,000; one name in two
+		// handlers counts once, at its largest max_events.
+		"8 zones":              rlRoute(`"rate_limits":{"z1":{"window":"1m","max_events":1250},"z2":{"window":"1m","max_events":1250},"z3":{"window":"1m","max_events":1250},"z4":{"window":"1m","max_events":1250},"z5":{"window":"1m","max_events":1250},"z6":{"window":"1m","max_events":1250},"z7":{"window":"1m","max_events":1250},"z8":{"window":"1m","max_events":1250}}`),
+		"one name twice":       `{"match":[{"host":["rl.alice.test"]}],"handle":[{"handler":"rate_limit","rate_limits":{"a":{"window":"1m","max_events":10000}}},{"handler":"subroute","routes":[{"handle":[{"handler":"rate_limit","rate_limits":{"a":{"window":"1m","max_events":6000}}}]}]}]}`,
 		"key empty":            rlRoute(rlZone(`"key":"","window":"1m","max_events":10`)),
 		"key absent":           rlRoute(rlZone(`"window":"1m","max_events":10`)),
 		"vars other names":     `{"match":[{"host":["rl.alice.test"]}],"handle":[{"handler":"vars","tier":"gold","Client_Ip_Note":"x"},{"handler":"rate_limit",` + rlZone(rlOKZone) + `}]}`,
@@ -440,6 +451,8 @@ func TestTenantRateLimitStoredRowsHeld(t *testing.T) {
 	held := map[string]string{
 		"repro":  zone("repro", `"key":"{http.request.body}","window":"100000d","max_events":1`),
 		"key":    zone("key", `"key":"{http.request.header.X-Id}","window":"1m","max_events":10`),
+		"host":   zone("host", `"key":"{http.request.host}","window":"1m","max_events":10`),
+		"sum":    `{"match":[{"host":["sum.alice.test"]}],"handle":[{"handler":"rate_limit","rate_limits":{"a":{"window":"1m","max_events":10000},"b":{"window":"1m","max_events":10000}}},{"handler":"static_response","body":"probe-sum"}]}`,
 		"uri":    zone("uri", `"key":"{http.request.uri}","window":"1m","max_events":1000000`),
 		"events": zone("events", `"key":"{http.vars.client_ip}","window":"1m","max_events":10001`),
 		"window": zone("window", `"key":"{http.vars.client_ip}","window":"25h","max_events":10`),
@@ -669,5 +682,126 @@ func TestTenantExpressionDataKeysNotChecked(t *testing.T) {
 	// A field named expression (not a data key) is still checked.
 	if why := e.s.tenantRouteViolation(mustJSON(t, `{"match":[{"host":["s.alice.test"]}],"handle":[{"handler":"tracing","span":"s","expression":"`+notCEL+`"}]}`)); why == "" {
 		t.Error("a handler field named expression is not checked")
+	}
+}
+
+// T-1088 round 3 item 1, the reviewer's repro: one route with 20,000 zones
+// of max_events 10,000 and no key (1.2 MB) passed every check, and its first
+// request took 4.7 GB of heap. It is refused at save.
+func TestTenantRateLimitManyZonesRefused(t *testing.T) {
+	e := newSecEnv(t)
+	var b strings.Builder
+	b.WriteString(`{"match":[{"host":["many.alice.test"]}],"handle":[{"handler":"rate_limit","rate_limits":{`)
+	for i := 0; i < 20000; i++ {
+		if i > 0 {
+			b.WriteString(",")
+		}
+		fmt.Fprintf(&b, `"tenant-zone-%05d":{"max_events":10000,"window":"24h"}`, i)
+	}
+	b.WriteString(`}},{"handler":"static_response","body":"many"}]}`)
+	js := b.String()
+	if len(js) < 1<<20 {
+		t.Fatalf("the repro route is %d bytes, want about 1.2 MB", len(js))
+	}
+	rec := e.apiJSON(t, "alice", http.MethodPost, "/api/v1/raw-routes", map[string]any{"label": "many", "json_data": js, "enabled": true})
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "at most 8 rate_limit zones") {
+		t.Errorf("API save of 20,000 zones: status %d: %.300s", rec.Code, rec.Body.String())
+	}
+	if n := rawRouteCount(t, e); n != 0 {
+		t.Errorf("%d route(s) stored", n)
+	}
+}
+
+// T-1088 round 3 item 1: an account's zones on a server together allow at
+// most 100,000 requests per window, its per-host rate limits included. Over
+// it, the newest rows that add to the total are held at sync and recorded
+// with the reason; the oldest are kept. Other accounts and administrators
+// are not affected.
+func TestTenantRateLimitAccountBudget(t *testing.T) {
+	e := newSecEnv(t)
+	alice, bob := e.ids["alice"], e.ids["bob"]
+	raw := func(owner int64, label, zones string) int64 {
+		t.Helper()
+		id, err := models.CreateRawRoute(e.db, 1, owner, &models.RawRoute{Label: label, Enabled: true,
+			JSONData: `{"match":[{"host":["` + label + `.test"]}],"handle":[{"handler":"rate_limit","rate_limits":{` + zones + `}},{"handler":"static_response","body":"probe-` + label + `"}]}`})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	zone := func(name string, n int) string {
+		return fmt.Sprintf(`"%s":{"key":"{http.vars.client_ip}","window":"1h","max_events":%d}`, name, n)
+	}
+	// Oldest: alice's proxy host with a per-host rate limit of 10,000.
+	ph, err := models.CreateProxyHost(e.db, 1, alice, &models.ProxyHost{Domains: "ph.alice.test", ForwardScheme: "http", ForwardHost: "203.0.113.80", ForwardPort: 80, Enabled: true,
+		RateLimitEnabled: true, RateLimitEvents: 10000, RateLimitWindowSec: 60})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Then nine Advanced routes of 10,000 each: 100,000 with the host.
+	var aliceRaw []int64
+	for i := 1; i <= 9; i++ {
+		aliceRaw = append(aliceRaw, raw(alice, fmt.Sprintf("a%d.alice", i), zone(fmt.Sprintf("z%d", i), 10000)))
+	}
+	// One more of 10,000 (over: held), and a newer one that only names an
+	// older route's zone (adds nothing: kept).
+	over := raw(alice, "over.alice", zone("zover", 10000))
+	shared := raw(alice, "shared.alice", zone("z1", 10000))
+	// Bob and the administrator are counted on their own / not at all.
+	var bobRaw []int64
+	for i := 1; i <= 5; i++ {
+		bobRaw = append(bobRaw, raw(bob, fmt.Sprintf("b%d.bob", i), zone("z", 9000)+","+zone("y", 1)))
+	}
+	var admHosts []int64
+	for i := 1; i <= 12; i++ {
+		raw(0, fmt.Sprintf("adm%d.example", i), zone(fmt.Sprintf("z%d", i), 10000))
+		id, err := models.CreateProxyHost(e.db, 1, 0, &models.ProxyHost{Domains: fmt.Sprintf("admph%d.example.test", i), ForwardScheme: "http", ForwardHost: "10.0.0.90", ForwardPort: 8080, Enabled: true,
+			RateLimitEnabled: true, RateLimitEvents: 1000000, RateLimitWindowSec: 60})
+		if err != nil {
+			t.Fatal(err)
+		}
+		admHosts = append(admHosts, id)
+	}
+
+	pushed := pushedRequests(t, e)
+	if strings.Contains(pushed, "probe-over.alice") {
+		t.Error("alice's newest route over the budget was deployed")
+	}
+	for _, want := range []string{"probe-a1.alice", "probe-a9.alice", "probe-shared.alice", "probe-b5.bob", "probe-adm12.example", tenantRateLimitZonePrefix(alice) + fmt.Sprintf("caddyui_rl_%d", ph)} {
+		if !strings.Contains(pushed, want) {
+			t.Errorf("%s is not deployed", want)
+		}
+	}
+	for _, id := range admHosts {
+		if !strings.Contains(pushed, fmt.Sprintf(`"caddyui_rl_%d"`, id)) {
+			t.Errorf("the administrator's proxy host %d is not deployed", id)
+		}
+	}
+	acts, _ := models.ListActivity(e.db, 1, 500)
+	reasons := map[string]string{}
+	for _, a := range acts {
+		if a.Action == "tenant_route_skipped" {
+			reasons[a.Target] = a.Detail
+		}
+	}
+	if why := reasons["raw:"+strconv.FormatInt(over, 10)]; !strings.Contains(why, "100,000 requests per window") {
+		t.Errorf("alice's held route: activity %q, want the budget reason", why)
+	}
+	for _, id := range append(append([]int64{shared}, aliceRaw...), bobRaw...) {
+		if why, ok := reasons["raw:"+strconv.FormatInt(id, 10)]; ok {
+			t.Errorf("raw %d held: %s", id, why)
+		}
+	}
+	if why, ok := reasons["proxy:"+strconv.FormatInt(ph, 10)]; ok {
+		t.Errorf("alice's oldest row, the proxy host, held: %s", why)
+	}
+
+	// The budget counts the per-host rate limit: without the host, alice's
+	// routes fit.
+	if on, err := models.ToggleProxyHost(e.db, ph); err != nil || on {
+		t.Fatalf("toggle: on=%v err=%v", on, err)
+	}
+	if pushed := pushedRequests(t, e); !strings.Contains(pushed, "probe-over.alice") {
+		t.Error("with alice's proxy host disabled, her routes fit and the last one is still held")
 	}
 }

@@ -5537,7 +5537,7 @@ func (s *Server) buildMergedRoutesG(g *tenantGuard, proxies []models.ProxyHost, 
 			// timeout), the host keeps the output the same config last
 			// adapted to in this process, if there is one; else it, too,
 			// answers 503 until the config adapts.
-			h, overrides, why, transient := s.syncAdaptProxyAdvanced(p)
+			h, overrides, why, transient := g.syncAdaptProxyAdvanced(s, p)
 			if why != "" && transient {
 				h, overrides, ok := s.advancedGoodFor(p)
 				if ok {
@@ -5831,6 +5831,11 @@ func (s *Server) tenantSafeRawEntries(g *tenantGuard, rr models.RawRoute) []any 
 	// rules count imports at their expanded size, so an over-budget row is
 	// not deployed either.
 	ref := tenantRowRef{models.FleetResourceRawRoute, rr.ID, "advanced route " + rr.Label, rr.OwnerID}
+	// T-1088 round 3: held for its account's rate-limit budget.
+	if g.rateBudgetHeld(ref) {
+		s.noteTenantRouteStateIf(g, ref, tenantStateRateBudget)
+		return nil
+	}
 	if strings.TrimSpace(rr.CaddyfileSrc) != "" && s.tenantOwnTextViolation(rr.CaddyfileSrc) != "" {
 		log.Printf("caddy sync: advanced route id=%d skipped, its Caddyfile is not allowed for a non-admin owner", rr.ID)
 		s.noteTenantRouteStateIf(g, ref, tenantStateSkipped)
