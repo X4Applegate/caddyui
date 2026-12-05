@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/X4Applegate/caddyui/internal/netclass"
 )
 
 // Analytics insight queries added for issue #145: latency percentiles and
@@ -31,6 +33,8 @@ type InsightFilter struct {
 	// UASearch matches a substring of the user agent, case-insensitively.
 	UASearch string
 	ServerID int64
+	// Net is the LAN / WAN / All filter (issue #213).
+	Net netclass.Filter
 	// Scoped limits the filter to OnlyHosts (exact names or "*.example.com"
 	// wildcards): the hosts a non-admin may see. Scoped with no hosts matches
 	// nothing. Without it, a viewer's search with no host picked counted
@@ -77,6 +81,7 @@ func (f InsightFilter) where() (string, []any) {
 		b.WriteString(clause)
 		args = append(args, serverArgs...)
 	}
+	b.WriteString(netMatchClause(f.Net))
 	if f.Scoped {
 		var alts []string
 		for _, h := range f.OnlyHosts {

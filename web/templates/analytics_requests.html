@@ -12,9 +12,12 @@
   </a>
 </div>
 
-<div class="mb-6">
-  <h1 class="text-2xl font-semibold tracking-tight text-ink-900">Request explorer</h1>
-  <p class="text-sm text-ink-500 mt-1">Filter traffic by host, response status, user agent, path or client, over any window.</p>
+<div class="mb-6 flex items-start justify-between gap-6 flex-wrap">
+  <div>
+    <h1 class="text-2xl font-semibold tracking-tight text-ink-900">Request explorer</h1>
+    <p class="text-sm text-ink-500 mt-1">Filter traffic by host, response status, user agent, path or client, over any window.</p>
+  </div>
+  {{template "net_filter" (dict "Root" $ "Live" false)}}
 </div>
 
 {{if .Error}}

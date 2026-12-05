@@ -36,6 +36,7 @@
       <option value="4">4xx</option>
       <option value="5">5xx</option>
     </select>
+    {{template "net_filter" (dict "Root" $ "Live" true)}}
     <span id="row-count" class="text-xs text-gray-500 dark:text-gray-400 ml-auto">{{t $ "page.live_traffic.0_rows"}}</span>
   </div>
 
@@ -58,7 +59,7 @@
       <tbody id="traffic-tbody" class="divide-y divide-gray-100 dark:divide-gray-800 font-mono text-xs">
         {{range .Events}}
         <tr class="hover:bg-gray-50 dark:hover:bg-gray-800/40 transition-colors event-row"
-            data-id="{{.ID}}" data-host="{{.Host}}" data-status="{{.Status}}" data-server-id="{{.ServerID}}">
+            data-id="{{.ID}}" data-host="{{.Host}}" data-status="{{.Status}}" data-server-id="{{.ServerID}}" data-lan="{{if .ClientLAN}}1{{else}}0{{end}}">
           <td class="px-4 py-2.5 text-gray-500 dark:text-gray-400 whitespace-nowrap">{{fmtIn .TS "2006-01-02 15:04:05"}}</td>
           <td class="px-4 py-2.5 text-gray-600 dark:text-gray-300 whitespace-nowrap">{{if .ServerName}}{{.ServerName}}{{else if .ServerID}}Server {{.ServerID}}{{else}}Legacy / unknown{{end}}</td>
           <td class="px-4 py-2.5">
@@ -126,6 +127,7 @@
     if (id > cursor) cursor = id;
   });
   if (cleared > cursor) cursor = cleared;
+  applyFilters();
   updateCount();
 
   function updateCount() {
@@ -192,6 +194,7 @@
     tr.dataset.status = String(e.status);
     tr.dataset.id = String(e.id);
     tr.dataset.serverId = String(e.server_id || 0);
+    tr.dataset.lan = e.lan ? '1' : '0';
     tr.innerHTML = `
       <td class="px-4 py-2.5 text-gray-500 dark:text-gray-400 whitespace-nowrap">${fmtTime(e.ts)}</td>
       <td class="px-4 py-2.5 text-gray-600 dark:text-gray-300 whitespace-nowrap">${esc(e.server_name || (e.server_id ? 'Server ' + e.server_id : 'Legacy / unknown'))}</td>
@@ -215,6 +218,10 @@
     let show = true;
     if (hostFilter && !host.includes(hostFilter)) show = false;
     if (statusFilter && Math.floor(status / 100) !== parseInt(statusFilter, 10)) show = false;
+    // Issue #213: LAN / WAN toggle (net_filter in layout.html).
+    const net = window.caddyuiNetFilter || '';
+    if (net === 'lan' && tr.dataset.lan !== '1') show = false;
+    if (net === 'wan' && tr.dataset.lan === '1') show = false;
     tr.style.display = show ? '' : 'none';
   }
 
@@ -224,6 +231,7 @@
 
   filterHost.addEventListener('input', applyFilters);
   filterStatus.addEventListener('change', applyFilters);
+  document.addEventListener('caddyui:netfilter', () => { applyFilters(); updateCount(); });
 
   function connect() {
     if (es) es.close();

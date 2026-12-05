@@ -21,6 +21,7 @@ import (
 	"github.com/X4Applegate/caddyui/internal/auth"
 	"github.com/X4Applegate/caddyui/internal/caddy"
 	"github.com/X4Applegate/caddyui/internal/models"
+	"github.com/X4Applegate/caddyui/internal/netclass"
 )
 
 // Settings-table keys for the visitor-analytics feature. All values
@@ -381,6 +382,11 @@ func (s *Server) scopedHostsForAnalytics(u *models.User, serverID int64) ([]stri
 // analyticsServerScope resolves the inline server filter. Bare analytics
 // pages follow the globally selected server; an explicit "all" requests the
 // cross-fleet view.
+func analyticsNetScope(r *http.Request) netclass.Filter {
+	return netclass.ParseFilter(r.URL.Query().Get("net"))
+}
+
+// analyticsServerScope resolves the inline server filter (see above).
 func (s *Server) analyticsServerScope(r *http.Request) int64 {
 	if !r.URL.Query().Has("server") {
 		return s.currentServerID(r)
@@ -410,6 +416,8 @@ func (s *Server) getAnalytics(w http.ResponseWriter, r *http.Request) {
 	// ?server=all (or ?server=0 for back-compat with old bookmarks)
 	// still gets you the cross-fleet view.
 	serverScopeID := s.analyticsServerScope(r)
+	netScope := analyticsNetScope(r)
+	scope := models.AccessScope(serverScopeID, netScope)
 
 	allowedHosts, err := s.scopedHostsForAnalytics(u, serverScopeID)
 	if err != nil {
@@ -447,44 +455,44 @@ func (s *Server) getAnalytics(w http.ResponseWriter, r *http.Request) {
 	)
 	if !scoped {
 		var err2 error
-		todayTotals, err2 = models.AccessTotalsSince(s.DB, todayStart, "", serverScopeID)
+		todayTotals, err2 = models.AccessTotalsSince(s.DB, todayStart, "", scope...)
 		if err2 != nil {
 			log.Printf("analytics: AccessTotalsSince(today): %v", err2)
 		}
-		sevenTotals, err2 = models.AccessTotalsSince(s.DB, sevenDaysAgo, "", serverScopeID)
+		sevenTotals, err2 = models.AccessTotalsSince(s.DB, sevenDaysAgo, "", scope...)
 		if err2 != nil {
 			log.Printf("analytics: AccessTotalsSince(7d): %v", err2)
 		}
-		liveVisitors, err2 = models.AccessLiveVisitors(s.DB, 5*time.Minute, serverScopeID)
+		liveVisitors, err2 = models.AccessLiveVisitors(s.DB, 5*time.Minute, scope...)
 		if err2 != nil {
 			log.Printf("analytics: AccessLiveVisitors: %v", err2)
 		}
 	} else {
 		for _, h := range allowedHosts {
-			t1, _ := models.AccessTotalsSince(s.DB, todayStart, h, serverScopeID)
+			t1, _ := models.AccessTotalsSince(s.DB, todayStart, h, scope...)
 			todayTotals.Views += t1.Views
 			todayTotals.Visitors += t1.Visitors
-			t7, _ := models.AccessTotalsSince(s.DB, sevenDaysAgo, h, serverScopeID)
+			t7, _ := models.AccessTotalsSince(s.DB, sevenDaysAgo, h, scope...)
 			sevenTotals.Views += t7.Views
 			sevenTotals.Visitors += t7.Visitors
 		}
 		// Live: distinct IPs across owned hosts. Per-host counts aren't
 		// additive (an IP visiting two hosts would double-count), so we
 		// union in code rather than sum.
-		liveVisitors = s.liveVisitorsAcrossHosts(allowedHosts, 5*time.Minute, serverScopeID)
+		liveVisitors = s.liveVisitorsAcrossHosts(allowedHosts, 5*time.Minute, scope...)
 	}
 
 	// Per-host table: top 50 by views in last 7 days.
 	var hostRows []models.HostStats
 	if !scoped {
 		var err2 error
-		hostRows, err2 = models.TopHostsSince(s.DB, sevenDaysAgo, 50, serverScopeID)
+		hostRows, err2 = models.TopHostsSince(s.DB, sevenDaysAgo, 50, scope...)
 		if err2 != nil {
 			log.Printf("analytics: TopHostsSince: %v", err2)
 		}
 	} else {
 		var err2 error
-		hostRows, err2 = models.HostStatsForHosts(s.DB, sevenDaysAgo, allowedHosts, serverScopeID)
+		hostRows, err2 = models.HostStatsForHosts(s.DB, sevenDaysAgo, allowedHosts, scope...)
 		if err2 != nil {
 			log.Printf("analytics: HostStatsForHosts: %v", err2)
 		}
@@ -495,7 +503,7 @@ func (s *Server) getAnalytics(w http.ResponseWriter, r *http.Request) {
 	var rawBuckets []models.HourlyBucket
 	if !scoped {
 		var err2 error
-		rawBuckets, err2 = models.AccessBuckets(s.DB, twentyFourHoursAgo, now, bucketSec, "", serverScopeID)
+		rawBuckets, err2 = models.AccessBuckets(s.DB, twentyFourHoursAgo, now, bucketSec, "", scope...)
 		if err2 != nil {
 			log.Printf("analytics: AccessBuckets(unscoped): %v", err2)
 		}
@@ -504,7 +512,7 @@ func (s *Server) getAnalytics(w http.ResponseWriter, r *http.Request) {
 		// single host string, so loop and merge by hour.
 		merged := make(map[int64]models.HourlyBucket)
 		for _, h := range allowedHosts {
-			bs, _ := models.AccessBuckets(s.DB, twentyFourHoursAgo, now, bucketSec, h, serverScopeID)
+			bs, _ := models.AccessBuckets(s.DB, twentyFourHoursAgo, now, bucketSec, h, scope...)
 			for _, b := range bs {
 				key := b.Hour.Unix()
 				m := merged[key]
@@ -526,16 +534,16 @@ func (s *Server) getAnalytics(w http.ResponseWriter, r *http.Request) {
 	if scoped {
 		mixHosts = allowedHosts
 	}
-	mainStatusMix := s.statusMixByBucket(twentyFourHoursAgo, now, bucketSec, mixHosts, serverScopeID)
+	mainStatusMix := s.statusMixByBucket(twentyFourHoursAgo, now, bucketSec, mixHosts, serverScopeID, netScope)
 
 	// Bandwidth (bytes_out) sparkline — same window and bucket as request sparkline.
 	var bwBuckets []models.BandwidthBucket
 	if !scoped {
-		bwBuckets, _ = models.BandwidthBuckets(s.DB, twentyFourHoursAgo, now, bucketSec, "", serverScopeID)
+		bwBuckets, _ = models.BandwidthBuckets(s.DB, twentyFourHoursAgo, now, bucketSec, "", scope...)
 	} else {
 		bwMap := make(map[int64]models.BandwidthBucket)
 		for _, h := range allowedHosts {
-			bs, _ := models.BandwidthBuckets(s.DB, twentyFourHoursAgo, now, bucketSec, h, serverScopeID)
+			bs, _ := models.BandwidthBuckets(s.DB, twentyFourHoursAgo, now, bucketSec, h, scope...)
 			for _, b := range bs {
 				key := b.Hour.Unix()
 				m := bwMap[key]
@@ -566,13 +574,13 @@ func (s *Server) getAnalytics(w http.ResponseWriter, r *http.Request) {
 	var statusBuckets models.StatusBuckets
 	if !scoped {
 		var err2 error
-		statusBuckets, err2 = models.StatusBucketsSince(s.DB, sevenDaysAgo, "", serverScopeID)
+		statusBuckets, err2 = models.StatusBucketsSince(s.DB, sevenDaysAgo, "", scope...)
 		if err2 != nil {
 			log.Printf("analytics: StatusBucketsSince(unscoped): %v", err2)
 		}
 	} else {
 		for _, h := range allowedHosts {
-			b, err2 := models.StatusBucketsSince(s.DB, sevenDaysAgo, h, serverScopeID)
+			b, err2 := models.StatusBucketsSince(s.DB, sevenDaysAgo, h, scope...)
 			if err2 != nil {
 				log.Printf("analytics: StatusBucketsSince(%s): %v", h, err2)
 				continue
@@ -642,6 +650,7 @@ func (s *Server) getAnalytics(w http.ResponseWriter, r *http.Request) {
 		// selected when nothing's been picked.
 		"AllServers":       allServers,
 		"SelectedServerID": serverScopeID,
+		"NetFilter":        netScope.String(),
 		"Section":          "analytics",
 	})
 }
@@ -658,6 +667,8 @@ func (s *Server) getAnalyticsHost(w http.ResponseWriter, r *http.Request) {
 	u := s.currentUser(r)
 	isAdmin := u != nil && u.Role == models.RoleAdmin
 	serverScopeID := s.analyticsServerScope(r)
+	netScope := analyticsNetScope(r)
+	scope := models.AccessScope(serverScopeID, netScope)
 	if !isAdmin {
 		allowed, err := s.scopedHostsForAnalytics(u, serverScopeID)
 		if err != nil {
@@ -696,8 +707,8 @@ func (s *Server) getAnalyticsHost(w http.ResponseWriter, r *http.Request) {
 	prevSince := since.Add(-window) // start of previous period
 	prevTo := since                 // = start of current period
 
-	totals, _ := models.AccessTotalsBetween(s.DB, since, now, host, serverScopeID)
-	prevTotals, _ := models.AccessTotalsBetween(s.DB, prevSince, prevTo, host, serverScopeID)
+	totals, _ := models.AccessTotalsBetween(s.DB, since, now, host, scope...)
+	prevTotals, _ := models.AccessTotalsBetween(s.DB, prevSince, prevTo, host, scope...)
 
 	var viewsChange, visitorsChange int
 	var viewsUp, visitorsUp bool
@@ -723,34 +734,34 @@ func (s *Server) getAnalyticsHost(w http.ResponseWriter, r *http.Request) {
 	if visitorsChangeAbs < 0 {
 		visitorsChangeAbs = -visitorsChangeAbs
 	}
-	paths, _ := models.TopPaths(s.DB, since, host, 20, serverScopeID)
-	clients, _ := models.TopClientIPs(s.DB, since, host, 20, serverScopeID)
-	status, _ := models.StatusBucketsSince(s.DB, since, host, serverScopeID)
-	rtStats, err2 := models.ResponseTimeSince(s.DB, since, host, serverScopeID)
+	paths, _ := models.TopPaths(s.DB, since, host, 20, scope...)
+	clients, _ := models.TopClientIPs(s.DB, since, host, 20, scope...)
+	status, _ := models.StatusBucketsSince(s.DB, since, host, scope...)
+	rtStats, err2 := models.ResponseTimeSince(s.DB, since, host, scope...)
 	if err2 != nil {
 		log.Printf("analytics: ResponseTimeSince(%s): %v", host, err2)
 	}
-	bandwidth, err3 := models.BandwidthSince(s.DB, since, host, serverScopeID)
+	bandwidth, err3 := models.BandwidthSince(s.DB, since, host, scope...)
 	if err3 != nil {
 		log.Printf("analytics: BandwidthSince(%s): %v", host, err3)
 	}
-	errorPaths, err4 := models.TopErrorPaths(s.DB, since, host, 15, serverScopeID)
+	errorPaths, err4 := models.TopErrorPaths(s.DB, since, host, 15, scope...)
 	if err4 != nil {
 		log.Printf("analytics: TopErrorPaths(%s): %v", host, err4)
 	}
 	// issue #94: exact status-code + path breakdown, so "1200 4xx" becomes
 	// "404 /wp-login.php ×840" — what is actually failing/being probed.
-	errorDetails, err5 := models.TopErrorDetails(s.DB, since, host, 15, serverScopeID)
+	errorDetails, err5 := models.TopErrorDetails(s.DB, since, host, 15, scope...)
 	if err5 != nil {
 		log.Printf("analytics: TopErrorDetails(%s): %v", host, err5)
 	}
-	browsers, _ := models.TopBrowsers(s.DB, since, host, 8, serverScopeID)
+	browsers, _ := models.TopBrowsers(s.DB, since, host, 8, scope...)
 
 	bucketSec := int64(3600) // 1h buckets regardless of window — keeps the
 	if window >= 30*24*time.Hour {
 		bucketSec = 86400 // ...except 30d+ views where hourly would be 720 bars.
 	}
-	rawBuckets, _ := models.AccessBuckets(s.DB, since, now, bucketSec, host, serverScopeID)
+	rawBuckets, _ := models.AccessBuckets(s.DB, since, now, bucketSec, host, scope...)
 	buckets := fillBuckets(rawBuckets, since, now, bucketSec)
 
 	// v2.66.0 (issue #145): the extra dimensions the reporter was having to
@@ -758,13 +769,13 @@ func (s *Server) getAnalyticsHost(w http.ResponseWriter, r *http.Request) {
 	// (TopBrowsers above only buckets them into Chrome/Firefox/…), the full
 	// latency picture, and the per-bucket status mix so the request chart can
 	// be coloured by response class.
-	insight := models.InsightFilter{From: since, Host: host, ServerID: serverScopeID}
+	insight := models.InsightFilter{From: since, Host: host, ServerID: serverScopeID, Net: netScope}
 	hostAgents, _ := models.HostUserAgents(s.DB, insight, 12)
 	latency, errLat := models.LatencySummary(s.DB, insight)
 	if errLat != nil {
 		log.Printf("analytics: LatencySummary(%s): %v", host, errLat)
 	}
-	mixByBucket := s.statusMixByBucket(since, now, bucketSec, []string{host}, serverScopeID)
+	mixByBucket := s.statusMixByBucket(since, now, bucketSec, []string{host}, serverScopeID, netScope)
 	serverScopeName := "All servers"
 	if serverScopeID > 0 {
 		serverScopeName = fmt.Sprintf("Server %d", serverScopeID)
@@ -778,6 +789,7 @@ func (s *Server) getAnalyticsHost(w http.ResponseWriter, r *http.Request) {
 		"IsAdmin":           isAdmin,
 		"Host":              host,
 		"SelectedServerID":  serverScopeID,
+		"NetFilter":         netScope.String(),
 		"ServerScopeName":   serverScopeName,
 		"Window":            window,
 		"WindowLabel":       formatWindow(window),
@@ -815,9 +827,13 @@ type analyticsScope struct {
 	IsAdmin         bool
 	ServerScopeID   int64
 	ServerScopeName string
-	Window          time.Duration
-	Since           time.Time
-	Now             time.Time
+	// Net is the LAN / WAN / All filter and Scope the matching trailing
+	// argument list for the models.* drill-down queries (issue #213).
+	Net    netclass.Filter
+	Scope  []int64
+	Window time.Duration
+	Since  time.Time
+	Now    time.Time
 }
 
 // resolveAnalyticsScope validates the {host} URL param, authorizes the caller
@@ -832,6 +848,8 @@ func (s *Server) resolveAnalyticsScope(w http.ResponseWriter, r *http.Request) (
 	u := s.currentUser(r)
 	isAdmin := u != nil && u.Role == models.RoleAdmin
 	serverScopeID := s.analyticsServerScope(r)
+	netScope := analyticsNetScope(r)
+	scope := models.AccessScope(serverScopeID, netScope)
 	if !isAdmin {
 		allowed, err := s.scopedHostsForAnalytics(u, serverScopeID)
 		if err != nil {
@@ -872,6 +890,8 @@ func (s *Server) resolveAnalyticsScope(w http.ResponseWriter, r *http.Request) (
 		IsAdmin:         isAdmin,
 		ServerScopeID:   serverScopeID,
 		ServerScopeName: serverScopeName,
+		Net:             netScope,
+		Scope:           scope,
 		Window:          window,
 		Since:           now.Add(-window),
 		Now:             now,
@@ -886,7 +906,7 @@ func (s *Server) resolveAnalyticsScope(w http.ResponseWriter, r *http.Request) (
 // the chart above their own hosts would be coloured by everyone's errors.
 //
 // v2.68.2 (issue #145 follow-up).
-func (s *Server) statusMixByBucket(from, to time.Time, bucketSec int64, hosts []string, serverID int64) map[int64]models.StatusMixBucket {
+func (s *Server) statusMixByBucket(from, to time.Time, bucketSec int64, hosts []string, serverID int64, net netclass.Filter) map[int64]models.StatusMixBucket {
 	out := map[int64]models.StatusMixBucket{}
 	add := func(buckets []models.StatusMixBucket) {
 		for _, b := range buckets {
@@ -902,7 +922,7 @@ func (s *Server) statusMixByBucket(from, to time.Time, bucketSec int64, hosts []
 		}
 	}
 	if hosts == nil {
-		mix, err := models.StatusMixBuckets(s.DB, models.InsightFilter{From: from, To: to, ServerID: serverID}, bucketSec)
+		mix, err := models.StatusMixBuckets(s.DB, models.InsightFilter{From: from, To: to, ServerID: serverID, Net: net}, bucketSec)
 		if err != nil {
 			log.Printf("analytics: StatusMixBuckets(unscoped): %v", err)
 		}
@@ -910,7 +930,7 @@ func (s *Server) statusMixByBucket(from, to time.Time, bucketSec int64, hosts []
 		return out
 	}
 	for _, h := range hosts {
-		mix, _ := models.StatusMixBuckets(s.DB, models.InsightFilter{From: from, To: to, Host: h, ServerID: serverID}, bucketSec)
+		mix, _ := models.StatusMixBuckets(s.DB, models.InsightFilter{From: from, To: to, Host: h, ServerID: serverID, Net: net}, bucketSec)
 		add(mix)
 	}
 	return out
@@ -929,11 +949,11 @@ func (s *Server) getAnalyticsVisitor(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/analytics/"+sc.Host, http.StatusSeeOther)
 		return
 	}
-	views, _ := models.VisitorTotals(s.DB, sc.Since, sc.Host, ip, sc.ServerScopeID)
-	paths, _ := models.VisitorPaths(s.DB, sc.Since, sc.Host, ip, 30, sc.ServerScopeID)
-	status, _ := models.VisitorStatusBuckets(s.DB, sc.Since, sc.Host, ip, sc.ServerScopeID)
-	errorDetails, _ := models.VisitorErrorDetails(s.DB, sc.Since, sc.Host, ip, 20, sc.ServerScopeID)
-	agents, _ := models.VisitorUserAgents(s.DB, sc.Since, sc.Host, ip, 10, sc.ServerScopeID)
+	views, _ := models.VisitorTotals(s.DB, sc.Since, sc.Host, ip, sc.Scope...)
+	paths, _ := models.VisitorPaths(s.DB, sc.Since, sc.Host, ip, 30, sc.Scope...)
+	status, _ := models.VisitorStatusBuckets(s.DB, sc.Since, sc.Host, ip, sc.Scope...)
+	errorDetails, _ := models.VisitorErrorDetails(s.DB, sc.Since, sc.Host, ip, 20, sc.Scope...)
+	agents, _ := models.VisitorUserAgents(s.DB, sc.Since, sc.Host, ip, 10, sc.Scope...)
 
 	s.render(w, r, "analytics_visitor.html", map[string]any{
 		"User":             sc.User,
@@ -941,6 +961,7 @@ func (s *Server) getAnalyticsVisitor(w http.ResponseWriter, r *http.Request) {
 		"Host":             sc.Host,
 		"ClientIP":         ip,
 		"SelectedServerID": sc.ServerScopeID,
+		"NetFilter":        sc.Net.String(),
 		"ServerScopeName":  sc.ServerScopeName,
 		"Window":           sc.Window,
 		"WindowLabel":      formatWindow(sc.Window),
@@ -968,9 +989,9 @@ func (s *Server) getAnalyticsPath(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/analytics/"+sc.Host, http.StatusSeeOther)
 		return
 	}
-	totals, _ := models.PathTotals(s.DB, sc.Since, sc.Host, path, sc.ServerScopeID)
-	clients, _ := models.PathClients(s.DB, sc.Since, sc.Host, path, 30, sc.ServerScopeID)
-	status, _ := models.PathStatusBuckets(s.DB, sc.Since, sc.Host, path, sc.ServerScopeID)
+	totals, _ := models.PathTotals(s.DB, sc.Since, sc.Host, path, sc.Scope...)
+	clients, _ := models.PathClients(s.DB, sc.Since, sc.Host, path, 30, sc.Scope...)
+	status, _ := models.PathStatusBuckets(s.DB, sc.Since, sc.Host, path, sc.Scope...)
 
 	s.render(w, r, "analytics_path.html", map[string]any{
 		"User":             sc.User,
@@ -978,6 +999,7 @@ func (s *Server) getAnalyticsPath(w http.ResponseWriter, r *http.Request) {
 		"Host":             sc.Host,
 		"Path":             path,
 		"SelectedServerID": sc.ServerScopeID,
+		"NetFilter":        sc.Net.String(),
 		"ServerScopeName":  sc.ServerScopeName,
 		"Window":           sc.Window,
 		"WindowLabel":      formatWindow(sc.Window),
@@ -1005,10 +1027,10 @@ func (s *Server) getAnalyticsStatus(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/analytics/"+sc.Host, http.StatusSeeOther)
 		return
 	}
-	totals, _ := models.StatusClassTotals(s.DB, sc.Since, sc.Host, class, sc.ServerScopeID)
-	codes, _ := models.StatusClassCodes(s.DB, sc.Since, sc.Host, class, 20, sc.ServerScopeID)
-	paths, _ := models.StatusClassPaths(s.DB, sc.Since, sc.Host, class, 30, sc.ServerScopeID)
-	clients, _ := models.StatusClassClients(s.DB, sc.Since, sc.Host, class, 30, sc.ServerScopeID)
+	totals, _ := models.StatusClassTotals(s.DB, sc.Since, sc.Host, class, sc.Scope...)
+	codes, _ := models.StatusClassCodes(s.DB, sc.Since, sc.Host, class, 20, sc.Scope...)
+	paths, _ := models.StatusClassPaths(s.DB, sc.Since, sc.Host, class, 30, sc.Scope...)
+	clients, _ := models.StatusClassClients(s.DB, sc.Since, sc.Host, class, 30, sc.Scope...)
 
 	s.render(w, r, "analytics_status.html", map[string]any{
 		"User":             sc.User,
@@ -1017,6 +1039,7 @@ func (s *Server) getAnalyticsStatus(w http.ResponseWriter, r *http.Request) {
 		"Class":            class,
 		"ClassLabel":       label,
 		"SelectedServerID": sc.ServerScopeID,
+		"NetFilter":        sc.Net.String(),
 		"ServerScopeName":  sc.ServerScopeName,
 		"Window":           sc.Window,
 		"WindowLabel":      formatWindow(sc.Window),
@@ -1216,10 +1239,9 @@ func (s *Server) liveVisitorsAcrossHosts(hosts []string, window time.Duration, s
 		args = append(args, h)
 	}
 	q := `SELECT COUNT(DISTINCT client_ip) FROM access_events WHERE ts >= ? AND host IN (` + string(placeholders) + `)`
-	if len(serverIDs) > 0 && serverIDs[0] > 0 {
-		q += ` AND server_id = ?`
-		args = append(args, serverIDs[0])
-	}
+	clause, scopeArgs := models.ScopeMatchClause(serverIDs)
+	q += clause
+	args = append(args, scopeArgs...)
 	var n int
 	if err := s.DB.QueryRow(q, args...).Scan(&n); err != nil {
 		return 0
@@ -1512,7 +1534,7 @@ func (s *Server) exportAnalyticsCSV(w http.ResponseWriter, r *http.Request) {
 	}
 
 	since := time.Now().Add(-time.Duration(days) * 24 * time.Hour)
-	rows, err := models.ExportAccessEvents(s.DB, since, host, 50000, serverID)
+	rows, err := models.ExportAccessEvents(s.DB, since, host, 50000, models.AccessScope(serverID, analyticsNetScope(r))...)
 	if err != nil {
 		http.Error(w, err.Error(), 500)
 		return
