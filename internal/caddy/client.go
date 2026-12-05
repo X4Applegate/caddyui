@@ -1364,7 +1364,7 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 						"handler":     "static_response",
 						"status_code": 301,
 						"headers": map[string]any{
-							"Location": []any{"{http.regexp.capture.1}"},
+							"Location": []any{"{http.regexp.1}"}, // T-1090: unnamed path_regexp sets {http.regexp.1}
 						},
 					}},
 					"terminal": true,
@@ -2692,7 +2692,7 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 			"handler": "headers",
 			"request": map[string]any{
 				"set": map[string]any{
-					"X-Request-Hostname": []any{"{http.request.hostname}"},
+					"X-Request-Hostname": []any{"{http.request.host}"}, // T-1090: {http.request.hostname} does not exist
 				},
 			},
 		})
@@ -4180,23 +4180,13 @@ func BuildRedirectRoute(r models.RedirectionHost) map[string]any {
 	}
 	path := ""
 	if r.PreservePath {
-		// v2.9.230: redirect_strip_path_prefix — if set, drop the prefix
-		// from the captured path before composing Location. We use Caddy's
-		// re_replace placeholder via a regex that anchors at start. Falls
-		// back to plain {http.request.uri} when no prefix is configured.
-		if pfx := strings.TrimSpace(r.RedirectStripPathPrefix); pfx != "" {
-			// Caddy supports re.<name> placeholder if the URL has a regex
-			// matcher capturing it; without that we fall back to the
-			// path_regexp matcher in a wrapping subroute. Simpler: use
-			// {http.request.uri.path.replace} via path manipulation.
-			// Caddy's `path_regexp` matcher captures into {re.NAME.N}. To
-			// keep this simple and not require a matcher rewrite, we
-			// build the destination using a Caddy expression placeholder
-			// with the prefix stripped at runtime.
-			path = "{http.request.uri.path.suffix-after." + pfx + "}{http.request.uri.search}"
-		} else {
-			path = "{http.request.uri}"
-		}
+		// v2.9.230: redirect_strip_path_prefix. T-1090: the prefix is
+		// removed by a uri rewrite (whole path segments only) placed just
+		// before the host-wide redirect, so {http.request.uri} here is the
+		// stripped path plus ?query. v2.10.0-v2.69.4 used
+		// {http.request.uri.path.suffix-after.*}{http.request.uri.search},
+		// which Caddy does not know and sent as literal text.
+		path = "{http.request.uri}"
 	}
 	// v2.9.231: redirect_wildcard_subdomain — substitute first hostname
 	// label (the `*` part of *.old.com) into the destination if requested.
@@ -4392,6 +4382,11 @@ func BuildRedirectRoute(r models.RedirectionHost) map[string]any {
 
 	// The host-wide default redirect — runs after any per-path rules above
 	// fall through (or as the only handler when redirect_rules is empty).
+	if r.PreservePath {
+		if rw := stripPrefixRewrite(r.RedirectStripPathPrefix); rw != nil {
+			handlers = append(handlers, rw)
+		}
+	}
 	handlers = append(handlers, map[string]any{
 		"handler": "static_response",
 		"headers": map[string]any{
@@ -4404,6 +4399,27 @@ func BuildRedirectRoute(r models.RedirectionHost) map[string]any {
 		"match":    []any{map[string]any{"host": asIfaceStrings(domains)}},
 		"handle":   handlers,
 		"terminal": true,
+	}
+}
+
+// stripPrefixRewrite returns a rewrite handler that removes prefix from the
+// start of the request path, at a path-segment boundary only ("/old" strips
+// "/old" and "/old/x" but not "/older"), always leaving a path that starts
+// with "/". Nil when the prefix is empty or "/". T-1090.
+func stripPrefixRewrite(prefix string) map[string]any {
+	pfx := strings.TrimRight(strings.TrimSpace(prefix), "/")
+	if pfx == "" {
+		return nil
+	}
+	if !strings.HasPrefix(pfx, "/") {
+		pfx = "/" + pfx
+	}
+	return map[string]any{
+		"handler": "rewrite",
+		"path_regexp": []any{map[string]any{
+			"find":    "^" + regexp.QuoteMeta(pfx) + "(/|$)",
+			"replace": "/",
+		}},
 	}
 }
 
