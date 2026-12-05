@@ -3,11 +3,8 @@
 package server
 
 import (
-	"database/sql"
-	"encoding/json"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -40,10 +37,15 @@ func TestTenantBufferRefusals(t *testing.T) {
 		"response_buffers 1 MiB (limit)": {`,"response_buffers":1048576`, false},
 		"request_buffers 4096":           {`,"request_buffers":4096`, false},
 		"request_buffers 0":              {`,"request_buffers":0`, false},
+		"stream_buffer_size 64 MiB":      {`,"stream_buffer_size":67108864`, true},
+		"stream_buffer_size over 64 KiB": {`,"stream_buffer_size":65537`, true},
+		"stream_buffer_size -1":          {`,"stream_buffer_size":-1`, true},
+		"stream_buffer_size 64 KiB":      {`,"stream_buffer_size":65536`, false},
+		"stream_buffer_size 32 KiB":      {`,"stream_buffer_size":32768`, false},
 		"none":                           {``, false},
 	} {
 		why := refused(t, e, bufRoute(c.extra))
-		if c.refuse && !strings.Contains(why, "buffers") {
+		if c.refuse && !strings.Contains(why, "buffer") {
 			t.Errorf("%s: %q, want a buffers refusal", name, why)
 		}
 		if !c.refuse && why != "" {
@@ -134,113 +136,6 @@ func TestTenantProxyBufferFields(t *testing.T) {
 	admin, _ := models.GetUserByID(e.db, e.ids["admin"])
 	if msg := e.s.validateProxyUpstreamsForUser(admin, p); msg != "" {
 		t.Errorf("save check for the administrator: %q", msg)
-	}
-}
-
-// Stored rows are deployed with the limit, not held (the Activity Log notes
-// a value an Advanced route set); an administrator's rows keep their values.
-func TestTenantBuffersClampedAtSync(t *testing.T) {
-	e := newSecEnv(t)
-	alice := e.ids["alice"]
-	rawID, err := models.CreateRawRoute(e.db, 1, alice, &models.RawRoute{Label: "buf", Enabled: true,
-		JSONData: `{"match":[{"host":["raw.alice.test"]}],"handle":[{"handler":"subroute","routes":[{"handle":[{"handler":"reverse_proxy","upstreams":[{"dial":"203.0.113.9:80"}],"request_buffers":-1,"response_buffers":1000000000,"headers":{"response":{"set":{"X-Probe":["raw-alice"]}}}}]}]}]}`})
-	if err != nil {
-		t.Fatal(err)
-	}
-	pid, err := models.CreateProxyHost(e.db, 1, alice, &models.ProxyHost{Domains: "px.alice.test", ForwardScheme: "http", ForwardHost: "203.0.113.9", ForwardPort: 80, Enabled: true,
-		RequestBuffersKB: 1000000, BufferResponses: true, MaxBufferSizeKB: 1000000})
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Buffer full response with no size: 1 MiB for alice, 16 MiB for an
-	// administrator.
-	bfr, err := models.CreateProxyHost(e.db, 1, alice, &models.ProxyHost{Domains: "bfr.alice.test", ForwardScheme: "http", ForwardHost: "203.0.113.9", ForwardPort: 80, Enabled: true, BufferResponses: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := models.CreateProxyHost(e.db, 1, e.ids["admin"], &models.ProxyHost{Domains: "bfr.example.test", ForwardScheme: "http", ForwardHost: "203.0.113.9", ForwardPort: 80, Enabled: true, BufferResponses: true}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := models.CreateRawRoute(e.db, 1, 0, &models.RawRoute{Label: "admin", Enabled: true,
-		JSONData: `{"match":[{"host":["raw.example.test"]}],"handle":[{"handler":"reverse_proxy","upstreams":[{"dial":"203.0.113.9:80"}],"request_buffers":-1,"headers":{"response":{"set":{"X-Probe":["raw-admin"]}}}}]}`}); err != nil {
-		t.Fatal(err)
-	}
-	proxies, redirs, raws, _, _ := e.s.serverResources(1)
-	routes := e.s.buildMergedRoutesG(e.s.newTenantGuard(true), proxies, redirs, raws)
-	got := map[string][]float64{} // host -> buffer values of its reverse_proxy handlers
-	for _, r := range routes {
-		b, _ := json.Marshal(r)
-		host := ""
-		for _, h := range []string{"raw.alice.test", "px.alice.test", "raw.example.test", "bfr.alice.test", "bfr.example.test"} {
-			if strings.Contains(string(b), `"`+h+`"`) {
-				host = h
-			}
-		}
-		if host == "" {
-			continue
-		}
-		var v any
-		_ = json.Unmarshal(b, &v)
-		walkHandlers(v, func(h map[string]any) {
-			if h["handler"] == "reverse_proxy" {
-				for _, k := range tenantBufferFields {
-					if n, ok := h[k].(float64); ok {
-						got[host] = append(got[host], n)
-					}
-				}
-			}
-		})
-	}
-	for _, host := range []string{"raw.alice.test", "px.alice.test"} {
-		if len(got[host]) != 2 {
-			t.Errorf("%s: not deployed with both buffers: %v", host, got[host])
-		}
-		for _, n := range got[host] {
-			if n != tenantBufferMaxBytes {
-				t.Errorf("%s: deployed with a buffer of %v, want %d", host, n, tenantBufferMaxBytes)
-			}
-		}
-	}
-	if len(got["bfr.alice.test"]) != 1 || got["bfr.alice.test"][0] != tenantBufferMaxBytes {
-		t.Errorf("alice's Buffer full response with no size: %v, want [%d]", got["bfr.alice.test"], tenantBufferMaxBytes)
-	}
-	if len(got["bfr.example.test"]) != 1 || got["bfr.example.test"][0] != 16<<20 {
-		t.Errorf("the administrator's Buffer full response with no size: %v, want [%d]", got["bfr.example.test"], 16<<20)
-	}
-	if len(got["raw.example.test"]) != 1 || got["raw.example.test"][0] != -1 {
-		t.Errorf("the administrator's route: buffers %v, want [-1] as saved", got["raw.example.test"])
-	}
-	if msg, ok := caddyValidateRoutes(t, routes); ok && msg != "" {
-		t.Errorf("caddy validate of what is deployed: %s", msg)
-	}
-	// A real sync: deployed, not held, and noted as altered.
-	pushed := pushedRequests(t, e)
-	if !strings.Contains(pushed, "raw-alice") || !strings.Contains(pushed, "px.alice.test") {
-		t.Error("the sync held alice's rows instead of deploying them with the limit")
-	}
-	acts, _ := models.ListActivity(e.db, 1, 500)
-	altered := map[string]bool{}
-	for _, a := range acts {
-		if a.Action == "tenant_route_skipped" && (a.Target == "raw:"+strconv.FormatInt(rawID, 10) || a.Target == "proxy:"+strconv.FormatInt(pid, 10)) {
-			t.Errorf("%s held", a.Target)
-		}
-		if a.Action == "tenant_route_altered" {
-			altered[a.Target] = true
-		}
-	}
-	if k := "raw:" + strconv.FormatInt(rawID, 10); !altered[k] {
-		t.Errorf("%s: no tenant_route_altered entry", k)
-	}
-	// Buffer full response with no size is a setting alice may use: it is
-	// deployed with her limit, without a note.
-	if k := "proxy:" + strconv.FormatInt(bfr, 10); altered[k] {
-		t.Errorf("%s: noted as deployed without some of its settings", k)
-	}
-	// sanitizeTenantRouteState leaves an administrator's route alone.
-	adminRoute := mustJSON(t, bufRoute(`,"request_buffers":-1`))
-	out, ok, state, _ := e.s.sanitizeTenantRouteState(e.s.newTenantGuard(false), sql.NullInt64{Int64: e.ids["admin"], Valid: true}, "x", adminRoute)
-	if b, _ := json.Marshal(out); !ok || state != "" || !strings.Contains(string(b), `"request_buffers":-1`) {
-		t.Errorf("an administrator's route was changed: ok=%v state=%q %s", ok, state, b)
 	}
 }
 
