@@ -2545,7 +2545,9 @@ func migrate(db *sql.DB) error {
 
 	// Issue #213: LAN / WAN class of each event's client address, backing the
 	// Analytics LAN / WAN / All filter. See access_lan.go.
-	migrateAccessClientLAN(db)
+	if err := migrateAccessClientLAN(db); err != nil {
+		return err
+	}
 
 	// One loud summary rather than leaving the operator to spot individual
 	// failures scattered through a long startup log.

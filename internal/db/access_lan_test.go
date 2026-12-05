@@ -49,14 +49,24 @@ func TestAccessClientLANBackfill(t *testing.T) {
 	}
 }
 
-// The marker stops the backfill re-running on every start.
-func TestAccessClientLANBackfillRunsOnce(t *testing.T) {
+// The marker records the classified id range: old rows are not rescanned,
+// but rows written after it (for example by a downgraded binary that left
+// client_lan at its default) are classified on the next start.
+func TestAccessClientLANBackfillWatermark(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "caddyui.db")
 	conn, err := Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Covered by the marker: a deliberately wrong 0 must stay untouched.
 	if _, err := conn.Exec(`INSERT INTO access_events (ts, client_ip, client_lan) VALUES (1, '10.0.0.1', 0)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec("UPDATE settings SET value = (SELECT MAX(id) FROM access_events) WHERE `key` = ?", accessLANBackfillKey); err != nil {
+		t.Fatal(err)
+	}
+	// Written "by an older binary" after the marker.
+	if _, err := conn.Exec(`INSERT INTO access_events (ts, client_ip, client_lan) VALUES (2, '192.168.5.5', 0), (3, '8.8.8.8', 0)`); err != nil {
 		t.Fatal(err)
 	}
 	conn.Close()
@@ -65,9 +75,24 @@ func TestAccessClientLANBackfillRunsOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	var lan int
-	_ = conn.QueryRow(`SELECT client_lan FROM access_events`).Scan(&lan)
-	if lan != 0 {
-		t.Fatalf("backfill re-ran despite marker")
+	got := map[string]int{}
+	rows, err := conn.Query(`SELECT client_ip, client_lan FROM access_events`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var ip string
+		var lan int
+		_ = rows.Scan(&ip, &lan)
+		got[ip] = lan
+	}
+	rows.Close()
+	if got["10.0.0.1"] != 0 || got["192.168.5.5"] != 1 || got["8.8.8.8"] != 0 {
+		t.Fatalf("after restart: %v, want 10.0.0.1 untouched (0), 192.168.5.5 classified (1), 8.8.8.8 WAN (0)", got)
+	}
+	var marker string
+	_ = conn.QueryRow("SELECT value FROM settings WHERE `key` = ?", accessLANBackfillKey).Scan(&marker)
+	if marker != "3" {
+		t.Fatalf("marker = %q, want 3", marker)
 	}
 }

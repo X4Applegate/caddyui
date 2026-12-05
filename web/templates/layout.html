@@ -1130,7 +1130,9 @@ if ('serviceWorker' in navigator) {
   });
   if (live || !cur) return;
   // Carry the choice through in-page analytics links and GET forms so a
-  // drill-down does not need the reload above.
+  // drill-down does not need the reload above. Deferred until the page is
+  // parsed: this partial sits near the top, above most of the links.
+  function carry() {
   document.querySelectorAll('a[href^="/analytics"]').forEach(function(a) {
     var u = new URL(a.getAttribute('href'), window.location.origin);
     if (u.searchParams.has('net')) return;
@@ -1143,6 +1145,9 @@ if ('serviceWorker' in navigator) {
     i.type = 'hidden'; i.name = 'net'; i.value = cur;
     f.appendChild(i);
   });
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', carry);
+  else carry();
 })();
 </script>
 {{end}}

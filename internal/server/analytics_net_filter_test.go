@@ -57,5 +57,8 @@ func TestAnalyticsNetFilterKeepsTenantScope(t *testing.T) {
 		if !strings.Contains(body, `data-current="`+net+`"`) {
 			t.Errorf("/analytics net=%s: toggle does not show the active choice", net)
 		}
+		if !strings.Contains(body, "export.csv?days=7&amp;server=all&amp;net="+net) {
+			t.Errorf("/analytics net=%s: Export CSV link drops the filter", net)
+		}
 	}
 }

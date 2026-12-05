@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"fmt"
 	"log"
+	"strconv"
 	"strings"
 	"time"
 
@@ -33,45 +34,77 @@ const accessLANBackfillChunk = 200
 // The backfill works per distinct client_ip rather than per row: a few
 // thousand distinct addresses cover hundreds of thousands of events, and
 // each UPDATE uses the (client_ip, ts) index.
-func migrateAccessClientLAN(db *sql.DB) {
+func migrateAccessClientLAN(db *sql.DB) error {
 	if !columnExists2(db, "access_events", "client_lan") {
-		migrationStep(db, `ALTER TABLE access_events ADD COLUMN client_lan INTEGER NOT NULL DEFAULT 0`)
-		if !columnExists2(db, "access_events", "client_lan") {
-			return
+		// Fatal, unlike most steps: InsertAccessEvent writes client_lan, so
+		// without the column every analytics insert would fail.
+		if _, err := db.Exec(`ALTER TABLE access_events ADD COLUMN client_lan INTEGER NOT NULL DEFAULT 0`); err != nil {
+			return fmt.Errorf("add client_lan to access_events: %w", err)
 		}
 	}
+	// The marker holds the highest event id already classified. Rows above
+	// it are classified on each start, which also repairs events a
+	// downgraded binary wrote with the column's default (WAN).
 	var marker string
+	var watermark int64
 	err := db.QueryRow(`SELECT value FROM settings WHERE `+"`key`"+` = ?`, accessLANBackfillKey).Scan(&marker)
-	if err == nil {
-		return
-	}
-	if err != sql.ErrNoRows {
+	hasMarker := err == nil
+	if err != nil && err != sql.ErrNoRows {
 		migrationFailures++
 		log.Printf("db: MIGRATION FAILED: read %s marker: %v", accessLANBackfillKey, err)
-		return
+		return nil
+	}
+	if hasMarker {
+		watermark, _ = strconv.ParseInt(strings.TrimSpace(marker), 10, 64)
+	}
+	var top int64
+	if err := db.QueryRow(`SELECT COALESCE(MAX(id), 0) FROM access_events`).Scan(&top); err != nil {
+		migrationFailures++
+		log.Printf("db: MIGRATION FAILED: client_lan backfill: %v", err)
+		return nil
+	}
+	if hasMarker && top <= watermark {
+		return nil
 	}
 	start := time.Now()
-	n, err := BackfillAccessClientLAN(db)
+	n, err := backfillAccessClientLANFrom(db, watermark, top)
 	if err != nil {
 		migrationFailures++
 		log.Printf("db: MIGRATION FAILED: client_lan backfill: %v", err)
-		return
+		return nil
 	}
-	if _, err := db.Exec(`INSERT INTO settings (`+"`key`"+`, value) VALUES (?, ?)`, accessLANBackfillKey, time.Now().UTC().Format(time.RFC3339)); err != nil {
+	q := `UPDATE settings SET value = ? WHERE ` + "`key`" + ` = ?`
+	if !hasMarker {
+		q = `INSERT INTO settings (value, ` + "`key`" + `) VALUES (?, ?)`
+	}
+	if _, err := db.Exec(q, strconv.FormatInt(top, 10), accessLANBackfillKey); err != nil {
 		migrationFailures++
 		log.Printf("db: MIGRATION FAILED: write %s marker: %v", accessLANBackfillKey, err)
-		return
+		return nil
 	}
 	if n > 0 {
 		log.Printf("db: classified %d LAN client address(es) in access_events in %s", n, time.Since(start).Round(time.Millisecond))
 	}
+	return nil
 }
 
 // BackfillAccessClientLAN sets client_lan=1 on every existing event whose
 // client_ip is a LAN address. It only ever raises 0 to 1, so it is safe to
 // re-run. Returns the number of distinct LAN addresses found.
 func BackfillAccessClientLAN(db *sql.DB) (int, error) {
-	rows, err := db.Query(`SELECT DISTINCT client_ip FROM access_events WHERE client_lan = 0`)
+	return backfillAccessClientLANFrom(db, 0, 0)
+}
+
+// backfillAccessClientLANFrom classifies rows with afterID < id <= upTo
+// (upTo 0 = no upper bound).
+func backfillAccessClientLANFrom(db *sql.DB, afterID, upTo int64) (int, error) {
+	rangeSQL := ` AND id > ?`
+	rangeArgs := []any{afterID}
+	if upTo > 0 {
+		rangeSQL += ` AND id <= ?`
+		rangeArgs = append(rangeArgs, upTo)
+	}
+	rows, err := db.Query(`SELECT DISTINCT client_ip FROM access_events WHERE client_lan = 0`+rangeSQL, rangeArgs...)
 	if err != nil {
 		return 0, fmt.Errorf("list client addresses: %w", err)
 	}
@@ -97,11 +130,12 @@ func BackfillAccessClientLAN(db *sql.DB) (int, error) {
 			end = len(lan)
 		}
 		chunk := lan[i:end]
-		args := make([]any, len(chunk))
-		for j, ip := range chunk {
-			args[j] = ip
+		args := make([]any, 0, len(chunk)+2)
+		for _, ip := range chunk {
+			args = append(args, ip)
 		}
-		q := `UPDATE access_events SET client_lan = 1 WHERE client_lan = 0 AND client_ip IN (?` + strings.Repeat(",?", len(chunk)-1) + `)`
+		args = append(args, rangeArgs...)
+		q := `UPDATE access_events SET client_lan = 1 WHERE client_lan = 0 AND client_ip IN (?` + strings.Repeat(",?", len(chunk)-1) + `)` + rangeSQL
 		if _, err := db.Exec(q, args...); err != nil {
 			return 0, fmt.Errorf("mark LAN events: %w", err)
 		}
