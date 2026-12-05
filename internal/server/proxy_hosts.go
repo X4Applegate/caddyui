@@ -1947,6 +1947,9 @@ type certView struct {
 	ServedDiffers bool
 	// T-1013: CA certificates in the chain with an ECDSA P-256 key.
 	P256CAs []string
+	// T-1028: when the stored managed chain probe last ran (zero for
+	// custom certificates, whose flag comes from the PEM itself).
+	P256CheckedAt time.Time
 }
 
 type autoDomainView struct {
@@ -1955,7 +1958,8 @@ type autoDomainView struct {
 	UsesWildcard    bool
 	Lifecycle       *models.CertificateLifecycleStatus
 	// T-1022: P-256 CAs in the chain Caddy served at the last stored probe.
-	P256CAs []string
+	P256CAs       []string
+	P256CheckedAt time.Time // T-1028
 }
 
 func certificateLifecycleForDomains(states []models.CertificateLifecycleStatus, domains []string) *models.CertificateLifecycleStatus {

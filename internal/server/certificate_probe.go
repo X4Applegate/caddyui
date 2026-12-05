@@ -345,29 +345,48 @@ func (s *Server) refreshCertificateProbes(serverID int64) (int, error) {
 	// T-1022: names of ACME-managed certificates and auto-managed domains,
 	// per managed server, for the stored chain probe.
 	chainJobs := map[int64][]string{}
+	// T-1039: servers probed inside managedChainMinGap, where only the
+	// names with no stored result are dialled and then merged into the
+	// stored map.
+	type partialChainPass struct {
+		stored map[string]managedChainResult
+		names  []string
+	}
+	chainPartial := map[int64]partialChainPass{}
 	var chainErrs []string
 	for _, srv := range servers {
 		if srv.Type != models.CaddyServerTypeManaged || (serverID != 0 && srv.ID != serverID) {
 			continue
 		}
+		// T-1028: a DB error skips only this server (review r2 finding 4).
 		certs, err := models.ListCertificates(s.DB, srv.ID)
 		if err != nil {
-			return 0, fmt.Errorf("%s: list certificates: %w", srv.Name, err)
-		}
-		for _, c := range certs {
-			if isCustomCertificate(c) {
-				jobs = append(jobs, job{serverID: srv.ID, cert: c})
+			chainErrs = append(chainErrs, fmt.Sprintf("%s: list certificates: %v", srv.Name, err))
+		} else {
+			for _, c := range certs {
+				if isCustomCertificate(c) {
+					jobs = append(jobs, job{serverID: srv.ID, cert: c})
+				}
 			}
 		}
 		// T-1022: a DB error here skips only this server's chain probe
 		// (review r1 finding 2); a pass inside managedChainMinGap is skipped
 		// so the Refresh button cannot re-dial every host back to back.
-		if last, ok := s.chainProbeAt[srv.ID]; ok && time.Since(last) < managedChainMinGap {
-			continue
-		}
+		// Names with no stored result yet are still dialled (T-1028), and
+		// only those (T-1039).
 		names, err := s.managedChainJobs(srv.ID)
 		if err != nil {
 			chainErrs = append(chainErrs, fmt.Sprintf("%s: chain probe: %v", srv.Name, err))
+			continue
+		}
+		if last, ok := s.chainProbeAt[srv.ID]; ok && time.Since(last) < managedChainMinGap {
+			stored := s.managedChainProbesFor(srv.ID)
+			missing := managedChainProbeMissing(stored, names)
+			if len(missing) == 0 {
+				continue
+			}
+			chainJobs[srv.ID] = missing
+			chainPartial[srv.ID] = partialChainPass{stored: stored, names: names}
 			continue
 		}
 		chainJobs[srv.ID] = names
@@ -410,11 +429,24 @@ func (s *Server) refreshCertificateProbes(serverID int64) (int, error) {
 		s.chainProbeAt = map[int64]time.Time{}
 	}
 	for sid, results := range chainResults {
+		partial, isPartial := chainPartial[sid]
+		if isPartial {
+			results = mergeManagedChainProbes(partial.stored, results, partial.names)
+		}
 		if err := s.storeManagedChainProbes(sid, results); err != nil {
 			failures = append(failures, fmt.Sprintf("chain probe server %d: %v", sid, err))
 			continue
 		}
-		s.chainProbeAt[sid] = time.Now()
+		// Only a full pass restarts the gap; otherwise adding names every
+		// few minutes would keep postponing the next full pass (T-1039).
+		if !isPartial {
+			s.chainProbeAt[sid] = time.Now()
+		}
+	}
+	if serverID == 0 {
+		if err := s.cleanupManagedChainProbes(servers); err != nil {
+			failures = append(failures, fmt.Sprintf("chain probe cleanup: %v", err))
+		}
 	}
 	failures = append(failures, chainErrs...)
 	if len(failures) > 0 {
