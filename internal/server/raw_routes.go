@@ -1702,6 +1702,11 @@ func (s *Server) validateProxyAdvanced(caddyCl *caddy.Client, p *models.ProxyHos
 	if err != nil {
 		return friendlyAdvancedRejection(err)
 	}
+	// T-1046 review: a local_address the text sets, at any depth, is held
+	// to the Upstream Local Address field's rule.
+	if msg := advancedLocalAddrProblem(handlers, overrides, caddyCl != nil && caddyCl.AdaptTextCheck != nil); msg != "" {
+		return msg
+	}
 	// v2.57.1: for a non-admin's request (the client carries AdaptTextCheck),
 	// inspect what the text adapted to as well — a handler nested inside a block
 	// (file_server, an upstream aimed at the admin API, ...) is invisible to the
@@ -1724,6 +1729,50 @@ func (s *Server) validateProxyAdvanced(caddyCl *caddy.Client, p *models.ProxyHos
 		// Caddyfile export would write them.
 		if why := s.proxyAdvancedAdaptedProblem(result); why != "" {
 			return "Not allowed for a non-admin account: this Advanced config " + why + ". Ask an administrator."
+		}
+	}
+	return ""
+}
+
+// advancedLocalAddrProblem holds every local_address a proxy host's
+// Advanced config sets — merged into the host's reverse_proxy, or on a
+// reverse_proxy in a handle_response or an intercept — to the rule the
+// Upstream Local Address field is held to at save (RouteValueProblems): a
+// shape Caddy accepts and, for a host name, one that resolves (T-1046
+// review). Caddy refuses the whole server config otherwise; the sync leaves
+// such a value out, but the save says so first. A non-admin's text may name
+// at most localAddrOwnerNames host names, the most a sync looks up for one
+// owner.
+func advancedLocalAddrProblem(handlers []any, overrides map[string]any, tenant bool) string {
+	hs := append([]any{}, handlers...)
+	if len(overrides) > 0 {
+		rp := map[string]any{"handler": "reverse_proxy"}
+		for k, v := range overrides {
+			rp[k] = v
+		}
+		hs = append(hs, rp)
+	}
+	bad := func(v string) string {
+		return fmt.Sprintf("Advanced config local_address: %q is not a value Caddy accepts. Use an IP address, or a host name that resolves on this server, optionally with a port. Saving it would stop the whole server's config from loading.", localAddrShown(v))
+	}
+	type named struct{ host, value string }
+	var names []named
+	seen := map[string]bool{}
+	for _, ref := range caddy.LocalAddrRefs(map[string]any{"handle": hs}) {
+		if ref.NotString || (ref.Value != "" && !caddy.LocalAddrOK(ref.Value)) {
+			return bad(ref.Value)
+		}
+		if host := caddy.LocalAddrHostName(ref.Value); host != "" && !seen[host] {
+			seen[host] = true
+			names = append(names, named{host, ref.Value})
+		}
+	}
+	if tenant && len(names) > localAddrOwnerNames {
+		return fmt.Sprintf("Advanced config sets local_address to %d different host names; at most %d are allowed. Use IP addresses, or fewer names.", len(names), localAddrOwnerNames)
+	}
+	for _, n := range names {
+		if localAddrLookup(n.host) != nil {
+			return bad(n.value)
 		}
 	}
 	return ""

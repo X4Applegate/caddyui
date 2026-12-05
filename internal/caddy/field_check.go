@@ -130,10 +130,10 @@ func localAddrParts(s string) (host string, ok bool) {
 	return h, true
 }
 
-// localAddrOK reports whether s has a shape Caddy accepts as local_address.
+// LocalAddrOK reports whether s has a shape Caddy accepts as local_address.
 // A host name is looked up when Caddy loads the config; the save check
 // (RouteValueProblems) also requires that it resolves.
-func localAddrOK(s string) bool {
+func LocalAddrOK(s string) bool {
 	_, ok := localAddrParts(s)
 	return ok
 }

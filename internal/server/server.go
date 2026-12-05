@@ -113,10 +113,11 @@ type Server struct {
 	// (T-1004, noteTenantRouteState).
 	tenantNoteMu     sync.Mutex
 	tenantRouteNotes map[string]string
-	// localAddrDropped is the proxy hosts deployed without their Upstream
-	// Local Address at the last sync (T-1018, local_addr_sync.go).
+	// localAddrDropped is the proxy hosts deployed without a local_address
+	// at the last sync, and which settings it came from (T-1018, T-1046,
+	// local_addr_sync.go).
 	localAddrMu      sync.Mutex
-	localAddrDropped map[int64]bool
+	localAddrDropped map[int64]localAddrSource
 	// advGood is the last Advanced config output, per proxy host, that
 	// applied at sync, with the text it came from: kept while Caddy cannot
 	// be reached (issue #184 round 12).
@@ -5475,26 +5476,21 @@ func (s *Server) buildMergedRoutesG(g *tenantGuard, proxies []models.ProxyHost, 
 	// then all non-admin names are looked up at once, then each route is
 	// judged, in order.
 	var built []tenantBuiltRoute
-	// T-1018: Upstream Local Address host names, looked up in parallel.
+	// T-1018: local_address host names, looked up in parallel.
 	var localAddrs *localAddrSync
 	if g != nil {
 		localAddrs = g.localAddrs()
 	} else {
 		localAddrs = s.newLocalAddrSync(false)
 	}
-	localAddrs.prefetch(proxies)
-	type laMerged struct {
-		p     models.ProxyHost
-		route map[string]any
-		state localAddrState
-	}
-	var merged []laMerged
+	// T-1046 review: every local_address in the built routes is checked
+	// after all of them are built, its names looked up in one batch.
+	var laRoutes []localAddrRoute
 	for _, p := range proxies {
 		if !p.Enabled || len(p.DomainList()) == 0 {
 			localAddrs.forget(&p)
 			continue
 		}
-		laState := localAddrs.check(&p)
 		// Prepend basicauth authentication handler if enabled.
 		var preHandlers []any
 		if p.BasicAuthEnabled {
@@ -5541,31 +5537,16 @@ func (s *Server) buildMergedRoutesG(g *tenantGuard, proxies []models.ProxyHost, 
 				// Round 12: the 503 route carries the host's own match,
 				// held to the same rules as its normal route.
 				built = append(built, tenantBuiltRoute{tenantRowRef{models.FleetResourceProxy, p.ID, "proxy host " + p.Domains, p.OwnerID}, advancedFailedRoute(p)})
-				localAddrs.note(&p, laState)
+				laRoutes = append(laRoutes, localAddrRoute{len(built) - 1, p, false})
 				continue
 			}
 		}
 		route := caddy.BuildProxyRoute(p, append(preHandlers, advanced...))
-		if caddy.MergeReverseProxyOverrides(route, advancedOverrides) {
-			// T-1046: a local_address from Advanced config is checked
-			// below, after its names are looked up together.
-			merged = append(merged, laMerged{p, route, laState})
-		} else {
-			localAddrs.note(&p, laState)
-		}
+		advMain := caddy.MergeReverseProxyOverrides(route, advancedOverrides) && caddy.OverridesSetLocalAddr(advancedOverrides)
 		built = append(built, tenantBuiltRoute{tenantRowRef{models.FleetResourceProxy, p.ID, "proxy host " + p.Domains, p.OwnerID}, route})
+		laRoutes = append(laRoutes, localAddrRoute{len(built) - 1, p, advMain})
 	}
-	var laNames []localAddrName
-	for _, m := range merged {
-		if h := caddy.LocalAddrHostName(caddy.MergedLocalAddr(m.route)); h != "" {
-			laNames = append(laNames, localAddrName{h, m.p.OwnerID})
-		}
-	}
-	localAddrs.prefetchNames(laNames)
-	for i := range merged {
-		m := &merged[i]
-		localAddrs.note(&m.p, localAddrs.checkMerged(&m.p, m.route, m.state))
-	}
+	localAddrs.checkRoutes(built, laRoutes)
 	s.prefetchTenantNames(g, built, redirs, raws)
 	for _, b := range built {
 		// v2.57.1: enforcement point for routes owned by a non-admin — see

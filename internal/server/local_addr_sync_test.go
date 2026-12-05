@@ -144,17 +144,22 @@ func TestLocalAddrTenantNameCap(t *testing.T) {
 		ps = append(ps, models.ProxyHost{ID: int64(i + 1), OwnerID: alice, Domains: fmt.Sprintf("t%d.example.test", i), ForwardScheme: "http", ForwardHost: "10.0.0.5", ForwardPort: 80, Enabled: true, UpstreamLocalAddr: fmt.Sprintf("t%d.src.test", i)})
 	}
 	ps = append(ps, models.ProxyHost{ID: 99, Domains: "a.example.test", ForwardScheme: "http", ForwardHost: "10.0.0.5", ForwardPort: 80, Enabled: true, UpstreamLocalAddr: "admin.src.test"})
-	l := e.s.newLocalAddrSync(false)
-	l.prefetch(ps)
+	g := e.s.newTenantGuard(false)
+	out := deployedJSON(e.s.buildMergedRoutesG(g, ps, nil, nil))
 	if !asked["admin.src.test"] {
 		t.Fatal("admin name not looked up")
 	}
 	if n := len(asked) - 1; n != localAddrOwnerNames {
 		t.Fatalf("tenant lookups = %d, want %d", n, localAddrOwnerNames)
 	}
-	p := ps[len(ps)-2]
-	l.apply(&p)
-	if p.UpstreamLocalAddr != "" {
+	last := fmt.Sprintf("t%d.src.test", localAddrOwnerNames+2)
+	if err := g.localAddrs().lookupErr(last); !errors.Is(err, errLocalAddrOwnerCap) {
+		t.Fatalf("name over the owner's cap: %v, want the cap error", err)
+	}
+	if !strings.Contains(out, `"local_address":"t0.src.test"`) {
+		t.Fatalf("tenant name under the cap not deployed: %s", out)
+	}
+	if strings.Contains(out, last) {
 		t.Fatal("name over the owner's cap deployed")
 	}
 }
