@@ -36,9 +36,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"hash"
+	"hash/maphash"
 	"log"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/X4Applegate/caddyui/internal/caddy"
@@ -493,10 +494,21 @@ func (s *Server) rememberAccepted(serverID int64, iso *syncIsolation, g *tenantG
 	s.lastAccepted[serverID] = m
 }
 
-// rowOutput is what one run of a sync built for one non-admin row.
+// rowOutput is a fingerprint of what one run of a sync built for one
+// non-admin row. It only tells whether a row is built as it was when Caddy
+// accepted it, and it is kept in memory only, so it is a seeded maphash,
+// not a cryptographic hash: the routes can hold credentials (basic-auth
+// hashes, header values), and nothing here should look like a password
+// hash of them. The seed is random per process; a row's content is
+// compared by its SHA-256 (rowHash) as well, so a row whose content
+// changed is never taken for unchanged.
 type rowOutput struct {
-	h hash.Hash
+	h maphash.Hash
 }
+
+// outputSeed is the seed of every rowOutput, so fingerprints of two runs
+// compare.
+var outputSeed = maphash.MakeSeed()
 
 // isolationKey is a row's key in the isolation state ("proxy:ID", ...).
 func isolationKey(kind string, id int64) string {
@@ -537,11 +549,12 @@ func (g *tenantGuard) recordOutput(kind string, id int64, route any) {
 	}
 	o := g.outputs[key]
 	if o == nil {
-		o = &rowOutput{h: sha256.New()}
+		o = &rowOutput{}
+		o.h.SetSeed(outputSeed)
 		g.outputs[key] = o
 	}
-	o.h.Write(b)
-	o.h.Write([]byte{0})
+	_, _ = o.h.Write(b)
+	_ = o.h.WriteByte(0)
 }
 
 // outputHash is the hash of the routes this run built for the row, or ""
@@ -556,7 +569,7 @@ func (g *tenantGuard) outputHash(key string) string {
 	if o == nil {
 		return ""
 	}
-	return hex.EncodeToString(o.h.Sum(nil))
+	return strconv.FormatUint(o.h.Sum64(), 16)
 }
 
 // restoreAfterIsolation: once a trial was accepted, Caddy runs that trial,

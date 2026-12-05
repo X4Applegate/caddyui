@@ -456,3 +456,36 @@ func TestT1079R2EditedRowRefusedIsChecked(t *testing.T) {
 		t.Fatal("wrong rows deployed")
 	}
 }
+
+// M1: a row deployed with part of a route dropped (its active health check
+// aims at a name that answered a blocked address) is built differently,
+// with as many routes, once the name flips. It is checked, not trusted.
+func TestT1079R2AlteredRowIsChecked(t *testing.T) {
+	d := stubDNS(t, map[string]string{"app.example.com": "203.0.113.5", "flip3.example.test": "127.0.0.1"})
+	f := newGuardedFixture(t, true)
+	addHost(t, f, f.adminID, "admin.example.test")
+	addHost(t, f, f.tenantID, "a.example.test")
+	js := `{"match":[{"host":["hc.example.test"]}],"handle":[{"handler":"reverse_proxy","upstreams":[{"dial":"app.example.com:8080"}],` +
+		`"health_checks":{"active":{"upstream":"flip3.example.test:80","uri":"/refused-hc-marker"}}}]}`
+	if _, err := models.CreateRawRoute(f.conn, f.sid, f.tenantID, &models.RawRoute{Label: "hc", JSONData: js, Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	f.refuseLoadContaining = []string{"refused-hc-marker"}
+	if err := f.s.syncCaddy(f.sid, false); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(f.lastLoad, "hc.example.test") || strings.Contains(f.lastLoad, "refused-hc-marker") {
+		t.Fatal("precondition: the route deployed without its active health check")
+	}
+	markIsolatedNow(f)
+	d.set("flip3.example.test", "203.0.113.9")
+	f.s.nameMu.Lock()
+	f.s.nameCache = map[nameKey]*nameEntry{}
+	f.s.nameMu.Unlock()
+	if err := f.s.syncCaddy(f.sid, false); err != nil {
+		t.Fatalf("the altered row, built differently once its name changed, failed the sync for the whole server: %v", err)
+	}
+	if strings.Contains(f.lastLoad, "refused-hc-marker") || !strings.Contains(f.lastLoad, "a.example.test") {
+		t.Fatal("wrong rows deployed")
+	}
+}
