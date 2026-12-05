@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"golang.org/x/net/idna"
 	"log"
 	"net/url"
 	"regexp"
@@ -65,9 +66,17 @@ const (
 
 // claimHost is a host name as the claim rules compare it: lower-cased,
 // trimmed, without a trailing dot (Caddy matches host names without regard
-// to case or a trailing dot).
+// to case or a trailing dot). A Unicode (IDN) name is compared in its
+// punycode form, because Caddy's host matcher converts it with
+// idna.ToASCII at provision time: "bücher.example" and
+// "xn--bcher-kva.example" are the same site to Caddy, so they must be the
+// same claim here too (T-0970 item 1).
 func claimHost(h string) string {
-	return models.NormalizeHostname(h) // also drops a port, as the route builders do
+	h = models.NormalizeHostname(h) // also drops a port, as the route builders do
+	if ascii, err := idna.ToASCII(h); err == nil {
+		h = strings.ToLower(ascii)
+	}
+	return h
 }
 
 // tenantClaimHostProblem returns why h (claimHost form) may not be a

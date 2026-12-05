@@ -7,6 +7,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+### Security
+
+- Host-name ownership checks now compare internationalised (Unicode) names in their punycode form, as Caddy does. `bücher.example` and `xn--bcher-kva.example` count as the same name, so one account cannot take a site that another account already uses by writing it the other way.
+
+### Notes
+
+- Fleet copies whose source host was deleted before the upgrade to 2.68.x stay owned by the administrator. They are not visible to tenants. If one belongs to a tenant, an administrator can reassign it under the host's owner setting.
+
 ## [2.69.2] - 2026-12-04 - P-256 CA warning for ACME and auto-managed hosts
 
 Patch release: CaddyUI only. `applegater/caddyui-caddy` is unchanged; keep v2.69.0.
