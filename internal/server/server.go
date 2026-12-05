@@ -71,6 +71,9 @@ type Server struct {
 	// lastGuardPlan is the plan of the sync that ran last, read by
 	// syncCaddyOpts to record the routes it left out (syncWarning).
 	lastGuardPlan atomic.Pointer[guardedPlan]
+	// guardedRetry queues the re-syncs after routes were held back on an
+	// unanswered module probe (T-1033, guarded_retry.go).
+	guardedRetry guardedRetries
 	// rawMigMu guards rawMig, the state of the one-time migration of
 	// non-admin Advanced routes (tenant_raw_migration.go, issue #184).
 	rawMigMu sync.Mutex

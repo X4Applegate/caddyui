@@ -3,6 +3,8 @@
 package caddy
 
 import (
+	"errors"
+	"net/http"
 	"regexp"
 	"slices"
 	"strings"
@@ -24,17 +26,35 @@ const guardedTransportProbeCaddyfile = ":65531 {\n\treverse_proxy 127.0.0.1:6553
 // asks /adapt, which never applies anything. known is false when Caddy could
 // not be asked (or answered something unexpected).
 func (c *Client) HasGuardedTransportModule() (present, known bool) {
+	present, known, _ = c.ProbeGuardedTransportModule()
+	return present, known
+}
+
+// ProbeGuardedTransportModule is HasGuardedTransportModule plus answered:
+// Caddy's admin API was reached and answered the probe, even if with an
+// error CaddyUI does not recognise (another Caddy version's wording, a Caddy
+// built without the Caddyfile adapter). answered is false when Caddy could
+// not be reached, or answered with any other status (auth, a proxy in
+// front, busy or starting) (T-1033). Only a 400 counts: that is how Caddy's admin API
+// answers every /adapt failure.
+func (c *Client) ProbeGuardedTransportModule() (present, known, answered bool) {
 	if c == nil {
-		return false, false
+		return false, false, false
 	}
 	_, err := c.Adapt(guardedTransportProbeCaddyfile)
 	if err == nil {
-		return true, true
+		return true, true, true
+	}
+	var st *AdaptStatusError
+	if !errors.As(err, &st) {
+		return false, false, false // never reached Caddy
 	}
 	if IsGuardedTransportMissingError(err.Error()) {
-		return false, true
+		return false, true, true
 	}
-	return false, false
+	// Caddy's admin API answers every /adapt failure — an adapter error,
+	// an unknown adapter — with 400.
+	return false, false, st.Status == http.StatusBadRequest
 }
 
 // guardedModuleMissingRe matches Caddy's own words for an unregistered

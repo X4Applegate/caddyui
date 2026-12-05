@@ -1285,9 +1285,14 @@ func (s *Server) syncCaddyOpts(serverID int64, forceTLS, allowEmpty bool) error 
 		if len(isolated) == 0 {
 			isolated = iso.memoSkips() // T-1032: rows left out as already refused
 		}
-		s.recordSyncWarning(serverID, append(s.lastGuardPlan.Load().skips(), isolated...))
+		skipped := s.lastGuardPlan.Load().skips()
+		s.recordSyncWarning(serverID, append(skipped, isolated...))
+		// T-1033: routes held back on an unanswered module probe are
+		// synced again on their own, after a delay.
+		s.noteGuardedSyncResult(serverID, nil, skipped)
 		return nil
 	}
+	s.noteGuardedSyncResult(serverID, err, nil)
 	if s.syncHoldFor(serverID) == nil { // a post-apply hold has its own banner
 		name := ""
 		if srv, lookupErr := models.GetCaddyServer(s.DB, serverID); lookupErr == nil && srv != nil {

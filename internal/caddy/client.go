@@ -480,10 +480,10 @@ func (c *Client) Adapt(caddyfile string) (*AdaptResult, error) {
 		body = []byte(SanitizeCaddyError(string(body)))
 	}
 	if resp.StatusCode == http.StatusBadRequest {
-		return nil, caddyfileRejected{"caddy rejected Caddyfile: " + strings.TrimSpace(string(body))}
+		return nil, &AdaptStatusError{Status: resp.StatusCode, err: caddyfileRejected{"caddy rejected Caddyfile: " + strings.TrimSpace(string(body))}}
 	}
 	if resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("caddy rejected Caddyfile: %s", strings.TrimSpace(string(body)))
+		return nil, &AdaptStatusError{Status: resp.StatusCode, err: fmt.Errorf("caddy rejected Caddyfile: %s", strings.TrimSpace(string(body)))}
 	}
 	var out AdaptResult
 	if err := json.Unmarshal(body, &out); err != nil {
@@ -494,6 +494,17 @@ func (c *Client) Adapt(caddyfile string) (*AdaptResult, error) {
 	}
 	return &out, nil
 }
+
+// AdaptStatusError is an Adapt error carrying the HTTP status Caddy's admin
+// API answered with, so a caller can tell "Caddy answered, with an error"
+// from "Caddy could not be reached" (T-1033). Its text is unchanged.
+type AdaptStatusError struct {
+	Status int
+	err    error
+}
+
+func (e *AdaptStatusError) Error() string { return e.err.Error() }
+func (e *AdaptStatusError) Unwrap() error { return e.err }
 
 // sanitizedError shows msg but keeps the underlying error for errors.Is
 // and errors.As, so callers still tell an unreachable Caddy apart.

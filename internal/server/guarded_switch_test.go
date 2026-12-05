@@ -216,7 +216,7 @@ func TestGuardedRefusalUnconfirmedTellsTheOperator(t *testing.T) {
 	s.guardPlan.Store(plan)
 	defer s.guardPlan.Store(nil)
 	old := guardedTransportProbe
-	guardedTransportProbe = func(*caddy.Client) (bool, bool) { return false, false }
+	guardedTransportProbe = func(*caddy.Client) (bool, bool, bool) { return false, false, false }
 	defer func() { guardedTransportProbe = old }()
 	err := s.guardedLoadError(cl, errString(stockCaddyUnknownTransport), errString("caddy rejected proposed config"))
 	if err == nil || !strings.Contains(err.Error(), "Use the guarded transport") {

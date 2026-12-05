@@ -22,7 +22,7 @@ import (
 func TestGuardedProbeUnknownFailsClosed(t *testing.T) {
 	f := newGuardedFixture(t, true)
 	orig := guardedTransportProbe
-	guardedTransportProbe = func(*caddy.Client) (bool, bool) { return false, false }
+	guardedTransportProbe = func(*caddy.Client) (bool, bool, bool) { return false, false, false }
 	t.Cleanup(func() { guardedTransportProbe = orig })
 	p := f.host(f.tenantID, "tenant.example.test", nil)
 	if _, err := models.CreateProxyHost(f.conn, f.sid, f.tenantID, &p); err != nil {
@@ -60,7 +60,7 @@ func TestGuardedProbeUnknownFailsClosed(t *testing.T) {
 func TestGuardedProbeUnknownKeepsAdminRoutes(t *testing.T) {
 	f := newGuardedFixture(t, true)
 	orig := guardedTransportProbe
-	guardedTransportProbe = func(*caddy.Client) (bool, bool) { return false, false }
+	guardedTransportProbe = func(*caddy.Client) (bool, bool, bool) { return false, false, false }
 	t.Cleanup(func() { guardedTransportProbe = orig })
 	p := f.host(f.adminID, "admin.example.test", nil)
 	if _, err := models.CreateProxyHost(f.conn, f.sid, f.adminID, &p); err != nil {

@@ -7,6 +7,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+### Security
+
+- **Non-admin routes are held back, not sent on plain `http`, when CaddyUI cannot ask Caddy about the guarded transport.** If the first module check after CaddyUI starts gets no answer (Caddy still starting, a short outage) and no earlier answer is remembered, a sync no longer deploys non-admin routes on the plain transport, which on a Caddy with the module would skip the connect-time check. It deploys admin routes as usual and leaves the non-admin ones out; the **Not deployed on <server>** notice names them with the reason "CaddyUI could not confirm that this Caddy can check its upstream connections". CaddyUI then syncs that server again on its own after 30 seconds, 2, 5 and 15 minutes, and stops as soon as a sync deploys them; a manual sync works at any time. A Caddy that answers the check, three times in a row, with an error CaddyUI does not recognise (another version's wording, a build without the Caddyfile adapter) is treated as a stock Caddy: save-time check only, with the **stock Caddy: DNS rebinding not guarded** note, so its routes are not held back for ever. An unreachable Caddy never counts toward that. The save-time check also refuses all of `0.0.0.0/8`, as the connect-time check does. [[T-1021]] [[T-1033]]
+
 ## [2.69.0] - 2026-12-04 - Guarded upstream transport, admin API on a unix socket, LAN/WAN analytics
 
 Minor release: the shipped `docker-compose.yml` default changes and there are new settings. Read the upgrade notes first.

@@ -128,6 +128,7 @@ func newGuardedFixture(t *testing.T, modulePresent bool) *guardedFixture {
 	t.Cleanup(func() {
 		guardedProbeMu.Lock()
 		delete(guardedProbeCache, fake.URL)
+		delete(guardedProbeOdd, fake.URL)
 		guardedProbeMu.Unlock()
 	})
 	conn, err := appdb.Open(filepath.Join(t.TempDir(), "caddyui.db"))
@@ -147,6 +148,7 @@ func newGuardedFixture(t *testing.T, modulePresent bool) *guardedFixture {
 	}
 	f.s = newRenderingTestServer(t, conn)
 	f.s.Caddy = caddy.New(fake.URL, "", "")
+	t.Cleanup(f.s.stopGuardedRetries)
 	return f
 }
 
@@ -484,7 +486,7 @@ func TestSyncFallbackOnlyWhenTheProbeSaysAbsent(t *testing.T) {
 	for _, c := range []struct {
 		present, known, want bool
 	}{{false, false, false}, {true, true, false}, {false, true, true}} {
-		guardedTransportProbe = func(*caddy.Client) (bool, bool) { return c.present, c.known }
+		guardedTransportProbe = func(*caddy.Client) (bool, bool, bool) { return c.present, c.known, false }
 		guardedProbeMu.Lock()
 		delete(guardedProbeCache, cl.AdminURL)
 		guardedProbeMu.Unlock()
@@ -536,7 +538,7 @@ func TestSyncDoesNotRetryOtherLoadErrors(t *testing.T) {
 	orig := guardedTransportProbe
 	t.Cleanup(func() { guardedTransportProbe = orig })
 	t.Cleanup(func() { guardedProbeMu.Lock(); delete(guardedProbeCache, cl.AdminURL); guardedProbeMu.Unlock() })
-	guardedTransportProbe = func(*caddy.Client) (bool, bool) { return false, true }
+	guardedTransportProbe = func(*caddy.Client) (bool, bool, bool) { return false, true, false }
 	if _, ok := s.guardedLoadError(cl, missing, missing).(*guardedModuleMissingError); !ok {
 		t.Error("the module refusal was not recognised")
 	}
