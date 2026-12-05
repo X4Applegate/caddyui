@@ -1284,8 +1284,8 @@ document.addEventListener('DOMContentLoaded', function() {
         <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Max Upstream Response Header (KB)</label>
         <input type="number" name="upstream_max_resp_header_kb" value="{{.Host.UpstreamMaxRespHeaderKB}}"
           class="w-32 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white px-3 py-1.5 text-sm"
-          min="0" placeholder="0 = default">
-        <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Cap on upstream response header bytes (0 = Caddy default ~1 MB). Protects against header-flooding attacks.</p>
+          min="0"{{if not (and .User (eq .User.Role "admin"))}} max="10240"{{end}} placeholder="0 = default">
+        <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Cap on upstream response header bytes (0 = Caddy default, 10 MB). Protects against header-flooding attacks.{{if not (and .User (eq .User.Role "admin"))}} At most 10,240 KB for a non-admin account.{{end}}</p>
       </div>
 
       <!-- v2.9.47: tls_handshake_timeout_sec -->
@@ -2023,21 +2023,21 @@ document.addEventListener('DOMContentLoaded', function() {
       <!-- v2.9.70: upstream_read_buffer_size_kb -->
       <div class="mb-4">
         <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Upstream Read Buffer (KB)</label>
-        <input type="number" name="upstream_read_buffer_size_kb" min="0"
+        <input type="number" name="upstream_read_buffer_size_kb" min="0"{{if not (and .User (eq .User.Role "admin"))}} max="64"{{end}}
           value="{{.Host.UpstreamReadBufferSizeKB}}"
-          placeholder="0 = Caddy default (32 KB)"
+          placeholder="0 = Caddy default (4 KB)"
           class="w-48 text-sm px-3 py-1.5 rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500">
-        <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Transport read buffer size in KB for reading upstream responses. 0 = Caddy default (32 KB). Increase for very large response headers or chunked streaming.</p>
+        <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Transport read buffer size in KB for reading upstream responses. 0 = Caddy default (4 KB). Allocated for every upstream connection.{{if not (and .User (eq .User.Role "admin"))}} At most 64 KB for a non-admin account.{{end}}</p>
       </div>
 
       <!-- v2.9.71: upstream_write_buffer_size_kb -->
       <div class="mb-4">
         <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Upstream Write Buffer (KB)</label>
-        <input type="number" name="upstream_write_buffer_size_kb" min="0"
+        <input type="number" name="upstream_write_buffer_size_kb" min="0"{{if not (and .User (eq .User.Role "admin"))}} max="64"{{end}}
           value="{{.Host.UpstreamWriteBufferSizeKB}}"
-          placeholder="0 = Caddy default (32 KB)"
+          placeholder="0 = Caddy default (4 KB)"
           class="w-48 text-sm px-3 py-1.5 rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500">
-        <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Transport write buffer size in KB for sending requests to upstream. 0 = Caddy default (32 KB).</p>
+        <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Transport write buffer size in KB for sending requests to upstream. 0 = Caddy default (4 KB). Allocated for every upstream connection.{{if not (and .User (eq .User.Role "admin"))}} At most 64 KB for a non-admin account.{{end}}</p>
       </div>
 
     </div>

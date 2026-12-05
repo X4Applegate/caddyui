@@ -372,9 +372,10 @@ func clampTenantPerHostRateLimit(p models.ProxyHost) models.ProxyHost {
 
 // proxyForBuild is p as its route is built for Caddy: a non-admin owner's
 // per-host rate limit clamped (clampTenantPerHostRateLimit), and its
-// request and response buffering (clampTenantProxyBuffers, T-1091).
+// request, response and upstream connection buffering
+// (clampTenantProxyBuffers, T-1091).
 func (s *Server) proxyForBuild(p models.ProxyHost) models.ProxyHost {
-	if (p.RateLimitEnabled || p.RequestBuffersKB > 0 || p.ResponseBuffersKB > 0 || p.BufferResponses) && s.isTenantOwner(p.OwnerID) {
+	if (p.RateLimitEnabled || tenantProxyBufferFieldsSet(p)) && s.isTenantOwner(p.OwnerID) {
 		return clampTenantProxyBuffers(clampTenantPerHostRateLimit(p))
 	}
 	return p

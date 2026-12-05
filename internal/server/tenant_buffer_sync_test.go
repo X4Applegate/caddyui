@@ -27,6 +27,8 @@ func TestTenantBuffersAtSync(t *testing.T) {
 		"request -1":   `"request_buffers":-1`,
 		"response 1GB": `"response_buffers":1000000000`,
 		"stream 64MiB": `"stream_buffer_size":67108864`,
+		"rbuf 1TiB":    `"transport":{"protocol":"http","read_buffer_size":1099511627776}`,
+		"hdr 1GiB":     `"transport":{"protocol":"http","max_response_header_size":1073741824}`,
 	} {
 		label := strings.ReplaceAll(what, " ", "-")
 		id, err := models.CreateRawRoute(e.db, 1, alice, &models.RawRoute{Label: label, Enabled: true,
@@ -46,6 +48,14 @@ func TestTenantBuffersAtSync(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Round 2: the upstream connection fields, stored with the review's
+	// 1 TiB (in KB) and a 1 GiB header limit; alone, so proxyForBuild has
+	// only them to go on.
+	tpid, err := models.CreateProxyHost(e.db, 1, alice, &models.ProxyHost{Domains: "tr.alice.test", ForwardScheme: "http", ForwardHost: "203.0.113.9", ForwardPort: 80, Enabled: true,
+		UpstreamReadBufferSizeKB: 1073741824, UpstreamWriteBufferSizeKB: 1073741824, UpstreamMaxRespHeaderKB: 1048576})
+	if err != nil {
+		t.Fatal(err)
+	}
 	// Buffer full response with no size: 1 MiB for alice, 16 MiB for an
 	// administrator.
 	bfr, err := models.CreateProxyHost(e.db, 1, alice, &models.ProxyHost{Domains: "bfr.alice.test", ForwardScheme: "http", ForwardHost: "203.0.113.9", ForwardPort: 80, Enabled: true, BufferResponses: true})
@@ -53,6 +63,10 @@ func TestTenantBuffersAtSync(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := models.CreateProxyHost(e.db, 1, e.ids["admin"], &models.ProxyHost{Domains: "bfr.example.test", ForwardScheme: "http", ForwardHost: "203.0.113.9", ForwardPort: 80, Enabled: true, BufferResponses: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := models.CreateProxyHost(e.db, 1, e.ids["admin"], &models.ProxyHost{Domains: "tr.example.test", ForwardScheme: "http", ForwardHost: "203.0.113.9", ForwardPort: 80, Enabled: true,
+		UpstreamReadBufferSizeKB: 1048576, UpstreamWriteBufferSizeKB: 1048576, UpstreamMaxRespHeaderKB: 1048576}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := models.CreateRawRoute(e.db, 1, 0, &models.RawRoute{Label: "admin", Enabled: true,
@@ -65,7 +79,7 @@ func TestTenantBuffersAtSync(t *testing.T) {
 	for _, r := range routes {
 		b, _ := json.Marshal(r)
 		host := ""
-		for _, h := range []string{"ok.alice.test", "px.alice.test", "raw.example.test", "bfr.alice.test", "bfr.example.test"} {
+		for _, h := range []string{"ok.alice.test", "px.alice.test", "raw.example.test", "bfr.alice.test", "bfr.example.test", "tr.alice.test", "tr.example.test"} {
 			if strings.Contains(string(b), `"`+h+`"`) {
 				host = h
 			}
@@ -80,6 +94,13 @@ func TestTenantBuffersAtSync(t *testing.T) {
 				for _, k := range append(slices.Clone(tenantBufferFields), "stream_buffer_size") {
 					if n, ok := h[k].(float64); ok {
 						got[host] = append(got[host], n)
+					}
+				}
+				if tr, ok := h["transport"].(map[string]any); ok {
+					for _, f := range tenantTransportLimits {
+						if n, ok := tr[f.key].(float64); ok {
+							got[host] = append(got[host], n)
+						}
 					}
 				}
 			}
@@ -97,6 +118,12 @@ func TestTenantBuffersAtSync(t *testing.T) {
 	if !slices.Equal(got["bfr.example.test"], []float64{16 << 20}) {
 		t.Errorf("the administrator's Buffer full response with no size: %v, want [%d]", got["bfr.example.test"], 16<<20)
 	}
+	if !slices.Equal(got["tr.alice.test"], []float64{tenantTransportBufferMaxBytes, tenantTransportBufferMaxBytes, tenantMaxResponseHeaderBytes}) {
+		t.Errorf("alice's stored upstream connection fields: %v, want [%d %d %d]", got["tr.alice.test"], tenantTransportBufferMaxBytes, tenantTransportBufferMaxBytes, tenantMaxResponseHeaderBytes)
+	}
+	if !slices.Equal(got["tr.example.test"], []float64{1 << 30, 1 << 30, 1 << 30}) {
+		t.Errorf("the administrator's upstream connection fields: %v, want them as saved", got["tr.example.test"])
+	}
 	if !slices.Equal(got["raw.example.test"], []float64{-1, 67108864}) {
 		t.Errorf("the administrator's route: buffers %v, want [-1 67108864] as saved", got["raw.example.test"])
 	}
@@ -111,7 +138,7 @@ func TestTenantBuffersAtSync(t *testing.T) {
 			t.Errorf("alice's route %s was deployed", label)
 		}
 	}
-	if !strings.Contains(pushed, "raw-ok") || !strings.Contains(pushed, "px.alice.test") || !strings.Contains(pushed, "bfr.alice.test") {
+	if !strings.Contains(pushed, "raw-ok") || !strings.Contains(pushed, "px.alice.test") || !strings.Contains(pushed, "bfr.alice.test") || !strings.Contains(pushed, "tr.alice.test") {
 		t.Error("the sync held alice's rows within the limits")
 	}
 	acts, _ := models.ListActivity(e.db, 1, 500)
@@ -129,7 +156,7 @@ func TestTenantBuffersAtSync(t *testing.T) {
 			t.Errorf("%s: no tenant_route_skipped entry", label)
 		}
 	}
-	for _, k := range []string{"raw:" + strconv.FormatInt(okRaw, 10), "proxy:" + strconv.FormatInt(pid, 10), "proxy:" + strconv.FormatInt(bfr, 10)} {
+	for _, k := range []string{"raw:" + strconv.FormatInt(okRaw, 10), "proxy:" + strconv.FormatInt(pid, 10), "proxy:" + strconv.FormatInt(bfr, 10), "proxy:" + strconv.FormatInt(tpid, 10)} {
 		if skipped[k] || altered[k] {
 			t.Errorf("%s: held or noted as altered", k)
 		}
