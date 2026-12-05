@@ -332,19 +332,23 @@ func TestLocalAddrFieldPlusAdvancedNotes(t *testing.T) {
 	}
 }
 
-// T-1046 review (4): the field's local_address under a transport other than
-// http (Advanced config set fastcgi) is left out: Caddy refuses the key.
+// T-1046 review (4), T-1082: when Advanced config sets a transport other
+// than http (fastcgi), it replaces the generated transport whole, the
+// field's local_address with it: Caddy refuses the key under fastcgi. As
+// nothing is left out of a transport Caddy loads, nothing is noted.
 func TestFieldLocalAddrUnderAdvancedFastCGILeftOut(t *testing.T) {
 	f := newLAAdv(t)
 	p := f.host(f.admin, "fcgi.example.test", "192.0.2.7", `[{"handler":"reverse_proxy","transport":{"protocol":"fastcgi","root":"/srv"}}]`)
 	out := f.build(p)
-	if strings.Contains(out, "192.0.2.7") || !strings.Contains(out, `"protocol":"fastcgi"`) || !strings.Contains(out, `"root":"/srv"`) {
+	if strings.Contains(out, "192.0.2.7") || !strings.Contains(out, `"transport":{"protocol":"fastcgi","root":"/srv"}`) {
 		t.Fatalf("fastcgi transport: %s", out)
 	}
-	if got, want := f.notes("local_address_skipped"), `proxy host fcgi.example.test: deployed without its Upstream Local Address, its reverse_proxy transport is not http, and only the http transport has a local_address`; len(got) != 1 || got[0] != want {
-		t.Fatalf("notes = %q\nwant %q", got, want)
+	if got := f.notes("local_address_skipped"); len(got) != 0 {
+		t.Fatalf("notes = %q", got)
 	}
-	// An IP literal under http stays.
+	// A local_address under fastcgi that the sync does see (an Advanced
+	// route's, say) is still left out and noted: see
+	// TestRawRouteLocalAddrCheckedAtSync. An IP literal under http stays.
 	q := f.host(f.admin, "ip.example.test", "192.0.2.8", "")
 	if out := f.build(q); !strings.Contains(out, `"local_address":"192.0.2.8"`) {
 		t.Fatalf("IP literal dropped: %s", out)

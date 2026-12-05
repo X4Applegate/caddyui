@@ -2,9 +2,11 @@ package server
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -31,12 +33,22 @@ import (
 // (checkRoutes). A value Caddy would refuse whatever DNS says (not a shape
 // it accepts, or under a transport other than http) is left out too.
 //
+// T-1081: and for every local_address in an Advanced route (raw route),
+// administrator's and non-admin's alike. Their names join the proxy hosts'
+// in the same batch; each value Caddy would refuse is left out of a copy of
+// the route's entries (checkRawEntries) and noted for the route.
+//
 // The lookups of one build run in parallel under one deadline
 // (localAddrBudget), so unresolvable names cannot stall the sync (which
-// holds syncMu) by more than that; the sync's second build (:80) serves a
-// subset of the same hosts and reuses these answers. Administrators' names
+// holds syncMu) by more than that; the sync's first build also looks up the
+// names of every Advanced route of the sync (batchRaws), so its :80 build
+// and its own-listener servers reuse these answers. Administrators' names
 // are looked up first; a non-admin owner gets at most localAddrOwnerNames
 // distinct names per sync, the rest count as not resolving (T-1031 review).
+// Non-admin owners' names are queued round-robin, one owner's at a time,
+// and no owner holds more than its share of the workers at once (T-1087),
+// so a few owners whose names never answer cannot use up the budget of the
+// rest.
 
 // localAddrLookup is replaceable in tests.
 var localAddrLookup = caddy.ResolveLocalAddrName
@@ -75,6 +87,9 @@ type localAddrOutcome struct {
 	dropped  []localAddrDrop // in route order
 	resolved localAddrSource // sources with a host name that resolved and is deployed
 	advName  string          // the first such Advanced config name, for the note
+	// deployed is an Advanced route's host-name values that resolved and
+	// are deployed (T-1081).
+	deployed []string
 }
 
 func (o localAddrOutcome) droppedFrom() localAddrSource {
@@ -96,9 +111,14 @@ type localAddrSync struct {
 	// and address family: tcp4/x and tcp6/x are different lookups.
 	memo  map[caddy.LocalAddrName]error
 	noted map[int64]bool
+	// notedRaw is noted for Advanced routes (T-1081).
+	notedRaw map[int64]bool
 	// perOwner counts a non-admin owner's names across this sync's builds
 	// (the HTTPS listener, then :80), field and Advanced config alike.
 	perOwner map[int64]int
+	// raws is every Advanced route of the sync (batchRaws), whose names
+	// the next batch looks up too.
+	raws []models.RawRoute
 }
 
 // localAddrName is one name to look up and the proxy host owner it is for.
@@ -108,7 +128,7 @@ type localAddrName struct {
 }
 
 func (s *Server) newLocalAddrSync(notes bool) *localAddrSync {
-	return &localAddrSync{s: s, notes: notes, memo: map[caddy.LocalAddrName]error{}, noted: map[int64]bool{}, perOwner: map[int64]int{}}
+	return &localAddrSync{s: s, notes: notes, memo: map[caddy.LocalAddrName]error{}, noted: map[int64]bool{}, notedRaw: map[int64]bool{}, perOwner: map[int64]int{}}
 }
 
 // localAddrs is the guard's localAddrSync, made on first use.
@@ -117,12 +137,23 @@ func (g *tenantGuard) localAddrs() *localAddrSync {
 	return g.la
 }
 
+// localAddrsFor is g's localAddrSync, or without a guard one of its own
+// that notes nothing.
+func (s *Server) localAddrsFor(g *tenantGuard) *localAddrSync {
+	if g == nil {
+		return s.newLocalAddrSync(false)
+	}
+	return g.localAddrs()
+}
+
 // prefetchNames looks up, in parallel and under one deadline, the given
 // names that this sync has not looked up yet, administrators' first, with
 // at most localAddrOwnerNames distinct names per non-admin owner per sync
-// (a name already looked up does not count again).
+// (a name already looked up does not count again). Non-admin owners' names
+// follow round-robin: each owner's first name, in the order the owners
+// first appear, then each one's second, and so on (T-1087).
 func (l *localAddrSync) prefetchNames(cands []localAddrName) {
-	var admin, tenant []caddy.LocalAddrName
+	var admin []caddy.LocalAddrName
 	queued := map[caddy.LocalAddrName]bool{}
 	tenantOwner := map[int64]bool{}
 	for _, c := range cands {
@@ -132,7 +163,12 @@ func (l *localAddrSync) prefetchNames(cands []localAddrName) {
 			}
 		}
 	}
+	var owners []int64                            // non-admin owners, in order of first appearance
+	perOwner := map[int64][]caddy.LocalAddrName{} // their names, in order
 	l.mu.Lock()
+	// Administrators' names in a first pass, so a name an administrator's
+	// row shares with a non-admin's is queued as the administrator's: first,
+	// and never counted toward (or refused by) the owner's limit.
 	for _, isTenant := range []bool{false, true} {
 		for _, c := range cands {
 			host := c.name
@@ -145,26 +181,45 @@ func (l *localAddrSync) prefetchNames(cands []localAddrName) {
 			if (c.owner.Valid && tenantOwner[c.owner.Int64]) != isTenant {
 				continue
 			}
-			if isTenant {
-				if l.perOwner[c.owner.Int64] >= localAddrOwnerNames {
-					l.memo[host] = errLocalAddrOwnerCap
-					continue
-				}
-				l.perOwner[c.owner.Int64]++
-				tenant = append(tenant, host)
-			} else {
+			if !isTenant {
 				admin = append(admin, host)
+				queued[host] = true
+				continue
 			}
+			o := c.owner.Int64
+			if l.perOwner[o] >= localAddrOwnerNames {
+				l.memo[host] = errLocalAddrOwnerCap
+				continue
+			}
+			l.perOwner[o]++
+			if _, seen := perOwner[o]; !seen {
+				owners = append(owners, o)
+			}
+			perOwner[o] = append(perOwner[o], host)
 			queued[host] = true
 		}
 	}
 	l.mu.Unlock()
-	names := append(admin, tenant...)
+	names := admin
+	owner := make([]int64, len(admin)) // 0: an administrator's, no share
+	for round := 0; ; round++ {
+		more := false
+		for _, o := range owners {
+			if round < len(perOwner[o]) {
+				names = append(names, perOwner[o][round])
+				owner = append(owner, o)
+				more = true
+			}
+		}
+		if !more {
+			break
+		}
+	}
 	if len(names) == 0 {
 		return
 	}
 
-	results := lookupLocalAddrNames(names)
+	results := lookupLocalAddrQueue(names, owner)
 	l.mu.Lock()
 	for n, err := range results {
 		l.memo[n] = err
@@ -178,35 +233,90 @@ func (l *localAddrSync) prefetchNames(cands []localAddrName) {
 // the order given. The sync (prefetchNames) and the save check
 // (advancedLocalAddrProblem) both use it.
 func lookupLocalAddrNames(names []caddy.LocalAddrName) map[caddy.LocalAddrName]error {
+	return lookupLocalAddrQueue(names, nil)
+}
+
+// lookupLocalAddrQueue is lookupLocalAddrNames where owner[i], when not 0,
+// is the non-admin owner names[i] is looked up for (T-1087). No owner has
+// more than its share of the workers (localAddrWorkers over the number of
+// owners in the queue, at least one) looking up its names at once: a
+// worker takes the first name, in queue order, whose owner is under its
+// share, so one owner's names that never answer hold its share and no
+// more. A name with owner 0 (an administrator's) has no share.
+func lookupLocalAddrQueue(names []caddy.LocalAddrName, owner []int64) map[caddy.LocalAddrName]error {
 	out := make(map[caddy.LocalAddrName]error, len(names))
 	if len(names) == 0 {
 		return out
 	}
-	results := map[caddy.LocalAddrName]error{}
-	var rmu sync.Mutex
-	work := make(chan caddy.LocalAddrName, len(names))
-	for _, n := range names {
-		work <- n
+	ownerOf := func(i int) int64 {
+		if i < len(owner) {
+			return owner[i]
+		}
+		return 0
 	}
-	close(work)
-	stop := make(chan struct{})
+	workers := min(localAddrWorkers, len(names))
+	owners := map[int64]bool{}
+	for i := range names {
+		if o := ownerOf(i); o != 0 {
+			owners[o] = true
+		}
+	}
+	share := workers
+	if len(owners) > 0 {
+		share = max(1, workers/len(owners))
+	}
+	var mu sync.Mutex // guards everything below
+	results := map[caddy.LocalAddrName]error{}
+	taken := make([]bool, len(names))
+	first := 0 // names before it are all taken
+	busy := map[int64]int{}
+	stopped := false
+	// next takes the next name a worker may look up, or -1: none is left,
+	// or every one left is an owner's at its share (the worker then stops;
+	// the owner's own workers go on with its names).
+	next := func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		if stopped {
+			return -1
+		}
+		for first < len(names) && taken[first] {
+			first++
+		}
+		for i := first; i < len(names); i++ {
+			if taken[i] {
+				continue
+			}
+			o := ownerOf(i)
+			if o != 0 && busy[o] >= share {
+				continue
+			}
+			taken[i] = true
+			if o != 0 {
+				busy[o]++
+			}
+			return i
+		}
+		return -1
+	}
 	lookup := localAddrLookup // a worker past the deadline keeps this one
 	var wg sync.WaitGroup
-	workers := min(localAddrWorkers, len(names))
 	for range workers {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for n := range work {
-				select {
-				case <-stop: // past the deadline: leave the rest
+			for {
+				i := next()
+				if i < 0 {
 					return
-				default:
 				}
-				err := lookup(n)
-				rmu.Lock()
-				results[n] = err
-				rmu.Unlock()
+				err := lookup(names[i])
+				mu.Lock()
+				results[names[i]] = err
+				if o := ownerOf(i); o != 0 {
+					busy[o]--
+				}
+				mu.Unlock()
 			}
 		}()
 	}
@@ -218,10 +328,10 @@ func lookupLocalAddrNames(names []caddy.LocalAddrName) map[caddy.LocalAddrName]e
 		timer.Stop()
 	case <-timer.C:
 	}
-	close(stop)
 
-	rmu.Lock()
-	defer rmu.Unlock()
+	mu.Lock()
+	defer mu.Unlock()
+	stopped = true // past the deadline: leave the rest
 	for _, n := range names {
 		if err, ok := results[n]; ok {
 			out[n] = err
@@ -264,7 +374,11 @@ type localAddrRoute struct {
 // replaced by a copy; the route built from the stored rows (and any cached
 // Advanced config output it holds) is never changed, so the value is
 // deployed again once its name resolves.
-func (l *localAddrSync) checkRoutes(built []tenantBuiltRoute, rs []localAddrRoute) {
+//
+// T-1081: the names of the Advanced routes raws (the build's) and of the
+// sync's (batchRaws) are looked up in the same call; their values are
+// judged as each route's entries are deployed (checkRawEntries).
+func (l *localAddrSync) checkRoutes(built []tenantBuiltRoute, rs []localAddrRoute, raws []models.RawRoute) {
 	refs := make([][]caddy.LocalAddrRef, len(rs))
 	var cands []localAddrName
 	for k, r := range rs {
@@ -279,6 +393,12 @@ func (l *localAddrSync) checkRoutes(built []tenantBuiltRoute, rs []localAddrRout
 			}
 		}
 	}
+	l.mu.Lock()
+	syncRaws := l.raws
+	l.raws = nil
+	l.mu.Unlock()
+	cands = append(cands, l.rawNames(raws)...)
+	cands = append(cands, l.rawNames(syncRaws)...)
 	l.prefetchNames(cands)
 	for k := range rs {
 		r := &rs[k]
@@ -294,6 +414,24 @@ func (l *localAddrSync) checkRoutes(built []tenantBuiltRoute, rs []localAddrRout
 	}
 }
 
+// refProblem is why Caddy would refuse ref ("" when it would not), and the
+// host name it names (named), with that name's lookup result.
+func (l *localAddrSync) refProblem(ref caddy.LocalAddrRef) (reason string, host caddy.LocalAddrName, named bool, lookupErr error) {
+	switch {
+	case !ref.HTTP:
+		reason = "its reverse_proxy transport is not http, and only the http transport has a local_address"
+	case ref.NotString || (ref.Value != "" && !caddy.LocalAddrOK(ref.Value)):
+		reason = "it is not an address Caddy accepts"
+	default:
+		if host, named = caddy.LocalAddrLookupName(ref.Value); named {
+			if lookupErr = l.lookupErr(host); lookupErr != nil {
+				reason = localAddrUnresolvedReason(host)
+			}
+		}
+	}
+	return reason, host, named, lookupErr
+}
+
 // judge decides, for each local_address in p's route, whether Caddy would
 // refuse it (drop[i]), and returns p's outcome.
 func (l *localAddrSync) judge(p *models.ProxyHost, refs []caddy.LocalAddrRef, advMain bool) (drop []bool, o localAddrOutcome) {
@@ -303,22 +441,7 @@ func (l *localAddrSync) judge(p *models.ProxyHost, refs []caddy.LocalAddrRef, ad
 		if ref.Main && !advMain {
 			src = localAddrFromField
 		}
-		reason := ""
-		var lookupErr error
-		var host caddy.LocalAddrName
-		named := false
-		switch {
-		case !ref.HTTP:
-			reason = "its reverse_proxy transport is not http, and only the http transport has a local_address"
-		case ref.NotString || (ref.Value != "" && !caddy.LocalAddrOK(ref.Value)):
-			reason = "it is not an address Caddy accepts"
-		default:
-			if host, named = caddy.LocalAddrLookupName(ref.Value); named {
-				if lookupErr = l.lookupErr(host); lookupErr != nil {
-					reason = localAddrUnresolvedReason(host)
-				}
-			}
-		}
+		reason, host, named, lookupErr := l.refProblem(ref)
 		if reason == "" {
 			if named {
 				o.resolved |= src
@@ -343,6 +466,110 @@ func (l *localAddrSync) judge(p *models.ProxyHost, refs []caddy.LocalAddrRef, ad
 	}
 	return drop, o
 }
+
+// batchRaws hands the sync's every Advanced route to its next batch
+// (checkRoutes), before the sync's first build: the routes the :80 build
+// and the own-listener servers deploy then find their answers memoised.
+func (l *localAddrSync) batchRaws(raws []models.RawRoute) {
+	l.mu.Lock()
+	l.raws = raws
+	l.mu.Unlock()
+}
+
+// rawNames is the host names in the local_address values of the enabled
+// Advanced routes among raws (T-1081), with each route's owner. A
+// non-admin's route too large to deploy is left out, as its routes are.
+func (l *localAddrSync) rawNames(raws []models.RawRoute) []localAddrName {
+	var out []localAddrName
+	for i := range raws {
+		rr := &raws[i]
+		if !rr.Enabled || (len(rr.JSONData) > maxTenantRawJSONBytes && l.s.isTenantOwner(rr.OwnerID)) {
+			continue
+		}
+		var decoded any
+		if json.Unmarshal([]byte(rr.JSONData), &decoded) != nil {
+			continue
+		}
+		for _, route := range flattenToRouteMaps(decoded) {
+			for _, ref := range caddy.LocalAddrRefs(route) {
+				if !ref.HTTP || ref.NotString {
+					continue
+				}
+				if name, ok := caddy.LocalAddrLookupName(ref.Value); ok {
+					out = append(out, localAddrName{name, rr.OwnerID})
+				}
+			}
+		}
+	}
+	return out
+}
+
+// prefetchRaws looks up the names of raws in one batch (names this sync
+// has looked up already are not asked again).
+func (l *localAddrSync) prefetchRaws(raws []models.RawRoute) {
+	l.prefetchNames(l.rawNames(raws))
+}
+
+// checkRawEntries leaves out of an Advanced route's entries (the route
+// objects rawRouteEntries returns) each local_address Caddy would refuse
+// (T-1081), each on its own, and notes the route's outcome. An entry that
+// loses a value is replaced by a copy (caddy.WithoutLocalAddrs); entries
+// is not changed.
+func (l *localAddrSync) checkRawEntries(rr *models.RawRoute, entries []any) []any {
+	var o localAddrOutcome
+	out, copied := entries, false
+	for i, e := range entries {
+		route, ok := e.(map[string]any)
+		if !ok {
+			continue
+		}
+		refs := caddy.LocalAddrRefs(route)
+		drop := make([]bool, len(refs))
+		dropAny := false
+		for j, ref := range refs {
+			reason, _, named, _ := l.refProblem(ref)
+			if reason == "" {
+				if named {
+					o.deployed = append(o.deployed, ref.Value)
+				}
+				continue
+			}
+			drop[j], dropAny = true, true
+			o.dropped = append(o.dropped, localAddrDrop{localAddrFromAdvanced, ref.Value, reason})
+			// The value goes only to the admin-only Activity Log (noteRaw),
+			// not to the process log: it is taken from stored route JSON,
+			// which CodeQL (go/clear-text-logging) cannot tell apart from
+			// a route's secrets (as tenant_name_history.go).
+			log.Printf("caddy sync: advanced route id=%d: a transport.local_address was left out, %s (the value is in the Activity Log)", rr.ID, reason)
+		}
+		if dropAny {
+			if !copied {
+				out, copied = append([]any(nil), entries...), true
+			}
+			out[i] = caddy.WithoutLocalAddrs(route, drop)
+		}
+	}
+	l.noteRaw(rr, o)
+	return out
+}
+
+// noteRaw is note for an Advanced route.
+func (l *localAddrSync) noteRaw(rr *models.RawRoute, o localAddrOutcome) {
+	if !l.notes || rr.ID == 0 {
+		return
+	}
+	l.mu.Lock()
+	first := !l.notedRaw[rr.ID]
+	l.notedRaw[rr.ID] = true
+	l.mu.Unlock()
+	if first {
+		l.s.noteRawLocalAddrState(rr, o)
+	}
+}
+
+// forgetRaw records a disabled Advanced route: it has no local-address
+// state.
+func (l *localAddrSync) forgetRaw(rr *models.RawRoute) { l.noteRaw(rr, localAddrOutcome{}) }
 
 // forget records a disabled proxy host: it has no local-address state.
 func (l *localAddrSync) forget(p *models.ProxyHost) { l.note(p, localAddrOutcome{}) }
@@ -456,6 +683,67 @@ func localAddrSkippedDetail(p *models.ProxyHost, dropped []localAddrDrop, src lo
 		more = fmt.Sprintf(" (and %d more)", len(mine)-1)
 	}
 	return fmt.Sprintf("proxy host %s: deployed without local_address %q from its Advanced config%s, %s; its upstream connections use the default source address", localAddrLabel(p), localAddrShown(d.value), more, d.reason)
+}
+
+// noteRawLocalAddrState is noteLocalAddrState for an Advanced route
+// (T-1081): skipped when a value is newly left out, restored when a value
+// that was left out is deployed again (an edit that removes it, or
+// disabling the route, just clears the state).
+func (s *Server) noteRawLocalAddrState(rr *models.RawRoute, o localAddrOutcome) {
+	if s == nil || s.DB == nil || rr.ID == 0 {
+		return
+	}
+	s.localAddrMu.Lock()
+	defer s.localAddrMu.Unlock()
+	if s.localAddrRawDropped == nil {
+		s.localAddrRawDropped = map[int64][]string{}
+	}
+	prev := s.localAddrRawDropped[rr.ID]
+	if len(o.dropped) > 0 {
+		vals := make([]string, len(o.dropped))
+		for i, d := range o.dropped {
+			vals[i] = d.value
+		}
+		s.localAddrRawDropped[rr.ID] = vals
+	} else {
+		delete(s.localAddrRawDropped, rr.ID)
+	}
+	target := "raw:" + strconv.FormatInt(rr.ID, 10)
+	log := func(action, detail string, ok bool) {
+		sid := models.FleetResourceServerID(s.DB, models.FleetResourceRawRoute, rr.ID)
+		_ = models.LogActivity(s.DB, sid, "system", action, target, detail, ok)
+	}
+	switch {
+	case len(o.dropped) > 0 && len(prev) == 0:
+		d := o.dropped[0]
+		more := ""
+		if len(o.dropped) > 1 {
+			more = fmt.Sprintf(" (and %d more)", len(o.dropped)-1)
+		}
+		log("local_address_skipped", fmt.Sprintf("%s: deployed without local_address %q%s, %s; its upstream connections use the default source address", rawLocalAddrLabel(rr), localAddrShown(d.value), more, d.reason), false)
+	case len(o.dropped) == 0 && len(prev) > 0:
+		for _, v := range prev {
+			if slices.Contains(o.deployed, v) {
+				log("local_address_restored", fmt.Sprintf("%s: local_address %q resolves again and is deployed", rawLocalAddrLabel(rr), localAddrShown(v)), true)
+				break
+			}
+		}
+	}
+}
+
+// rawLocalAddrLabel names an Advanced route in a note.
+func rawLocalAddrLabel(rr *models.RawRoute) string {
+	if strings.TrimSpace(rr.Label) == "" {
+		return "advanced route #" + strconv.FormatInt(rr.ID, 10)
+	}
+	return "advanced route " + localAddrShown(rr.Label)
+}
+
+// forgetRawLocalAddr drops a deleted Advanced route's local-address state.
+func (s *Server) forgetRawLocalAddr(id int64) {
+	s.localAddrMu.Lock()
+	delete(s.localAddrRawDropped, id)
+	s.localAddrMu.Unlock()
 }
 
 // forgetLocalAddr drops a deleted proxy host's local-address state.

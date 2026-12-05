@@ -20,7 +20,7 @@ func TestLocalAddrRefsEveryDepth(t *testing.T) {
 	  "errors":{"routes":[{"handle":[
 	   {"handler":"reverse_proxy","upstreams":[{"dial":"10.0.0.7:80"}],"transport":{"protocol":"fastcgi","local_address":"err.test"}}]}]}},
 	 {"handler":"reverse_proxy","upstreams":[{"dial":"10.0.0.8:80"}],"transport":{"protocol":"caddyui_guarded","local_address":7}},
-	 {"handler":"reverse_proxy","upstreams":[{"dial":"10.0.0.8:80"}],"transport":{"protocol":"http"}}]}`
+	 {"handler":"reverse_proxy","upstreams":[{"dial":"10.0.0.8:80"}],"transport":{"protocol":"http","local_address":"own.test"}}]}`
 	var route map[string]any
 	if err := json.Unmarshal([]byte(src), &route); err != nil {
 		t.Fatal(err)
@@ -28,17 +28,20 @@ func TestLocalAddrRefsEveryDepth(t *testing.T) {
 	got := LocalAddrRefs(route)
 	want := []LocalAddrRef{
 		{Value: "intercept.test", HTTP: true},
-		{Value: "main.test", HTTP: true, Main: true},
+		{Value: "main.test", HTTP: true},
 		{Value: "hr.test", HTTP: true},
 		{Value: "err.test"},
 		{NotString: true, HTTP: true},
+		// T-1086: the route's own reverse_proxy is the last one at the
+		// top of its handler chain, not the first found at any depth.
+		{Value: "own.test", HTTP: true, Main: true},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("refs:\n got %+v\nwant %+v", got, want)
 	}
 
 	before, _ := json.Marshal(route)
-	out := WithoutLocalAddrs(route, []bool{true, false, true, true, false})
+	out := WithoutLocalAddrs(route, []bool{true, false, true, true, false, true})
 	if after, _ := json.Marshal(route); string(after) != string(before) {
 		t.Fatal("WithoutLocalAddrs changed the route it was given")
 	}

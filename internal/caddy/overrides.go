@@ -2,7 +2,12 @@
 
 package caddy
 
-import "reflect"
+import (
+	"reflect"
+	"sort"
+	"unicode"
+	"unicode/utf8"
+)
 
 // v2.40.0: a proxy host's Advanced config may carry a `reverse_proxy { … }`
 // block whose sub-directives (flush_interval, header_up, transport,
@@ -11,13 +16,19 @@ import "reflect"
 // Caddy and hands the resulting handler fields here to be folded into the
 // generated handler.
 
-// MergeReverseProxyOverrides deep-merges overrides into the first
-// reverse_proxy handler found in route (descending into subroutes).
-// "handler" and "upstreams" are never taken from overrides — the upstream
-// comes from Forward host / port. Nested maps merge key by key with the
-// override winning on conflicts; any other value replaces the generated one
-// outright. Returns false when route has no reverse_proxy handler (for
-// example a host in maintenance mode), in which case nothing changes.
+// MergeReverseProxyOverrides deep-merges overrides into the route's own
+// reverse_proxy handler (findReverseProxyHandler). "handler" and
+// "upstreams" are never taken from overrides — the upstream comes from
+// Forward host / port. Nested maps merge key by key with the override
+// winning on conflicts; any other value replaces the generated one
+// outright. A transport whose protocol differs from the generated one's
+// (fastcgi, say, over the generated http) replaces the generated transport
+// whole (T-1082): the generated keys (tls for an https upstream,
+// keep_alive, versions, ...) are http transport fields, and under another
+// transport Caddy refuses the whole config ("unknown field"). The
+// Caddyfile export writes such a transport the same way (writeTransportBlock).
+// Returns false when route has no reverse_proxy handler of its own, in
+// which case nothing changes.
 func MergeReverseProxyOverrides(route map[string]any, overrides map[string]any) bool {
 	if len(overrides) == 0 {
 		return false
@@ -30,30 +41,42 @@ func MergeReverseProxyOverrides(route map[string]any, overrides map[string]any) 
 		if k == "handler" || k == "upstreams" {
 			continue
 		}
+		if k == "transport" && transportProtocolChanges(rp[k], v) {
+			rp[k] = copyJSONTree(v)
+			continue
+		}
 		rp[k] = mergeValue(rp[k], v)
 	}
 	return true
 }
 
+// transportProtocolChanges reports whether the Advanced config's transport
+// adv names a protocol other than the generated transport gen's (T-1082).
+// An adv without a protocol (Caddy's adapter always writes one) merges.
+func transportProtocolChanges(gen, adv any) bool {
+	g, _ := gen.(map[string]any)
+	a, _ := adv.(map[string]any)
+	if g == nil || a == nil {
+		return false
+	}
+	ap, ok := a["protocol"].(string)
+	gp, _ := g["protocol"].(string)
+	return ok && ap != gp
+}
+
+// findReverseProxyHandler returns the route's own reverse_proxy, the one
+// BuildProxyRoute generates from Forward host / port and appends to the
+// top of the handler chain after every other handler: the last top-level
+// handler that is a reverse_proxy. A reverse_proxy inside a subroute (an
+// Additional Upstream Rule's, or a handle block's from Advanced config) is
+// never it (T-1086); up to v2.69.5 the first one found, at any depth, was
+// taken, so an Additional Upstream Rule's proxy received the Advanced
+// reverse_proxy block meant for the host's own.
 func findReverseProxyHandler(route map[string]any) map[string]any {
 	handlers, _ := route["handle"].([]any)
-	for _, h := range handlers {
-		hm, ok := h.(map[string]any)
-		if !ok {
-			continue
-		}
-		switch hm["handler"] {
-		case "reverse_proxy":
+	for i := len(handlers) - 1; i >= 0; i-- {
+		if hm, ok := handlers[i].(map[string]any); ok && hm["handler"] == "reverse_proxy" {
 			return hm
-		case "subroute":
-			routes, _ := hm["routes"].([]any)
-			for _, r := range routes {
-				if rm, ok := r.(map[string]any); ok {
-					if found := findReverseProxyHandler(rm); found != nil {
-						return found
-					}
-				}
-			}
 		}
 	}
 	return nil
@@ -100,15 +123,17 @@ type LocalAddrRef struct {
 // errors.routes and the routes of its handle_response entries (a
 // reverse_proxy's or an intercept's), at any depth. Caddy loads each of
 // them, and one it refuses makes it refuse the whole config.
+//
+// Field names are matched as Caddy's JSON decoding matches them
+// (jsonFieldKeys): an Advanced route's stored JSON may spell one
+// "Transport" or "Local_Address", and Caddy reads it all the same
+// (T-1081). A handler or transport module is named by the exact
+// "handler" or "protocol" key, as Caddy looks those up.
 func LocalAddrRefs(route map[string]any) []LocalAddrRef {
 	main := findReverseProxyHandler(route)
 	var out []LocalAddrRef
-	walkRouteReverseProxies(route, func(rp map[string]any) {
-		tr, _ := rp["transport"].(map[string]any)
-		raw, ok := tr["local_address"]
-		if !ok {
-			return
-		}
+	walkLocalAddrs(route, func(rp, tr map[string]any, key string) {
+		raw := tr[key]
 		s, isStr := raw.(string)
 		proto, _ := tr["protocol"].(string)
 		out = append(out, LocalAddrRef{Value: s, NotString: !isStr, HTTP: proto == "http" || proto == GuardedTransportProtocol, Main: sameMap(rp, main)})
@@ -124,13 +149,9 @@ func LocalAddrRefs(route map[string]any) []LocalAddrRef {
 func WithoutLocalAddrs(route map[string]any, drop []bool) map[string]any {
 	cp, _ := copyJSONTree(route).(map[string]any)
 	i := 0
-	walkRouteReverseProxies(cp, func(rp map[string]any) {
-		tr, _ := rp["transport"].(map[string]any)
-		if _, ok := tr["local_address"]; !ok {
-			return
-		}
+	walkLocalAddrs(cp, func(_, tr map[string]any, key string) {
 		if i < len(drop) && drop[i] {
-			delete(tr, "local_address")
+			delete(tr, key)
 		}
 		i++
 	})
@@ -141,20 +162,45 @@ func WithoutLocalAddrs(route map[string]any, drop []bool) map[string]any {
 // MergeReverseProxyOverrides) set transport.local_address, which then
 // replaces the Upstream Local Address field's value.
 func OverridesSetLocalAddr(overrides map[string]any) bool {
-	tr, _ := overrides["transport"].(map[string]any)
-	_, ok := tr["local_address"]
-	return ok
+	for _, tk := range jsonFieldKeys(overrides, "transport") {
+		if tr, _ := overrides[tk].(map[string]any); len(jsonFieldKeys(tr, "local_address")) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// walkLocalAddrs calls fn on every local_address key of every transport of
+// every reverse_proxy handler in route, in the order LocalAddrRefs
+// documents (a handler's transport keys, then each one's local_address
+// keys, in jsonFieldKeys order).
+func walkLocalAddrs(route map[string]any, fn func(rp, tr map[string]any, key string)) {
+	walkRouteReverseProxies(route, func(rp map[string]any) {
+		for _, tk := range jsonFieldKeys(rp, "transport") {
+			tr, _ := rp[tk].(map[string]any)
+			for _, lk := range jsonFieldKeys(tr, "local_address") {
+				fn(rp, tr, lk)
+			}
+		}
+	})
 }
 
 // walkRouteReverseProxies calls fn on every reverse_proxy handler in route, in
-// the order LocalAddrRefs documents.
+// the order LocalAddrRefs documents. The struct fields it descends through
+// (a route's handle, a subroute's routes and errors, handle_response and
+// its routes) are matched as Caddy's JSON decoding matches them.
 func walkRouteReverseProxies(route map[string]any, fn func(map[string]any)) {
 	var handlers func(any)
+	field := func(m map[string]any, name string, f func(any)) {
+		for _, k := range jsonFieldKeys(m, name) {
+			f(m[k])
+		}
+	}
 	routes := func(v any) {
 		rs, _ := v.([]any)
 		for _, r := range rs {
 			if rm, ok := r.(map[string]any); ok {
-				handlers(rm["handle"])
+				field(rm, "handle", handlers)
 			}
 		}
 	}
@@ -168,19 +214,64 @@ func walkRouteReverseProxies(route map[string]any, fn func(map[string]any)) {
 			if hm["handler"] == "reverse_proxy" {
 				fn(hm)
 			}
-			routes(hm["routes"])
-			if e, ok := hm["errors"].(map[string]any); ok {
-				routes(e["routes"])
-			}
-			rhs, _ := hm["handle_response"].([]any)
-			for _, rh := range rhs {
-				if rhm, ok := rh.(map[string]any); ok {
-					routes(rhm["routes"])
+			field(hm, "routes", routes)
+			field(hm, "errors", func(e any) {
+				if em, ok := e.(map[string]any); ok {
+					field(em, "routes", routes)
 				}
-			}
+			})
+			field(hm, "handle_response", func(x any) {
+				rhs, _ := x.([]any)
+				for _, rh := range rhs {
+					if rhm, ok := rh.(map[string]any); ok {
+						field(rhm, "routes", routes)
+					}
+				}
+			})
 		}
 	}
-	handlers(route["handle"])
+	field(route, "handle", handlers)
+}
+
+// jsonFieldKeys returns the keys of m that Caddy's JSON decoding
+// (encoding/json v1: an exact match, else a case-insensitive one, see
+// jsonFoldName) reads as the struct field name, sorted as json.Marshal
+// writes them. Caddy reads every one of them: with two, the last one
+// written wins.
+func jsonFieldKeys(m map[string]any, name string) []string {
+	if len(m) == 0 {
+		return nil
+	}
+	want := jsonFoldName(name)
+	var ks []string
+	for k := range m {
+		if k == name || jsonFoldName(k) == want {
+			ks = append(ks, k)
+		}
+	}
+	sort.Strings(ks)
+	return ks
+}
+
+// jsonFoldName folds a JSON object key as encoding/json v1 does to match
+// it to a struct field (appendFoldedName in its fold.go): ASCII letters to
+// upper case, any other rune r to unicode.ToUpper(unicode.ToLower(r)), so
+// "ſ" (U+017F) matches "s" and "K" (U+212A) matches "k". "_" and "-" stay
+// significant.
+func jsonFoldName(s string) string {
+	b := make([]rune, 0, len(s))
+	for _, r := range s {
+		switch {
+		case r < utf8.RuneSelf:
+			if 'a' <= r && r <= 'z' {
+				r -= 'a' - 'A'
+			}
+		default:
+			r = unicode.ToUpper(unicode.ToLower(r))
+		}
+		b = append(b, r)
+	}
+	return string(b)
 }
 
 // copyJSONTree copies the maps and slices of a config tree; other values

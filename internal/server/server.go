@@ -121,6 +121,9 @@ type Server struct {
 	// local_addr_sync.go).
 	localAddrMu      sync.Mutex
 	localAddrDropped map[int64]localAddrSource
+	// localAddrRawDropped is the same for Advanced routes: the values left
+	// out at the last sync (T-1081).
+	localAddrRawDropped map[int64][]string
 	// advGood is the last Advanced config output, per proxy host, that
 	// applied at sync, with the text it came from: kept while Caddy cannot
 	// be reached (issue #184 round 12).
@@ -5495,12 +5498,7 @@ func (s *Server) buildMergedRoutesG(g *tenantGuard, proxies []models.ProxyHost, 
 	// judged, in order.
 	var built []tenantBuiltRoute
 	// T-1018: local_address host names, looked up in parallel.
-	var localAddrs *localAddrSync
-	if g != nil {
-		localAddrs = g.localAddrs()
-	} else {
-		localAddrs = s.newLocalAddrSync(false)
-	}
+	localAddrs := s.localAddrsFor(g)
 	// T-1046 review: every local_address in the built routes is checked
 	// after all of them are built, its names looked up in one batch.
 	var laRoutes []localAddrRoute
@@ -5558,7 +5556,9 @@ func (s *Server) buildMergedRoutesG(g *tenantGuard, proxies []models.ProxyHost, 
 				// Round 12: the 503 route carries the host's own match,
 				// held to the same rules as its normal route.
 				built = append(built, tenantBuiltRoute{tenantRowRef{models.FleetResourceProxy, p.ID, "proxy host " + p.Domains, p.OwnerID}, advancedFailedRoute(p)})
-				laRoutes = append(laRoutes, localAddrRoute{len(built) - 1, p, false})
+				// T-1085: it has no reverse_proxy, so no local_address,
+				// and its local-address state is kept as it was: the
+				// state is about the config it will deploy again.
 				continue
 			}
 		}
@@ -5567,7 +5567,7 @@ func (s *Server) buildMergedRoutesG(g *tenantGuard, proxies []models.ProxyHost, 
 		built = append(built, tenantBuiltRoute{tenantRowRef{models.FleetResourceProxy, p.ID, "proxy host " + p.Domains, p.OwnerID}, route})
 		laRoutes = append(laRoutes, localAddrRoute{len(built) - 1, p, advMain})
 	}
-	localAddrs.checkRoutes(built, laRoutes)
+	localAddrs.checkRoutes(built, laRoutes, raws) // T-1081: the Advanced routes' names too
 	s.prefetchTenantNames(g, built, redirs, raws)
 	for _, b := range built {
 		// v2.57.1: enforcement point for routes owned by a non-admin — see
@@ -5825,9 +5825,12 @@ func applyPlainHTTPServer(cfg map[string]any, routes []any) {
 // and by the per-port servers of v2.36.1 (issue #64).
 // tenantSafeRawEntries is rawRouteEntries with the non-admin enforcement of
 // tenant_guard.go applied to each entry (v2.57.1).
+//
+// T-1081: each local_address Caddy would refuse is left out of the entries
+// first (localAddrSync.checkRawEntries), for every owner.
 func (s *Server) tenantSafeRawEntries(g *tenantGuard, rr models.RawRoute) []any {
 	if !s.isTenantOwner(rr.OwnerID) {
-		return rawRouteEntries(rr)
+		return s.localAddrsFor(g).checkRawEntries(&rr, rawRouteEntries(rr))
 	}
 	// Issue #184 round 8: a route whose Caddyfile breaks the tenant text
 	// rules is not deployed. Its stored JSON was adapted from that text, so
@@ -5868,6 +5871,7 @@ func (s *Server) tenantSafeRawEntries(g *tenantGuard, rr models.RawRoute) []any 
 		s.noteTenantRouteStateIf(g, ref, tenantStateSkipped)
 		return nil
 	}
+	entries = s.localAddrsFor(g).checkRawEntries(&rr, entries)
 	out := make([]any, 0, len(entries))
 	// One note for the row, whatever happened to each of its routes.
 	state, skipped := []string{}, false
@@ -5942,13 +5946,27 @@ func (s *Server) buildRawListenServers(raws []models.RawRoute) map[string]map[st
 // preview's guard.
 func (s *Server) buildRawListenServersG(g *tenantGuard, raws []models.RawRoute) map[string]map[string]any {
 	s.prefetchTenantNames(g, nil, nil, raws)
+	// T-1081: their local_address names, in one batch (in a sync, the
+	// first build looked them up already: batchRaws).
+	localAddrs := s.localAddrsFor(g)
+	var listenRaws []models.RawRoute
+	for _, rr := range raws {
+		if rr.Enabled && rr.Listen != "" {
+			listenRaws = append(listenRaws, rr)
+		}
+	}
+	localAddrs.prefetchRaws(listenRaws)
 	type group struct {
 		addrs  []string
 		routes []any
 	}
 	groups := map[string]*group{}
 	for _, rr := range raws {
-		if !rr.Enabled || rr.Listen == "" {
+		if !rr.Enabled {
+			localAddrs.forgetRaw(&rr) // every Advanced route passes here
+			continue
+		}
+		if rr.Listen == "" {
 			continue
 		}
 		addrs := rr.ListenAddrs()
