@@ -154,7 +154,8 @@ func TestTenantBuffersClampedAtSync(t *testing.T) {
 	}
 	// Buffer full response with no size: 1 MiB for alice, 16 MiB for an
 	// administrator.
-	if _, err := models.CreateProxyHost(e.db, 1, alice, &models.ProxyHost{Domains: "bfr.alice.test", ForwardScheme: "http", ForwardHost: "203.0.113.9", ForwardPort: 80, Enabled: true, BufferResponses: true}); err != nil {
+	bfr, err := models.CreateProxyHost(e.db, 1, alice, &models.ProxyHost{Domains: "bfr.alice.test", ForwardScheme: "http", ForwardHost: "203.0.113.9", ForwardPort: 80, Enabled: true, BufferResponses: true})
+	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := models.CreateProxyHost(e.db, 1, e.ids["admin"], &models.ProxyHost{Domains: "bfr.example.test", ForwardScheme: "http", ForwardHost: "203.0.113.9", ForwardPort: 80, Enabled: true, BufferResponses: true}); err != nil {
@@ -229,6 +230,11 @@ func TestTenantBuffersClampedAtSync(t *testing.T) {
 	}
 	if k := "raw:" + strconv.FormatInt(rawID, 10); !altered[k] {
 		t.Errorf("%s: no tenant_route_altered entry", k)
+	}
+	// Buffer full response with no size is a setting alice may use: it is
+	// deployed with her limit, without a note.
+	if k := "proxy:" + strconv.FormatInt(bfr, 10); altered[k] {
+		t.Errorf("%s: noted as deployed without some of its settings", k)
 	}
 	// sanitizeTenantRouteState leaves an administrator's route alone.
 	adminRoute := mustJSON(t, bufRoute(`,"request_buffers":-1`))
