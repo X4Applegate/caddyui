@@ -1439,6 +1439,7 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool, iso *
 	// T-1044 item 3: an isolation pass's trials and final run reuse the
 	// first run's guard, so their lookups are not repeated.
 	tg := iso.guardFor(s)
+	tg.resetOutputs() // T-1079 review M1: what this run builds, per row
 	// T-1088 round 3: the account rate-limit budget, over every row.
 	s.planTenantRateBudget(tg, proxies, raws)
 	s.startFollowUpGuard(serverID, tg)
@@ -1562,7 +1563,7 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool, iso *
 	if iso.isTrial() {
 		return nil // T-1032: the trial only asks whether Caddy accepts it
 	}
-	s.rememberAccepted(serverID, iso) // T-1079: Caddy accepted these rows
+	s.rememberAccepted(serverID, iso, tg) // T-1079: Caddy accepted these rows, as built
 	s.recordCertificateKeyTypeWritten(serverID, keyTypeOwned)
 
 	// Snapshot current state so we can roll back if anything goes wrong later.

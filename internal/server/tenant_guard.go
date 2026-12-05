@@ -923,6 +923,9 @@ func (s *Server) sanitizeTenantRoute(g *tenantGuard, ref tenantRowRef, route any
 	if judged && g.notes {
 		s.noteTenantRouteState(ref, state)
 	}
+	if judged && ok {
+		g.recordOutput(ref.kind, ref.id, out) // T-1079 review M1
+	}
 	return out, ok
 }
 
