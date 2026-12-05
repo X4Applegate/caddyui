@@ -7,6 +7,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+### Changed
+
+- **Non-admin CEL expressions: placeholder rules.** A non-admin `expression` matcher may read `http.*` placeholders, their Caddyfile shorthands (`{path}`, `{header.X}`, …) and `time.*` placeholders. Any other placeholder name is refused, including the global `{system.*}` placeholders and names that a `map` handler sets. The value methods `lowerAscii`, `upperAscii`, `trim` and `size` are allowed, but only on a literal or a full `http.*` placeholder such as `{http.request.uri.path}`. A shorthand is not expanded in JSON config, so a method on it would make every request fail. A stored non-admin route that breaks these rules is not deployed at sync; the Activity Log records it. [[T-1034]]
+
 ## [2.69.3] - 2026-12-05 - Upstream Local Address host names checked at every sync
 
 Patch release: CaddyUI only. `applegater/caddyui-caddy` is unchanged; keep v2.69.0.
