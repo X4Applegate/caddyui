@@ -24,26 +24,51 @@ func fileRoute(match ...any) map[string]any {
 	}
 }
 
-func TestCELUsesFile(t *testing.T) {
-	yes := []string{
+// T-1017: the cases the old text scanners (celUsesFile, celCodeEscape)
+// were tested with, kept as regression cases for the parsed-tree check.
+func TestCELTenantProblem(t *testing.T) {
+	refused := []string{
+		// file() / ph() with a computed name (was TestCELUsesFile)
 		"file({'try_files': ['/etc/passwd']})", "file()", " file ( )", "file//c\n('/x')", "!file('/x')",
 		"path('/a') && file('/b')", "file\n('/x')", "x || file//c\n('/y')",
 		"'unterminated file(", `"a" + file('/x')`, `r'\' file('/x')`,
 		"ph(req, 'fi' + 'le./x').startsWith('a')", `ph(req, "\x66ile./x") == ''`, "req.ph('x')", "ph (req, r'env.X')",
+		// not file(), but outside the allowlist now
+		"profile('/x')", "file_x()", "graph('x')", "// file('/x')",
+		// character escapes that spell a placeholder (was TestCELCodeEscape)
+		`header({'X-A': '{\x65nv.HOME}'})`, `host('{fi\154e./x}')`, `host('{\u0065nv.X}')`,
+		`host("{\U00000065nv.X}")`, `host("""{\x65nv.X}""")`, `host('\`,
+		"// it's\nhost('{\\x65nv.HOME}')", "host('a') // x'\n&& host(\"{\\x65nv.X}\")",
+		// concatenation (was TestCELConcatRefused)
+		`header({'X-A': '{en' + 'v.HOME}'})`, `host('{en'+'v.HOME}')`, `query({'a': ['{en'+'v.HOME}']})`, `'a' + r'\x'`,
+		// placeholders, plain and escaped
+		"{env.HOME} == 'a'", `host('\{env.HOME}')`, "ph(req, 'ENV.X') == 'a'", "ph(req, '$X') == 'a'",
+		// other ways to compute a value or call something
+		`path_regexp(rb'\d')`, `path_regexp(br'\d')`, "host(ph(req, 'http.request.host'))", "has(req.x)",
+		"[1].all(x, file('/x'))", "path(['/a'].map(x, x))", "size('a') == 1", "host('a', x)",
+		"ph(req, 'a').startsWith(ph(req, 'b'))",
 	}
-	no := []string{
-		"path('/file')", `header({'X-File': 'file'})`, "'''file('/x')'''", "profile('/x')", "file_x()", "graph('x')", "path('/ph')", "{http.request.host} == 'a'", "{http.vars.ph} == 'a'", "{http.request.header.file} == 'a'",
-		`"file(\"/x\")"`, "// file('/x')",
+	allowed := []string{
+		"path('/file')", `header({'X-File': 'file'})`, "'''file('/x')'''", "path('/ph')",
+		"{http.request.host} == 'a'", "{http.vars.ph} == 'a'", "{http.request.header.file} == 'a'", `"file(\"/x\")"`,
+		`path('/a\\b')`, `header({'X': 'it\'s'})`, `path_regexp(r'\d+')`, `host('a.test')`,
+		"// it's \\x65\nhost('a')", `'''a\''''`,
+		`host('a+b.test') && path('/x+y')`, "!(method('POST') || protocol('grpc'))",
+		"query({'a': ['b', 'c']}) && vars({'k': 'v'})", "header_regexp('X', '^a$') && remote_ip('10.0.0.0/8')",
+		"{path}.startsWith('/api') && {method} in ['GET', 'HEAD']", "ph(req, 'http.request.host') != 'x'",
 	}
-	for _, e := range yes {
-		if !celUsesFile(e) {
-			t.Errorf("missed file() in %q", e)
+	for _, e := range refused {
+		if celTenantProblem(e) == "" {
+			t.Errorf("allowed: %q", e)
 		}
 	}
-	for _, e := range no {
-		if celUsesFile(e) {
-			t.Errorf("false positive in %q", e)
+	for _, e := range allowed {
+		if why := celTenantProblem(e); why != "" {
+			t.Errorf("refused %q: %s", e, why)
 		}
+	}
+	if why := celTenantProblem("file('/x')"); why != tenantFileMatcherReason {
+		t.Errorf("file() reason = %q", why)
 	}
 }
 
@@ -229,40 +254,10 @@ func TestRouteValueAPICheck(t *testing.T) {
 	}
 }
 
-func TestCELCodeEscape(t *testing.T) {
-	for _, e := range []string{`header({'X-A': '{\x65nv.HOME}'})`, `host('{fi\154e./x}')`, `host('{\u0065nv.X}')`,
-		`host("{\U00000065nv.X}")`, `host("""{\x65nv.X}""")`, `host('\`} {
-		if !celCodeEscape(e) {
-			t.Errorf("missed escape in %s", e)
-		}
-	}
-	for _, e := range []string{`path('/a\\b')`, `header({'X': 'it\'s'})`, `path_regexp(r'\d+')`, `host('a.test')`} {
-		if celCodeEscape(e) {
-			t.Errorf("false positive in %s", e)
-		}
-	}
+func TestCELEscapeRouteCheck(t *testing.T) {
 	e := newSecEnv(t)
 	if why := e.s.tenantRouteViolation(fileRoute(map[string]any{"expression": `header({'X-A': '{\x65nv.HOME}'})`})); why == "" {
 		t.Error("escaped placeholder in an expression allowed")
-	}
-}
-
-func TestCELCodeEscapeComments(t *testing.T) {
-	for _, e := range []string{
-		"// it's\nhost('{\\x65nv.HOME}')",
-		"host('a') // x'\n&& host(\"{\\x65nv.X}\")",
-	} {
-		if !celCodeEscape(e) {
-			t.Errorf("missed escape in %q", e)
-		}
-	}
-	for _, e := range []string{
-		`path_regexp(rb'\d')`, `path_regexp(br'\d')`, `'a' + r'\x'`,
-		"// it's \\x65\nhost('a')", `'''a\''''`, `'unterminated`,
-	} {
-		if celCodeEscape(e) {
-			t.Errorf("false positive in %q", e)
-		}
 	}
 }
 
