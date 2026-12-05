@@ -94,6 +94,11 @@ jobs:
       - name: Only release TAGS may publish, and the built ref must be that tag
         run: ./scripts/test-release-plan-version-input.sh
 
+      # T-1098: releases refuse to build while main has open code-scanning
+      # alerts. Offline: crafted alert JSON and a fake gh, no token needed.
+      - name: No release while main has open code-scanning alerts
+        run: ./scripts/test-code-scanning-gate.sh
+
       # The base-drift check reports whether a release that SKIPPED the Caddy rebuild
       # shipped a stale base. Its only failure mode is a reassuring answer it was not
       # entitled to give, so the suite asserts the shape of the wrong answers -- never

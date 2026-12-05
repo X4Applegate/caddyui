@@ -116,6 +116,11 @@ jobs:
   plan:
     name: Plan
     runs-on: ubuntu-latest
+    # security-events: read is for the code-scanning gate below and nothing
+    # else; every other job keeps the workflow-level contents: read.
+    permissions:
+      contents: read
+      security-events: read
     outputs:
       ref: ${{ steps.p.outputs.ref }}
       version: ${{ steps.p.outputs.version }}
@@ -139,6 +144,21 @@ jobs:
         with:
           ref: ${{ inputs.version || github.ref }}
           fetch-depth: 0
+
+      # NO RELEASE WHILE MAIN HAS OPEN CODE-SCANNING ALERTS (T-1098).
+      # The PR CodeQL check only compares a PR against its base, so alerts
+      # already on main never fail anything; 25 piled up before v2.69.3's
+      # follow-up (#230). Every job below `needs: plan`, so failing here means
+      # nothing is built or tagged. Runs on every tag push and every dispatch
+      # with push=on; a build-only dispatch publishes nothing and skips it.
+      # Escape hatch, with reason and expiry: scripts/code-scanning-acks.txt.
+      # Fails closed if the API cannot be read.
+      - name: Refuse to release while main has open code-scanning alerts
+        if: github.event_name == 'push' || inputs.push
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: ./scripts/code-scanning-gate.sh --ref refs/heads/main
 
       - name: Work out version, tags and whether to push
         id: p
