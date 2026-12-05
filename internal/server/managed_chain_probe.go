@@ -87,6 +87,12 @@ func (s *Server) managedChainProbeTarget(serverID int64, name string) string {
 	if s.certProbeTargetFn != nil {
 		return s.certProbeTargetFn(serverID, name)
 	}
+	// The server's own admin URL only: caddyDialHost falls back to the
+	// global client, which would probe the wrong node (review r2 finding 1).
+	srv, err := models.GetCaddyServer(s.DB, serverID)
+	if err != nil || srv == nil || strings.TrimSpace(srv.AdminURL) == "" {
+		return ""
+	}
 	host := s.caddyDialHost(serverID)
 	if host == "" {
 		return ""
