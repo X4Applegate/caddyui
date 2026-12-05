@@ -22,6 +22,43 @@ func addHost(t *testing.T, f *guardedFixture, owner int64, domain string) {
 	}
 }
 
+func editHost(t *testing.T, f *guardedFixture, domain string) {
+	t.Helper()
+	var id int64
+	if err := f.conn.QueryRow(`SELECT id FROM proxy_hosts WHERE domains = ?`, domain).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	p, err := models.GetProxyHost(f.conn, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.ForwardPort++
+	if err := models.UpdateProxyHost(f.conn, p); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Rate limit: a second refused pass within the interval fails the sync as
+// before instead of isolating again.
+func TestIsolationRateLimited(t *testing.T) {
+	f := newGuardedFixture(t, true)
+	addHost(t, f, f.adminID, "admin.example.test")
+	addHost(t, f, f.tenantID, "a.example.test")
+	addHost(t, f, f.tenantID, "b.example.test")
+	f.refuseLoadContaining = []string{"a.example.test"}
+	if err := f.s.syncCaddy(f.sid, false); err != nil {
+		t.Fatal(err)
+	}
+	f.refuseLoadContaining = []string{"b.example.test"} // a new refusal
+	before := f.loads
+	if err := f.s.syncCaddy(f.sid, false); err == nil {
+		t.Fatal("second refusal within the interval was isolated again")
+	}
+	if got := f.loads - before; got != 1 {
+		t.Errorf("rate-limited sync made %d loads, want 1", got)
+	}
+}
+
 func TestRefusedTenantRouteIsIsolated(t *testing.T) {
 	f := newGuardedFixture(t, true)
 	addHost(t, f, f.adminID, "admin.example.test")
@@ -50,8 +87,23 @@ func TestRefusedTenantRouteIsIsolated(t *testing.T) {
 			t.Fatal("Caddy's text reached the banner")
 		}
 	}
-	// Fixed: the next sync deploys it and clears the banner.
+	// Review r1 (security H1): the next sync leaves it out up front, with
+	// no isolation checks (two loads: the sync and nothing else), and the
+	// banner stays.
+	before := f.loads
+	if err := f.s.syncCaddy(f.sid, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.loads - before; got != 1 {
+		t.Errorf("remembered refused row: %d loads, want 1 (no isolation pass)", got)
+	}
+	if strings.Contains(f.lastLoad, "t6.example.test") || f.s.syncWarningFor(f.sid) == nil {
+		t.Error("remembered row deployed or banner cleared")
+	}
+	// Fixed: the owner edits the row; the next sync deploys it and clears
+	// the banner.
 	f.refuseLoadContaining = nil
+	editHost(t, f, "t6.example.test")
 	if err := f.s.syncCaddy(f.sid, false); err != nil {
 		t.Fatal(err)
 	}

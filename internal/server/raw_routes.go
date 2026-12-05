@@ -1255,7 +1255,7 @@ func (s *Server) syncCaddyOpts(serverID int64, forceTLS, allowEmpty bool) error 
 	s.syncMu.Lock()
 	defer s.syncMu.Unlock()
 	s.lastGuardPlan.Store(nil)
-	iso := &syncIsolation{}
+	iso := &syncIsolation{serverID: serverID}
 	err := s.syncCaddyInner(serverID, forceTLS, allowEmpty, iso)
 	// T-0976 review note 1: Caddy refused the guarded transport this sync
 	// emitted on the strength of a cached probe, and a fresh probe confirmed
@@ -1266,7 +1266,7 @@ func (s *Server) syncCaddyOpts(serverID int64, forceTLS, allowEmpty bool) error 
 	if errors.As(err, &missing) {
 		s.guardedModuleRejected(serverID, missing.cl, "sync")
 		s.lastGuardPlan.Store(nil)
-		iso = &syncIsolation{}
+		iso = &syncIsolation{serverID: serverID}
 		err = s.syncCaddyInner(serverID, forceTLS, allowEmpty, iso)
 	}
 	// T-1032: Caddy refused the config; when the refusal comes from
@@ -1282,6 +1282,9 @@ func (s *Server) syncCaddyOpts(serverID int64, forceTLS, allowEmpty bool) error 
 		s.clearSyncError(serverID)
 		// T-0976 review note 2: non-admin routes this sync left out
 		// because their dials cannot be checked are shown, not only logged.
+		if len(isolated) == 0 {
+			isolated = iso.memoSkips() // T-1032: rows left out as already refused
+		}
 		s.recordSyncWarning(serverID, append(s.lastGuardPlan.Load().skips(), isolated...))
 		return nil
 	}
@@ -1529,10 +1532,10 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool, iso *
 		}
 		return &syncLoadRefusedError{err: lerr}
 	}
-	s.recordCertificateKeyTypeWritten(serverID, keyTypeOwned)
 	if iso.isTrial() {
 		return nil // T-1032: the trial only asks whether Caddy accepts it
 	}
+	s.recordCertificateKeyTypeWritten(serverID, keyTypeOwned)
 
 	// Snapshot current state so we can roll back if anything goes wrong later.
 	if s.autoSnapshotsEnabled() && snapCurrentJSON != "" && snapCurrentJSON != "null" {

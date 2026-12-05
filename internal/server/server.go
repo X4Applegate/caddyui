@@ -117,7 +117,12 @@ type Server struct {
 	// withheld is the administrator's snippets last logged as withheld
 	// from non-admins, with why (logWithheldSnippets).
 	withheldMu sync.Mutex
-	withheld   map[string]string
+	// T-1032: per server, rows Caddy refused (key -> content hash) and the
+	// time of the last isolation pass. Guarded by isoMu.
+	isoMu       sync.Mutex
+	refusedMemo map[int64]map[string]string
+	lastIsolate map[int64]time.Time
+	withheld    map[string]string
 	// tenantSnippets is which administrator snippets non-admin accounts
 	// may import (tenant_snippet_sharing.go), loaded by New.
 	tenantSnippets tenantSnippetPolicy

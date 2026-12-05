@@ -267,7 +267,7 @@ func (c *Client) LoadConfig(cfg map[string]any) error {
 // field it cannot provision), as opposed to an unreachable admin API, an
 // auth failure or a server error (T-1032).
 func IsLoadRefusal(err error) bool {
-	return err != nil && strings.Contains(err.Error(), "caddy POST /load status 400:")
+	return err != nil && strings.HasPrefix(err.Error(), "caddy POST /load status 400:")
 }
 
 // RestoreError reports that ProbeLoad could not put the original config back,
