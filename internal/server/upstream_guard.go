@@ -238,7 +238,9 @@ func (s *Server) validateProxyUpstreamsForUser(cu *models.User, p *models.ProxyH
 	// fields that become upstreams or handlers indirectly — additional upstream
 	// rules, forward-proxy and forward-auth URLs, custom headers, advanced
 	// config — are held to the same rules.
-	if msg := s.validateTenantRouteG(g, caddy.BuildProxyRoute(*p, nil)); msg != "" {
+	// (Built with the buffers as a non-admin's host is deployed: "Buffer
+	// full response" with no size is deployed with 1 MiB, not refused.)
+	if msg := s.validateTenantRouteG(g, caddy.BuildProxyRoute(clampTenantProxyBuffers(*p), nil)); msg != "" {
 		return msg
 	}
 	return ""
