@@ -1327,6 +1327,10 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 		}
 	}
 	// v2.9.61: trailing_slash_redirect — auto-redirect for trailing slash normalisation.
+	// Both directions build Location from the path_regexp capture, which Caddy
+	// takes from the CLEANED path (doubled slashes merged), and both patterns
+	// refuse a path whose first segment could make the Location leave this
+	// host. See trailingSlashAddPattern. T-1090, T-1096.
 	if p.TrailingSlashRedirect == "add" {
 		// Redirect /path → /path/ when path has no extension and no trailing slash.
 		handlers = append(handlers, map[string]any{
@@ -1335,14 +1339,17 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 				map[string]any{
 					"match": []any{map[string]any{
 						"path_regexp": map[string]any{
-							"pattern": `^(/[^.]*[^/])$`,
+							"pattern": trailingSlashAddPattern,
 						},
 					}},
 					"handle": []any{map[string]any{
 						"handler":     "static_response",
 						"status_code": 301,
 						"headers": map[string]any{
-							"Location": []any{"{http.request.uri.path}/{http.request.uri.prefixed_query}"}, // T-1096: keep "?" before the query
+							// T-1096: the cleaned-path capture, never the raw
+							// {http.request.uri.path} ("//evil" gave "//evil/");
+							// "?" kept before the query.
+							"Location": []any{"{http.regexp.1}/{http.request.uri.prefixed_query}"},
 						},
 					}},
 					"terminal": true,
@@ -1357,7 +1364,7 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 				map[string]any{
 					"match": []any{map[string]any{
 						"path_regexp": map[string]any{
-							"pattern": `^(/.+)/$`,
+							"pattern": trailingSlashRemovePattern,
 						},
 					}},
 					"handle": []any{map[string]any{
@@ -4402,10 +4409,45 @@ func BuildRedirectRoute(r models.RedirectionHost) map[string]any {
 	}
 }
 
+// Trailing-slash redirect patterns (T-1090, T-1096). Caddy's path_regexp
+// matches the decoded, cleaned path (path.Clean, so "//evil" and
+// "/%2F%2Fevil" both arrive as "/evil"), and the redirect's Location is the
+// capture, so these patterns decide what can appear in Location.
+//
+// A Location that starts with "/" stays on this host unless a browser reads
+// it as "//host": browsers treat "\" as "/" and drop tab, CR and LF anywhere
+// in a URL, so "/\evil.com" and "/<TAB>/evil.com" both go to evil.com. The
+// first character after the leading "/" therefore may not be "/", "\", a
+// control character or a space. The rest may not hold "\" or a control
+// character either, and the capture also refuses "%", "?" and "#": the
+// capture is the DECODED path, so "/a%3Fb/" would redirect to "/a?b" (a
+// different resource). Such paths are simply not redirected.
+const (
+	tsFirst = `[^/\\\x00-\x20\x7f%?#]` // first char of the first segment
+	tsRest  = `[^\\\x00-\x1f\x7f%?#]`  // any later char
+	// tsFirstNoDot / tsRestNoDot: "add" skips paths with a dot (a file
+	// extension), as it has since v2.9.61.
+	tsFirstNoDot = `[^./\\\x00-\x20\x7f%?#]`
+	tsRestNoDot  = `[^.\\\x00-\x1f\x7f%?#]`
+	tsLastNoDot  = `[^./\\\x00-\x1f\x7f%?#]` // last char of "add": no "/"
+
+	// trailingSlashAddPattern: "/a/b" → "/a/b/". No dot anywhere, no
+	// trailing slash.
+	trailingSlashAddPattern = `^(/` + tsFirstNoDot + `(?:` + tsRestNoDot + `*` + tsLastNoDot + `)?)$`
+	// trailingSlashRemovePattern: "/a/b/" → "/a/b". Not the root.
+	trailingSlashRemovePattern = `^(/` + tsFirst + tsRest + `*)/$`
+)
+
 // stripPrefixRewrite returns a rewrite handler that removes prefix from the
 // start of the request path, at a path-segment boundary only ("/old" strips
 // "/old" and "/old/x" but not "/older"), always leaving a path that starts
 // with "/". Nil when the prefix is empty or "/". T-1090.
+//
+// Caddy's rewrite path_regexp runs on the request's ESCAPED path
+// (r.URL.EscapedPath()) and the match is case-sensitive, so "/old" does not
+// strip "/Old/a" or "/%6Fld/a"; those redirect with their path unchanged.
+// That only leaves the prefix in place: Location is still the configured
+// destination host plus a path.
 func stripPrefixRewrite(prefix string) map[string]any {
 	pfx := strings.TrimRight(strings.TrimSpace(prefix), "/")
 	if pfx == "" {
