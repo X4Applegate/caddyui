@@ -5475,12 +5475,20 @@ func (s *Server) buildMergedRoutesG(g *tenantGuard, proxies []models.ProxyHost, 
 	// then all non-admin names are looked up at once, then each route is
 	// judged, in order.
 	var built []tenantBuiltRoute
-	localAddrs := s.newLocalAddrSync(g != nil && g.notes)
+	// T-1018: Upstream Local Address host names, looked up in parallel.
+	var localAddrs *localAddrSync
+	if g != nil {
+		localAddrs = g.localAddrs()
+	} else {
+		localAddrs = s.newLocalAddrSync(false)
+	}
+	localAddrs.prefetch(proxies)
 	for _, p := range proxies {
 		if !p.Enabled || len(p.DomainList()) == 0 {
+			localAddrs.forget(&p)
 			continue
 		}
-		localAddrs.apply(&p) // T-1018
+		localAddrs.apply(&p)
 		// Prepend basicauth authentication handler if enabled.
 		var preHandlers []any
 		if p.BasicAuthEnabled {
