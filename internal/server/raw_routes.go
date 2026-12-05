@@ -1810,8 +1810,34 @@ func advancedLocalAddrProblem(handlers []any, overrides map[string]any, tenant b
 		}
 		hs = append(hs, rp)
 	}
+	return localAddrRefsProblem(caddy.LocalAddrRefs(map[string]any{"handle": hs}), tenant, "Advanced config local_address")
+}
+
+// rawRouteLocalAddrProblem holds every local_address in an Advanced
+// route's JSON, at any depth and under any spelling Caddy reads, to the
+// same rule at save (T-1081), for every account: the save preview no
+// longer reports one, as the sync leaves it out (checkRawEntries), so
+// without this a value Caddy refuses would be saved and never deployed.
+func rawRouteLocalAddrProblem(rr *models.RawRoute, tenant bool) string {
+	var decoded any
+	if json.Unmarshal([]byte(rr.JSONData), &decoded) != nil {
+		return ""
+	}
+	var refs []caddy.LocalAddrRef
+	for _, route := range flattenToRouteMaps(decoded) {
+		refs = append(refs, caddy.LocalAddrRefs(route)...)
+	}
+	return localAddrRefsProblem(refs, tenant, "Advanced route local_address")
+}
+
+// localAddrRefsProblem is why Caddy would refuse one of refs, the
+// local_address values of an Advanced config or route (what names them in
+// the message), or "". Host names are looked up in parallel under one
+// deadline (lookupLocalAddrNames); a non-admin's may number at most
+// localAddrOwnerNames, the most a sync looks up for one owner.
+func localAddrRefsProblem(refs []caddy.LocalAddrRef, tenant bool, what string) string {
 	bad := func(v string) string {
-		return fmt.Sprintf("Advanced config local_address: %q is not a value Caddy accepts. Use an IP address (IPv4 under tcp4/, IPv6 under tcp6/), or a host name that resolves on this server to an address of that family, optionally with one port. Saving it would stop the whole server's config from loading.", localAddrShown(v))
+		return fmt.Sprintf("%s: %q is not a value Caddy accepts. Use an IP address (IPv4 under tcp4/, IPv6 under tcp6/), or a host name that resolves on this server to an address of that family, optionally with one port. Saving it would stop the whole server's config from loading.", what, localAddrShown(v))
 	}
 	type named struct {
 		name  caddy.LocalAddrName
@@ -1819,7 +1845,10 @@ func advancedLocalAddrProblem(handlers []any, overrides map[string]any, tenant b
 	}
 	var names []named
 	seen := map[caddy.LocalAddrName]bool{}
-	for _, ref := range caddy.LocalAddrRefs(map[string]any{"handle": hs}) {
+	for _, ref := range refs {
+		if !ref.HTTP {
+			return fmt.Sprintf("%s: %q is set on a reverse_proxy transport other than http, and only the http transport has a local_address. Saving it would stop the whole server's config from loading.", what, localAddrShown(ref.Value))
+		}
 		if ref.NotString || (ref.Value != "" && !caddy.LocalAddrOK(ref.Value)) {
 			return bad(ref.Value)
 		}
@@ -1829,7 +1858,7 @@ func advancedLocalAddrProblem(handlers []any, overrides map[string]any, tenant b
 		}
 	}
 	if tenant && len(names) > localAddrOwnerNames {
-		return fmt.Sprintf("Advanced config sets local_address to %d different host names; at most %d are allowed. Use IP addresses, or fewer names.", len(names), localAddrOwnerNames)
+		return fmt.Sprintf("%s: %d different host names are set; at most %d are allowed. Use IP addresses, or fewer names.", what, len(names), localAddrOwnerNames)
 	}
 	// T-1046 review round 2: all at once, under one deadline.
 	list := make([]caddy.LocalAddrName, len(names))
