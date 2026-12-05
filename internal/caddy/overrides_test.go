@@ -41,8 +41,10 @@ func TestMergeReverseProxyOverrides(t *testing.T) {
 	if _, ok := set["X-Real-Ip"]; !ok {
 		t.Errorf("header_up should be merged into headers.request.set: %v", set)
 	}
-	if !MergeReverseProxyOverrides(map[string]any{"handle": []any{map[string]any{"handler": "subroute", "routes": []any{map[string]any{"handle": []any{map[string]any{"handler": "reverse_proxy"}}}}}}}, map[string]any{"flush_interval": -1}) {
-		t.Error("a reverse_proxy inside a subroute should be found")
+	// T-1086: a reverse_proxy inside a subroute (an Additional Upstream
+	// Rule's) is not the route's own, so nothing is merged into it.
+	if MergeReverseProxyOverrides(map[string]any{"handle": []any{map[string]any{"handler": "subroute", "routes": []any{map[string]any{"handle": []any{map[string]any{"handler": "reverse_proxy"}}}}}}}, map[string]any{"flush_interval": -1}) {
+		t.Error("a reverse_proxy inside a subroute is not the route's own")
 	}
 	if MergeReverseProxyOverrides(map[string]any{"handle": []any{map[string]any{"handler": "static_response"}}}, overrides) {
 		t.Error("no reverse_proxy handler means nothing to merge")
