@@ -606,6 +606,16 @@ func basicAuthAccounts(users []models.BasicAuthUser) []any {
 	return accounts
 }
 
+// RateLimitClientKey is the key of the per-host rate limit: the client IP,
+// as Caddy's server works it out for every request (the remote address, or
+// the forwarded client address when the request comes from a trusted
+// proxy) and stores in the request variable client_ip
+// (caddyhttp/server.go ClientIPVarKey). {http.vars.client_ip} is its
+// placeholder in JSON config; {client_ip} is only the Caddyfile shorthand
+// of it (httpcaddyfile/shorthands.go), and there is no
+// {http.request.client_ip} (T-1088).
+const RateLimitClientKey = "{http.vars.client_ip}"
+
 func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any {
 	domains := models.NormalizeHostnames(p.DomainList())
 
@@ -1485,12 +1495,19 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 	// 429. Placed after the block/allowlist gates so only permitted traffic is
 	// counted. Requires the caddy-ratelimit module in the running Caddy build —
 	// the pre-save validation rejects enabling it on a build without the module.
+	//
+	// T-1088: the client IP is the request variable client_ip, which Caddy's
+	// server sets for every request (RateLimitClientKey). v2.51.0 to v2.69.3
+	// keyed on {http.request.client_ip}, a placeholder Caddy does not have
+	// (modules/caddyhttp/replacer.go): it expanded to "", so every client
+	// shared one bucket and any one client could make the host answer 429
+	// to all of them.
 	if p.RateLimitEnabled && p.RateLimitEvents > 0 && p.RateLimitWindowSec > 0 {
 		handlers = append(handlers, map[string]any{
 			"handler": "rate_limit",
 			"rate_limits": map[string]any{
 				fmt.Sprintf("caddyui_rl_%d", p.ID): map[string]any{
-					"key":        "{http.request.client_ip}",
+					"key":        RateLimitClientKey,
 					"window":     fmt.Sprintf("%ds", p.RateLimitWindowSec),
 					"max_events": p.RateLimitEvents,
 				},

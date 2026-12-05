@@ -54,6 +54,7 @@ type tenantKeyCheck struct{ r *tenantKeyResult }
 type tenantKeyResult struct {
 	failed bool
 	key    string
+	why    string // set when the check failed on a value's shape, not a key
 }
 
 // tenantJSONKeyProblem returns why a non-admin's route (a jsonRoundTrip
@@ -64,6 +65,9 @@ func tenantJSONKeyProblem(route any) string {
 	c.route(route)
 	if !c.failed() {
 		return ""
+	}
+	if c.r.why != "" {
+		return c.r.why
 	}
 	return fmt.Sprintf("the JSON field name %s is not written the way Caddy names its fields (lower-case a-z, 0-9 and _ only)", quoteKey(c.r.key))
 }
@@ -187,7 +191,10 @@ func (c tenantKeyCheck) matcherSetFields(in string, sub map[string]func(any)) ma
 	}
 	for _, f := range requestMatcherSetFields {
 		if f.in == in {
-			sub[f.key] = c.matcherSets
+			// A matcher module's value may not be null ("module value
+			// cannot be null"): "not" must be a list. The struct fields
+			// (a route's match, retry_match, a zone's match) may.
+			sub[f.key] = c.matcherSets(f.key, in != inMatcherSet)
 		}
 	}
 	return sub
@@ -195,8 +202,50 @@ func (c tenantKeyCheck) matcherSetFields(in string, sub map[string]func(any)) ma
 
 func (c tenantKeyCheck) routes(v any) { c.each(v, c.route) }
 
-// matcherSets is a caddyhttp.RawMatcherSets.
-func (c tenantKeyCheck) matcherSets(v any) { c.each(v, c.matcherSet) }
+// matcherSets reads the value of the field key as a
+// caddyhttp.RawMatcherSets ([]caddy.ModuleMap), and refuses (T-1088) any
+// value Caddy v2.11.9 would not decode as one: only a list, each element
+// an object or null (an empty matcher set), and null for the whole value
+// only where nullOK. Every check of a non-admin's matcher sets reads lists
+// (asAnySlice) and would pass anything else as empty, while Caddy refuses
+// the whole config. MatchNot (matchers.go:1650) decodes its value straight
+// into []caddy.ModuleMap too, so "not" takes a list and nothing else: not
+// a single matcher set object.
+func (c tenantKeyCheck) matcherSets(key string, nullOK bool) func(any) {
+	return func(v any) {
+		if c.failed() {
+			return
+		}
+		list, ok := v.([]any)
+		if !ok {
+			if v == nil && nullOK {
+				return
+			}
+			c.refuse(fmt.Sprintf("the request matchers in %q must be a list of matcher sets (JSON objects), as Caddy reads them", key))
+			return
+		}
+		for _, set := range list {
+			if c.failed() {
+				return
+			}
+			switch set.(type) {
+			case nil:
+			case map[string]any:
+				c.matcherSet(set)
+			default:
+				c.refuse(fmt.Sprintf("each matcher set in %q must be a JSON object, as Caddy reads it", key))
+				return
+			}
+		}
+	}
+}
+
+// refuse records why a value has a shape Caddy does not accept.
+func (c tenantKeyCheck) refuse(why string) {
+	if !c.failed() {
+		c.r.failed, c.r.why = true, why
+	}
+}
 
 // matcherSet is a caddy.ModuleMap of http.matchers: its keys are matcher
 // module names, which Caddy looks up exactly — held to the rule like field
