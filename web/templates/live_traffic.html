@@ -131,8 +131,9 @@
   updateCount();
 
   function updateCount() {
-    const rows = tbody.querySelectorAll('tr.event-row');
-    const total = rows.length;
+    // T-1024: count only rows the host / status / LAN filters leave visible.
+    let total = 0;
+    tbody.querySelectorAll('tr.event-row').forEach(tr => { if (tr.style.display !== 'none') total++; });
     countEl.textContent = (total === 1 ? {{t $ "js.traffic.one_row"}} : {{t $ "js.traffic.rows"}}).replace('{count}', String(total));
     if (emptyState) emptyState.style.display = total > 0 ? 'none' : '';
   }
@@ -229,8 +230,8 @@
     tbody.querySelectorAll('tr.event-row').forEach(applyFilter);
   }
 
-  filterHost.addEventListener('input', applyFilters);
-  filterStatus.addEventListener('change', applyFilters);
+  filterHost.addEventListener('input', () => { applyFilters(); updateCount(); });
+  filterStatus.addEventListener('change', () => { applyFilters(); updateCount(); });
   document.addEventListener('caddyui:netfilter', () => { applyFilters(); updateCount(); });
 
   function connect() {

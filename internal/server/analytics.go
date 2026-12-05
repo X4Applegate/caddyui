@@ -379,14 +379,30 @@ func (s *Server) scopedHostsForAnalytics(u *models.User, serverID int64) ([]stri
 	return hosts, nil
 }
 
-// analyticsServerScope resolves the inline server filter. Bare analytics
-// pages follow the globally selected server; an explicit "all" requests the
-// cross-fleet view.
+// netRetentionHintDays returns the raw-event retention in days when a LAN or
+// WAN filter is on and the window is longer than that retention, else 0.
+// Filtered totals read access_events instead of the access_daily rollup (the
+// rollup has no LAN / WAN split), so on such a window LAN + WAN no longer add
+// up to All. The net_filter partial shows a hint when this is non-zero (T-1024).
+func netRetentionHintDays(s *Server, net netclass.Filter, window time.Duration) int {
+	if net == netclass.All {
+		return 0
+	}
+	days := analyticsRetentionDays(s)
+	if days <= 0 || window <= time.Duration(days)*24*time.Hour {
+		return 0
+	}
+	return days
+}
+
+// analyticsNetScope reads the ?net= LAN / WAN / All filter.
 func analyticsNetScope(r *http.Request) netclass.Filter {
 	return netclass.ParseFilter(r.URL.Query().Get("net"))
 }
 
-// analyticsServerScope resolves the inline server filter (see above).
+// analyticsServerScope resolves the inline server filter. Bare analytics
+// pages follow the globally selected server; an explicit "all" requests the
+// cross-fleet view.
 func (s *Server) analyticsServerScope(r *http.Request) int64 {
 	if !r.URL.Query().Has("server") {
 		return s.currentServerID(r)
@@ -651,6 +667,7 @@ func (s *Server) getAnalytics(w http.ResponseWriter, r *http.Request) {
 		"AllServers":       allServers,
 		"SelectedServerID": serverScopeID,
 		"NetFilter":        netScope.String(),
+		"NetRetentionDays": netRetentionHintDays(s, netScope, 7*24*time.Hour), // overview totals cover 7 days
 		"Section":          "analytics",
 	})
 }
@@ -790,6 +807,7 @@ func (s *Server) getAnalyticsHost(w http.ResponseWriter, r *http.Request) {
 		"Host":              host,
 		"SelectedServerID":  serverScopeID,
 		"NetFilter":         netScope.String(),
+		"NetRetentionDays":  netRetentionHintDays(s, netScope, window),
 		"ServerScopeName":   serverScopeName,
 		"Window":            window,
 		"WindowLabel":       formatWindow(window),

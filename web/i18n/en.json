@@ -497,6 +497,8 @@
   "analytics.net.lan": "LAN",
   "analytics.net.wan": "WAN",
   "analytics.net.hint": "LAN means private (RFC 1918, IPv6 ULA), CGNAT 100.64.0.0/10, loopback and link-local client addresses, including their IPv4-mapped IPv6 forms. WAN is everything else. Your choice is remembered in this browser.",
+  "analytics.net.retention_short": "Window longer than raw-event retention",
+  "analytics.net.retention_hint": "LAN and WAN totals are counted from raw access events, which are kept for the configured number of days (Settings → Analytics). Older days only exist in the daily rollup, which has no LAN / WAN split, so on this window LAN + WAN will not add up to All.",
   "page.snapshots.config_snapshots": "Config snapshots",
   "page.snapshots.take_snapshot": "Take snapshot",
   "page.snapshots.import_snapshot_from_file": "Import snapshot from file",

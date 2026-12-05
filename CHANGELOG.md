@@ -10,6 +10,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 ### Changed
 
 - **Non-admin CEL expressions: placeholder rules.** A non-admin `expression` matcher may read `http.*` placeholders, their Caddyfile shorthands (`{path}`, `{header.X}`, …) and `time.*` placeholders. Any other placeholder name is refused, including the global `{system.*}` placeholders and names that a `map` handler sets. The value methods `lowerAscii`, `upperAscii`, `trim` and `size` are allowed, but only on a literal or a full `http.*` placeholder such as `{http.request.uri.path}`. A shorthand is not expanded in JSON config, so a method on it would make every request fail. A stored non-admin route that breaks these rules is not deployed at sync; the Activity Log records it. [[T-1034]]
+- **Analytics: hint when LAN / WAN totals can't add up to All.** With LAN or WAN picked, totals are counted from raw access events, because the daily rollup has no LAN / WAN split. When the window is longer than the raw-event retention (Settings → Analytics), a small "Window longer than raw-event retention" note now shows next to the Clients toggle on the Analytics overview and host pages. [[T-1024]]
+- **Live traffic: the row counter counts only visible rows.** Rows hidden by the host, status or LAN / WAN filters are no longer counted, and the counter updates as the filters change. [[T-1024]]
 
 ## [2.69.3] - 2026-12-05 - Upstream Local Address host names checked at every sync
 

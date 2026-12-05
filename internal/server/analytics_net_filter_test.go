@@ -3,11 +3,17 @@
 package server
 
 import (
+	"context"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5"
+
+	"github.com/X4Applegate/caddyui/internal/auth"
 	"github.com/X4Applegate/caddyui/internal/models"
+	"github.com/X4Applegate/caddyui/internal/netclass"
 )
 
 // Issue #213: the LAN / WAN / All filter narrows the explorer and Analytics
@@ -60,5 +66,73 @@ func TestAnalyticsNetFilterKeepsTenantScope(t *testing.T) {
 		if !strings.Contains(body, "export.csv?days=7&amp;server=all&amp;net="+net) {
 			t.Errorf("/analytics net=%s: Export CSV link drops the filter", net)
 		}
+	}
+}
+
+// T-1024: with LAN or WAN picked, totals come from raw events, so a window
+// longer than raw-event retention gets a hint next to the toggle.
+func TestAnalyticsNetFilterRetentionHint(t *testing.T) {
+	f := newScopeFixture(t)
+	s := &Server{DB: f.db}
+	cases := []struct {
+		retention string
+		net       string
+		window    time.Duration
+		want      int
+	}{
+		{"", "lan", 30 * 24 * time.Hour, 0},  // default 30 d: 30 d window fits
+		{"7", "", 30 * 24 * time.Hour, 0},    // All uses the rollup
+		{"7", "lan", 7 * 24 * time.Hour, 0},  // equal fits
+		{"7", "wan", 30 * 24 * time.Hour, 7}, // longer: hint
+		{"3", "lan", 7 * 24 * time.Hour, 3},  // overview (7 d)
+		{"0", "lan", 30 * 24 * time.Hour, 0}, // keep forever
+	}
+	for _, c := range cases {
+		if err := models.SetSetting(f.db, settingAnalyticsRetentionDays, c.retention); err != nil {
+			t.Fatal(err)
+		}
+		got := netRetentionHintDays(s, netclass.ParseFilter(c.net), c.window)
+		if got != c.want {
+			t.Errorf("retention %q net %q window %s: got %d, want %d", c.retention, c.net, c.window, got, c.want)
+		}
+	}
+
+	if err := models.SetSetting(f.db, settingAnalyticsRetentionDays, "3"); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		path string
+		want bool
+	}{
+		{"/analytics?server=all&net=lan", true},
+		{"/analytics?server=all&net=all", false},
+		{"/analytics/requests?window=24h&server=all&net=lan", false},
+	} {
+		body := f.get(t, f.admin, c.path)
+		if got := strings.Contains(body, `id="net-retention-hint"`); got != c.want {
+			t.Errorf("%s: hint shown=%v, want %v", c.path, got, c.want)
+		}
+	}
+	hostPage := func(query string) string {
+		req := httptest.NewRequest("GET", "/analytics/mine.example.com?"+query, nil)
+		rc := chi.NewRouteContext()
+		rc.URLParams.Add("host", "mine.example.com")
+		ctx := context.WithValue(req.Context(), chi.RouteCtxKey, rc)
+		req = req.WithContext(context.WithValue(ctx, auth.ContextUserKey, f.admin))
+		w := httptest.NewRecorder()
+		f.s.getAnalyticsHost(w, req)
+		if w.Code != 200 {
+			t.Fatalf("host page %s: status %d", query, w.Code)
+		}
+		return w.Body.String()
+	}
+	if err := models.SetSetting(f.db, settingAnalyticsRetentionDays, "7"); err != nil {
+		t.Fatal(err)
+	}
+	if body := hostPage("window=30d&server=all&net=wan"); !strings.Contains(body, `id="net-retention-hint"`) {
+		t.Errorf("host page 30d WAN with 7 d retention: hint missing")
+	}
+	if body := hostPage("window=1d&server=all&net=wan"); strings.Contains(body, `id="net-retention-hint"`) {
+		t.Errorf("host page 1d WAN: hint shown")
 	}
 }

@@ -1087,6 +1087,9 @@ if ('serviceWorker' in navigator) {
     <button type="button" data-net-choice="lan" class="px-3 py-1.5 rounded-md transition">{{t .Root "analytics.net.lan"}}</button>
     <button type="button" data-net-choice="wan" class="px-3 py-1.5 rounded-md transition">{{t .Root "analytics.net.wan"}}</button>
   </div>
+  {{- with .Root.NetRetentionDays}}
+  <span id="net-retention-hint" class="text-xs text-amber-700 dark:text-amber-400" title="{{t $.Root "analytics.net.retention_hint"}}">&#9888; {{t $.Root "analytics.net.retention_short"}} ({{.}} d)</span>
+  {{- end}}
 </div>
 <script>
 (function() {
