@@ -181,7 +181,10 @@ func (s *Server) noteNameUnverified(key nameKey, unverified bool) {
 	s.nameHistMu.Unlock()
 	switch {
 	case unverified && !was:
-		log.Printf("tenant guard: host name %q (account %d) could not be resolved and has no earlier answer; its routes are deployed unverified", key.name, key.owner)
+		// The name itself goes only to the admin-only Activity Log below, not
+		// to the process log: it is taken from a built route, which CodeQL
+		// (go/clear-text-logging) cannot tell apart from the route's secrets.
+		log.Printf("tenant guard: a host name of account %d could not be resolved and has no earlier answer; its routes are deployed unverified (name in the Activity Log)", key.owner)
 		_ = models.LogActivity(s.DB, 0, "system", "tenant_guard_name_unverified", fmt.Sprintf("user:%d", key.owner),
 			fmt.Sprintf("host name %s of account %d could not be resolved (no answer or a DNS error) and has no earlier answer, so the routes naming it are deployed without the address check until it resolves", key.name, key.owner), false)
 	case !unverified && was:

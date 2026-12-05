@@ -127,9 +127,13 @@ func AccessScope(serverID int64, net netclass.Filter) []int64 {
 
 func requestedNet(scope []int64) netclass.Filter {
 	if len(scope) > 1 {
-		switch f := netclass.Filter(scope[1]); f {
-		case netclass.LAN, netclass.WAN:
-			return f
+		// Compare as int64 before converting, so an out-of-range value can
+		// never wrap into a valid filter (CodeQL go/incorrect-integer-conversion).
+		switch scope[1] {
+		case int64(netclass.LAN):
+			return netclass.LAN
+		case int64(netclass.WAN):
+			return netclass.WAN
 		}
 	}
 	return netclass.All
