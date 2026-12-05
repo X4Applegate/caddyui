@@ -5839,6 +5839,15 @@ func (s *Server) tenantSafeRawEntries(g *tenantGuard, rr models.RawRoute) []any 
 	if !s.isTenantOwner(rr.OwnerID) {
 		return rawRouteEntries(rr)
 	}
+	out := s.tenantRawEntries(g, rr)
+	for _, e := range out {
+		g.recordOutput(models.FleetResourceRawRoute, rr.ID, e) // T-1079 review M1
+	}
+	return out
+}
+
+// tenantRawEntries is tenantSafeRawEntries for a non-admin's row.
+func (s *Server) tenantRawEntries(g *tenantGuard, rr models.RawRoute) []any {
 	// Issue #184 round 8: a route whose Caddyfile breaks the tenant text
 	// rules is not deployed. Its stored JSON was adapted from that text, so
 	// a file the text imported may be baked into it (as header names, for
