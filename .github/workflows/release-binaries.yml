@@ -10,8 +10,27 @@ permissions:
   contents: write
 
 jobs:
+  # NO RELEASE WHILE MAIN HAS OPEN CODE-SCANNING ALERTS (T-1098). Same gate
+  # as release-docker.yml's plan job; see scripts/code-scanning-gate.sh.
+  code-scanning-gate:
+    name: Code-scanning gate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Refuse to release while main has open code-scanning alerts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: ./scripts/code-scanning-gate.sh --ref refs/heads/main
+
   binaries:
     name: Build release archives
+    needs: code-scanning-gate
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
