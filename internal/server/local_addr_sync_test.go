@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/X4Applegate/caddyui/internal/caddy"
 	"github.com/X4Applegate/caddyui/internal/models"
 )
 
@@ -19,10 +20,13 @@ func TestUnresolvableLocalAddrLeftOutAtSync(t *testing.T) {
 	resolves := false
 	calls := 0
 	old := localAddrLookup
-	localAddrLookup = func(h string) error {
+	var mu sync.Mutex
+	localAddrLookup = func(n caddy.LocalAddrName) error {
+		mu.Lock()
 		calls++
-		if h != "src.example.test" {
-			t.Fatalf("looked up %q", h)
+		mu.Unlock()
+		if n.Host != "src.example.test" {
+			t.Errorf("looked up %q", n)
 		}
 		if resolves {
 			return nil
@@ -65,8 +69,10 @@ func TestUnresolvableLocalAddrLeftOutAtSync(t *testing.T) {
 	if !strings.Contains(out, `"local_address":"192.0.2.7"`) {
 		t.Fatalf("IP literal dropped: %s", out)
 	}
-	if calls != 1 {
-		t.Fatalf("lookups per sync = %d, want 1", calls)
+	// One lookup per name and family: tcp4/src.example.test needs an IPv4
+	// address, src.example.test any (T-1046 review round 2).
+	if calls != 2 {
+		t.Fatalf("lookups per sync = %d, want 2", calls)
 	}
 	build()
 	if n := count("local_address_skipped"); n != 2 {
@@ -98,7 +104,8 @@ func TestLocalAddrLookupsParallelUnderDeadline(t *testing.T) {
 	oldL, oldB := localAddrLookup, localAddrBudget
 	t.Cleanup(func() { localAddrLookup, localAddrBudget = oldL, oldB })
 	localAddrBudget = 600 * time.Millisecond
-	localAddrLookup = func(h string) error {
+	localAddrLookup = func(n caddy.LocalAddrName) error {
+		h := n.String()
 		if strings.HasPrefix(h, "hang") {
 			time.Sleep(3 * time.Second)
 			return nil
@@ -132,7 +139,8 @@ func TestLocalAddrTenantNameCap(t *testing.T) {
 	t.Cleanup(func() { localAddrLookup = old })
 	var mu sync.Mutex
 	asked := map[string]bool{}
-	localAddrLookup = func(h string) error {
+	localAddrLookup = func(n caddy.LocalAddrName) error {
+		h := n.String()
 		mu.Lock()
 		asked[h] = true
 		mu.Unlock()
@@ -153,7 +161,7 @@ func TestLocalAddrTenantNameCap(t *testing.T) {
 		t.Fatalf("tenant lookups = %d, want %d", n, localAddrOwnerNames)
 	}
 	last := fmt.Sprintf("t%d.src.test", localAddrOwnerNames+2)
-	if err := g.localAddrs().lookupErr(last); !errors.Is(err, errLocalAddrOwnerCap) {
+	if err := g.localAddrs().lookupErr(caddy.LocalAddrName{Host: last, IPNet: "ip"}); !errors.Is(err, errLocalAddrOwnerCap) {
 		t.Fatalf("name over the owner's cap: %v, want the cap error", err)
 	}
 	if !strings.Contains(out, `"local_address":"t0.src.test"`) {
@@ -172,7 +180,7 @@ func TestLocalAddrNotesOncePerSyncAndNoFalseRestore(t *testing.T) {
 	old := localAddrLookup
 	t.Cleanup(func() { localAddrLookup = old })
 	calls := 0
-	localAddrLookup = func(string) error { calls++; return errors.New("no such host") }
+	localAddrLookup = func(caddy.LocalAddrName) error { calls++; return errors.New("no such host") }
 	p := models.ProxyHost{Domains: "a.example.test", ForwardScheme: "http", ForwardHost: "10.0.0.5", ForwardPort: 8080, Enabled: true, UpstreamLocalAddr: "src.example.test"}
 	id, err := models.CreateProxyHost(e.db, 1, e.ids["admin"], &p)
 	if err != nil {

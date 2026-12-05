@@ -39,7 +39,7 @@ import (
 // distinct names per sync, the rest count as not resolving (T-1031 review).
 
 // localAddrLookup is replaceable in tests.
-var localAddrLookup = caddy.ResolveLocalAddrHost
+var localAddrLookup = caddy.ResolveLocalAddrName
 
 var (
 	localAddrBudget     = 4 * time.Second // per build: one prefetchNames call
@@ -48,7 +48,7 @@ var (
 )
 
 var (
-	errLocalAddrTimeout  = errors.New("lookup not finished within the sync's lookup budget")
+	errLocalAddrTimeout  = errors.New("lookup not finished within the lookup budget")
 	errLocalAddrOwnerCap = errors.New("owner's per-sync lookup limit reached")
 )
 
@@ -92,7 +92,9 @@ type localAddrSync struct {
 	s     *Server
 	notes bool
 	mu    sync.Mutex
-	memo  map[string]error // name -> lookup result (nil = resolves)
+	// memo is each name's lookup result (nil = resolves), keyed by name
+	// and address family: tcp4/x and tcp6/x are different lookups.
+	memo  map[caddy.LocalAddrName]error
 	noted map[int64]bool
 	// perOwner counts a non-admin owner's names across this sync's builds
 	// (the HTTPS listener, then :80), field and Advanced config alike.
@@ -101,12 +103,12 @@ type localAddrSync struct {
 
 // localAddrName is one name to look up and the proxy host owner it is for.
 type localAddrName struct {
-	host  string
+	name  caddy.LocalAddrName
 	owner sql.NullInt64
 }
 
 func (s *Server) newLocalAddrSync(notes bool) *localAddrSync {
-	return &localAddrSync{s: s, notes: notes, memo: map[string]error{}, noted: map[int64]bool{}, perOwner: map[int64]int{}}
+	return &localAddrSync{s: s, notes: notes, memo: map[caddy.LocalAddrName]error{}, noted: map[int64]bool{}, perOwner: map[int64]int{}}
 }
 
 // localAddrs is the guard's localAddrSync, made on first use.
@@ -120,8 +122,8 @@ func (g *tenantGuard) localAddrs() *localAddrSync {
 // at most localAddrOwnerNames distinct names per non-admin owner per sync
 // (a name already looked up does not count again).
 func (l *localAddrSync) prefetchNames(cands []localAddrName) {
-	var admin, tenant []string
-	queued := map[string]bool{}
+	var admin, tenant []caddy.LocalAddrName
+	queued := map[caddy.LocalAddrName]bool{}
 	tenantOwner := map[int64]bool{}
 	for _, c := range cands {
 		if c.owner.Valid {
@@ -133,8 +135,8 @@ func (l *localAddrSync) prefetchNames(cands []localAddrName) {
 	l.mu.Lock()
 	for _, isTenant := range []bool{false, true} {
 		for _, c := range cands {
-			host := c.host
-			if host == "" || queued[host] {
+			host := c.name
+			if host.Host == "" || queued[host] {
 				continue
 			}
 			if _, done := l.memo[host]; done {
@@ -162,9 +164,27 @@ func (l *localAddrSync) prefetchNames(cands []localAddrName) {
 		return
 	}
 
-	results := map[string]error{}
+	results := lookupLocalAddrNames(names)
+	l.mu.Lock()
+	for n, err := range results {
+		l.memo[n] = err
+	}
+	l.mu.Unlock()
+}
+
+// lookupLocalAddrNames looks names up in parallel (localAddrWorkers at a
+// time) under ONE deadline, localAddrBudget, and returns each one's result:
+// errLocalAddrTimeout for a name not looked up by then. Names are taken in
+// the order given. The sync (prefetchNames) and the save check
+// (advancedLocalAddrProblem) both use it.
+func lookupLocalAddrNames(names []caddy.LocalAddrName) map[caddy.LocalAddrName]error {
+	out := make(map[caddy.LocalAddrName]error, len(names))
+	if len(names) == 0 {
+		return out
+	}
+	results := map[caddy.LocalAddrName]error{}
 	var rmu sync.Mutex
-	work := make(chan string, len(names))
+	work := make(chan caddy.LocalAddrName, len(names))
 	for _, n := range names {
 		work <- n
 	}
@@ -201,21 +221,20 @@ func (l *localAddrSync) prefetchNames(cands []localAddrName) {
 	close(stop)
 
 	rmu.Lock()
-	l.mu.Lock()
+	defer rmu.Unlock()
 	for _, n := range names {
 		if err, ok := results[n]; ok {
-			l.memo[n] = err
+			out[n] = err
 		} else {
-			l.memo[n] = errLocalAddrTimeout
+			out[n] = errLocalAddrTimeout
 		}
 	}
-	l.mu.Unlock()
-	rmu.Unlock()
+	return out
 }
 
 // lookupErr is host's lookup result in this sync, looked up now if it was
 // not prefetched.
-func (l *localAddrSync) lookupErr(host string) error {
+func (l *localAddrSync) lookupErr(host caddy.LocalAddrName) error {
 	l.mu.Lock()
 	err, seen := l.memo[host]
 	l.mu.Unlock()
@@ -255,8 +274,8 @@ func (l *localAddrSync) checkRoutes(built []tenantBuiltRoute, rs []localAddrRout
 			if !ref.HTTP || ref.NotString {
 				continue // left out without a lookup
 			}
-			if host := caddy.LocalAddrHostName(ref.Value); host != "" {
-				cands = append(cands, localAddrName{host, r.p.OwnerID})
+			if name, ok := caddy.LocalAddrLookupName(ref.Value); ok {
+				cands = append(cands, localAddrName{name, r.p.OwnerID})
 			}
 		}
 	}
@@ -286,21 +305,22 @@ func (l *localAddrSync) judge(p *models.ProxyHost, refs []caddy.LocalAddrRef, ad
 		}
 		reason := ""
 		var lookupErr error
-		host := ""
+		var host caddy.LocalAddrName
+		named := false
 		switch {
 		case !ref.HTTP:
 			reason = "its reverse_proxy transport is not http, and only the http transport has a local_address"
 		case ref.NotString || (ref.Value != "" && !caddy.LocalAddrOK(ref.Value)):
 			reason = "it is not an address Caddy accepts"
 		default:
-			if host = caddy.LocalAddrHostName(ref.Value); host != "" {
+			if host, named = caddy.LocalAddrLookupName(ref.Value); named {
 				if lookupErr = l.lookupErr(host); lookupErr != nil {
-					reason = "the host name does not resolve"
+					reason = localAddrUnresolvedReason(host)
 				}
 			}
 		}
 		if reason == "" {
-			if host != "" {
+			if named {
 				o.resolved |= src
 				if src == localAddrFromAdvanced && o.advName == "" {
 					o.advName = ref.Value
@@ -312,11 +332,11 @@ func (l *localAddrSync) judge(p *models.ProxyHost, refs []caddy.LocalAddrRef, ad
 		o.dropped = append(o.dropped, localAddrDrop{src, ref.Value, reason})
 		switch {
 		case src == localAddrFromField && lookupErr != nil:
-			log.Printf("caddy sync: proxy id=%d (%q): Upstream Local Address host name %q did not resolve (%v), so the setting was left out", p.ID, localAddrLabel(p), host, lookupErr)
+			log.Printf("caddy sync: proxy id=%d (%q): Upstream Local Address host name %q did not resolve (%v), so the setting was left out", p.ID, localAddrLabel(p), host.String(), lookupErr)
 		case src == localAddrFromField:
 			log.Printf("caddy sync: proxy id=%d (%q): Upstream Local Address %q was left out: %s", p.ID, localAddrLabel(p), localAddrShown(ref.Value), reason)
 		case lookupErr != nil:
-			log.Printf("caddy sync: proxy id=%d (%q): local_address host name %q from its Advanced config did not resolve (%v), so the setting was left out", p.ID, localAddrLabel(p), host, lookupErr)
+			log.Printf("caddy sync: proxy id=%d (%q): local_address host name %q from its Advanced config did not resolve (%v), so the setting was left out", p.ID, localAddrLabel(p), host.String(), lookupErr)
 		default:
 			log.Printf("caddy sync: proxy id=%d (%q): local_address %q from its Advanced config was left out: %s", p.ID, localAddrLabel(p), localAddrShown(ref.Value), reason)
 		}
@@ -351,6 +371,18 @@ func localAddrLabel(p *models.ProxyHost) string {
 		s = s[:n] + "…"
 	}
 	return s
+}
+
+// localAddrUnresolvedReason is why a name that did not resolve was left
+// out: under tcp4/ or tcp6/ Caddy needs an address of that family.
+func localAddrUnresolvedReason(n caddy.LocalAddrName) string {
+	switch n.IPNet {
+	case "ip4":
+		return "the host name does not resolve to an IPv4 address"
+	case "ip6":
+		return "the host name does not resolve to an IPv6 address"
+	}
+	return "the host name does not resolve"
 }
 
 // localAddrShown is a local_address value for a log line or note, bounded.

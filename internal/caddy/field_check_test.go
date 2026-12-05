@@ -81,14 +81,14 @@ func TestMaintenanceAllowedIPsBadEntriesDoNotBypass(t *testing.T) {
 }
 
 func TestRouteValueProblems(t *testing.T) {
-	orig := lookupHost
-	lookupHost = func(h string) ([]string, error) {
-		if h == "localhost" {
-			return []string{"127.0.0.1"}, nil
+	orig := lookupLocalAddrName
+	lookupLocalAddrName = func(n LocalAddrName) error {
+		if n.Host == "localhost" {
+			return nil
 		}
-		return nil, errors.New("no such host")
+		return errors.New("no such host")
 	}
-	defer func() { lookupHost = orig }()
+	defer func() { lookupLocalAddrName = orig }()
 	bad := []models.ProxyHost{
 		{AccessList: "10.0.0.0/8 bad("}, {IPBlocklist: "x"}, {MaintenanceAllowedIPs: "1.2.3.4/99"},
 		{LBPolicy: "bad("}, {UpstreamHTTPVersions: "1.1,9"}, {UpstreamTLSCurves: "x25519, p999"},

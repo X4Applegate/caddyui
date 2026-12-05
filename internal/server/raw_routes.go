@@ -1738,11 +1738,12 @@ func (s *Server) validateProxyAdvanced(caddyCl *caddy.Client, p *models.ProxyHos
 // Advanced config sets — merged into the host's reverse_proxy, or on a
 // reverse_proxy in a handle_response or an intercept — to the rule the
 // Upstream Local Address field is held to at save (RouteValueProblems): a
-// shape Caddy accepts and, for a host name, one that resolves (T-1046
-// review). Caddy refuses the whole server config otherwise; the sync leaves
-// such a value out, but the save says so first. A non-admin's text may name
-// at most localAddrOwnerNames host names, the most a sync looks up for one
-// owner.
+// value Caddy accepts and, for a host name, one that resolves to an address
+// of the family Caddy needs (T-1046 review). Caddy refuses the whole server
+// config otherwise; the sync leaves such a value out, but the save says so
+// first. The names are looked up in parallel under one deadline
+// (lookupLocalAddrNames). A non-admin's text may name at most
+// localAddrOwnerNames host names, the most a sync looks up for one owner.
 func advancedLocalAddrProblem(handlers []any, overrides map[string]any, tenant bool) string {
 	hs := append([]any{}, handlers...)
 	if len(overrides) > 0 {
@@ -1753,25 +1754,34 @@ func advancedLocalAddrProblem(handlers []any, overrides map[string]any, tenant b
 		hs = append(hs, rp)
 	}
 	bad := func(v string) string {
-		return fmt.Sprintf("Advanced config local_address: %q is not a value Caddy accepts. Use an IP address, or a host name that resolves on this server, optionally with a port. Saving it would stop the whole server's config from loading.", localAddrShown(v))
+		return fmt.Sprintf("Advanced config local_address: %q is not a value Caddy accepts. Use an IP address (IPv4 under tcp4/, IPv6 under tcp6/), or a host name that resolves on this server to an address of that family, optionally with one port. Saving it would stop the whole server's config from loading.", localAddrShown(v))
 	}
-	type named struct{ host, value string }
+	type named struct {
+		name  caddy.LocalAddrName
+		value string
+	}
 	var names []named
-	seen := map[string]bool{}
+	seen := map[caddy.LocalAddrName]bool{}
 	for _, ref := range caddy.LocalAddrRefs(map[string]any{"handle": hs}) {
 		if ref.NotString || (ref.Value != "" && !caddy.LocalAddrOK(ref.Value)) {
 			return bad(ref.Value)
 		}
-		if host := caddy.LocalAddrHostName(ref.Value); host != "" && !seen[host] {
-			seen[host] = true
-			names = append(names, named{host, ref.Value})
+		if name, ok := caddy.LocalAddrLookupName(ref.Value); ok && !seen[name] {
+			seen[name] = true
+			names = append(names, named{name, ref.Value})
 		}
 	}
 	if tenant && len(names) > localAddrOwnerNames {
 		return fmt.Sprintf("Advanced config sets local_address to %d different host names; at most %d are allowed. Use IP addresses, or fewer names.", len(names), localAddrOwnerNames)
 	}
+	// T-1046 review round 2: all at once, under one deadline.
+	list := make([]caddy.LocalAddrName, len(names))
+	for i, n := range names {
+		list[i] = n.name
+	}
+	res := lookupLocalAddrNames(list)
 	for _, n := range names {
-		if localAddrLookup(n.host) != nil {
+		if res[n.name] != nil {
 			return bad(n.value)
 		}
 	}

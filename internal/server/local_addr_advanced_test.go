@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/X4Applegate/caddyui/internal/caddy"
 	"github.com/X4Applegate/caddyui/internal/models"
 )
 
@@ -23,7 +24,8 @@ func TestAdvancedConfigLocalAddrCheckedAtSync(t *testing.T) {
 	resolves := false
 	calls := 0
 	old := localAddrLookup
-	localAddrLookup = func(h string) error {
+	localAddrLookup = func(n caddy.LocalAddrName) error {
+		h := n.String()
 		calls++
 		if h != "adv-src.example.test" {
 			t.Fatalf("looked up %q", h)
@@ -107,7 +109,8 @@ func newLAAdv(t *testing.T) *laAdv {
 		return 400, `{"error":"no such case"}`
 	})
 	old := localAddrLookup
-	localAddrLookup = func(h string) error {
+	localAddrLookup = func(n caddy.LocalAddrName) error {
+		h := n.String()
 		f.mu.Lock()
 		f.asked[h]++
 		f.started[h] = time.Now()
@@ -428,5 +431,102 @@ func TestLocalAddrFieldAndAdvancedShareOneDeadline(t *testing.T) {
 	}
 	if took < localAddrBudget || took > localAddrBudget*8/5 {
 		t.Fatalf("build took %v, want about one budget (%v), not two", took, localAddrBudget)
+	}
+}
+
+// T-1046 review round 2: a value Caddy refuses for its address family is
+// left out at sync and refused at save, and a name under tcp4/ or tcp6/ is
+// looked up for that family only, with its own memo entry.
+func TestLocalAddrFamilyAtSyncAndSave(t *testing.T) {
+	f := newLAAdv(t)
+	f.resolve["dual.test"] = true      // any family
+	f.resolve["tcp4/dual.test"] = true // an A record, no AAAA
+	bad := f.host(f.tenant, "fam.example.test", "", laOverride(`"tcp6/192.0.2.1"`))
+	field := f.host(f.admin, "field6.example.test", "tcp6/192.0.2.1", "")
+	v4 := f.host(f.admin, "v4.example.test", "tcp4/dual.test", "")
+	v6 := f.host(f.admin, "v6.example.test", "", laIntercept("tcp6/dual.test"))
+	anyF := f.host(f.admin, "any.example.test", "dual.test", "")
+	out := f.build(bad, field, v4, v6, anyF)
+	if strings.Contains(out, "192.0.2.1") {
+		t.Fatalf("tcp6/192.0.2.1 deployed: %s", out)
+	}
+	if !strings.Contains(out, `"local_address":"tcp4/dual.test"`) || !strings.Contains(out, `"local_address":"dual.test"`) {
+		t.Fatalf("names that resolve for their family left out: %s", out)
+	}
+	if strings.Contains(out, "tcp6/dual.test") {
+		t.Fatalf("tcp6/ name without an IPv6 address deployed: %s", out)
+	}
+	for _, k := range []string{"dual.test", "tcp4/dual.test", "tcp6/dual.test"} {
+		if f.lookups(k) != 1 {
+			t.Fatalf("%s looked up %d times, want 1 (one per name and family)", k, f.lookups(k))
+		}
+	}
+	got := strings.Join(f.notes("local_address_skipped"), "\n")
+	for _, want := range []string{
+		`proxy host fam.example.test: deployed without local_address "tcp6/192.0.2.1" from its Advanced config, it is not an address Caddy accepts`,
+		`proxy host v6.example.test: deployed without local_address "tcp6/dual.test" from its Advanced config, the host name does not resolve to an IPv6 address`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("notes:\n%s\nwant one with:\n%s", got, want)
+		}
+	}
+	if msg := f.s.validateProxyAdvanced(f.s.Caddy, &bad); !strings.Contains(msg, `"tcp6/192.0.2.1" is not a value Caddy accepts`) {
+		t.Fatalf("save of tcp6/192.0.2.1: %q", msg)
+	}
+	if msg := f.s.validateProxyAdvanced(f.s.Caddy, &v6); !strings.Contains(msg, `"tcp6/dual.test" is not a value Caddy accepts`) {
+		t.Fatalf("save of a tcp6/ name with no IPv6 address: %q", msg)
+	}
+	ok4 := f.host(f.admin, "ok4.example.test", "", laIntercept("tcp4/dual.test"))
+	if msg := f.s.validateProxyAdvanced(f.s.Caddy, &ok4); msg != "" {
+		t.Fatalf("save of a tcp4/ name with an IPv4 address refused: %q", msg)
+	}
+}
+
+// T-1046 review round 2: the save check looks an Advanced config's names
+// up in parallel under ONE deadline, not one after another.
+func TestAdvancedLocalAddrSaveLookupsShareOneDeadline(t *testing.T) {
+	f := newLAAdv(t)
+	oldB := localAddrBudget
+	t.Cleanup(func() { localAddrBudget = oldB })
+	localAddrBudget = time.Second
+	handle := func(names ...string) string {
+		var hs []string
+		for _, n := range names {
+			hs = append(hs, `{"handler":"intercept","handle_response":[{"routes":[{"handle":[{"handler":"reverse_proxy","upstreams":[{"dial":"10.0.0.9:80"}],"transport":{"protocol":"http","local_address":"`+n+`"}}]}]}]}`)
+		}
+		return "[" + strings.Join(hs, ",") + "]"
+	}
+	// Four names that resolve, 400 ms each: together, not 1.6 s.
+	var quick []string
+	for i := 0; i < 4; i++ {
+		n := fmt.Sprintf("q%d.src.test", i)
+		f.resolve[n] = true
+		f.slow[n] = 400 * time.Millisecond
+		quick = append(quick, n)
+	}
+	p := f.host(f.admin, "quick.example.test", "", handle(quick...))
+	start := time.Now()
+	if msg := f.s.validateProxyAdvanced(f.s.Caddy, &p); msg != "" {
+		t.Fatalf("refused: %q", msg)
+	}
+	if d := time.Since(start); d > 1200*time.Millisecond {
+		t.Fatalf("four 400 ms lookups took %v: not in parallel", d)
+	}
+	// Three names that never answer in time: one budget, not three.
+	var hang []string
+	for i := 0; i < 3; i++ {
+		n := fmt.Sprintf("h%d.src.test", i)
+		f.slow[n] = 4 * time.Second
+		hang = append(hang, n)
+	}
+	p = f.host(f.admin, "hang.example.test", "", handle(hang...))
+	start = time.Now()
+	msg := f.s.validateProxyAdvanced(f.s.Caddy, &p)
+	d := time.Since(start)
+	if !strings.Contains(msg, `"h0.src.test" is not a value Caddy accepts`) {
+		t.Fatalf("names past the deadline: %q", msg)
+	}
+	if d < localAddrBudget || d > localAddrBudget*8/5 {
+		t.Fatalf("save took %v, want about one budget (%v), not three", d, localAddrBudget)
 	}
 }
