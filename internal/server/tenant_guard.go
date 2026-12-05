@@ -2041,7 +2041,7 @@ func (s *Server) validateRedirectionForUser(cu *models.User, rh *models.Redirect
 		return fmt.Sprintf("%s: \"%s\" is not an IP address or CIDR range Caddy accepts.", labels, values)
 	}
 	if isAdminUser(cu) {
-		return ""
+		return adminDomainListProblem(rh.DomainList()) // T-1061
 	}
 	if msg := s.certificateRefusal(cu, rh.CertificateID); msg != "" {
 		return msg
@@ -2070,8 +2070,11 @@ func (s *Server) validateRedirectionForUser(cu *models.User, rh *models.Redirect
 // non-admin it covers the Caddyfile text (env/file placeholders, file imports)
 // and every route in the JSON that will be pushed to Caddy.
 func (s *Server) validateRawRouteForUser(cu *models.User, rr *models.RawRoute) string {
-	if isAdminUser(cu) || rr == nil {
+	if rr == nil {
 		return ""
+	}
+	if isAdminUser(cu) {
+		return adminRawRouteHostProblem(rr.JSONData) // T-1061
 	}
 	if msg := s.certificateRefusal(cu, rr.CertificateID); msg != "" {
 		return msg
