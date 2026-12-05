@@ -115,9 +115,9 @@ func laTenant(t *testing.T, e *secEnv, name string) sql.NullInt64 {
 }
 
 // T-1087 review: a name an administrator's row shares with a non-admin's
-// is queued as the administrator's, first and outside the owner's limit,
-// whatever the row order: the owner being at its limit never leaves the
-// administrator's value out.
+// is queued as the administrator's, whatever the row order: first, and
+// not counted toward the owner's limit, so the owner still gets its own 8
+// names looked up besides it.
 func TestLocalAddrSharedNameIsTheAdministrators(t *testing.T) {
 	e := newSecEnv(t)
 	oldL, oldW := localAddrLookup, localAddrWorkers
@@ -130,27 +130,36 @@ func TestLocalAddrSharedNameIsTheAdministrators(t *testing.T) {
 	}
 	alice := laTenant(t, e, "shared")
 	var ps []models.ProxyHost
-	for i := 0; i < localAddrOwnerNames; i++ {
-		ps = append(ps, models.ProxyHost{ID: int64(i + 1), OwnerID: alice, Domains: fmt.Sprintf("t%d.example.test", i), ForwardScheme: "http", ForwardHost: "10.0.0.5", ForwardPort: 80, Enabled: true, UpstreamLocalAddr: fmt.Sprintf("t%d.src.test", i)})
+	host := func(id int64, owner sql.NullInt64, domain, name string) {
+		ps = append(ps, models.ProxyHost{ID: id, OwnerID: owner, Domains: domain, ForwardScheme: "http", ForwardHost: "10.0.0.5", ForwardPort: 80, Enabled: true, UpstreamLocalAddr: name})
 	}
-	// The owner's ninth name, over its limit, is also an administrator's.
-	ps = append(ps, models.ProxyHost{ID: 50, OwnerID: alice, Domains: "over.example.test", ForwardScheme: "http", ForwardHost: "10.0.0.5", ForwardPort: 80, Enabled: true, UpstreamLocalAddr: "shared.src.test"})
-	ps = append(ps, models.ProxyHost{ID: 51, Domains: "adm.example.test", ForwardScheme: "http", ForwardHost: "10.0.0.5", ForwardPort: 80, Enabled: true, UpstreamLocalAddr: "shared.src.test"})
+	// The owner's rows first: its first name, then the shared one, then
+	// seven more of its own (8 of its own in all).
+	host(1, alice, "t0.example.test", "t0.src.test")
+	host(2, alice, "t-shared.example.test", "shared.src.test")
+	for i := 1; i < localAddrOwnerNames; i++ {
+		host(int64(i+2), alice, fmt.Sprintf("t%d.example.test", i), fmt.Sprintf("t%d.src.test", i))
+	}
+	host(50, sql.NullInt64{}, "adm.example.test", "shared.src.test")
 	built := e.s.buildMergedRoutesG(e.s.newTenantGuard(false), ps, nil, nil)
 	if len(order) == 0 || order[0] != "shared.src.test" {
 		t.Fatalf("lookup order %v: the administrator's name not first", order)
 	}
-	adm := ""
-	for _, r := range built {
-		if j := deployedJSON(r); strings.Contains(j, `"adm.example.test"`) {
-			adm = j
+	route := func(domain string) string {
+		for _, r := range built {
+			if j := deployedJSON(r); strings.Contains(j, `"`+domain+`"`) {
+				return j
+			}
 		}
+		t.Fatalf("no route for %s", domain)
+		return ""
 	}
-	if !strings.Contains(adm, `"local_address":"shared.src.test"`) {
-		t.Fatalf("administrator's shared name not deployed: %s", adm)
+	if !strings.Contains(route("adm.example.test"), `"local_address":"shared.src.test"`) {
+		t.Fatalf("administrator's shared name not deployed: %s", route("adm.example.test"))
 	}
-	if out := deployedJSON(built); !strings.Contains(out, `"local_address":"t0.src.test"`) {
-		t.Fatalf("owner's names under its limit not deployed: %s", out)
+	last := fmt.Sprintf("t%d", localAddrOwnerNames-1)
+	if !strings.Contains(route(last+".example.test"), `"local_address":"`+last+`.src.test"`) {
+		t.Fatalf("the shared name counted toward the owner's limit: its 8th own name left out: %s", route(last+".example.test"))
 	}
 }
 
