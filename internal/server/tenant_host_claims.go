@@ -58,6 +58,14 @@ import (
 // routes the older one keeps it, and so it does between two non-admins'
 // proxy hosts or redirects (which models.DomainsConflict keeps apart at
 // save, but rows stored before it compared IDN spellings may share a name).
+// A non-admin's row held here (for its names, its ports or its account's
+// port budget) keeps no name from another account's row (T-1043 round 3,
+// T-1073 item 3). A row that is left out later, when the routes are built
+// (sanitizeTenantRoute: a route that breaks a non-admin rule, the account's
+// rate-limit budget, a dial the guarded transport cannot check) or by the
+// isolation of a route Caddy refused, still keeps its names here: this
+// check runs before the routes are built. So both rows stay undeployed
+// until the older one is fixed or removed; it fails closed (T-1080).
 // Wildcard coverage is enforced at sync time
 // only between non-admin accounts' rows; an administrator's wildcard keeps
 // its exact names, but existing names of non-admins under it stay served.
@@ -956,8 +964,11 @@ func (s *Server) withoutForeignHostClaims(serverID int64, proxies []models.Proxy
 	// judged oldest first (claimOlder), so an older row's outcome is known
 	// when a younger one is judged against it.
 	heldKey := func(c hostClaim) string {
-		if c.kind == claimRedirect {
+		switch c.kind {
+		case claimRedirect:
 			return fmt.Sprintf("redirect:%d", c.id)
+		case claimRaw:
+			return fmt.Sprintf("raw:%d", c.id)
 		}
 		return fmt.Sprintf("proxy:%d", c.id)
 	}
@@ -1037,8 +1048,21 @@ func (s *Server) withoutForeignHostClaims(serverID int64, proxies []models.Proxy
 			if why == "" {
 				id := rr.ID
 				pol := claimPolicy{
-					foreign:   o.foreignTo(rr.OwnerID),
-					keeps:     func(c hostClaim) bool { return c.kind != claimRaw || !o.tenant(c.owner) || c.id < id },
+					foreign: o.foreignTo(rr.OwnerID),
+					keeps: func(c hostClaim) bool {
+						if !o.tenant(c.owner) {
+							return true
+						}
+						// T-1073 item 3: another account's row held here
+						// is not deployed and keeps no name or port from
+						// this route: proxy hosts and redirects were
+						// judged above, older Advanced routes before
+						// this one (rows come in id order).
+						if held[heldKey(c)] != "" {
+							return false
+						}
+						return c.kind != claimRaw || c.id < id
+					},
 					wildcards: func(_ string, c hostClaim) bool { return o.tenant(c.owner) },
 				}
 				why = rawRouteClaimRules(rr, ix, pol)
