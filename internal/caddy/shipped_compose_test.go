@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 // T-1012: the shipped docker-compose.yml puts Caddy's admin API on a unix
@@ -15,12 +17,28 @@ import (
 // (CADDY_ADMIN=0.0.0.0:2019, the old default) turns Caddy's Host check off
 // and lets anything that reaches the caddy container on port 2019 rewrite
 // Caddy's config. These checks keep the default from drifting back.
+//
+// T-1020: the compose file is parsed as YAML and compared structurally, so a
+// harmless reformat (quoting, indentation, key order, comments) doesn't break
+// the test.
 
 const (
-	shippedAdminEnv = `CADDY_ADMIN: "unix//run/caddy-admin/admin.sock|0660"`
-	shippedAdminURL = `CADDY_ADMIN_URL: unix:///run/caddy-admin/admin.sock`
-	shippedAdminVol = `- caddy_admin:/run/caddy-admin`
+	shippedAdminSock = "unix//run/caddy-admin/admin.sock|0660"
+	shippedAdminURL  = "unix:///run/caddy-admin/admin.sock"
+	shippedAdminVol  = "caddy_admin:/run/caddy-admin"
 )
+
+type composeFile struct {
+	Services map[string]composeService `yaml:"services"`
+	Volumes  map[string]any            `yaml:"volumes"`
+}
+
+type composeService struct {
+	Ports       []string          `yaml:"ports"`
+	Volumes     []string          `yaml:"volumes"`
+	Environment map[string]string `yaml:"environment"`
+	Command     []string          `yaml:"command"`
+}
 
 func readRepoFile(t *testing.T, name string) string {
 	t.Helper()
@@ -31,84 +49,102 @@ func readRepoFile(t *testing.T, name string) string {
 	return string(b)
 }
 
-// composeService returns the lines of one top-level service in a compose
-// file, from its "  name:" header to the next two-space-indented key.
-func composeService(t *testing.T, compose, name string) string {
+func parseCompose(t *testing.T, name, src string) composeFile {
 	t.Helper()
-	lines := strings.Split(compose, "\n")
-	start := -1
-	for i, l := range lines {
-		if l == "  "+name+":" {
-			start = i
-			break
-		}
+	var c composeFile
+	if err := yaml.Unmarshal([]byte(src), &c); err != nil {
+		t.Fatalf("%s: parse compose YAML: %v", name, err)
 	}
-	if start < 0 {
+	return c
+}
+
+func service(t *testing.T, c composeFile, name string) composeService {
+	t.Helper()
+	s, ok := c.Services[name]
+	if !ok {
 		t.Fatalf("service %q not found", name)
 	}
-	end := len(lines)
-	for i := start + 1; i < len(lines); i++ {
-		l := lines[i]
-		if l != "" && !strings.HasPrefix(l, "   ") {
-			end = i
-			break
-		}
-	}
-	return strings.Join(lines[start:end], "\n")
+	return s
 }
 
-// activeLines drops YAML comments so commented-out examples don't count.
-func activeLines(s string) string {
-	var out []string
-	for _, l := range strings.Split(s, "\n") {
-		if strings.HasPrefix(strings.TrimSpace(l), "#") {
-			continue
+func hasEntry(list []string, want string) bool {
+	for _, v := range list {
+		if v == want {
+			return true
 		}
-		out = append(out, l)
 	}
-	return strings.Join(out, "\n")
+	return false
 }
 
-var publishedAdminPort = regexp.MustCompile(`(?m)^\s*-\s*"?[^"\n]*:2019(/tcp)?"?\s*$`)
+// publishesAdminPort reports whether a short-syntax port mapping exposes
+// container port 2019, and whether that binding is loopback-only.
+func publishesAdminPort(p string) (published, loopback bool) {
+	spec := strings.TrimSuffix(strings.TrimSuffix(p, "/tcp"), "/udp")
+	parts := strings.Split(spec, ":")
+	if parts[len(parts)-1] != "2019" {
+		return false, false
+	}
+	return true, len(parts) == 3 && (parts[0] == "127.0.0.1" || parts[0] == "[::1]")
+}
 
 func TestShippedComposeAdminOnUnixSocket(t *testing.T) {
-	compose := readRepoFile(t, "docker-compose.yml")
-	active := activeLines(compose)
-	caddySvc := activeLines(composeService(t, compose, "caddy"))
-	uiSvc := activeLines(composeService(t, compose, "caddyui"))
+	c := parseCompose(t, "docker-compose.yml", readRepoFile(t, "docker-compose.yml"))
+	caddySvc := service(t, c, "caddy")
+	uiSvc := service(t, c, "caddyui")
 
-	for _, want := range []string{shippedAdminEnv, shippedAdminVol, "chgrp 10001 /run/caddy-admin", "chmod 2750 /run/caddy-admin"} {
-		if !strings.Contains(caddySvc, want) {
-			t.Errorf("caddy service lacks %q", want)
+	if got := caddySvc.Environment["CADDY_ADMIN"]; got != shippedAdminSock {
+		t.Errorf("caddy CADDY_ADMIN = %q, want %q", got, shippedAdminSock)
+	}
+	if got := uiSvc.Environment["CADDY_ADMIN_URL"]; got != shippedAdminURL {
+		t.Errorf("caddyui CADDY_ADMIN_URL = %q, want %q", got, shippedAdminURL)
+	}
+	if got := uiSvc.Environment["CADDYUI_CADDY_DIAL_HOST"]; got != "caddy" {
+		t.Errorf("caddyui CADDYUI_CADDY_DIAL_HOST = %q, want %q", got, "caddy")
+	}
+
+	script := strings.Join(caddySvc.Command, "\n")
+	for _, want := range []string{"chgrp 10001 /run/caddy-admin", "chmod 2750 /run/caddy-admin"} {
+		if !strings.Contains(script, want) {
+			t.Errorf("caddy command lacks %q", want)
 		}
 	}
-	for _, want := range []string{shippedAdminURL, shippedAdminVol, "CADDYUI_CADDY_DIAL_HOST: caddy"} {
-		if !strings.Contains(uiSvc, want) {
-			t.Errorf("caddyui service lacks %q", want)
-		}
-	}
-	for _, bad := range []string{"0.0.0.0:2019", "http://caddy:2019", "|0666"} {
-		if strings.Contains(active, bad) {
-			t.Errorf("shipped compose still contains %q", bad)
-		}
-	}
-	if publishedAdminPort.MatchString(active) {
-		t.Errorf("shipped compose publishes port 2019")
-	}
-	if !regexp.MustCompile(`(?m)^  caddy_admin:\s*$`).MatchString(active) {
+
+	if _, ok := c.Volumes["caddy_admin"]; !ok {
 		t.Errorf("shipped compose does not declare the caddy_admin volume")
 	}
 	// The socket volume is shared by exactly caddy and caddyui.
-	if n := strings.Count(active, shippedAdminVol); n != 2 {
-		t.Errorf("caddy_admin mounted %d times, want 2 (caddy and caddyui)", n)
+	for name, s := range c.Services {
+		mounted := hasEntry(s.Volumes, shippedAdminVol)
+		wantMounted := name == "caddy" || name == "caddyui"
+		if mounted != wantMounted {
+			t.Errorf("service %q mounts caddy_admin = %v, want %v", name, mounted, wantMounted)
+		}
+		for _, p := range s.Ports {
+			if pub, _ := publishesAdminPort(p); pub {
+				t.Errorf("service %q publishes admin port 2019 (%q)", name, p)
+			}
+		}
+		for k, v := range s.Environment {
+			if strings.Contains(v, "0.0.0.0:2019") || strings.Contains(v, "http://caddy:2019") || strings.HasSuffix(v, "|0666") {
+				t.Errorf("service %q env %s = %q uses the old TCP/world-writable admin default", name, k, v)
+			}
+		}
 	}
 }
 
+var yamlFence = regexp.MustCompile("(?s)```ya?ml\\n(.*?)```")
+
 // The quick-start compose examples in the docs match the shipped default.
+// Docs are prose with fenced snippets, so plain string checks stay here.
 func TestDocsComposeExamplesUseAdminSocket(t *testing.T) {
 	for _, name := range []string{"README.md", "docs/dockerhub.md", "SECURITY.md"} {
 		doc := readRepoFile(t, name)
-		for _, want := range []string{shippedAdminEnv, shippedAdminURL, shippedAdminVol, "chgrp 10001 /run/caddy-admin"} {
+		for _, want := range []string{
+			`CADDY_ADMIN: "` + shippedAdminSock + `"`,
+			"CADDY_ADMIN_URL: " + shippedAdminURL,
+			"- " + shippedAdminVol,
+			"chgrp 10001 /run/caddy-admin",
+		} {
 			if !strings.Contains(doc, want) {
 				t.Errorf("%s lacks %q", name, want)
 			}
@@ -118,6 +154,63 @@ func TestDocsComposeExamplesUseAdminSocket(t *testing.T) {
 		}
 		if strings.Contains(doc, `|0666"`) {
 			t.Errorf("%s still recommends a world-writable (0666) admin socket", name)
+		}
+	}
+}
+
+// docs/dockerhub-caddy.md documents the Caddy image on its own. Its compose
+// snippet may publish the admin API for a standalone node, but only on
+// loopback, and its prose must point co-located setups at the unix socket.
+func TestDockerHubCaddyDoc(t *testing.T) {
+	const name = "docs/dockerhub-caddy.md"
+	doc := readRepoFile(t, name)
+	for _, want := range []string{`CADDY_ADMIN: "` + shippedAdminSock + `"`, "CADDY_ADMIN_URL=" + shippedAdminURL} {
+		if !strings.Contains(doc, want) {
+			t.Errorf("%s lacks %q", name, want)
+		}
+	}
+	if strings.Contains(doc, `|0666"`) {
+		t.Errorf("%s recommends a world-writable (0666) admin socket", name)
+	}
+	snippets := 0
+	for _, m := range yamlFence.FindAllStringSubmatch(doc, -1) {
+		if !strings.Contains(m[1], "services:") {
+			continue
+		}
+		snippets++
+		c := parseCompose(t, name, m[1])
+		for svc, s := range c.Services {
+			for _, p := range s.Ports {
+				if pub, lo := publishesAdminPort(p); pub && !lo {
+					t.Errorf("%s: service %q publishes admin port 2019 beyond loopback (%q)", name, svc, p)
+				}
+			}
+			if v := s.Environment["CADDY_ADMIN"]; strings.HasPrefix(v, "0.0.0.0:") {
+				t.Errorf("%s: service %q sets CADDY_ADMIN=%q", name, svc, v)
+			}
+		}
+	}
+	if snippets == 0 {
+		t.Errorf("%s: no compose snippet found", name)
+	}
+}
+
+func TestPublishesAdminPort(t *testing.T) {
+	for _, tc := range []struct {
+		in      string
+		pub, lo bool
+	}{
+		{"2019:2019", true, false},
+		{"0.0.0.0:2019:2019", true, false},
+		{"127.0.0.1:2019:2019", true, true},
+		{"127.0.0.1:2019:2019/tcp", true, true},
+		{"10.8.0.2:2019:2019", true, false},
+		{"443:443", false, false},
+		{"2019:8080", false, false},
+	} {
+		pub, lo := publishesAdminPort(tc.in)
+		if pub != tc.pub || lo != tc.lo {
+			t.Errorf("publishesAdminPort(%q) = %v,%v want %v,%v", tc.in, pub, lo, tc.pub, tc.lo)
 		}
 	}
 }
