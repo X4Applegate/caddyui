@@ -285,3 +285,52 @@ func TestAdvancedLocalAddrCaseVariantKeys(t *testing.T) {
 		t.Fatal("case-variant name not looked up")
 	}
 }
+
+// T-1081: saving an Advanced route holds its local_address values to
+// Caddy's rule, for every account: the save preview no longer reports one
+// (the sync leaves it out), so the save does.
+func TestRawRouteLocalAddrRefusedAtSave(t *testing.T) {
+	f := newLAAdv(t)
+	f.resolve["ok-save.test"] = true
+	rr := func(transport string) *models.RawRoute {
+		return &models.RawRoute{Label: "s", JSONData: rawProxy("s.example.test", transport), Enabled: true}
+	}
+	for _, c := range []struct{ transport, want string }{
+		{`{"protocol":"http","local_address":"nx-save.test"}`, `Advanced route local_address: "nx-save.test" is not a value Caddy accepts`},
+		{`{"protocol":"http","local_address":"udp/192.0.2.1"}`, `"udp/192.0.2.1" is not a value Caddy accepts`},
+		{`{"protocol":"http","Local_Address":"nx-case.test"}`, `"nx-case.test" is not a value Caddy accepts`},
+		{`{"protocol":"fastcgi","root":"/srv","local_address":"192.0.2.9"}`, `"192.0.2.9" is set on a reverse_proxy transport other than http`},
+	} {
+		for _, who := range []*models.User{f.admin, f.tenant} {
+			want := c.want
+			if who == f.tenant && strings.Contains(c.transport, "Local_Address") {
+				want = `the JSON field name "Local_Address" is not written the way Caddy names its fields` // T-1004: refused first
+			}
+			if msg := f.s.validateRawRouteForUser(who, rr(c.transport)); !strings.Contains(msg, want) {
+				t.Fatalf("%s saving %s: %q, want %q", who.Role, c.transport, msg, want)
+			}
+		}
+	}
+	for _, ok := range []string{`{"protocol":"http","local_address":"ok-save.test"}`, `{"protocol":"http","local_address":"tcp4/192.0.2.10:0"}`, `{"protocol":"http"}`} {
+		for _, who := range []*models.User{f.admin, f.tenant} {
+			if msg := f.s.validateRawRouteForUser(who, rr(ok)); msg != "" {
+				t.Fatalf("%s saving %s refused: %q", who.Role, ok, msg)
+			}
+		}
+	}
+	// A non-admin may name at most localAddrOwnerNames host names; an
+	// administrator any number.
+	var many []string
+	for i := 0; i <= localAddrOwnerNames; i++ {
+		n := fmt.Sprintf("m%d.src.test", i)
+		f.resolve[n] = true
+		many = append(many, rawProxy(fmt.Sprintf("m%d.example.test", i), `{"protocol":"http","local_address":"`+n+`"}`))
+	}
+	big := &models.RawRoute{Label: "many", JSONData: "[" + strings.Join(many, ",") + "]", Enabled: true}
+	if msg := f.s.validateRawRouteForUser(f.tenant, big); !strings.Contains(msg, "at most") {
+		t.Fatalf("tenant with %d names: %q", len(many), msg)
+	}
+	if msg := f.s.validateRawRouteForUser(f.admin, big); msg != "" {
+		t.Fatalf("admin with %d names refused: %q", len(many), msg)
+	}
+}
