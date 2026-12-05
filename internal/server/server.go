@@ -5520,6 +5520,9 @@ func (s *Server) buildMergedRoutesG(g *tenantGuard, proxies []models.ProxyHost, 
 				}
 			}
 		}
+		// T-1088 round 2: a non-admin's per-host rate limit is deployed
+		// within the limit of a non-admin's zone, not held.
+		p = s.proxyForBuild(p)
 		var advanced []any
 		var advancedOverrides map[string]any
 		if strings.TrimSpace(p.AdvancedConfig) != "" {

@@ -1758,7 +1758,10 @@ func (s *Server) validateProxyAdvanced(caddyCl *caddy.Client, p *models.ProxyHos
 		// And the host's own reverse_proxy with the settings the text merges
 		// into it (MergeReverseProxyOverrides: health checks, transport,
 		// headers), as the sync builds it.
-		merged := caddy.BuildProxyRoute(*p, handlers)
+		// (The per-host rate limit's size is refused with its own message
+		// by validateProxyUpstreamsForUser; here it is built as the sync
+		// would deploy it.)
+		merged := caddy.BuildProxyRoute(clampTenantPerHostRateLimit(*p), handlers)
 		caddy.MergeReverseProxyOverrides(merged, overrides)
 		if msg := s.validateTenantRoute(merged); msg != "" {
 			return msg
@@ -2094,7 +2097,7 @@ func (s *Server) proxyAdvancedExportVeto(caddyCl *caddy.Client, p models.ProxyHo
 	// which the live route neutralises or skips. The export must be no
 	// weaker, so such a host fails closed. The reason stays generic: it is
 	// written into the export, and the route carries header values.
-	if s.tenantRouteViolation(caddy.BuildProxyRoute(p, nil)) != "" {
+	if s.tenantRouteViolation(caddy.BuildProxyRoute(s.proxyForBuild(p), nil)) != "" {
 		return "its settings are not allowed for a non-admin owner"
 	}
 	if strings.TrimSpace(p.AdvancedConfig) == "" {

@@ -101,7 +101,7 @@ func (c tenantKeyCheck) strict(v any) {
 	switch t := v.(type) {
 	case map[string]any:
 		for _, k := range sortedKeys(t) {
-			if !c.field(k) {
+			if !c.field(k) || !c.expression(k, t[k]) {
 				return
 			}
 			c.strict(t[k])
@@ -125,7 +125,7 @@ func (c tenantKeyCheck) object(v any, sub map[string]func(any)) {
 		return
 	}
 	for _, k := range sortedKeys(t) {
-		if !c.field(k) {
+		if !c.field(k) || !c.expression(k, t[k]) {
 			return
 		}
 		if f := sub[k]; f != nil {
@@ -238,6 +238,24 @@ func (c tenantKeyCheck) matcherSets(key string, nullOK bool) func(any) {
 			}
 		}
 	}
+}
+
+// expression runs the CEL check on the value of a field named
+// "expression", in any object whose keys are field names (T-1088, defence
+// in depth: also outside the matcher sets of requestMatcherSetFields, for a
+// field a plugin or a later Caddy adds). The keys of data maps (variables,
+// header and query names, a fastcgi environment, span attributes) are
+// data, and such a key is not checked: the walker never calls it there.
+// It reports whether the walk may go on.
+func (c tenantKeyCheck) expression(k string, v any) bool {
+	if k != "expression" {
+		return true
+	}
+	if why := anyExpressionProblem(v); why != "" {
+		c.refuse(why)
+		return false
+	}
+	return true
 }
 
 // refuse records why a value has a shape Caddy does not accept.
