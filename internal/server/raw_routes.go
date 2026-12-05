@@ -397,16 +397,23 @@ func (s *Server) previewRawRouteValidate(serverID int64, rr *models.RawRoute) st
 	if !ok {
 		return ""
 	}
+	row := *rr
 	replaced := false
 	for i, existing := range raws {
 		if existing.ID == rr.ID && rr.ID != 0 {
-			raws[i] = *rr
+			row.OwnerID = previewOwner(row.OwnerID, existing.OwnerID) // T-1079 review H1
+			raws[i] = row
 			replaced = true
 			break
 		}
 	}
 	if !replaced {
-		raws = append(raws, *rr)
+		if !row.OwnerID.Valid && row.ID != 0 {
+			if cur, err := models.GetRawRoute(s.DB, row.ID); err == nil && cur != nil {
+				row.OwnerID = cur.OwnerID
+			}
+		}
+		raws = append(raws, row)
 	}
 	return s.validateProposedConfig(serverID, proxies, redirs, raws, certs)
 }
@@ -768,6 +775,11 @@ func (s *Server) updateRawRoute(w http.ResponseWriter, r *http.Request) {
 	needCreate := rr.DNSProvider != "" && rr.DNSZoneID != "" && !rr.DNSSkipRecord && len(newHosts) > 0 &&
 		(rr.DNSRecordID == "" || providerChanged || profileChanged || zoneChanged || fqdnChanged || recordModeChanged)
 
+	// T-1079 review H1: the preview builds the row as its owner's: the
+	// stored owner (previewOwner), or the one an administrator assigns.
+	if o, ok := formOwnerChoice(r, isAdmin); ok {
+		rr.OwnerID = o
+	}
 	if errMsg := s.previewMessageFor(r, s.previewRawRouteValidate(s.currentServerID(r), rr)); errMsg != "" {
 		s.renderRawRouteFormError(w, r, rr, errMsg)
 		return
