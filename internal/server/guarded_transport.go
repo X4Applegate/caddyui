@@ -237,9 +237,15 @@ func (s *Server) beginGuardedSyncFor(serverID int64, cl *caddy.Client) func() {
 // guardedModuleMissingError is a sync whose /load Caddy refused because it
 // does not know the caddyui_guarded transport, after this sync emitted it:
 // the module was there when the cached probe ran and is gone now.
+//
+// It carries the admin endpoint's key (unix://<socket> or the admin URL),
+// never the *caddy.Client: the client holds the admin API credentials, and
+// an error value is logged and shown in many places, so it must not carry
+// anything secret even where Error() would not print it (CodeQL
+// go/clear-text-logging).
 type guardedModuleMissingError struct {
-	cl  *caddy.Client
-	err error
+	endpoint string
+	err      error
 }
 
 func (e *guardedModuleMissingError) Error() string { return e.err.Error() }
@@ -273,7 +279,7 @@ func (s *Server) guardedLoadError(cl *caddy.Client, loadErr, wrapped error) erro
 	guardedProbeMu.Lock()
 	guardedProbeCache[cl.EndpointKey()] = guardedProbe{present: false, known: true, at: time.Now()} // T-1042: by endpoint
 	guardedProbeMu.Unlock()
-	return &guardedModuleMissingError{cl: cl, err: wrapped}
+	return &guardedModuleMissingError{endpoint: cl.EndpointKey(), err: wrapped}
 }
 
 // guardedModuleRejected reports a guardedModuleMissingError: CaddyUI's probe
@@ -281,9 +287,9 @@ func (s *Server) guardedLoadError(cl *caddy.Client, loadErr, wrapped error) erro
 // so the sync is retried once on the plain transport — the fallback:
 // save-time check only, and the Caddy servers page says so.
 // op names what is retried: "sync" or "save preview" (T-1021 item 5).
-func (s *Server) guardedModuleRejected(serverID int64, cl *caddy.Client, op string) {
+func (s *Server) guardedModuleRejected(serverID int64, endpoint, op string) {
 	detail := "this Caddy no longer has the caddyui_guarded transport module (confirmed by CaddyUI's module probe): retrying the " + op + " once with the plain http transport; non-admin upstreams are checked at save time only on this server until the module is back"
-	log.Printf("caddy sync: server %d (%s): %s", serverID, cl.EndpointKey(), detail)
+	log.Printf("caddy sync: server %d (%s): %s", serverID, endpoint, detail)
 	if s != nil && s.DB != nil {
 		_ = models.LogActivity(s.DB, serverID, "system", "sync_guarded_module_missing", "", detail, false)
 	}

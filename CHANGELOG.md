@@ -7,6 +7,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+### Fixed
+
+- **Code scanning (CodeQL) alerts on `main` cleared.** The error CaddyUI returns when Caddy refuses a config because the `caddyui_guarded` module is missing no longer holds the Caddy admin client (which carries the admin API credentials), only the endpoint name, so no logged error can carry them. Nothing secret was printed before either, because the error text never included the client, but 24 log lines were flagged for it. Also: the LAN / WAN analytics filter is compared before converting an integer, a map size hint no longer adds two lengths, and the "host name could not be resolved" process-log line names the account only (the name stays in the admin-only Activity Log).
+
 ## [2.69.4] - 2026-12-05 - Non-admin isolation fixes, per-client rate limits, local_address checked like Caddy
 
 Security release: CaddyUI only. `applegater/caddyui-caddy` is unchanged; keep v2.69.0.

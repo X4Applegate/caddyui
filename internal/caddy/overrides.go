@@ -68,7 +68,8 @@ func mergeValue(dst, src any) any {
 	if !dok || !sok {
 		return src
 	}
-	out := make(map[string]any, len(dm)+len(sm))
+	out := make(map[string]any, len(dm)) // no summed size hint: CodeQL go/allocation-size-overflow
+
 	for k, v := range dm {
 		out[k] = v
 	}
