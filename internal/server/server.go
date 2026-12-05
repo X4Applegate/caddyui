@@ -5558,7 +5558,9 @@ func (s *Server) buildMergedRoutesG(g *tenantGuard, proxies []models.ProxyHost, 
 				// Round 12: the 503 route carries the host's own match,
 				// held to the same rules as its normal route.
 				built = append(built, tenantBuiltRoute{tenantRowRef{models.FleetResourceProxy, p.ID, "proxy host " + p.Domains, p.OwnerID}, advancedFailedRoute(p)})
-				laRoutes = append(laRoutes, localAddrRoute{len(built) - 1, p, false})
+				// T-1085: it has no reverse_proxy, so no local_address,
+				// and its local-address state is kept as it was: the
+				// state is about the config it will deploy again.
 				continue
 			}
 		}
