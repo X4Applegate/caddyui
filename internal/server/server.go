@@ -73,6 +73,37 @@ type Server struct {
 	// failed to apply at sync (noteAdvancedFailure).
 	advFailMu sync.Mutex
 	advFail   map[int64]string
+	// adminIPs caches what each Caddy admin endpoint name resolved to
+	// (T-1004, adminHostSet).
+	adminIPMu           sync.Mutex
+	adminIPs            map[string]adminIPEntry
+	adminUnresolvedNote string
+	adminIPsLoaded      bool
+	adminIPSaveMu       sync.Mutex
+	// nameHist is the last good answer per non-admin host name
+	// (tenant_name_history.go).
+	nameHistMu           sync.Mutex
+	nameHistWriteMu      sync.Mutex
+	nameHist             map[nameKey]nameHistoryEntry
+	nameHistLoaded       bool
+	nameHistFlushPending bool
+	unverifiedNames      map[nameKey]bool
+	// followUps is the follow-up sync state per server (tenant_followup.go).
+	followMu  sync.Mutex
+	followUps map[int64]*tenantFollowUp
+	// nameCache holds recent lookups of non-admins' host names, one lookup
+	// per name at a time (T-1004, tenant_addr_guard.go).
+	nameMu    sync.Mutex
+	nameCache map[nameKey]*nameEntry
+	nameSem   chan struct{}
+	ownerSems map[int64]chan struct{}
+	// adminBind is the last admin-bind probe per server (admin_bind_warning.go).
+	adminBindMu sync.Mutex
+	adminBind   map[int64]adminBindState
+	// tenantRouteNotes is the last sync state logged per non-admin row
+	// (T-1004, noteTenantRouteState).
+	tenantNoteMu     sync.Mutex
+	tenantRouteNotes map[string]string
 	// advGood is the last Advanced config output, per proxy host, that
 	// applied at sync, with the text it came from: kept while Caddy cannot
 	// be reached (issue #184 round 12).
@@ -5337,7 +5368,52 @@ func (s *Server) withFallbackRoute(routes []any) []any {
 }
 
 func (s *Server) buildMergedRoutes(proxies []models.ProxyHost, redirs []models.RedirectionHost, raws []models.RawRoute) []any {
+	return s.buildMergedRoutesG(s.newTenantGuard(false), proxies, redirs, raws)
+}
+
+// prefetchTenantNames starts the lookups of every host name the non-admin
+// rows among these name, in parallel and per owner, before any row is
+// judged (T-1004 review rounds 3-4), so a name that hangs costs its own row
+// only. Proxy hosts are given as their built routes (Advanced config output
+// included, see buildMergedRoutesG).
+func (s *Server) prefetchTenantNames(g *tenantGuard, proxies []tenantBuiltRoute, redirs []models.RedirectionHost, raws []models.RawRoute) {
+	add := func(owner sql.NullInt64, route any) {
+		if !s.isTenantOwner(owner) {
+			return
+		}
+		if v, err := jsonRoundTrip(route); err == nil {
+			g.forOwner(owner.Int64).prefetch(tenantRouteNames(v))
+		}
+	}
+	for _, p := range proxies {
+		add(p.ref.owner, p.route)
+	}
+	for _, rd := range redirs {
+		if rd.Enabled {
+			add(rd.OwnerID, caddy.BuildRedirectRoute(rd))
+		}
+	}
+	for _, rr := range raws {
+		if rr.Enabled && len(rr.JSONData) <= maxTenantRawJSONBytes {
+			add(rr.OwnerID, rawRouteEntries(rr))
+		}
+	}
+}
+
+// tenantBuiltRoute is a proxy host's route as built, before it is judged.
+type tenantBuiltRoute struct {
+	ref   tenantRowRef
+	route any
+}
+
+// buildMergedRoutesG is buildMergedRoutes within one sync's or preview's
+// guard (tenant_addr_guard.go).
+func (s *Server) buildMergedRoutesG(g *tenantGuard, proxies []models.ProxyHost, redirs []models.RedirectionHost, raws []models.RawRoute) []any {
 	routes := []any{}
+	// Every proxy host's route is built first (its Advanced config adapted),
+	// then all non-admin names are looked up at once, then each route is
+	// judged, in order.
+	var built []tenantBuiltRoute
 	for _, p := range proxies {
 		if !p.Enabled || len(p.DomainList()) == 0 {
 			continue
@@ -5387,17 +5463,19 @@ func (s *Server) buildMergedRoutes(proxies []models.ProxyHost, redirs []models.R
 				s.noteAdvancedFailure(p, why, false)
 				// Round 12: the 503 route carries the host's own match,
 				// held to the same rules as its normal route.
-				if safe, ok := s.sanitizeTenantRoute(p.OwnerID, "proxy host "+p.Domains, advancedFailedRoute(p)); ok {
-					routes = append(routes, safe)
-				}
+				built = append(built, tenantBuiltRoute{tenantRowRef{models.FleetResourceProxy, p.ID, "proxy host " + p.Domains, p.OwnerID}, advancedFailedRoute(p)})
 				continue
 			}
 		}
 		route := caddy.BuildProxyRoute(p, append(preHandlers, advanced...))
 		caddy.MergeReverseProxyOverrides(route, advancedOverrides)
+		built = append(built, tenantBuiltRoute{tenantRowRef{models.FleetResourceProxy, p.ID, "proxy host " + p.Domains, p.OwnerID}, route})
+	}
+	s.prefetchTenantNames(g, built, redirs, raws)
+	for _, b := range built {
 		// v2.57.1: enforcement point for routes owned by a non-admin — see
 		// tenant_guard.go. Admin-owned routes pass through untouched.
-		if safe, ok := s.sanitizeTenantRoute(p.OwnerID, "proxy host "+p.Domains, route); ok {
+		if safe, ok := s.sanitizeTenantRoute(g, b.ref, b.route); ok {
 			routes = append(routes, safe)
 		}
 	}
@@ -5405,7 +5483,7 @@ func (s *Server) buildMergedRoutes(proxies []models.ProxyHost, redirs []models.R
 		if !rd.Enabled || len(rd.DomainList()) == 0 {
 			continue
 		}
-		if safe, ok := s.sanitizeTenantRoute(rd.OwnerID, "redirection "+rd.Domains, caddy.BuildRedirectRoute(rd)); ok {
+		if safe, ok := s.sanitizeTenantRoute(g, tenantRowRef{models.FleetResourceRedirect, rd.ID, "redirection " + rd.Domains, rd.OwnerID}, caddy.BuildRedirectRoute(rd)); ok {
 			routes = append(routes, safe)
 		}
 	}
@@ -5418,7 +5496,7 @@ func (s *Server) buildMergedRoutes(proxies []models.ProxyHost, redirs []models.R
 		if rr.Listen != "" {
 			continue
 		}
-		routes = append(routes, s.tenantSafeRawEntries(rr)...)
+		routes = append(routes, s.tenantSafeRawEntries(g, rr)...)
 	}
 
 	// v2.61.3 (issue #129): exact hostnames before wildcards, so a wildcard host
@@ -5650,7 +5728,7 @@ func applyPlainHTTPServer(cfg map[string]any, routes []any) {
 // and by the per-port servers of v2.36.1 (issue #64).
 // tenantSafeRawEntries is rawRouteEntries with the non-admin enforcement of
 // tenant_guard.go applied to each entry (v2.57.1).
-func (s *Server) tenantSafeRawEntries(rr models.RawRoute) []any {
+func (s *Server) tenantSafeRawEntries(g *tenantGuard, rr models.RawRoute) []any {
 	if !s.isTenantOwner(rr.OwnerID) {
 		return rawRouteEntries(rr)
 	}
@@ -5660,8 +5738,10 @@ func (s *Server) tenantSafeRawEntries(rr models.RawRoute) []any {
 	// one); the Caddyfile export leaves the same route out. Round 10: the
 	// rules count imports at their expanded size, so an over-budget row is
 	// not deployed either.
+	ref := tenantRowRef{models.FleetResourceRawRoute, rr.ID, "advanced route " + rr.Label, rr.OwnerID}
 	if strings.TrimSpace(rr.CaddyfileSrc) != "" && s.tenantOwnTextViolation(rr.CaddyfileSrc) != "" {
 		log.Printf("caddy sync: advanced route id=%d skipped, its Caddyfile is not allowed for a non-admin owner", rr.ID)
+		s.noteTenantRouteStateIf(g, ref, tenantStateSkipped)
 		return nil
 	}
 	// Issue #184 round 11: a row the one-time upgrade migration has not
@@ -5675,14 +5755,36 @@ func (s *Server) tenantSafeRawEntries(rr models.RawRoute) []any {
 	}
 	if len(rr.JSONData) > maxTenantRawJSONBytes {
 		log.Printf("caddy sync: advanced route id=%d skipped, its stored routes are larger than a non-admin's may be", rr.ID)
+		s.noteTenantRouteStateIf(g, ref, tenantStateSkipped)
 		return nil
 	}
 	entries := rawRouteEntries(rr)
+	// T-1004 review round 3: the row's host names are counted across all of
+	// its routes.
+	if v, err := jsonRoundTrip(entries); err != nil || tenantNamesProblem(len(tenantRouteNames(v))) != "" {
+		log.Printf("caddy sync: advanced route id=%d skipped, it names more host names than a non-admin's row may", rr.ID)
+		s.noteTenantRouteStateIf(g, ref, tenantStateSkipped)
+		return nil
+	}
 	out := make([]any, 0, len(entries))
+	// One note for the row, whatever happened to each of its routes.
+	state, skipped := []string{}, false
 	for _, e := range entries {
-		if safe, ok := s.sanitizeTenantRoute(rr.OwnerID, "advanced route "+rr.Label, e); ok {
+		safe, ok, st, _ := s.sanitizeTenantRouteState(g, rr.OwnerID, ref.what, e)
+		switch {
+		case !ok:
+			skipped = true
+		case st != "" && !slices.Contains(state, st):
+			state = append(state, st)
+		}
+		if ok {
 			out = append(out, safe)
 		}
+	}
+	if skipped {
+		s.noteTenantRouteStateIf(g, ref, tenantStateSkipped)
+	} else {
+		s.noteTenantRouteStateIf(g, ref, strings.Join(state, ", "))
 	}
 	return out
 }
@@ -5731,6 +5833,13 @@ const rawListenServerPrefix = "caddyui_listen_"
 // always. Insertion order is preserved so the routes keep the order the
 // operator sees in the list.
 func (s *Server) buildRawListenServers(raws []models.RawRoute) map[string]map[string]any {
+	return s.buildRawListenServersG(s.newTenantGuard(false), raws)
+}
+
+// buildRawListenServersG is buildRawListenServers within one sync's or
+// preview's guard.
+func (s *Server) buildRawListenServersG(g *tenantGuard, raws []models.RawRoute) map[string]map[string]any {
+	s.prefetchTenantNames(g, nil, nil, raws)
 	type group struct {
 		addrs  []string
 		routes []any
@@ -5747,7 +5856,7 @@ func (s *Server) buildRawListenServers(raws []models.RawRoute) map[string]map[st
 		}
 		// Issue #184 round 10: a route that is not deployed — a non-admin's
 		// whose Caddyfile or routes are refused — opens no listener either.
-		entries := s.tenantSafeRawEntries(rr)
+		entries := s.tenantSafeRawEntries(g, rr)
 		if len(entries) == 0 {
 			continue
 		}
@@ -5969,6 +6078,11 @@ func applySkipCertificates(cfg map[string]any, skipList []any) {
 // redirect. Owning both cases lets CaddyUI disable
 // Caddy's generated redirect listener, avoiding two servers competing for :80.
 func (s *Server) buildHTTPRoutes(proxies []models.ProxyHost, redirs []models.RedirectionHost, raws []models.RawRoute) []any {
+	return s.buildHTTPRoutesG(s.newTenantGuard(false), proxies, redirs, raws)
+}
+
+// buildHTTPRoutesG is buildHTTPRoutes within one sync's or preview's guard.
+func (s *Server) buildHTTPRoutesG(g *tenantGuard, proxies []models.ProxyHost, redirs []models.RedirectionHost, raws []models.RawRoute) []any {
 	httpProxies := make([]models.ProxyHost, 0)
 	var forcedDomains []string
 	for _, p := range proxies {
@@ -6012,7 +6126,7 @@ func (s *Server) buildHTTPRoutes(proxies []models.ProxyHost, redirs []models.Red
 			forcedDomains = append(forcedDomains, rawRouteHosts(rr)...)
 		}
 	}
-	routes := s.buildMergedRoutes(httpProxies, httpRedirs, httpRaws)
+	routes := s.buildMergedRoutesG(g, httpProxies, httpRedirs, httpRaws)
 	if redirect := buildHTTPSRedirectRoute(forcedDomains); redirect != nil {
 		// v2.68.3 (issue #149): after the last host-matched route, but before
 		// any catch-all that follows it. Appended at the end, a catch-all

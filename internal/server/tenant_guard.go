@@ -7,12 +7,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"math"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -89,78 +90,24 @@ func extraBlockedIP(ip net.IP) bool {
 	return false
 }
 
-// adminHostSet returns the hostnames of every Caddy admin endpoint CaddyUI
-// knows about — the primary client and every registered fleet node — so a
-// tenant cannot aim a route at ANY node's admin API, not just the primary's.
-func (s *Server) adminHostSet() map[string]bool {
-	out := map[string]bool{}
-	if s == nil {
-		return out
-	}
-	add := func(adminURL string) {
-		if h := strings.ToLower(adminHostFromURL(adminURL)); h != "" {
-			out[h] = true
-		}
-	}
-	if cl := s.caddyClient(); cl != nil {
-		add(cl.AdminURL)
-	}
-	if s.DB != nil {
-		if servers, err := models.ListCaddyServers(s.DB); err == nil {
-			for _, srv := range servers {
-				add(srv.AdminURL)
-			}
-		}
-	}
-	return out
-}
-
 // dialBlockedForTenant reports why a Caddy dial/host string may not be used by
 // a non-admin, or "" when it may. dial may be "host", "host:port",
 // "tcp/host:port", a URL, or something stranger; anything that cannot be
-// understood as a plain network address is refused.
-func dialBlockedForTenant(dial string, adminHosts map[string]bool) string {
-	d := strings.TrimSpace(dial)
-	if d == "" {
-		return ""
-	}
-	if strings.ContainsAny(d, "{}") {
-		return "placeholders cannot be used in an upstream address"
-	}
-	if i := strings.Index(d, "://"); i >= 0 {
-		u, err := url.Parse(d)
-		if err != nil || u.Hostname() == "" {
-			return "unreadable upstream address"
-		}
-		d = u.Host
-	} else if i := strings.Index(d, "/"); i >= 0 {
-		// Caddy network prefix: "tcp/host:port", "unix//path/to.sock".
-		network := strings.ToLower(d[:i])
-		if network != "tcp" && network != "tcp4" && network != "tcp6" {
-			return fmt.Sprintf("network %q is not allowed for an upstream", network)
-		}
-		d = d[i+1:]
-	}
-	host := strings.ToLower(hostFromUpstream(d))
-	if host == "" {
-		return ""
-	}
-	if obscureIPHostRe.MatchString(host) {
-		return "numeric-only host names are not allowed"
-	}
-	if ip := net.ParseIP(host); ip != nil && extraBlockedIP(ip) {
-		return "cloud metadata and management addresses are not allowed"
-	}
-	if upstreamHostBlockedForNonAdminSet(host, adminHosts) {
-		return "loopback, link-local, and internal management addresses (such as the Caddy admin API) are not allowed"
-	}
-	return ""
+// understood as a plain network address is refused (tenantGuard.dialProblem).
+func dialBlockedForTenant(dial string, g *tenantGuard) string {
+	return g.dialProblem(dial, false)
 }
 
 // tenantRouteViolation returns why a generated Caddy route owned by a
 // non-admin must not be deployed, or "" when it is fine. It walks the whole
 // route, including nested subroutes and handle_response routes.
 func (s *Server) tenantRouteViolation(route any) string {
+	return s.tenantRouteViolationG(s.newTenantGuard(false), route)
+}
+
+// tenantRouteViolationG is tenantRouteViolation within one save's or sync's
+// guard (its lookups and deadline).
+func (s *Server) tenantRouteViolationG(g *tenantGuard, route any) string {
 	// The route is judged as Caddy will read it: as JSON. Routes CaddyUI
 	// builds hold typed maps and slices (map[string][]string for headers)
 	// that a walk over map[string]any would not see into.
@@ -168,7 +115,28 @@ func (s *Server) tenantRouteViolation(route any) string {
 	if err != nil {
 		return "the route could not be read"
 	}
-	adminHosts := s.adminHostSet()
+	// T-1004: every check below reads field names exactly, as Caddy
+	// documents them; Caddy reads them regardless of case
+	// (tenant_json_keys.go). A route that spells one otherwise is refused
+	// before anything else, here, so every save path and the sync alike
+	// refuse it.
+	if why := tenantJSONKeyProblem(route); why != "" {
+		return why
+	}
+	// Every host name it connects to is resolved up front, in parallel
+	// (tenant_addr_guard.go).
+	names := tenantRouteNames(route)
+	if why := tenantNamesProblem(len(names)); why != "" {
+		return why
+	}
+	g.prefetch(names)
+	// Round 5: a non-admin may not serve a host name of a Caddy admin
+	// endpoint (or a wildcard covering it): requests for it, CaddyUI's
+	// own included when the admin API is reached through Caddy, would go
+	// to the account's route.
+	if why := adminNameHostProblem(route, g.adminDeny().names); why != "" {
+		return why
+	}
 	var wafAllowed map[string]bool
 	var reason string
 	var walk func(v any)
@@ -196,9 +164,21 @@ func (s *Server) tenantRouteViolation(route any) string {
 					}
 				}
 				if h == "reverse_proxy" {
-					reason = reverseProxyViolation(t, adminHosts)
+					reason = reverseProxyViolation(t, g)
 					if reason != "" {
 						return
+					}
+				}
+				if h == "map" && tenantMapDestinationShadows(t) {
+					reason = "a map destination named like a request Host placeholder is admin-only"
+					return
+				}
+				if h == "headers" {
+					if req, ok := t["request"].(map[string]any); ok {
+						reason = requestHostViolation(req, hostHeaderCheck(g))
+						if reason != "" {
+							return
+						}
 					}
 				}
 			}
@@ -231,16 +211,12 @@ func (s *Server) tenantRouteViolation(route any) string {
 
 // reverseProxyViolation checks one reverse_proxy handler: every dial, the Host
 // header it sets, dynamic upstream discovery, and an upstream forward proxy.
-func reverseProxyViolation(h map[string]any, adminHosts map[string]bool) string {
+func reverseProxyViolation(h map[string]any, g *tenantGuard) string {
 	if _, ok := h["dynamic_upstreams"]; ok {
 		return "dynamic upstreams are admin-only"
 	}
-	check := func(dial string) string {
-		if why := dialBlockedForTenant(dial, adminHosts); why != "" {
-			return fmt.Sprintf("upstream %q: %s", dial, why)
-		}
-		return ""
-	}
+	check := dialCheck(g)
+	checkHost := hostHeaderCheck(g)
 	for _, up := range asAnySlice(h["upstreams"]) {
 		if m, ok := up.(map[string]any); ok {
 			if dial, _ := m["dial"].(string); dial != "" {
@@ -252,37 +228,15 @@ func reverseProxyViolation(h map[string]any, adminHosts map[string]bool) string 
 	}
 	if headers, ok := h["headers"].(map[string]any); ok {
 		if req, ok := headers["request"].(map[string]any); ok {
-			for _, op := range []string{"add", "replace"} {
-				if m, ok := req[op].(map[string]any); ok {
-					for k := range m {
-						if strings.Contains(k, "{") {
-							return "placeholders in a request header name are admin-only"
-						}
-						if strings.EqualFold(strings.TrimSpace(k), "Host") {
-							return "changing the Host header other than by setting it is admin-only"
-						}
-					}
-				}
-			}
-			if set, ok := req["set"].(map[string]any); ok {
-				for k, v := range set {
-					if strings.Contains(k, "{") {
-						return "placeholders in a request header name are admin-only"
-					}
-					if strings.EqualFold(k, "Host") {
-						for _, hv := range asAnySlice(v) {
-							if sv, _ := hv.(string); sv != "" {
-								if why := check(sv); why != "" {
-									return "Host override " + why
-								}
-							}
-						}
-					}
-				}
+			if why := requestHostViolation(req, checkHost); why != "" {
+				return why
 			}
 		}
 	}
-	if why := activeHealthCheckViolation(h["health_checks"], check); why != "" {
+	if why := activeHealthCheckViolation(h["health_checks"], check, checkHost); why != "" {
+		return why
+	}
+	if why := healthCheckPortViolation(h, check); why != "" {
 		return why
 	}
 	if tr, ok := h["transport"].(map[string]any); ok {
@@ -293,8 +247,409 @@ func reverseProxyViolation(h map[string]any, adminHosts map[string]bool) string 
 				}
 			}
 		}
+		// The http transport's older spelling of the same setting, which
+		// Caddy v2.11 still honours (T-1004).
+		if raw, present := tr["forward_proxy_url"]; present && raw != nil {
+			u, isStr := raw.(string)
+			if !isStr {
+				return "a forward proxy setting CaddyUI cannot read is admin-only"
+			}
+			if u != "" {
+				if why := check(u); why != "" {
+					return "forward proxy " + why
+				}
+			}
+		}
+		// T-1004 review round 3 (T-1006): a DNS resolver decides what every
+		// upstream name of this transport connects to — one the account
+		// runs can answer any name with the admin endpoint's address,
+		// whatever CaddyUI resolved it to. Checking its address is not
+		// enough, so a custom resolver is admin-only (at sync, a stored
+		// one is left out: neutraliseTenantResolvers).
+		if r, present := tr["resolver"]; present && r != nil {
+			return "a custom DNS resolver for upstreams is admin-only (it decides which addresses upstream names connect to)"
+		}
+		// Round 5: the TLS server name (SNI) may not name a Caddy admin
+		// endpoint — on a shared public address it picks the site, the
+		// admin API's included.
+		if tlsCfg, ok := tr["tls"].(map[string]any); ok {
+			if raw, present := tlsCfg["server_name"]; present && raw != nil {
+				sn, isStr := raw.(string)
+				if !isStr {
+					return "a TLS server name CaddyUI cannot read is admin-only"
+				}
+				if why := serverNameProblem(sn, g.adminDeny().names); why != "" {
+					return why
+				}
+			}
+		}
+		// A TLS CA pool that Caddy fetches over HTTP (provider "http",
+		// also inside "lazy"): every endpoint is an address Caddy connects
+		// to.
+		if why := caPoolEndpointsProblem(tr["tls"], check); why != "" {
+			return why
+		}
 	}
 	return ""
+}
+
+// caPoolEndpointsProblem checks the endpoints of every HTTP-fetched CA pool
+// in a transport's TLS settings.
+func caPoolEndpointsProblem(v any, check func(string) string) string {
+	switch t := v.(type) {
+	case map[string]any:
+		if p, _ := t["provider"].(string); p == "http" {
+			if raw, present := t["endpoints"]; present && raw != nil {
+				eps, ok := raw.([]any)
+				if !ok {
+					return "TLS CA endpoints CaddyUI cannot read are admin-only"
+				}
+				for _, ep := range eps {
+					es, isStr := ep.(string)
+					if !isStr {
+						return "TLS CA endpoints CaddyUI cannot read are admin-only"
+					}
+					if why := check(es); why != "" {
+						return "TLS CA endpoint " + why
+					}
+				}
+			}
+		}
+		for _, k := range sortedKeys(t) {
+			if why := caPoolEndpointsProblem(t[k], check); why != "" {
+				return why
+			}
+		}
+	case []any:
+		for _, x := range t {
+			if why := caPoolEndpointsProblem(x, check); why != "" {
+				return why
+			}
+		}
+	}
+	return ""
+}
+
+// healthCheckPortViolation checks an active health check's port (round 5):
+// without an active `upstream`, Caddy health-checks every upstream's host on
+// that port instead of the upstream's own, so each host is held to the
+// rules on that port. (With `upstream` set Caddy ignores the port; the
+// upstream is checked by activeHealthCheckViolation.)
+func healthCheckPortViolation(h map[string]any, check func(string) string) string {
+	hc, _ := h["health_checks"].(map[string]any)
+	act, _ := hc["active"].(map[string]any)
+	if act == nil {
+		return ""
+	}
+	raw, present := act["port"]
+	if !present || raw == nil {
+		return ""
+	}
+	if up, _ := act["upstream"].(string); up != "" {
+		return ""
+	}
+	f, ok := raw.(float64)
+	if !ok || f != math.Trunc(f) || f < 0 || f > 65535 {
+		return "an active health check port CaddyUI cannot read is admin-only"
+	}
+	if f == 0 {
+		return ""
+	}
+	port := strconv.Itoa(int(f))
+	for _, up := range asAnySlice(h["upstreams"]) {
+		m, _ := up.(map[string]any)
+		dial, _ := m["dial"].(string)
+		if dial == "" {
+			continue
+		}
+		_, host, _, err := splitGuardAddress(dial)
+		if err != nil || host == "" {
+			continue // the dial itself is refused
+		}
+		if why := check(net.JoinHostPort(host, port)); why != "" {
+			return "active health check port " + why
+		}
+	}
+	return ""
+}
+
+// serverNamePlaceholders are the TLS server names with a placeholder a
+// non-admin may use: the request's own host (what CaddyUI's own TLS
+// upstream option sets) and the upstream's host (the dial).
+var serverNamePlaceholders = map[string]bool{
+	"{http.request.host}":                true,
+	"{http.reverse_proxy.upstream.host}": true,
+}
+
+// serverNameProblem checks a reverse_proxy transport's TLS server name.
+func serverNameProblem(sn string, adminNames map[string]bool) string {
+	if strings.ContainsAny(sn, "{}") {
+		if serverNamePlaceholders[sn] {
+			return ""
+		}
+		return "placeholders in a TLS server name are admin-only"
+	}
+	if adminNames[normalizeGuardHost(sn)] {
+		return "the TLS server name of a Caddy admin endpoint is not allowed"
+	}
+	return ""
+}
+
+// adminNameHostProblem refuses a route whose host matchers name a Caddy
+// admin endpoint, or a wildcard ("*.example.com") covering one.
+func adminNameHostProblem(route any, adminNames map[string]bool) string {
+	if len(adminNames) == 0 {
+		return ""
+	}
+	covers := func(h string) bool {
+		n := normalizeGuardHost(h)
+		if adminNames[n] {
+			return true
+		}
+		if rest, ok := strings.CutPrefix(n, "*."); ok {
+			for name := range adminNames {
+				if label, ok := strings.CutSuffix(name, "."+rest); ok && label != "" && !strings.Contains(label, ".") {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	var bad string
+	var walk func(v any)
+	walk = func(v any) {
+		if bad != "" {
+			return
+		}
+		switch t := v.(type) {
+		case map[string]any:
+			for _, set := range asAnySlice(t["match"]) {
+				if m, ok := set.(map[string]any); ok {
+					for _, h := range asAnySlice(m["host"]) {
+						if hs, _ := h.(string); hs != "" && covers(hs) {
+							bad = hs
+							return
+						}
+					}
+				}
+			}
+			for _, k := range sortedKeys(t) {
+				walk(t[k])
+			}
+		case []any:
+			for _, x := range t {
+				walk(x)
+			}
+		}
+	}
+	walk(route)
+	if bad != "" {
+		return fmt.Sprintf("the host name %q is a Caddy admin endpoint's (or covers one) and cannot be served by a non-admin account", bad)
+	}
+	return ""
+}
+
+// dialCheck is the check of an address Caddy connects to, phrased for a
+// message.
+func dialCheck(g *tenantGuard) func(string) string {
+	return func(dial string) string {
+		if why := g.dialProblem(dial, false); why != "" {
+			return fmt.Sprintf("upstream %q: %s", dial, why)
+		}
+		return ""
+	}
+}
+
+// hostHeaderCheck is the check of a Host header value, phrased for a
+// message.
+func hostHeaderCheck(g *tenantGuard) func(string) string {
+	return func(v string) string {
+		if why := g.dialProblem(v, true); why != "" {
+			return fmt.Sprintf("upstream %q: %s", v, why)
+		}
+		return ""
+	}
+}
+
+// requestHostPlaceholders are the Host values that equal the request's own
+// Host (T-1004 review): the client sent it and the route's host matcher
+// accepted it, so setting Host to it is what Caddy does by default. Only
+// the whole value counts. {http.request.host} and {http.request.hostport}
+// are resolved by the HTTP server's own placeholders, which nothing a
+// route sets can shadow (they are looked up before any handler's). The
+// short forms are no placeholders in JSON: Caddy leaves them as literal
+// text — unless a map handler names them as its destination, which
+// tenantRouteViolation refuses (tenantMapDestinationShadows).
+var requestHostPlaceholders = map[string]bool{
+	"{http.request.host}":     true,
+	"{http.request.hostport}": true,
+	"{host}":                  true,
+	"{hostport}":              true,
+	// The adapted form of a Caddyfile `header_up Host {upstream_hostport}`
+	// (T-1004 review round 3): the address the reverse_proxy dials, which
+	// the rules already hold. Set by the reverse_proxy before it applies its
+	// header operations; elsewhere unset, so literal text.
+	"{http.reverse_proxy.upstream.hostport}": true,
+}
+
+// requestHostViolation checks the request header operations of a
+// reverse_proxy or a headers handler ("request": a HeaderOps); see
+// scanRequestHostOps.
+func requestHostViolation(req map[string]any, check func(string) string) string {
+	why, _ := scanRequestHostOps(req, check, false)
+	return why
+}
+
+// scanRequestHostOps checks (fix=false: returns the first reason) or repairs
+// (fix=true: removes every offending operation, reports whether it did) the
+// request header operations of a reverse_proxy or a headers handler. A Host
+// set there becomes the request's Host, which a reverse_proxy later in the
+// route sends on (a headers handler ahead of it sets it just as well as the
+// reverse_proxy's own headers), so for a non-admin:
+//
+//   - set Host: each value is held to the upstream rules, or is the
+//     request's own Host (requestHostPlaceholders);
+//   - add or replace on Host: admin-only (add appends the value Caddy
+//     takes, replace edits it);
+//   - any operation on "*": admin-only — replace "*" edits every value,
+//     the Host entry Caddy puts in the map before it applies the
+//     operations included (caddyhttp/headers ApplyToRequest, v2.11.9);
+//   - a placeholder in a header name: admin-only (Caddy expands it before
+//     it looks for Host);
+//   - operations CaddyUI cannot read (not an object): admin-only.
+//
+// delete is allowed, also of Host or "*": it can only empty the Host, and
+// a request without one is sent to the upstream with the upstream's own
+// address as its Host — the dial, which the rules already hold.
+// Header names are compared as Caddy compares them after canonicalising,
+// and more widely (any case, spaces trimmed).
+func scanRequestHostOps(req map[string]any, check func(string) string, fix bool) (why string, changed bool) {
+	for _, op := range []string{"add", "set", "replace"} {
+		raw, present := req[op]
+		if !present || raw == nil {
+			continue
+		}
+		m, ok := raw.(map[string]any)
+		if !ok {
+			if why == "" {
+				why = "request header settings CaddyUI cannot read are admin-only"
+			}
+			if !fix {
+				return why, false
+			}
+			delete(req, op)
+			changed = true
+			continue
+		}
+		for _, k := range sortedKeys(m) {
+			name := strings.TrimSpace(k)
+			var w string
+			switch {
+			case strings.Contains(k, "{"):
+				w = "placeholders in a request header name are admin-only"
+			case name == "*":
+				w = "request header operations on every header (\"*\") can change the Host header and are admin-only"
+			case strings.EqualFold(name, "Host") && op != "set":
+				w = "changing the Host header other than by setting it is admin-only"
+			case strings.EqualFold(name, "Host"):
+				w = hostValueProblem(m[k], check)
+			}
+			if w == "" {
+				continue
+			}
+			if why == "" {
+				why = w
+			}
+			if !fix {
+				return why, false
+			}
+			delete(m, k)
+			changed = true
+		}
+		if fix && len(m) == 0 {
+			delete(req, op)
+		}
+	}
+	return why, changed
+}
+
+// hostValueProblem checks the values of a request "set Host".
+func hostValueProblem(v any, check func(string) string) string {
+	vals, ok := v.([]any)
+	if !ok {
+		return "a Host header value CaddyUI cannot read is admin-only"
+	}
+	for _, hv := range vals {
+		sv, isStr := hv.(string)
+		if !isStr {
+			return "a Host header value CaddyUI cannot read is admin-only"
+		}
+		if sv == "" || requestHostPlaceholders[sv] {
+			continue
+		}
+		if why := check(sv); why != "" {
+			return "Host override " + why
+		}
+	}
+	return ""
+}
+
+// tenantMapDestinationShadows reports whether a map handler's destinations
+// name a placeholder allowed as a Host value (requestHostPlaceholders): a
+// map answers for any placeholder nothing else has set ({host} in JSON, or
+// {http.reverse_proxy.upstream.hostport} before a reverse_proxy ran), which
+// would give that Host value a value of the route's choosing.
+func tenantMapDestinationShadows(h map[string]any) bool {
+	for _, d := range asAnySlice(h["destinations"]) {
+		ds, _ := d.(string)
+		if requestHostPlaceholders[ds] {
+			return true
+		}
+	}
+	return false
+}
+
+// neutraliseTenantHostHeaders removes, in place, every request header
+// operation scanRequestHostOps refuses from the headers handlers and
+// reverse_proxy handlers of route (a jsonRoundTrip value), so a stored row
+// that sets Host as a non-admin may not loses that operation instead of
+// the whole site (the save refuses it, with the reason). It reports
+// whether anything changed.
+func (s *Server) neutraliseTenantHostHeaders(g *tenantGuard, route any) bool {
+	check := hostHeaderCheck(g)
+	changed := false
+	fix := func(req map[string]any) {
+		if _, c := scanRequestHostOps(req, check, true); c {
+			changed = true
+		}
+	}
+	var walk func(v any)
+	walk = func(v any) {
+		switch t := v.(type) {
+		case map[string]any:
+			switch h, _ := t["handler"].(string); h {
+			case "headers":
+				if req, ok := t["request"].(map[string]any); ok {
+					fix(req)
+				}
+			case "reverse_proxy":
+				if hd, ok := t["headers"].(map[string]any); ok {
+					if req, ok := hd["request"].(map[string]any); ok {
+						fix(req)
+					}
+				}
+			}
+			for _, child := range t {
+				walk(child)
+			}
+		case []any:
+			for _, child := range t {
+				walk(child)
+			}
+		}
+	}
+	walk(route)
+	return changed
 }
 
 // activeHealthCheckViolation checks a reverse_proxy's active health checks
@@ -307,7 +662,7 @@ func reverseProxyViolation(h map[string]any, adminHosts map[string]bool) string 
 // override is allowed: it stays on an upstream host the rules allowed.
 // Passive health checks and load-balancing retries send no requests of
 // their own.
-func activeHealthCheckViolation(v any, check func(string) string) string {
+func activeHealthCheckViolation(v any, check, checkHost func(string) string) string {
 	hc, ok := v.(map[string]any)
 	if !ok {
 		return ""
@@ -360,7 +715,7 @@ func activeHealthCheckViolation(v any, check func(string) string) string {
 			}
 			for _, hv := range asAnySlice(v) {
 				if sv, _ := hv.(string); sv != "" {
-					if why := check(sv); why != "" {
+					if why := checkHost(sv); why != "" {
 						return "active health check Host header " + why
 					}
 				}
@@ -458,36 +813,129 @@ func (s *Server) isTenantOwner(owner sql.NullInt64) bool {
 	return !isAdminUser(u)
 }
 
+// tenantRowRef names the row a route sanitizeTenantRoute judges comes from.
+type tenantRowRef struct {
+	kind  string // models.FleetResourceProxy, ...Redirect, ...RawRoute
+	id    int64  // 0: a row not saved yet (a preview)
+	what  string // for the log: "proxy host a.example.test"
+	owner sql.NullInt64
+}
+
 // sanitizeTenantRoute is the sync-time enforcement. For a row owned by a
 // non-admin (owner.Valid) it neutralises process-reading placeholders and
-// refuses a route that fails tenantRouteViolation; admin-owned rows pass
-// through untouched. ok=false means: do not deploy this route.
-func (s *Server) sanitizeTenantRoute(owner sql.NullInt64, what string, route any) (any, bool) {
-	if route == nil || !s.isTenantOwner(owner) {
-		return route, true
+// the settings a non-admin may no longer save that can be left out alone,
+// and refuses a route that fails tenantRouteViolation; admin-owned rows
+// pass through untouched. ok=false means: do not deploy this route. In a
+// real sync (g.notes) the outcome is noted in the Activity Log when it
+// changes (noteTenantRouteState); a preview notes nothing.
+func (s *Server) sanitizeTenantRoute(g *tenantGuard, ref tenantRowRef, route any) (any, bool) {
+	out, ok, state, judged := s.sanitizeTenantRouteState(g, ref.owner, ref.what, route)
+	if judged && g.notes {
+		s.noteTenantRouteState(ref, state)
 	}
+	return out, ok
+}
+
+// tenantStateSkipped is the noteTenantRouteState state of a row that is not
+// deployed (or, for an Advanced route, not all of its routes are).
+const tenantStateSkipped = "skipped"
+
+// sanitizeTenantRouteState is sanitizeTenantRoute without the note: state is
+// "" (deployed as stored), tenantStateSkipped, or what was left out;
+// judged is false for an admin-owned row.
+func (s *Server) sanitizeTenantRouteState(g *tenantGuard, owner sql.NullInt64, what string, route any) (out any, ok bool, state string, judged bool) {
+	if route == nil || !s.isTenantOwner(owner) {
+		return route, true, "", false
+	}
+	g = g.forOwner(owner.Int64)
 	route, err := jsonRoundTrip(route)
 	if err != nil {
 		log.Printf("caddy sync: %s: route skipped, it could not be read", what)
-		return nil, false
+		return nil, false, tenantStateSkipped, true
 	}
+	g.prefetch(tenantRouteNames(route))
+	var altered []string
 	route, changed := neutraliseTenantPlaceholders(route)
 	if changed {
 		log.Printf("caddy sync: %s: neutralised {env.…}/{file.…} placeholders in a non-admin-owned route", what)
+		altered = append(altered, "placeholders that read the server")
 	}
 	// Active health check settings a non-admin may no longer save are
 	// dropped rather than taking the whole site offline on upgrade.
-	if s.neutraliseTenantHealthChecks(route) {
+	if s.neutraliseTenantHealthChecks(g, route) {
 		log.Printf("caddy sync: %s: active health check settings not allowed for a non-admin owner were left out", what)
+		altered = append(altered, "active health check settings")
 	}
-	if why := s.tenantRouteViolation(route); why != "" {
+	// So are request header operations that would set the Host header in a
+	// way a non-admin may not (T-1004 review): a custom header, a rename
+	// or replace rule, or an administrator's middleware profile.
+	if s.neutraliseTenantHostHeaders(g, route) {
+		log.Printf("caddy sync: %s: request header operations on Host not allowed for a non-admin owner were left out", what)
+		altered = append(altered, "request header operations on Host")
+	}
+	// And a custom upstream DNS resolver (T-1004 review round 3).
+	if neutraliseTenantResolvers(route) {
+		log.Printf("caddy sync: %s: a custom upstream DNS resolver, not allowed for a non-admin owner, was left out", what)
+		altered = append(altered, "upstream DNS resolver")
+	}
+	if why := s.tenantRouteViolationG(g, route); why != "" {
 		// why is derived from the route, which carries header and API-key
 		// values, so it is not written to the log; the owner sees the full
 		// reason as a form error when saving the resource.
 		log.Printf("caddy sync: %s: route skipped, not allowed for a non-admin owner", what)
-		return nil, false
+		return nil, false, tenantStateSkipped, true
 	}
-	return route, true
+	return route, true, strings.Join(altered, ", "), true
+}
+
+// noteTenantRouteStateIf is noteTenantRouteState in a real sync only.
+func (s *Server) noteTenantRouteStateIf(g *tenantGuard, ref tenantRowRef, state string) {
+	if g != nil && g.notes {
+		s.noteTenantRouteState(ref, state)
+	}
+}
+
+// noteTenantRouteState records a non-admin row's sync outcome and writes one
+// Activity Log entry when it changes (T-1004 review): the row is not
+// deployed, is deployed without some of its settings, or is deployed as
+// saved again. The entry names the row, never its values. State is kept in
+// memory, so a restart notes each such row once more.
+func (s *Server) noteTenantRouteState(ref tenantRowRef, state string) {
+	if s == nil || s.DB == nil || ref.id == 0 {
+		return
+	}
+	key := ref.kind + ":" + strconv.FormatInt(ref.id, 10)
+	s.tenantNoteMu.Lock()
+	if s.tenantRouteNotes == nil {
+		s.tenantRouteNotes = map[string]string{}
+	}
+	prev, known := s.tenantRouteNotes[key]
+	if state == "" {
+		delete(s.tenantRouteNotes, key)
+	} else {
+		s.tenantRouteNotes[key] = state
+	}
+	s.tenantNoteMu.Unlock()
+	if state == prev && known == (state != "") {
+		return
+	}
+	prefix := map[string]string{models.FleetResourceProxy: "proxy", models.FleetResourceRedirect: "redirect", models.FleetResourceRawRoute: "raw"}[ref.kind]
+	if prefix == "" {
+		prefix = ref.kind
+	}
+	target := fmt.Sprintf("%s:%d", prefix, ref.id)
+	sid := models.FleetResourceServerID(s.DB, ref.kind, ref.id)
+	switch {
+	case state == tenantStateSkipped:
+		_ = models.LogActivity(s.DB, sid, "system", "tenant_route_skipped", target,
+			ref.what+": not deployed, it breaks a rule for non-admin accounts (saving it shows which)", false)
+	case state != "":
+		_ = models.LogActivity(s.DB, sid, "system", "tenant_route_altered", target,
+			ref.what+": deployed without settings non-admin accounts may not use ("+state+"; saving it shows which)", false)
+	case known:
+		_ = models.LogActivity(s.DB, sid, "system", "tenant_route_restored", target,
+			ref.what+": deployed as saved again", true)
+	}
 }
 
 // tenantMaxNestingDepth is how deeply a non-admin's own Caddyfile text (an
@@ -1505,7 +1953,7 @@ func (s *Server) validateRedirectionForUser(cu *models.User, rh *models.Redirect
 			return fmt.Sprintf("Domain %q is not a plain hostname — ports, schemes, paths and special characters are not allowed for non-admin accounts.", d)
 		}
 	}
-	return s.validateTenantRoute(caddy.BuildRedirectRoute(*rh))
+	return s.validateTenantRouteG(s.newSaveGuard(userID(cu)), caddy.BuildRedirectRoute(*rh))
 }
 
 // validateRawRouteForUser is the save-time check for an Advanced route. For a
@@ -1531,8 +1979,16 @@ func (s *Server) validateRawRouteForUser(cu *models.User, rr *models.RawRoute) s
 	if why := s.tenantOwnTextViolation(rr.CaddyfileSrc); why != "" {
 		return "Not allowed for a non-admin account: " + why + ". Ask an administrator."
 	}
-	for _, entry := range rawRouteEntries(*rr) {
-		if msg := s.validateTenantRoute(entry); msg != "" {
+	// One guard for the save; the row's host names are counted across all
+	// of its routes.
+	entries := rawRouteEntries(*rr)
+	if why := tenantNamesProblem(len(tenantRouteNames(entries))); why != "" {
+		return "Not allowed for a non-admin account: " + why + ". Ask an administrator."
+	}
+	g := s.newSaveGuard(userID(cu))
+	g.prefetch(tenantRouteNames(entries))
+	for _, entry := range entries {
+		if msg := s.validateTenantRouteG(g, entry); msg != "" {
 			return msg
 		}
 	}
@@ -1572,12 +2028,22 @@ var tenantMonitorPathRe = regexp.MustCompile(`^/[A-Za-z0-9._~!$&'()*+,;=:@%/?-]*
 // tenantProbeViolation checks the fields of a proxy host that CaddyUI's own
 // probes turn into outbound requests, for a non-admin owner.
 func (s *Server) tenantProbeViolation(p *models.ProxyHost) string {
-	adminHosts := s.adminHostSet()
+	return s.tenantProbeViolationG(s.newSaveGuard(0), p)
+}
+
+// tenantProbeViolationG is tenantProbeViolation within one save's guard.
+// CaddyUI's probes connect to a domain on ports 443 and 80.
+func (s *Server) tenantProbeViolationG(g *tenantGuard, p *models.ProxyHost) string {
 	for _, d := range p.DomainList() {
 		if !tenantHostnameRe.MatchString(d) {
 			return fmt.Sprintf("Domain %q is not a plain hostname — ports, paths and special characters are not allowed for non-admin accounts.", d)
 		}
-		if why := dialBlockedForTenant(strings.TrimPrefix(d, "*."), adminHosts); why != "" {
+		host := strings.TrimPrefix(d, "*.")
+		why := g.dialProblem(net.JoinHostPort(host, "443"), false)
+		if why == "" {
+			why = g.dialProblem(net.JoinHostPort(host, "80"), false)
+		}
+		if why != "" {
 			return fmt.Sprintf("Domain %q is not allowed: %s.", d, why)
 		}
 	}
@@ -1654,8 +2120,7 @@ func (s *Server) profileWAFHandlers() map[string]bool {
 // other than GET or HEAD, a header whose name holds a placeholder, a Host
 // header that fails the upstream rules — and the whole active check when
 // its upstream does. It reports whether anything changed.
-func (s *Server) neutraliseTenantHealthChecks(route any) bool {
-	var adminHosts map[string]bool
+func (s *Server) neutraliseTenantHealthChecks(g *tenantGuard, route any) bool {
 	changed := false
 	var walk func(v any)
 	walk = func(v any) {
@@ -1663,11 +2128,15 @@ func (s *Server) neutraliseTenantHealthChecks(route any) bool {
 		case map[string]any:
 			if h, _ := t["handler"].(string); h == "reverse_proxy" {
 				if hc, ok := t["health_checks"].(map[string]any); ok {
+					// Round 5: a port that aims the checks at a refused
+					// address drops the active check, as a refused
+					// upstream does.
+					if healthCheckPortViolation(t, dialCheck(g)) != "" {
+						delete(hc, "active")
+						changed = true
+					}
 					if act, ok := hc["active"].(map[string]any); ok {
-						if adminHosts == nil {
-							adminHosts = s.adminHostSet()
-						}
-						if fixActiveHealthCheck(hc, act, adminHosts) {
+						if fixActiveHealthCheck(hc, act, g) {
 							changed = true
 						}
 					}
@@ -1686,8 +2155,40 @@ func (s *Server) neutraliseTenantHealthChecks(route any) bool {
 	return changed
 }
 
-func fixActiveHealthCheck(hc, act map[string]any, adminHosts map[string]bool) bool {
-	check := func(dial string) string { return dialBlockedForTenant(dial, adminHosts) }
+// neutraliseTenantResolvers removes, in place, a custom DNS resolver from
+// the transport of every reverse_proxy in route (admin-only, see
+// reverseProxyViolation): a stored row is then served with the system's
+// resolver instead of being dropped. It reports whether anything changed.
+func neutraliseTenantResolvers(route any) bool {
+	changed := false
+	var walk func(v any)
+	walk = func(v any) {
+		switch t := v.(type) {
+		case map[string]any:
+			if h, _ := t["handler"].(string); h == "reverse_proxy" {
+				if tr, ok := t["transport"].(map[string]any); ok {
+					if _, present := tr["resolver"]; present {
+						delete(tr, "resolver")
+						changed = true
+					}
+				}
+			}
+			for _, child := range t {
+				walk(child)
+			}
+		case []any:
+			for _, child := range t {
+				walk(child)
+			}
+		}
+	}
+	walk(route)
+	return changed
+}
+
+func fixActiveHealthCheck(hc, act map[string]any, g *tenantGuard) bool {
+	check := func(dial string) string { return g.dialProblem(dial, false) }
+	checkHost := func(v string) string { return g.dialProblem(v, true) }
 	if raw, ok := act["upstream"]; ok {
 		if up, isStr := raw.(string); !isStr || check(up) != "" {
 			delete(hc, "active")
@@ -1725,7 +2226,7 @@ func fixActiveHealthCheck(hc, act map[string]any, adminHosts map[string]bool) bo
 			drop := strings.Contains(k, "{")
 			if !drop && strings.EqualFold(strings.TrimSpace(k), "Host") {
 				for _, hv := range asAnySlice(v) {
-					if sv, _ := hv.(string); sv != "" && check(sv) != "" {
+					if sv, _ := hv.(string); sv != "" && checkHost(sv) != "" {
 						drop = true
 					}
 				}

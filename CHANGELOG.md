@@ -7,6 +7,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+### Security
+
+- **Non-admin accounts: stricter checks on route JSON.** Field names must be written the way Caddy spells them (lower case). Routes that spell them otherwise are refused on save and are not deployed. Names that are data, such as header and variable names, are not affected. Administrators' routes are unchanged.
+- **Non-admin accounts: stricter checks on the addresses their routes connect to and on Host header settings.** A Caddy admin endpoint is now also recognised by every address its name has resolved to: every port of a private address, and the admin port of a public one (a public admin address written as an IP is treated the same way; an admin API on port 80 or 443 of a public address is matched by name only when its server has admin credentials). Ports are compared as numbers. Active health check ports, TLS server names and host names served by non-admin rows are checked against the admin endpoints too. A custom upstream DNS resolver is now admin-only, and HTTP-fetched TLS CA endpoints are checked like upstreams. More header settings that change the Host header are checked; `{http.request.host}`, `{http.request.hostport}` and `{http.reverse_proxy.upstream.hostport}` are accepted as a Host value. A row may name at most 32 different host names.
+- **Admin endpoint names that do not resolve.** CaddyUI keeps every address each admin endpoint name has had, also across restarts, until that server is removed, and notes a name that does not resolve in the Activity Log. Stored routes stay deployed. Until a name has resolved at least once, non-admin accounts cannot save new upstreams on private addresses or on that endpoint's admin port; a name that does not exist does not hold saves back.
+- **Host name lookups for non-admin rows.** Each save or sync looks every name up once, in parallel, with a time limit per lookup and per account. When a lookup fails or has not answered in time during a sync, the name's last good answer is used (kept across restarts); a name with no earlier answer is deployed as before and noted in the Activity Log, and CaddyUI syncs again once its lookups have completed. So rows stored before this version whose names had no recorded answer may be deployed unchecked until a sync after their lookups complete, normally within a minute. A save is refused until the name resolves.
+- **Stored non-admin proxy hosts with a setting that is no longer allowed (a Host header setting, an upstream DNS resolver, an active health check aimed at a refused address) are served without that setting instead of being dropped.** The Activity Log notes each non-admin row that a sync leaves out or deploys without some of its settings.
+- **Servers page: a warning when a server's Caddy admin API answers on every network interface while non-admin accounts exist,** with how to bind it to a unix socket or one address (SECURITY.md, "Hardening the Caddy admin endpoint").
+
 ## [2.68.23] - 2026-12-04 - Proxy-host settings Caddy rejected, WAF without the Core Rule Set, Caddy image security floors
 
 ### Security

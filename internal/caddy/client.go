@@ -116,6 +116,47 @@ func (c *Client) Ping(ctx context.Context) (int, error) {
 	return resp.StatusCode, nil
 }
 
+// AdminBindProbe reports how the admin endpoint is bound (T-1004 review
+// round 3). Caddy checks the Host header of admin requests only when its
+// admin endpoint listens on one interface; bound to a wildcard address
+// (0.0.0.0, [::], ":2019" — the shipped compose's CADDY_ADMIN) it checks
+// none, so every address of the Caddy host answers. hostCheckOff is true
+// when a GET of /config/admin with a Host header that names no allowed
+// origin is answered; listen is the admin listen address from the config,
+// when it sets one. known is false when it cannot tell: an admin endpoint on
+// a unix socket (not reachable over the network), one behind a proxy that
+// authenticates (the proxy, not Caddy, sees the Host header), or no answer.
+func (c *Client) AdminBindProbe(ctx context.Context) (hostCheckOff bool, listen string, known bool) {
+	if c.socketPath != "" || c.Username != "" || c.Password != "" {
+		return false, "", false
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.AdminURL+"/config/admin", nil)
+	if err != nil {
+		return false, "", false
+	}
+	req.Host = "caddyui-bind-probe.invalid"
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return false, "", false
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	switch {
+	case resp.StatusCode == http.StatusForbidden && strings.Contains(string(body), "host not allowed"):
+		// Caddy's own Host check refused it. (A 403 for anything else —
+		// enforce_origin's missing Origin, a proxy in front — says
+		// nothing about the Host check.)
+		return false, "", true
+	case resp.StatusCode/100 != 2:
+		return false, "", false
+	}
+	var admin struct {
+		Listen string `json:"listen"`
+	}
+	_ = json.Unmarshal(body, &admin)
+	return true, admin.Listen, true
+}
+
 type LoadedConfig struct {
 	Apps map[string]any `json:"apps"`
 }
