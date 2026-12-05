@@ -43,12 +43,16 @@ type guardedFixture struct {
 	refuseLoadContaining []string
 	loads                int
 	lastLoad             string
+	refuseHook           func(string) bool
 }
 
 func (f *guardedFixture) refuseLoad(b string) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.loads++
+	if f.refuseHook != nil && f.refuseHook(b) {
+		return true
+	}
 	for _, x := range f.refuseLoadContaining {
 		if strings.Contains(b, x) {
 			return true

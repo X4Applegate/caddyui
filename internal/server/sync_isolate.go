@@ -198,10 +198,10 @@ func (s *Server) isolateRefusedRoutes(serverID int64, forceTLS, allowEmpty bool,
 	if len(refused) == 0 && len(unchecked) == 0 {
 		// Every row passed on its own and together: nothing to leave out
 		// (the refusal was not reproducible). Sync normally.
-		return nil, run(nil, false), true
+		return nil, s.restoreAfterIsolation(serverID, first, run(nil, false)), true
 	}
 	exclude := excludeAllBut(accepted)
-	err = run(exclude, false)
+	err = s.restoreAfterIsolation(serverID, first, run(exclude, false))
 	for _, k := range refused {
 		skips = append(skips, guardSkip{OwnerID: k.ref.owner.Int64, What: k.ref.what, Why: caddy.GuardSkipCaddyRefused})
 		log.Printf("caddy sync: server %d: %s left out: Caddy refused it", serverID, k.key)
@@ -214,4 +214,21 @@ func (s *Server) isolateRefusedRoutes(serverID int64, forceTLS, allowEmpty bool,
 		log.Printf("caddy sync: server %d: %d non-admin row(s) left out untested after %d checks", serverID, len(unchecked), loads)
 	}
 	return skips, err, true
+}
+
+// restoreAfterIsolation: once a trial was accepted, Caddy runs that trial,
+// not the config it had before the sync. When the final run then fails
+// before its own post-apply rollback (code review r1), the original config
+// is loaded back so a refused sync still leaves the live config unchanged.
+func (s *Server) restoreAfterIsolation(serverID int64, first *syncIsolation, err error) error {
+	if err == nil || s.syncHoldFor(serverID) != nil || !first.havePre || first.pre == nil {
+		return err
+	}
+	if rerr := s.caddyClient().LoadConfig(first.pre); rerr != nil {
+		log.Printf("caddy sync: server %d: restoring the config from before the isolation checks failed: %v", serverID, rerr)
+		_ = models.LogActivity(s.DB, serverID, "system", "sync_isolation_restore_failed", "", rerr.Error(), false)
+		return fmt.Errorf("%w; restoring the previous config also failed: %v", err, rerr)
+	}
+	log.Printf("caddy sync: server %d: final sync failed after the isolation checks; previous config restored", serverID)
+	return err
 }

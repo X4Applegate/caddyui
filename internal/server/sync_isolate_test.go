@@ -112,3 +112,31 @@ func TestIsolationBudget(t *testing.T) {
 		}
 	}
 }
+
+// Review r1 bug 1: the final run fails after trials were accepted: the
+// config from before the sync is loaded back.
+func TestIsolationRestoresOnFinalFailure(t *testing.T) {
+	f := newGuardedFixture(t, true)
+	f.current = `{"apps":{"http":{"servers":{"srv0":{"listen":[":443"],"routes":[{"match":[{"host":["original.marker.test"]}]}]}}}}}`
+	addHost(t, f, f.adminID, "admin.example.test")
+	addHost(t, f, f.tenantID, "t0.example.test")
+	addHost(t, f, f.tenantID, "t1.example.test")
+	f.refuseLoadContaining = []string{"t1.example.test"}
+	// Refuse everything after check 1 + bisection (loads: 1 full, 1 check1, then trials).
+	orig := f.refuseLoadContaining
+	n := 0
+	f.refuseHook = func(b string) bool {
+		n++
+		if strings.Contains(b, "original.marker.test") && !strings.Contains(b, "admin.example.test") {
+			return false
+		}
+		return n > 4 // final run refused
+	}
+	_ = orig
+	if err := f.s.syncCaddy(f.sid, false); err == nil {
+		t.Fatal("final run refused, sync reported success")
+	}
+	if !strings.Contains(f.lastLoad, "original.marker.test") || strings.Contains(f.lastLoad, "admin.example.test") {
+		t.Fatalf("original config not restored; last accepted load: %.200s", f.lastLoad)
+	}
+}
