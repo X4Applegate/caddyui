@@ -1,6 +1,7 @@
 package server
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"log"
@@ -60,10 +61,19 @@ type localAddrSync struct {
 	mu    sync.Mutex
 	memo  map[string]error // name -> lookup result (nil = resolves)
 	noted map[int64]bool
+	// perOwner counts a non-admin owner's names across this sync's
+	// prefetches (the field, then Advanced config), so the cap holds for both.
+	perOwner map[int64]int
+}
+
+// localAddrName is one name to look up and the proxy host owner it is for.
+type localAddrName struct {
+	host  string
+	owner sql.NullInt64
 }
 
 func (s *Server) newLocalAddrSync(notes bool) *localAddrSync {
-	return &localAddrSync{s: s, notes: notes, memo: map[string]error{}, noted: map[int64]bool{}}
+	return &localAddrSync{s: s, notes: notes, memo: map[string]error{}, noted: map[int64]bool{}, perOwner: map[int64]int{}}
 }
 
 // localAddrs is the guard's localAddrSync, made on first use.
@@ -72,42 +82,53 @@ func (g *tenantGuard) localAddrs() *localAddrSync {
 	return g.la
 }
 
-// prefetch looks up, in parallel and under one deadline, every name in the
-// enabled proxies that this sync has not looked up yet.
+// prefetch looks up, in parallel and under one deadline, every Upstream
+// Local Address name in the enabled proxies that this sync has not looked up yet.
 func (l *localAddrSync) prefetch(proxies []models.ProxyHost) {
+	var cands []localAddrName
+	for _, p := range proxies {
+		if !p.Enabled || len(p.DomainList()) == 0 {
+			continue
+		}
+		if host := caddy.LocalAddrHostName(p.UpstreamLocalAddr); host != "" {
+			cands = append(cands, localAddrName{host, p.OwnerID})
+		}
+	}
+	l.prefetchNames(cands)
+}
+
+// prefetchNames looks up the given names, administrators' first, with at
+// most localAddrOwnerNames distinct names per non-admin owner per sync.
+func (l *localAddrSync) prefetchNames(cands []localAddrName) {
 	var admin, tenant []string
 	queued := map[string]bool{}
-	perOwner := map[int64]int{}
 	tenantOwner := map[int64]bool{}
-	for _, p := range proxies {
-		if p.OwnerID.Valid {
-			if _, ok := tenantOwner[p.OwnerID.Int64]; !ok {
-				tenantOwner[p.OwnerID.Int64] = l.s.isTenantOwner(p.OwnerID)
+	for _, c := range cands {
+		if c.owner.Valid {
+			if _, ok := tenantOwner[c.owner.Int64]; !ok {
+				tenantOwner[c.owner.Int64] = l.s.isTenantOwner(c.owner)
 			}
 		}
 	}
 	l.mu.Lock()
 	for _, isTenant := range []bool{false, true} {
-		for _, p := range proxies {
-			if !p.Enabled || len(p.DomainList()) == 0 {
-				continue
-			}
-			host := caddy.LocalAddrHostName(p.UpstreamLocalAddr)
+		for _, c := range cands {
+			host := c.host
 			if host == "" || queued[host] {
 				continue
 			}
 			if _, done := l.memo[host]; done {
 				continue
 			}
-			if (p.OwnerID.Valid && tenantOwner[p.OwnerID.Int64]) != isTenant {
+			if (c.owner.Valid && tenantOwner[c.owner.Int64]) != isTenant {
 				continue
 			}
 			if isTenant {
-				if perOwner[p.OwnerID.Int64] >= localAddrOwnerNames {
+				if l.perOwner[c.owner.Int64] >= localAddrOwnerNames {
 					l.memo[host] = errLocalAddrOwnerCap
 					continue
 				}
-				perOwner[p.OwnerID.Int64]++
+				l.perOwner[c.owner.Int64]++
 				tenant = append(tenant, host)
 			} else {
 				admin = append(admin, host)
@@ -172,27 +193,59 @@ func (l *localAddrSync) prefetch(proxies []models.ProxyHost) {
 	rmu.Unlock()
 }
 
-// apply clears p.UpstreamLocalAddr when its host name did not resolve.
-func (l *localAddrSync) apply(p *models.ProxyHost) {
-	state := localAddrNone
-	if host := caddy.LocalAddrHostName(p.UpstreamLocalAddr); host != "" {
+// lookupErr is host's lookup result in this sync, looked up now if it was
+// not prefetched.
+func (l *localAddrSync) lookupErr(host string) error {
+	l.mu.Lock()
+	err, seen := l.memo[host]
+	l.mu.Unlock()
+	if !seen { // not prefetched (a caller outside buildMergedRoutesG)
+		err = localAddrLookup(host)
 		l.mu.Lock()
-		err, seen := l.memo[host]
+		l.memo[host] = err
 		l.mu.Unlock()
-		if !seen { // not prefetched (a caller outside buildMergedRoutesG)
-			err = localAddrLookup(host)
-			l.mu.Lock()
-			l.memo[host] = err
-			l.mu.Unlock()
-		}
-		state = localAddrResolved
-		if err != nil {
-			log.Printf("caddy sync: proxy id=%d (%q): Upstream Local Address host name %q did not resolve (%v), so the setting was left out", p.ID, localAddrLabel(p), host, err)
-			p.UpstreamLocalAddr = ""
-			state = localAddrDropped
-		}
 	}
-	l.note(p, state)
+	return err
+}
+
+// apply clears p.UpstreamLocalAddr when its host name did not resolve and
+// notes the outcome.
+func (l *localAddrSync) apply(p *models.ProxyHost) {
+	l.note(p, l.check(p))
+}
+
+// check is apply without the note: it returns p's state.
+func (l *localAddrSync) check(p *models.ProxyHost) localAddrState {
+	host := caddy.LocalAddrHostName(p.UpstreamLocalAddr)
+	if host == "" {
+		return localAddrNone
+	}
+	if err := l.lookupErr(host); err != nil {
+		log.Printf("caddy sync: proxy id=%d (%q): Upstream Local Address host name %q did not resolve (%v), so the setting was left out", p.ID, localAddrLabel(p), host, err)
+		p.UpstreamLocalAddr = ""
+		return localAddrDropped
+	}
+	return localAddrResolved
+}
+
+// checkMerged applies the same check to the transport.local_address in a
+// proxy host's built route, after its Advanced config was merged in
+// (T-1046), and returns the host's combined state given fieldState.
+func (l *localAddrSync) checkMerged(p *models.ProxyHost, route map[string]any, fieldState localAddrState) localAddrState {
+	host := caddy.LocalAddrHostName(caddy.MergedLocalAddr(route))
+	if host == "" {
+		return fieldState
+	}
+	if err := l.lookupErr(host); err != nil {
+		log.Printf("caddy sync: proxy id=%d (%q): local_address host name %q from its Advanced config did not resolve (%v), so the setting was left out", p.ID, localAddrLabel(p), host, err)
+		caddy.DropMergedLocalAddr(route)
+		return localAddrDropped
+	}
+	if fieldState == localAddrDropped {
+		// The field was left out but Advanced config set a name that resolves.
+		return localAddrDropped
+	}
+	return localAddrResolved
 }
 
 // forget records a disabled proxy host: it has no local-address state.

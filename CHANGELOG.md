@@ -13,6 +13,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 - **Analytics: hint when LAN / WAN totals can't add up to All.** With LAN or WAN picked, totals are counted from raw access events, because the daily rollup has no LAN / WAN split. When the window is longer than the raw-event retention (Settings → Analytics), a small "Window longer than raw-event retention" note now shows next to the Clients toggle on the Analytics overview and host pages. It shows only with All servers picked: with one server picked, All is counted from raw events too, so the totals still add up. Its explanation (a tooltip, and also read out by screen readers) names the cards that differ: Last 7 days and Status mix (7d) on the overview, Success rate and HTTP status breakdown on a host page. [[T-1024]]
 - **Live traffic: the row counter counts only visible rows.** Rows hidden by the host, status or LAN / WAN filters are no longer counted, and the counter updates as the filters change. When rows are loaded but the filters hide all of them, the page now says "No rows match the filters" instead of "No traffic yet". [[T-1024]]
 
+### Fixed
+
+- **A `local_address` set through a proxy host's Advanced config is now checked at sync too.** A `reverse_proxy { transport http { local_address <name> } }` block in Advanced config gets the same lookup as the Upstream Local Address field (same per-sync batch, 4 s deadline and per-owner limit). If the name does not resolve, only that setting is left out of the host's transport, so Caddy no longer refuses the whole server config, and the Activity Log gets the same `local_address_skipped` / `local_address_restored` entries. Closes the known limit noted in 2.69.3.
+
 ## [2.69.3] - 2026-12-05 - Upstream Local Address host names checked at every sync
 
 Patch release: CaddyUI only. `applegater/caddyui-caddy` is unchanged; keep v2.69.0.

@@ -75,3 +75,25 @@ func mergeValue(dst, src any) any {
 	}
 	return out
 }
+
+// MergedLocalAddr returns the transport.local_address of route's first
+// reverse_proxy handler, or "" (T-1046: it may come from Advanced config).
+func MergedLocalAddr(route map[string]any) string {
+	rp := findReverseProxyHandler(route)
+	if rp == nil {
+		return ""
+	}
+	tr, _ := rp["transport"].(map[string]any)
+	s, _ := tr["local_address"].(string)
+	return s
+}
+
+// DropMergedLocalAddr removes transport.local_address from route's first
+// reverse_proxy handler.
+func DropMergedLocalAddr(route map[string]any) {
+	if rp := findReverseProxyHandler(route); rp != nil {
+		if tr, ok := rp["transport"].(map[string]any); ok {
+			delete(tr, "local_address")
+		}
+	}
+}
