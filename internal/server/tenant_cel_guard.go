@@ -4,6 +4,7 @@ package server
 
 import (
 	"regexp"
+	"strings"
 
 	"cel.dev/cel-go/common"
 	"cel.dev/cel-go/common/ast"
@@ -18,9 +19,13 @@ import (
 //
 //   - Caddy's matcher shorthands (host, path, header, ...), every argument a
 //     string literal or a list/map of string literals;
-//   - ph(req, "<literal>") for a placeholder that is not {env.…}/{file.…}/{$…};
-//   - &&, ||, !, comparisons and `in` between those, and startsWith /
-//     endsWith / contains / matches with a literal argument.
+//   - ph(req, "<literal>") for an http.* placeholder or a Caddyfile
+//     shorthand of one ({path}, {header.X}, ...) — an allowlist, so a
+//     future global placeholder provider cannot be read (T-1034);
+//   - &&, ||, !, comparisons and `in` between those, startsWith /
+//     endsWith / contains / matches with a literal argument, and the
+//     argument-free string-extension methods lowerAscii / upperAscii /
+//     trim / size on any allowed value (T-1034).
 //
 // Every string literal is checked after CEL decodes it, so escapes (\x,
 // \u, octal) cannot hide a placeholder, and nothing can build a matcher
@@ -53,6 +58,48 @@ var celCompareOps = map[string]bool{
 
 var celStringMethods = map[string]bool{"startsWith": true, "endsWith": true, "contains": true, "matches": true}
 
+// celValueMethods are argument-free cel-go string-extension methods (Caddy
+// loads ext.Strings()) whose result is a value like their target (T-1034).
+var celValueMethods = map[string]bool{"lowerAscii": true, "upperAscii": true, "trim": true, "size": true}
+
+const tenantCELPhNameReason = "ph() in a non-admin expression may only read http.* placeholders (or their Caddyfile shorthands)"
+
+// celShorthandNames are Caddy's Caddyfile placeholder shorthands that
+// expand to an http.* placeholder (httpcaddyfile/shorthands.go).
+var celShorthandNames = map[string]bool{
+	"host": true, "hostport": true, "port": true, "orig_method": true, "orig_uri": true,
+	"orig_path": true, "orig_dir": true, "orig_file": true, "orig_query": true, "orig_?query": true,
+	"method": true, "uri": true, "%uri": true, "path": true, "%path": true, "dir": true,
+	"file": true, "query": true, "%query": true, "?query": true, "remote": true,
+	"remote_host": true, "remote_port": true, "scheme": true, "uuid": true,
+	"tls_cipher": true, "tls_version": true, "tls_client_fingerprint": true,
+	"tls_client_issuer": true, "tls_client_serial": true, "tls_client_subject": true,
+	"tls_client_certificate_pem": true, "tls_client_certificate_der_base64": true,
+	"upstream_hostport": true, "client_ip": true,
+}
+
+// celShorthandPrefixes are the shorthands that take a final parameter.
+// file. is listed for completeness; {file.…} stays refused by
+// containsDangerousPlaceholder, which runs first.
+var celShorthandPrefixes = []string{
+	"header.", "cookie.", "labels.", "path.", "file.", "query.", "re.", "vars.",
+	"rp.", "resp.", "err.", "file_match.",
+}
+
+// celPhNameAllowed reports whether a ph() name is an http.* placeholder or
+// a shorthand of one.
+func celPhNameAllowed(name string) bool {
+	if strings.HasPrefix(name, "http.") || celShorthandNames[name] {
+		return true
+	}
+	for _, p := range celShorthandPrefixes {
+		if strings.HasPrefix(name, p) && len(name) > len(p) {
+			return true
+		}
+	}
+	return false
+}
+
 // celExpand applies Caddy's placeholder rewrites.
 func celExpand(expr string) string {
 	out := celPlaceholderRe.ReplaceAllString(expr, `${1}ph(req, "${2}")`)
@@ -67,6 +114,11 @@ func celTenantProblem(expr string) string {
 	}
 	tree, errs := p.Parse(common.NewTextSource(celExpand(expr)))
 	if errs != nil && len(errs.GetErrors()) > 0 {
+		// e.g. {file./etc/passwd}: the / stops Caddy's rewrite, so it does
+		// not parse, but the placeholder is the better reason (T-1034).
+		if containsDangerousPlaceholder(expr) {
+			return tenantCELPlaceholderReason
+		}
 		return tenantCELParseReason
 	}
 	return celBoolProblem(tree.Expr())
@@ -104,6 +156,10 @@ func celBoolProblem(e ast.Expr) string {
 				}
 			}
 			return ""
+		case c.IsMemberFunction() && celValueMethods[fn]:
+			// a bare value method is not a condition (size() is an int,
+			// lowerAscii() a string); compare it instead.
+			return "only Caddy matchers with literal values may be used in a non-admin expression"
 		case c.IsMemberFunction() && celStringMethods[fn]:
 			if why := celValueProblem(c.Target()); why != "" {
 				return why
@@ -130,6 +186,9 @@ func celValueProblem(e ast.Expr) string {
 		if !c.IsMemberFunction() && c.FunctionName() == "ph" {
 			return celPhProblem(c)
 		}
+		if c.IsMemberFunction() && celValueMethods[c.FunctionName()] && len(c.Args()) == 0 {
+			return celValueProblem(c.Target())
+		}
 		return celCallReason(c.FunctionName())
 	}
 	return celLiteralProblem(e)
@@ -147,6 +206,9 @@ func celPhProblem(c ast.CallExpr) string {
 	}
 	if containsDangerousPlaceholder("{"+string(name)+"}") || containsDangerousPlaceholder(string(name)) {
 		return tenantCELPlaceholderReason
+	}
+	if !celPhNameAllowed(string(name)) {
+		return tenantCELPhNameReason
 	}
 	return ""
 }

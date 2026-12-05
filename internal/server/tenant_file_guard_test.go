@@ -47,6 +47,12 @@ func TestCELTenantProblem(t *testing.T) {
 		`path_regexp(rb'\d')`, `path_regexp(br'\d')`, "host(ph(req, 'http.request.host'))", "has(req.x)",
 		"[1].all(x, file('/x'))", "path(['/a'].map(x, x))", "size('a') == 1", "host('a', x)",
 		"ph(req, 'a').startsWith(ph(req, 'b'))",
+		// T-1034: ph() names outside http.* and its shorthands
+		"ph(req, 'secrets.db') == 'a'", "{system.hostname} == 'a'", "{time.now} == 'a'", "ph(req, 'header.') == 'a'",
+		// T-1034: value methods need an allowed target and no arguments
+		"ph(req, 'secrets.x').lowerAscii() == 'a'", "{env.X}.trim() == 'a'", "file('/x').size() == 1",
+		"{path}.lowerAscii('x') == 'a'", "{path}.lowerAscii()", `'\{env.X}'.upperAscii() == 'a'`,
+		"host({host}.lowerAscii())",
 	}
 	allowed := []string{
 		"path('/file')", `header({'X-File': 'file'})`, "'''file('/x')'''", "path('/ph')",
@@ -56,6 +62,10 @@ func TestCELTenantProblem(t *testing.T) {
 		`host('a+b.test') && path('/x+y')`, "!(method('POST') || protocol('grpc'))",
 		"query({'a': ['b', 'c']}) && vars({'k': 'v'})", "header_regexp('X', '^a$') && remote_ip('10.0.0.0/8')",
 		"{path}.startsWith('/api') && {method} in ['GET', 'HEAD']", "ph(req, 'http.request.host') != 'x'",
+		// T-1034: string-extension methods and shorthands
+		"{http.request.header.X}.lowerAscii() == 'a'", "{header.X}.upperAscii() == 'A'",
+		"{path}.trim().size() > 1", "{query.q}.lowerAscii().startsWith('a')", "{vars.k} == 'v'",
+		"ph(req, 'client_ip') == '1.2.3.4'",
 	}
 	for _, e := range refused {
 		if celTenantProblem(e) == "" {
@@ -66,6 +76,12 @@ func TestCELTenantProblem(t *testing.T) {
 		if why := celTenantProblem(e); why != "" {
 			t.Errorf("refused %q: %s", e, why)
 		}
+	}
+	if why := celTenantProblem("{file./etc/passwd} == 'a'"); why != tenantCELPlaceholderReason {
+		t.Errorf("{file./etc/passwd} reason = %q", why)
+	}
+	if why := celTenantProblem("ph(req, 'secrets.x') == 'a'"); why != tenantCELPhNameReason {
+		t.Errorf("ph name reason = %q", why)
 	}
 	if why := celTenantProblem("file('/x')"); why != tenantFileMatcherReason {
 		t.Errorf("file() reason = %q", why)
