@@ -2,8 +2,10 @@ package server
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -198,5 +200,70 @@ func TestLocalAddrShareLeavesNoWorkerIdle(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Round 2 (T-1114 item 2): an owner's limit is the owner's. Account A
+// listing account B's name as its ninth no longer makes B lose it: the
+// name is looked up for B, once, and B's host is deployed with it. A's own
+// name past its limit is still not looked up nor deployed.
+func TestLocalAddrOwnerCapIsPerAccount(t *testing.T) {
+	e := newSecEnv(t)
+	old := localAddrLookup
+	t.Cleanup(func() { localAddrLookup = old })
+	var mu sync.Mutex
+	asked := map[string]int{}
+	localAddrLookup = func(n caddy.LocalAddrName) error {
+		mu.Lock()
+		asked[n.Host]++
+		mu.Unlock()
+		return nil
+	}
+	a, b := laTenant(t, e, "capa"), laTenant(t, e, "capb")
+	var ps []models.ProxyHost
+	host := func(id int64, owner sql.NullInt64, domain, name string) {
+		ps = append(ps, models.ProxyHost{ID: id, OwnerID: owner, Domains: domain, ForwardScheme: "http", ForwardHost: "10.0.0.5", ForwardPort: 80, Enabled: true, UpstreamLocalAddr: name})
+	}
+	for i := 0; i < localAddrOwnerNames; i++ {
+		host(int64(i+1), a, fmt.Sprintf("a%d.example.test", i), fmt.Sprintf("a%d.src.test", i))
+	}
+	host(50, a, "a-shared.example.test", "shared.src.test") // A's ninth: past its limit
+	host(51, a, "a-over.example.test", "a-over.src.test")   // A's tenth, A's alone
+	host(60, b, "b.example.test", "shared.src.test")        // B's first
+	g := e.s.newTenantGuard(false)
+	built := e.s.buildMergedRoutesG(g, ps, nil, nil)
+	route := func(domain string) string {
+		for _, r := range built {
+			if j := deployedJSON(r); strings.Contains(j, `"`+domain+`"`) {
+				return j
+			}
+		}
+		t.Fatalf("no route for %s", domain)
+		return ""
+	}
+	if !strings.Contains(route("b.example.test"), `"local_address":"shared.src.test"`) {
+		t.Fatalf("B lost its name to A's limit: %s", route("b.example.test"))
+	}
+	mu.Lock()
+	sharedN, overN := asked["shared.src.test"], asked["a-over.src.test"]
+	mu.Unlock()
+	if sharedN != 1 || overN != 0 {
+		t.Fatalf("lookups: shared %d (want 1), A's name past its limit %d (want 0)", sharedN, overN)
+	}
+	if strings.Contains(route("a-over.example.test"), "a-over.src.test") {
+		t.Fatal("A's own name past its limit deployed")
+	}
+	// A name looked up anyway (here for B) costs A nothing more, so A's
+	// host with it is deployed too: the outcome does not depend on the
+	// order of the rows.
+	if !strings.Contains(route("a-shared.example.test"), `"local_address":"shared.src.test"`) {
+		t.Fatalf("A's host with a name looked up for B: %s", route("a-shared.example.test"))
+	}
+	la := g.localAddrs()
+	if err := la.lookupErr(caddy.LocalAddrName{Host: "a-over.src.test", IPNet: "ip"}, a); !errors.Is(err, errLocalAddrOwnerCap) {
+		t.Fatalf("A's name past its limit: %v", err)
+	}
+	if err := la.lookupErr(caddy.LocalAddrName{Host: "a-over.src.test", IPNet: "ip"}, b); errors.Is(err, errLocalAddrOwnerCap) {
+		t.Fatal("A's limit applied to B")
 	}
 }

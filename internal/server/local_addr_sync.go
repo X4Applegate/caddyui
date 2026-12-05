@@ -116,9 +116,20 @@ type localAddrSync struct {
 	// perOwner counts a non-admin owner's names across this sync's builds
 	// (the HTTPS listener, then :80), field and Advanced config alike.
 	perOwner map[int64]int
+	// capped is each owner's names past its limit, not looked up for it
+	// (round 2, T-1114 item 2): keyed by owner and name, never in memo, so
+	// another account that names the same name within its own limit still
+	// has it looked up.
+	capped map[localAddrOwnerName]bool
 	// raws is every Advanced route of the sync (batchRaws), whose names
 	// the next batch looks up too.
 	raws []models.RawRoute
+}
+
+// localAddrOwnerName is a name as one non-admin owner's.
+type localAddrOwnerName struct {
+	owner int64
+	name  caddy.LocalAddrName
 }
 
 // localAddrName is one name to look up and the proxy host owner it is for.
@@ -128,7 +139,7 @@ type localAddrName struct {
 }
 
 func (s *Server) newLocalAddrSync(notes bool) *localAddrSync {
-	return &localAddrSync{s: s, notes: notes, memo: map[caddy.LocalAddrName]error{}, noted: map[int64]bool{}, notedRaw: map[int64]bool{}, perOwner: map[int64]int{}}
+	return &localAddrSync{s: s, notes: notes, memo: map[caddy.LocalAddrName]error{}, noted: map[int64]bool{}, notedRaw: map[int64]bool{}, perOwner: map[int64]int{}, capped: map[localAddrOwnerName]bool{}}
 }
 
 // localAddrs is the guard's localAddrSync, made on first use.
@@ -188,7 +199,7 @@ func (l *localAddrSync) prefetchNames(cands []localAddrName) {
 			}
 			o := c.owner.Int64
 			if l.perOwner[o] >= localAddrOwnerNames {
-				l.memo[host] = errLocalAddrOwnerCap
+				l.capped[localAddrOwnerName{o, host}] = true
 				continue
 			}
 			l.perOwner[o]++
@@ -353,12 +364,20 @@ func lookupLocalAddrQueue(names []caddy.LocalAddrName, owner []int64) map[caddy.
 	return out
 }
 
-// lookupErr is host's lookup result in this sync, looked up now if it was
-// not prefetched.
-func (l *localAddrSync) lookupErr(host caddy.LocalAddrName) error {
+// lookupErr is host's lookup result in this sync for a row of owner,
+// looked up now if it was not prefetched. A name past a non-admin owner's
+// limit is errLocalAddrOwnerCap for that owner, unless it was looked up in
+// this sync anyway (for an administrator, or another account within its
+// limit): the limit bounds the lookups an account causes, and a name
+// already looked up costs nothing more, as prefetchNames counts it.
+func (l *localAddrSync) lookupErr(host caddy.LocalAddrName, owner sql.NullInt64) error {
 	l.mu.Lock()
 	err, seen := l.memo[host]
+	capped := owner.Valid && l.capped[localAddrOwnerName{owner.Int64, host}]
 	l.mu.Unlock()
+	if !seen && capped {
+		return errLocalAddrOwnerCap
+	}
 	if !seen { // not prefetched (a caller outside buildMergedRoutesG)
 		err = localAddrLookup(host)
 		l.mu.Lock()
@@ -425,9 +444,10 @@ func (l *localAddrSync) checkRoutes(built []tenantBuiltRoute, rs []localAddrRout
 	}
 }
 
-// refProblem is why Caddy would refuse ref ("" when it would not), and the
-// host name it names (named), with that name's lookup result.
-func (l *localAddrSync) refProblem(ref caddy.LocalAddrRef) (reason string, host caddy.LocalAddrName, named bool, lookupErr error) {
+// refProblem is why Caddy would refuse ref, in a row of owner ("" when it
+// would not), and the host name it names (named), with that name's lookup
+// result.
+func (l *localAddrSync) refProblem(ref caddy.LocalAddrRef, owner sql.NullInt64) (reason string, host caddy.LocalAddrName, named bool, lookupErr error) {
 	switch {
 	case !ref.HTTP:
 		reason = "its reverse_proxy transport is not http, and only the http transport has a local_address"
@@ -435,7 +455,7 @@ func (l *localAddrSync) refProblem(ref caddy.LocalAddrRef) (reason string, host 
 		reason = "it is not an address Caddy accepts"
 	default:
 		if host, named = caddy.LocalAddrLookupName(ref.Value); named {
-			if lookupErr = l.lookupErr(host); lookupErr != nil {
+			if lookupErr = l.lookupErr(host, owner); lookupErr != nil {
 				reason = localAddrUnresolvedReason(host)
 			}
 		}
@@ -452,7 +472,7 @@ func (l *localAddrSync) judge(p *models.ProxyHost, refs []caddy.LocalAddrRef, ad
 		if ref.Main && !advMain {
 			src = localAddrFromField
 		}
-		reason, host, named, lookupErr := l.refProblem(ref)
+		reason, host, named, lookupErr := l.refProblem(ref, p.OwnerID)
 		if reason == "" {
 			if named {
 				o.resolved |= src
@@ -538,7 +558,7 @@ func (l *localAddrSync) checkRawEntries(rr *models.RawRoute, entries []any) []an
 		drop := make([]bool, len(refs))
 		dropAny := false
 		for j, ref := range refs {
-			reason, _, named, _ := l.refProblem(ref)
+			reason, _, named, _ := l.refProblem(ref, rr.OwnerID)
 			if reason == "" {
 				if named {
 					o.deployed = append(o.deployed, ref.Value)
