@@ -235,9 +235,9 @@ func walkRouteReverseProxies(route map[string]any, fn func(map[string]any)) {
 
 // jsonFieldKeys returns the keys of m that Caddy's JSON decoding
 // (encoding/json v1: an exact match, else a case-insensitive one, see
-// jsonFoldName) reads as the struct field name, sorted as json.Marshal
-// writes them. Caddy reads every one of them: with two, the last one
-// written wins.
+// jsonFoldName) may read as the struct field name, sorted as json.Marshal
+// writes them: a superset of the keys Caddy reads, so none is missed.
+// With two that Caddy reads, the last one written wins.
 func jsonFieldKeys(m map[string]any, name string) []string {
 	if len(m) == 0 {
 		return nil
@@ -253,11 +253,15 @@ func jsonFieldKeys(m map[string]any, name string) []string {
 	return ks
 }
 
-// jsonFoldName folds a JSON object key as encoding/json v1 does to match
-// it to a struct field (appendFoldedName in its fold.go): ASCII letters to
-// upper case, any other rune r to unicode.ToUpper(unicode.ToLower(r)), so
-// "ſ" (U+017F) matches "s" and "K" (U+212A) matches "k". "_" and "-" stay
-// significant.
+// jsonFoldName folds a JSON object key the way encoding/json v1's
+// appendFoldedName (fold.go) does: ASCII letters to upper case, any other
+// rune r to unicode.ToUpper(unicode.ToLower(r)), so "ſ" (U+017F) matches
+// "s" and "K" (U+212A) matches "k". "_" and "-" stay significant. Two keys
+// equal under it match a superset of what encoding/json reads as one name:
+// "İ" (U+0130) and "ı" (U+0131) fold to "I" here, but not under the
+// strings.EqualFold-style matching encoding/json uses when it runs on
+// json/v2. For a check that must not miss a key Caddy reads, a superset is
+// the safe side.
 func jsonFoldName(s string) string {
 	b := make([]rune, 0, len(s))
 	for _, r := range s {
