@@ -56,6 +56,27 @@ func matcherSetsFileProblem(v any) string {
 	return ""
 }
 
+// anyExpressionProblem is the CEL check of an "expression" value found at
+// any depth of a non-admin's route (T-1088, defence in depth): a string, or
+// an object whose "expr" is a string, as Caddy's expression matcher takes
+// it. Any other value is left alone here: an "expression" key outside a
+// matcher set can be data (a header or query parameter of that name, whose
+// value is a list), and in a matcher set matcherSetsFileProblem refuses a
+// value it cannot read.
+func anyExpressionProblem(v any) string {
+	var expr string
+	switch t := v.(type) {
+	case string:
+		expr = t
+	case map[string]any:
+		expr, _ = t["expr"].(string)
+	}
+	if strings.TrimSpace(expr) == "" {
+		return ""
+	}
+	return celTenantProblem(expr)
+}
+
 // tlsFileKeys are the transport TLS settings that name a file on the Caddy
 // server.
 var tlsFileKeys = []string{"root_ca_pem_files", "client_certificate_file", "client_certificate_key_file", "pem_files"}

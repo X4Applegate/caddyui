@@ -168,6 +168,15 @@ func (s *Server) tenantRouteViolationG(g *tenantGuard, route any) string {
 					}
 				}
 			}
+			// T-1088 (defence in depth): an "expression" anywhere in the
+			// route gets the CEL check, not only in a matcher set of one
+			// of those fields, so a field the list misses (a plugin's,
+			// a later Caddy's) still cannot read the server with ph()
+			// or file().
+			if why := anyExpressionProblem(t["expression"]); why != "" {
+				reason = why
+				return
+			}
 			if h, _ := t["handler"].(string); h != "" {
 				if why, ok := forbiddenTenantHandlers[h]; ok {
 					reason = fmt.Sprintf("the %q handler %s and is admin-only", h, why)
@@ -187,6 +196,14 @@ func (s *Server) tenantRouteViolationG(g *tenantGuard, route any) string {
 				}
 				if h == "reverse_proxy" {
 					reason = reverseProxyViolation(t, g)
+					if reason != "" {
+						return
+					}
+				}
+				// T-1088: zones, storage and the settings that stop
+				// the server (tenant_rate_limit_guard.go).
+				if h == "rate_limit" {
+					reason = rateLimitTenantProblem(t)
 					if reason != "" {
 						return
 					}
@@ -916,6 +933,10 @@ func (s *Server) sanitizeTenantRouteState(g *tenantGuard, owner sql.NullInt64, w
 		log.Printf("caddy sync: %s: route skipped, not allowed for a non-admin owner", what)
 		return nil, false, tenantStateSkipped, true
 	}
+	// T-1088: the route's rate-limit zones go out in the owner's own
+	// namespace, so no other account's zone and no per-host zone of
+	// CaddyUI's can be named (tenant_rate_limit_guard.go).
+	namespaceTenantRateLimitZones(route, tenantRateLimitZonePrefix(owner.Int64))
 	// T-0976: when the sync's target Caddy has the guarded transport module,
 	// every upstream dial of this route is checked against the deny set.
 	route, ok = s.applyGuardedTransport(owner, what, route)

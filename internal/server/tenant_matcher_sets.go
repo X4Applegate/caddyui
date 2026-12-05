@@ -24,7 +24,9 @@ import "slices"
 // `caddy:"namespace=http.matchers"`. It is the ONE list:
 //
 //   - tenantKeyCheck reads matcher sets at exactly these fields
-//     (tenantKeyCheck.matcherSetFields);
+//     (tenantKeyCheck.matcherSetFields), and refuses a value there that
+//     Caddy would not decode as matcher sets (T-1088): the checks below
+//     read lists only, and would pass an object or a string as empty;
 //   - tenantRouteViolationG runs the file (and CEL) and host checks on the
 //     value under any of their keys, in any object of the route.
 //
