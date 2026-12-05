@@ -43,6 +43,17 @@ func TestUpstreamHostBlockedForNonAdmin(t *testing.T) {
 		{"169.254.1.1:80", "", true},
 		// Configured remote admin endpoint (not loopback) is blocked by host match.
 		{"10.8.0.1", "10.8.0.1", true},
+		// T-0976: IPv6 spellings of a blocked IPv4 address.
+		{"[64:ff9b::7f00:1]:2019", "", true},         // NAT64 127.0.0.1
+		{"64:ff9b::169.254.169.254", "", true},       // NAT64 metadata
+		{"[2002:7f00:1::1]", "", true},               // 6to4 127.0.0.1
+		{"2002:a9fe:a9fe::1", "", true},              // 6to4 169.254.169.254
+		{"::127.0.0.1", "", true},                    // IPv4-compatible 127.0.0.1
+		{"[64:ff9b::6464:64c8]", "", true},           // NAT64 100.100.100.200 (Alibaba metadata)
+		{"64:ff9b::a08:1", "10.8.0.1", true},         // NAT64 form of the admin endpoint
+		{"[::ffff:10.8.0.1]:2019", "10.8.0.1", true}, // IPv4-mapped form of the admin endpoint
+		{"64:ff9b::808:808", "", false},              // NAT64 8.8.8.8
+		{"2002:cb00:710a::1", "", false},             // 6to4 203.0.113.10
 		// Allowed: public and private-LAN upstreams (legitimate delegated use).
 		{"203.0.113.10", "", false},
 		{"203.0.113.10:8080", "", false},

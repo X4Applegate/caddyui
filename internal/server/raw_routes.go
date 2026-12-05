@@ -1215,9 +1215,24 @@ func (s *Server) syncCaddyOpts(serverID int64, forceTLS, allowEmpty bool) error 
 	s.migrateTenantRawRoutesFor(serverID)
 	s.syncMu.Lock()
 	defer s.syncMu.Unlock()
+	s.lastGuardPlan.Store(nil)
 	err := s.syncCaddyInner(serverID, forceTLS, allowEmpty)
+	// T-0976 review note 1: Caddy refused the guarded transport this sync
+	// emitted on the strength of a cached probe — the host went back to a
+	// stock Caddy. Forget that answer, probe again, and retry once on the
+	// plain transport, rather than leave every route on the server
+	// undeployable until the cache expires.
+	var missing *guardedModuleMissingError
+	if errors.As(err, &missing) {
+		s.guardedModuleRejected(serverID, missing.cl)
+		s.lastGuardPlan.Store(nil)
+		err = s.syncCaddyInner(serverID, forceTLS, allowEmpty)
+	}
 	if err == nil {
 		s.clearSyncError(serverID)
+		// T-0976 review note 2: non-admin routes this sync left out
+		// because their dials cannot be checked are shown, not only logged.
+		s.recordSyncWarning(serverID, s.lastGuardPlan.Load().skips())
 		return nil
 	}
 	if s.syncHoldFor(serverID) == nil { // a post-apply hold has its own banner
@@ -1433,7 +1448,9 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool) error
 	// validate_only). The subtree writes below then repeat the same values.
 	if err := s.caddyClient().LoadConfig(proposed); err != nil {
 		_ = models.LogActivity(s.DB, serverID, "system", "sync_validation_failed", "", err.Error(), false)
-		return fmt.Errorf("caddy rejected proposed config: %s", friendlyCaddyError(err.Error()))
+		// T-0976: a refusal of the guarded transport is retried once on
+		// the plain one by syncCaddyOpts.
+		return s.guardedLoadError(s.caddyClient(), err, fmt.Errorf("caddy rejected proposed config: %s", friendlyCaddyError(err.Error())))
 	}
 
 	// Snapshot current state so we can roll back if anything goes wrong later.

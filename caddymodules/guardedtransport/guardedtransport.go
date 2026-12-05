@@ -16,7 +16,9 @@
 // The wrapper dials through the original (so every stock option — timeouts,
 // keep-alive, local_address, resolver, forward proxies — behaves exactly as
 // before), then checks the ACTUAL PEER ADDRESS of the new connection
-// (conn.RemoteAddr()) against the deny set. On a hit the connection is closed
+// (conn.RemoteAddr()) against the deny set (an IPv6 address that carries an
+// IPv4 one — NAT64, 6to4, IPv4-compatible — is judged by that IPv4 address
+// too). On a hit the connection is closed
 // before it is handed back to net/http, so no request bytes — and, because
 // stdlib TLS and h2c run after DialContext returns, no TLS ClientHello either —
 // are written to it; the peer sees only a TCP handshake and a close. The error
@@ -238,12 +240,26 @@ func (t *Transport) denied(ip netip.Addr) bool {
 }
 
 // Denied reports whether ip (IPv4-mapped IPv6 is unmapped first) falls in any
-// prefix of deny. Exported for tests and for CaddyUI's own reuse.
+// prefix of deny. An IPv6 address that carries an IPv4 address (NAT64
+// 64:ff9b::/96, 6to4 2002::/16, IPv4-compatible ::/96) is also denied when
+// that IPv4 address is, so 64:ff9b::7f00:1 cannot stand in for 127.0.0.1 on a
+// host with a NAT64 or 6to4 path. Exported for tests and for CaddyUI's own
+// reuse.
 func Denied(ip netip.Addr, deny []netip.Prefix) bool {
 	if !ip.IsValid() {
 		return true
 	}
 	ip = ip.Unmap().WithZone("")
+	if deniedAddr(ip, deny) {
+		return true
+	}
+	if v4, ok := EmbeddedIPv4(ip); ok && deniedAddr(v4, deny) {
+		return true
+	}
+	return false
+}
+
+func deniedAddr(ip netip.Addr, deny []netip.Prefix) bool {
 	if ip.IsLoopback() || ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() {
 		return true
 	}
@@ -253,6 +269,31 @@ func Denied(ip netip.Addr, deny []netip.Prefix) bool {
 		}
 	}
 	return false
+}
+
+var (
+	nat64Prefix    = netip.MustParsePrefix("64:ff9b::/96") // RFC 6052 well-known prefix
+	sixToFourPfx   = netip.MustParsePrefix("2002::/16")    // RFC 3056
+	v4CompatPrefix = netip.MustParsePrefix("::/96")        // RFC 4291 IPv4-compatible (deprecated)
+)
+
+// EmbeddedIPv4 returns the IPv4 address an IPv6 address carries in the NAT64
+// well-known prefix (64:ff9b::a.b.c.d), 6to4 (2002:aabb:ccdd::/48) or the
+// deprecated IPv4-compatible form (::a.b.c.d). ip must be unmapped and
+// without zone; IPv4 and IPv4-mapped addresses return ok=false.
+func EmbeddedIPv4(ip netip.Addr) (netip.Addr, bool) {
+	if !ip.Is6() || ip.Is4In6() {
+		return netip.Addr{}, false
+	}
+	ip = ip.WithZone("")
+	b := ip.As16()
+	switch {
+	case nat64Prefix.Contains(ip), v4CompatPrefix.Contains(ip):
+		return netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]}), true
+	case sixToFourPfx.Contains(ip):
+		return netip.AddrFrom4([4]byte{b[2], b[3], b[4], b[5]}), true
+	}
+	return netip.Addr{}, false
 }
 
 // UnmarshalCaddyfile accepts exactly the `http` transport's Caddyfile syntax,

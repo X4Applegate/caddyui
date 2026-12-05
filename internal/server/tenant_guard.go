@@ -82,8 +82,9 @@ var extraBlockedIPs = []net.IP{
 }
 
 func extraBlockedIP(ip net.IP) bool {
+	v4 := embeddedIPv4(ip) // T-0976: NAT64 / 6to4 / IPv4-compatible forms
 	for _, b := range extraBlockedIPs {
-		if b.Equal(ip) {
+		if b.Equal(ip) || (v4 != nil && b.Equal(v4)) {
 			return true
 		}
 	}
@@ -887,7 +888,7 @@ func (s *Server) sanitizeTenantRouteState(g *tenantGuard, owner sql.NullInt64, w
 	}
 	// T-0976: when the sync's target Caddy has the guarded transport module,
 	// every upstream dial of this route is checked against the deny set.
-	route, ok = s.applyGuardedTransport(what, route)
+	route, ok = s.applyGuardedTransport(owner, what, route)
 	if !ok {
 		return nil, false, tenantStateSkipped, true
 	}

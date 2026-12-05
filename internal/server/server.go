@@ -68,6 +68,9 @@ type Server struct {
 	// guardPlan is set for the duration of a sync whose target Caddy has
 	// the caddyui_guarded transport module (T-0976, guarded_transport.go).
 	guardPlan atomic.Pointer[guardedPlan]
+	// lastGuardPlan is the plan of the sync that ran last, read by
+	// syncCaddyOpts to record the routes it left out (syncWarning).
+	lastGuardPlan atomic.Pointer[guardedPlan]
 	// rawMigMu guards rawMig, the state of the one-time migration of
 	// non-admin Advanced routes (tenant_raw_migration.go, issue #184).
 	rawMigMu sync.Mutex
@@ -1347,6 +1350,14 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, name string, dat
 				}
 			}
 			data["SyncErrors"] = errs
+		}
+	}
+	// T-0976: non-admin routes the last sync left out because their
+	// upstream connections cannot be checked — layout banner, each viewer
+	// sees only their own routes unless they are an administrator.
+	if _, ok := data["SyncWarnings"]; !ok && r != nil {
+		if servers, ok := data["Servers"].([]models.CaddyServer); ok && len(servers) > 0 {
+			data["SyncWarnings"] = s.activeSyncWarnings(servers, s.currentUser(r))
 		}
 	}
 	if _, ok := data["CurrentServer"]; !ok {

@@ -51,7 +51,21 @@ func TestDeniedSet(t *testing.T) {
 		{"::ffff:203.0.113.7", true},
 		{"10.20.5.5", true},
 		{"198.51.100.9", true},
+		// IPv6 forms that carry a denied IPv4 address (NAT64, 6to4, IPv4-compatible)
+		{"64:ff9b::7f00:1", true},          // NAT64 127.0.0.1
+		{"64:ff9b::169.254.169.254", true}, // NAT64 metadata
+		{"64:ff9b::a14:505", true},         // NAT64 10.20.5.5 (deny_cidrs)
+		{"64:ff9b::cb00:7107", true},       // NAT64 203.0.113.7 (deny_cidrs)
+		{"2002:7f00:1::1", true},           // 6to4 127.0.0.1
+		{"2002:a9fe:a9fe::", true},         // 6to4 169.254.169.254
+		{"2002:6464:64c8::", true},         // 6to4 100.100.100.200 (Alibaba metadata)
+		{"::127.0.0.1", true},              // IPv4-compatible 127.0.0.1
+		{"::169.254.169.254", true},        // IPv4-compatible metadata
+		{"::203.0.113.7", true},            // IPv4-compatible deny_cidrs
 		// allowed
+		{"64:ff9b::808:808", false}, // NAT64 8.8.8.8
+		{"2002:808:808::1", false},  // 6to4 8.8.8.8
+		{"::8.8.8.8", false},        // IPv4-compatible 8.8.8.8
 		{"203.0.113.8", false},
 		{"8.8.8.8", false},
 		{"::ffff:8.8.8.8", false},
@@ -186,5 +200,29 @@ func TestGuardDecisionsAndLog(t *testing.T) {
 	f := e.ContextMap()
 	if f["upstream"] != "rebind.example:80" || f["peer_ip"] != "127.0.0.1" {
 		t.Errorf("log fields = %v", f)
+	}
+}
+
+func TestEmbeddedIPv4(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"64:ff9b::7f00:1", "127.0.0.1"},
+		{"64:ff9b::c000:2c0", "192.0.2.192"},
+		{"2002:c000:201::1", "192.0.2.1"},
+		{"::10.1.2.3", "10.1.2.3"},
+		{"2606:4700:4700::1111", ""},
+		{"::ffff:127.0.0.1", ""}, // IPv4-mapped is handled by Unmap, not here
+		{"127.0.0.1", ""},
+	}
+	for _, c := range cases {
+		got, ok := EmbeddedIPv4(netip.MustParseAddr(c.in))
+		if c.want == "" {
+			if ok {
+				t.Errorf("EmbeddedIPv4(%s) = %s, want none", c.in, got)
+			}
+			continue
+		}
+		if !ok || got.String() != c.want {
+			t.Errorf("EmbeddedIPv4(%s) = %s,%v, want %s", c.in, got, ok, c.want)
+		}
 	}
 }

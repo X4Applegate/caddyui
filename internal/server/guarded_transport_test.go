@@ -5,6 +5,7 @@ package server
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -30,7 +31,16 @@ type guardedFixture struct {
 	pushed        []string
 	probes        int
 	modulePresent bool
+	// rejectGuardedLoad makes /load refuse a config that uses the guarded
+	// transport, with stock Caddy v2.11.9's error text (T-0976 note 1).
+	rejectGuardedLoad bool
+	loadRejects       int
+	failLoad          bool // every /load fails for an unrelated reason
 }
+
+// stockCaddyUnknownTransport is what Caddy v2.11.9 without the module answers
+// to a /load that uses it (captured from the real binary).
+const stockCaddyUnknownTransport = `{"error":"loading config: loading new config: loading http app module: provision http: server s: setting up route handlers: route 0: loading handler modules: position 0: loading module 'reverse_proxy': provision http.handlers.reverse_proxy: loading transport: loading module 'caddyui_guarded': unknown module: http.reverse_proxy.transport.caddyui_guarded"}`
 
 func newGuardedFixture(t *testing.T, modulePresent bool) *guardedFixture {
 	t.Helper()
@@ -53,6 +63,24 @@ func newGuardedFixture(t *testing.T, modulePresent bool) *guardedFixture {
 			_, _ = io.WriteString(w, `{"result":{}}`)
 		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/config"):
 			_, _ = io.WriteString(w, `{"apps":{"http":{"servers":{"srv0":{"listen":[":443"],"routes":[]}}}}}`)
+		case r.URL.Path == "/load" && f.failLoadNow():
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, `{"error":"loading config: loading certificates: open /certs/x.pem: no such file or directory"}`)
+		case r.URL.Path == "/load" && strings.Contains(string(b), `"caddyui_guarded"`):
+			f.mu.Lock()
+			reject := f.rejectGuardedLoad
+			if reject {
+				f.loadRejects++
+			} else {
+				f.pushed = append(f.pushed, string(b))
+			}
+			f.mu.Unlock()
+			if reject {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = io.WriteString(w, stockCaddyUnknownTransport)
+				return
+			}
+			_, _ = io.WriteString(w, "{}")
 		default:
 			if r.Method != http.MethodGet && len(b) > 0 {
 				f.mu.Lock()
@@ -86,6 +114,12 @@ func newGuardedFixture(t *testing.T, modulePresent bool) *guardedFixture {
 	f.s = newRenderingTestServer(t, conn)
 	f.s.Caddy = caddy.New(fake.URL, "", "")
 	return f
+}
+
+func (f *guardedFixture) failLoadNow() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.failLoad
 }
 
 func (f *guardedFixture) host(owner int64, domain string, mut func(*models.ProxyHost)) models.ProxyHost {
@@ -287,5 +321,231 @@ func TestGuardedDenyCIDRsIncludeAdminEndpoints(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("deny_cidrs %q lacks %s", got, want)
 		}
+	}
+}
+
+// T-0976 review note 1: a host that goes back to stock Caddy while CaddyUI
+// still has "module present" cached must not lose every route. The /load
+// that Caddy refuses for the unknown transport makes the sync forget the
+// cached answer, probe again and retry once on the plain transport.
+func TestSyncFallsBackWhenTheGuardedModuleDisappears(t *testing.T) {
+	f := newGuardedFixture(t, true)
+	p := f.host(f.tenantID, "tenant.example.test", nil)
+	if _, err := models.CreateProxyHost(f.conn, f.sid, f.tenantID, &p); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.syncCaddy(f.sid, false); err != nil {
+		t.Fatalf("first sync: %v", err)
+	}
+	cl := f.s.caddyClient()
+	if present, known := guardedTransportCached(cl.AdminURL); !present || !known {
+		t.Fatalf("after the first sync the cache says present=%v known=%v, want present", present, known)
+	}
+
+	// The host is redeployed with stock Caddy: the module is gone, but the
+	// cached answer is still fresh.
+	f.mu.Lock()
+	f.modulePresent = false
+	f.rejectGuardedLoad = true
+	probesBefore := f.probes
+	pushesBefore := len(f.pushed)
+	f.mu.Unlock()
+
+	if err := f.s.syncCaddy(f.sid, false); err != nil {
+		t.Fatalf("sync after the module disappeared failed (every route on the host would be down): %v", err)
+	}
+	f.mu.Lock()
+	rejects, probes, pushed := f.loadRejects, f.probes, append([]string(nil), f.pushed[pushesBefore:]...)
+	f.mu.Unlock()
+	if rejects != 1 {
+		t.Errorf("Caddy refused %d loads, want exactly 1 (the stale one), then the retry", rejects)
+	}
+	if probes != probesBefore+1 {
+		t.Errorf("module probed %d more times, want 1 re-probe after the refusal", probes-probesBefore)
+	}
+	plainLoad := false
+	for _, b := range pushed {
+		if strings.Contains(b, `"caddyui_guarded"`) {
+			t.Fatalf("the retry still sent the guarded transport")
+		}
+		if strings.Contains(b, "tenant.example.test") {
+			plainLoad = true
+		}
+	}
+	if !plainLoad {
+		t.Errorf("the retry did not push the tenant route on the plain transport (%d pushes)", len(pushed))
+	}
+	if present, known := guardedTransportCached(cl.AdminURL); present || !known {
+		t.Errorf("cache after the refusal: present=%v known=%v, want the stale answer replaced by absent", present, known)
+	}
+	if e := f.s.syncErrorFor(f.sid); e != nil {
+		t.Errorf("a sync error banner was recorded although the retry succeeded: %+v", e)
+	}
+	servers, _ := models.ListCaddyServers(f.conn)
+	if !strings.Contains(rebindingNotes(servers)[f.sid], "DNS rebinding not guarded") {
+		t.Error("the Caddy servers page does not say the server is unguarded now")
+	}
+	// The next sync uses the plain transport straight away.
+	if err := f.s.syncCaddy(f.sid, false); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.loadRejects != 1 {
+		t.Errorf("a later sync sent the guarded transport again (%d refusals)", f.loadRejects)
+	}
+}
+
+// The /load refusal wins over a probe that still says "present" (an /adapt
+// answered by something other than the Caddy that loads, for example): the
+// retry must use the plain transport, or it fails the same way.
+func TestSyncFallbackTrustsTheRefusedLoadOverTheProbe(t *testing.T) {
+	f := newGuardedFixture(t, true)
+	p := f.host(f.tenantID, "tenant.example.test", nil)
+	if _, err := models.CreateProxyHost(f.conn, f.sid, f.tenantID, &p); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	f.rejectGuardedLoad = true // module probe keeps answering "present"
+	f.mu.Unlock()
+	if err := f.s.syncCaddy(f.sid, false); err != nil {
+		t.Fatalf("sync failed although the plain-transport retry would load: %v", err)
+	}
+	f.mu.Lock()
+	rejects := f.loadRejects
+	f.mu.Unlock()
+	if rejects != 1 {
+		t.Errorf("Caddy refused %d loads, want 1", rejects)
+	}
+	if present, known := guardedTransportCached(f.s.caddyClient().AdminURL); present || !known {
+		t.Errorf("cache present=%v known=%v after the refusal, want absent", present, known)
+	}
+}
+
+// Another /load failure is not retried and not blamed on the module.
+func TestSyncDoesNotRetryOtherLoadErrors(t *testing.T) {
+	err := (&Server{}).guardedLoadError(caddy.New("http://127.0.0.1:1", "", ""), io.EOF, io.ErrUnexpectedEOF)
+	if err != io.ErrUnexpectedEOF {
+		t.Errorf("no plan armed: got %v", err)
+	}
+	s := &Server{}
+	cl := caddy.New("http://127.0.0.1:1", "", "")
+	plan := &guardedPlan{s: s, cl: cl}
+	s.guardPlan.Store(plan)
+	missing := errors.New(stockCaddyUnknownTransport)
+	if _, ok := s.guardedLoadError(cl, missing, missing).(*guardedModuleMissingError); ok {
+		t.Error("blamed on the module although no route was put on the guarded transport")
+	}
+	plan.emitted.Store(true)
+	if _, ok := s.guardedLoadError(cl, missing, missing).(*guardedModuleMissingError); !ok {
+		t.Error("the module refusal was not recognised")
+	}
+	other := errors.New(`{"error":"loading config: tls: no such file or directory"}`)
+	if _, ok := s.guardedLoadError(cl, other, other).(*guardedModuleMissingError); ok {
+		t.Error("an unrelated load error was taken for the module refusal")
+	}
+}
+
+// T-0976 review note 2: a non-admin route left out because its dials cannot
+// be checked is shown on every page — to its owner and to administrators,
+// never to another account — until a sync deploys it.
+func TestSkippedTenantRouteIsShownAsSyncWarning(t *testing.T) {
+	f := newGuardedFixture(t, true)
+	other, err := models.CreateUser(f.conn, "other@example.test", "x", "Other", models.RoleUser)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pp := f.host(f.tenantID, "pp.example.test", func(p *models.ProxyHost) { p.ProxyProtocol = "v2" })
+	ppID, err := models.CreateProxyHost(f.conn, f.sid, f.tenantID, &pp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ok := f.host(f.tenantID, "tenant.example.test", nil)
+	if _, err := models.CreateProxyHost(f.conn, f.sid, f.tenantID, &ok); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.syncCaddy(f.sid, false); err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+	w := f.s.syncWarningFor(f.sid)
+	if w == nil || len(w.Skipped) != 1 {
+		t.Fatalf("sync warning = %+v, want one skipped route", w)
+	}
+	if k := w.Skipped[0]; k.OwnerID != f.tenantID || k.What != "proxy host pp.example.test" || !strings.Contains(k.Why, "PROXY protocol") {
+		t.Errorf("skipped = %+v", k)
+	}
+
+	tenant := &models.User{ID: f.tenantID, Email: "tenant@example.test", Role: models.RoleUser}
+	otherU := &models.User{ID: other, Email: "other@example.test", Role: models.RoleUser}
+	admin := &models.User{ID: f.adminID, Email: "admin@example.test", Role: models.RoleAdmin, IsAdmin: true}
+	page := func(u *models.User) string {
+		rec := httptest.NewRecorder()
+		f.s.listProxyHosts(rec, asUser(httptest.NewRequest(http.MethodGet, "/proxy-hosts", nil), f.sid, u, nil))
+		return rec.Body.String()
+	}
+	for _, c := range []struct {
+		name string
+		u    *models.User
+		want bool
+	}{{"owner", tenant, true}, {"administrator", admin, true}, {"another account", otherU, false}} {
+		body := page(c.u)
+		got := strings.Contains(body, "data-sync-warning=") && strings.Contains(body, "pp.example.test") &&
+			strings.Contains(body, "PROXY protocol to the upstream cannot be checked")
+		if got != c.want {
+			t.Errorf("%s: banner with the route shown = %v, want %v", c.name, got, c.want)
+		}
+		if !c.want && strings.Contains(body, "pp.example.test") {
+			t.Errorf("%s sees another account's hostname", c.name)
+		}
+	}
+
+	// The owner removes PROXY protocol: the next sync deploys the route and
+	// the notice goes away.
+	pp.ID = ppID
+	pp.ProxyProtocol = ""
+	if err := models.UpdateProxyHost(f.conn, &pp); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.syncCaddy(f.sid, false); err != nil {
+		t.Fatal(err)
+	}
+	if w := f.s.syncWarningFor(f.sid); w != nil {
+		t.Errorf("warning still recorded after a sync that deployed every route: %+v", w)
+	}
+	if strings.Contains(page(tenant), "data-sync-warning=") {
+		t.Error("banner still shown after the route was deployed")
+	}
+}
+
+// A sync that fails keeps the last successful sync's warning: those routes
+// are still not live.
+func TestFailedSyncKeepsSyncWarning(t *testing.T) {
+	f := newGuardedFixture(t, true)
+	pp := f.host(f.tenantID, "pp.example.test", func(p *models.ProxyHost) { p.ProxyProtocol = "v1" })
+	ppID, err := models.CreateProxyHost(f.conn, f.sid, f.tenantID, &pp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.syncCaddy(f.sid, false); err != nil {
+		t.Fatal(err)
+	}
+	if f.s.syncWarningFor(f.sid) == nil {
+		t.Fatal("no warning after the first sync")
+	}
+	// The owner fixes the route, but the sync that would deploy it fails:
+	// the old route is still the one missing from Caddy.
+	pp.ID = ppID
+	pp.ProxyProtocol = ""
+	if err := models.UpdateProxyHost(f.conn, &pp); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	f.failLoad = true
+	f.mu.Unlock()
+	if err := f.s.syncCaddy(f.sid, false); err == nil {
+		t.Fatal("the sync did not fail")
+	}
+	if f.s.syncWarningFor(f.sid) == nil {
+		t.Error("a failed sync cleared the warning, although the route is still not deployed")
 	}
 }

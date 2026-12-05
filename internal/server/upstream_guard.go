@@ -5,6 +5,7 @@ package server
 import (
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"strings"
 
@@ -44,7 +45,9 @@ import (
 // endpoint address, before a request byte is written. On a stock Caddy this
 // save-time check is the only one, and the Caddy servers page says so
 // ("stock Caddy: DNS rebinding not guarded"). Keep the two deny sets in step:
-// ipBlockedForNonAdmin + extraBlockedIPs here, builtinDeny in the module.
+// ipBlockedForNonAdmin + extraBlockedIPs here, builtinDeny in the module; both
+// also refuse an IPv6 address carrying a refused IPv4 one (embeddedIPv4 here,
+// EmbeddedIPv4 in the module: NAT64, 6to4, IPv4-compatible).
 
 // ipBlockedForNonAdmin reports whether a resolved IP is one a non-admin account
 // must not be able to reach as a proxy upstream.
@@ -52,10 +55,47 @@ func ipBlockedForNonAdmin(ip net.IP) bool {
 	if ip == nil {
 		return false
 	}
-	return ip.IsLoopback() || // 127.0.0.0/8, ::1
+	if ip.IsLoopback() || // 127.0.0.0/8, ::1
 		ip.IsUnspecified() || // 0.0.0.0, ::
 		ip.IsLinkLocalUnicast() || // 169.254.0.0/16 (incl. cloud metadata), fe80::/10
-		ip.IsLinkLocalMulticast()
+		ip.IsLinkLocalMulticast() {
+		return true
+	}
+	// T-0976: an IPv6 form that carries a blocked IPv4 address (NAT64,
+	// 6to4, IPv4-compatible) is blocked too, as in the dial-time module.
+	if v4 := embeddedIPv4(ip); v4 != nil {
+		return ipBlockedForNonAdmin(v4) || extraBlockedIP(v4)
+	}
+	return false
+}
+
+var (
+	nat64Prefix    = netip.MustParsePrefix("64:ff9b::/96") // RFC 6052 well-known prefix
+	sixToFourPfx   = netip.MustParsePrefix("2002::/16")    // RFC 3056
+	v4CompatPrefix = netip.MustParsePrefix("::/96")        // RFC 4291 IPv4-compatible (deprecated)
+)
+
+// embeddedIPv4 returns the IPv4 address an IPv6 address carries in the NAT64
+// well-known prefix (64:ff9b::a.b.c.d), 6to4 (2002:aabb:ccdd::/48) or the
+// deprecated IPv4-compatible form (::a.b.c.d), else nil. A host with a NAT64
+// or 6to4 path can reach that IPv4 address through it. Kept in step with
+// EmbeddedIPv4 in caddymodules/guardedtransport.
+func embeddedIPv4(ip net.IP) net.IP {
+	if ip == nil || ip.To4() != nil { // IPv4 and IPv4-mapped: nothing embedded
+		return nil
+	}
+	a, ok := netip.AddrFromSlice(ip)
+	if !ok || !a.Is6() {
+		return nil
+	}
+	b := a.As16()
+	switch {
+	case nat64Prefix.Contains(a), v4CompatPrefix.Contains(a):
+		return net.IPv4(b[12], b[13], b[14], b[15])
+	case sixToFourPfx.Contains(a):
+		return net.IPv4(b[2], b[3], b[4], b[5])
+	}
+	return nil
 }
 
 // hostFromUpstream extracts the host portion from an upstream value that may be

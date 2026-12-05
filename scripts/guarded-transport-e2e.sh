@@ -11,11 +11,18 @@
 #      `caddyui_guarded` (must answer 502, and the refusal must be logged).
 #   3. Checks that a guarded transport with HTTP/3 makes the load fail.
 #
-# Every container runs with a memory cap (MEM, default 3g). Needs docker.
-# Usage: scripts/guarded-transport-e2e.sh [--keep]   (from the repo root)
+# With IMAGE=<tag> (an image built from Dockerfile.caddy, e.g. caddyui-caddy:t0976)
+# step 1 is skipped and steps 2-3 run that image's own /usr/bin/caddy, so the
+# image that would ship is what gets tested.
+#
+# Every container runs with a memory and CPU cap (MEM, default 3g; CPUS,
+# default 2) and publishes no ports. Needs docker.
+# Usage: [IMAGE=tag] scripts/guarded-transport-e2e.sh   (from the repo root)
 set -euo pipefail
 
 MEM="${MEM:-3g}"
+CPUS="${CPUS:-2}"
+IMAGE="${IMAGE:-}"
 BUILDER="$(sed -n 's/^FROM --platform=\$BUILDPLATFORM \(caddy:[^ ]*-builder\) AS builder$/\1/p' Dockerfile.caddy)"
 [ -n "$BUILDER" ] || { echo "cannot read the builder image from Dockerfile.caddy" >&2; exit 2; }
 command -v docker >/dev/null || { echo "SKIP: docker not available" >&2; exit 77; }
@@ -30,14 +37,24 @@ awk '/xcaddy build \\$/{on=1; next} on && /2>&1 \| tee/{exit} on && !/^[[:space:
 grep -q 'caddymodules/guardedtransport' "$work/args" || { echo "Dockerfile.caddy does not build the guarded transport" >&2; exit 1; }
 echo "xcaddy arguments: $(wc -l < "$work/args") lines, builder $BUILDER"
 
-docker run --rm --memory "$MEM" --memory-swap "$MEM" \
-  -v "$PWD/caddymodules/guardedtransport:/src/caddymodules/guardedtransport:ro" \
-  -v "$work:/out" -e GOFLAGS=-mod=mod "$BUILDER" sh -euc '
-    set -- $(cat /out/args)
-    cd /tmp && xcaddy build --output /out/caddy "$@" 2>&1 | tee /out/xcaddy.log
-    if grep "go: downgraded" /out/xcaddy.log; then echo "a pin downgraded a module" >&2; exit 1; fi
-    /out/caddy list-modules | grep -x http.reverse_proxy.transport.caddyui_guarded
-  '
+if [ -n "$IMAGE" ]; then
+  echo "testing image $IMAGE (no xcaddy build)"
+  RUN_IMAGE="$IMAGE"
+  CADDY=/usr/bin/caddy
+  docker run --rm --memory "$MEM" --memory-swap "$MEM" --cpus "$CPUS" --entrypoint "$CADDY" "$IMAGE" list-modules |
+    grep -x http.reverse_proxy.transport.caddyui_guarded
+else
+  RUN_IMAGE="$BUILDER"
+  CADDY=/out/caddy
+  docker run --rm --memory "$MEM" --memory-swap "$MEM" --cpus "$CPUS" \
+    -v "$PWD/caddymodules/guardedtransport:/src/caddymodules/guardedtransport:ro" \
+    -v "$work:/out" -e GOFLAGS=-mod=mod "$BUILDER" sh -euc '
+      set -- $(cat /out/args)
+      cd /tmp && xcaddy build --output /out/caddy "$@" 2>&1 | tee /out/xcaddy.log
+      if grep "go: downgraded" /out/xcaddy.log; then echo "a pin downgraded a module" >&2; exit 1; fi
+      /out/caddy list-modules | grep -x http.reverse_proxy.transport.caddyui_guarded
+    '
+fi
 
 cat > "$work/caddy.json" <<'EOF'
 {
@@ -62,12 +79,14 @@ cat > "$work/h3.json" <<'EOF'
     "upstreams": [{"dial": "example.com:443"}]}]}]}}}}}
 EOF
 
-docker run --rm --memory "$MEM" --memory-swap "$MEM" -v "$work:/out" "$BUILDER" sh -euc '
-  /out/caddy start --config /out/caddy.json >/dev/null 2>&1
+chmod 0777 "$work"
+docker run --rm --memory "$MEM" --memory-swap "$MEM" --cpus "$CPUS" -e CADDY="$CADDY" \
+  -v "$work:/out" --entrypoint sh "$RUN_IMAGE" -euc '
+  "$CADDY" start --config /out/caddy.json >/dev/null 2>&1
   sleep 1
   plain=$(wget -q -O - http://127.0.0.1:8081/ 2>&1 || true)
   guarded=$(wget -S -O /dev/null http://127.0.0.1:8082/ 2>&1 | grep -o "HTTP/1.1 [0-9]*" | tail -1 || true)
-  /out/caddy stop --address 127.0.0.1:2999 >/dev/null 2>&1 || true
+  "$CADDY" stop --address 127.0.0.1:2999 >/dev/null 2>&1 || true
   echo "plain:   $plain"
   echo "guarded: $guarded"
   [ "$plain" = internal-secret ] || { echo "FAIL: control route did not reach the backend" >&2; exit 1; }
@@ -75,7 +94,7 @@ docker run --rm --memory "$MEM" --memory-swap "$MEM" -v "$work:/out" "$BUILDER" 
   grep "upstream dial refused" /out/caddy.log | grep -q "\"peer_ip\":\"127.0.0.1\"" || grep "upstream dial refused" /out/caddy.log | grep -q "\"peer_ip\":\"::1\"" ||
     { echo "FAIL: the refusal was not logged" >&2; cat /out/caddy.log >&2; exit 1; }
   grep "upstream dial refused" /out/caddy.log | head -1
-  if /out/caddy validate --config /out/h3.json >/out/h3.txt 2>&1; then echo "FAIL: HTTP/3 on the guarded transport validated" >&2; exit 1; fi
+  if "$CADDY" validate --config /out/h3.json >/out/h3.txt 2>&1; then echo "FAIL: HTTP/3 on the guarded transport validated" >&2; exit 1; fi
   grep -q "HTTP/3" /out/h3.txt || { cat /out/h3.txt >&2; exit 1; }
   echo "h3 refused: $(grep -o "caddyui_guarded: HTTP/3[^\"]*" /out/h3.txt | head -1)"
 '

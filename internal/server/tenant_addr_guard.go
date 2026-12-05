@@ -746,7 +746,16 @@ func (g *tenantGuard) addressProblem(host, port string, hostHeader bool) string 
 	if g.mode == guardSave && portOK && d.pendingPorts[pn] {
 		return msgAdminPending
 	}
-	ipProblem := func(ip net.IP) string {
+	var ipProblem func(ip net.IP) string
+	ipProblem = func(ip net.IP) string {
+		// T-0976: an IPv6 address carrying an IPv4 one (NAT64, SIIT, 6to4,
+		// IPv4-compatible) is judged as that IPv4 address too, so an admin
+		// endpoint written in one of those forms is matched.
+		if v4 := embeddedIPv4(ip); v4 != nil {
+			if why := ipProblem(v4); why != "" {
+				return why
+			}
+		}
 		key := ip.String()
 		if ipBlockedForNonAdmin(ip) || extraBlockedIP(ip) || d.ips[key] {
 			return msgInternalAddress
