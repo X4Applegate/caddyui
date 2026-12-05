@@ -219,14 +219,19 @@ func TestGuardedProbeKeyedByUnixSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
-	// The stock server's URL is stored with a trailing slash: the page
-	// lookups normalize it the way caddy.New does.
+	// The stock server's URL is stored with a trailing slash (below): the
+	// page lookups normalize it the way caddy.New does.
 	stockID, err := models.CreateCaddyServer(conn, &models.CaddyServer{Name: "Stock", AdminURL: "unix://" + stock.path + "/", Type: models.CaddyServerTypeManaged})
 	if err != nil {
 		t.Fatal(err)
 	}
 	guardedID, err := models.CreateCaddyServer(conn, &models.CaddyServer{Name: "Guarded", AdminURL: "unix://" + guarded.path, Type: models.CaddyServerTypeManaged})
 	if err != nil {
+		t.Fatal(err)
+	}
+	// CreateCaddyServer trims the slash; a row an older build stored, or
+	// one written another way, may still carry it.
+	if _, err := conn.Exec(`UPDATE caddy_servers SET admin_url = ? WHERE id = ?`, "unix://"+stock.path+"/", stockID); err != nil {
 		t.Fatal(err)
 	}
 	tenantID, err := models.CreateUser(conn, "tenant@example.test", "x", "Tenant", models.RoleUser)
@@ -324,6 +329,37 @@ func TestRvOddAnswersKeepKnownPresent(t *testing.T) {
 		if p, k := guardedTransportAvailable(cl); !p || !k {
 			t.Fatalf("odd answer %d downgraded a known-present Caddy: present=%v known=%v", i+1, p, k)
 		}
+	}
+}
+
+// Item 3: the count is of unrecognised answers "without a recognised answer
+// in between", not "in a row": a probe Caddy does not answer at all sits
+// between them without resetting the count.
+func TestGuardedProbeOddCountSurvivesUnreachable(t *testing.T) {
+	cl := caddy.New("http://rv-odd-unreachable.invalid", "", "")
+	orig := guardedTransportProbe
+	t.Cleanup(func() {
+		guardedTransportProbe = orig
+		guardedProbeMu.Lock()
+		delete(guardedProbeCache, cl.EndpointKey())
+		delete(guardedProbeOdd, cl.EndpointKey())
+		guardedProbeMu.Unlock()
+	})
+	odd := func(*caddy.Client) (bool, bool, bool) { return false, false, true }
+	down := func(*caddy.Client) (bool, bool, bool) { return false, false, false }
+	for i := 1; i < guardedProbeOddLimit; i++ {
+		guardedTransportProbe = odd
+		if _, k := guardedTransportAvailable(cl); k {
+			t.Fatalf("odd answer %d already decided", i)
+		}
+		guardedTransportProbe = down
+		if _, k := guardedTransportAvailable(cl); k {
+			t.Fatal("an unreachable Caddy decided")
+		}
+	}
+	guardedTransportProbe = odd
+	if p, k := guardedTransportAvailable(cl); !k || p {
+		t.Errorf("after %d odd answers with unanswered probes between: present=%v known=%v, want absent", guardedProbeOddLimit, p, k)
 	}
 }
 
@@ -476,16 +512,13 @@ func TestGuardedRetryLogsServerLookupError(t *testing.T) {
 func TestStopGuardedRetriesCancelsQueued(t *testing.T) {
 	withRetryDelays(t, 50*time.Millisecond)
 	f := newGuardedFixture(t, true)
-	orig := guardedTransportProbe
-	var calls atomic.Int32
-	guardedTransportProbe = func(*caddy.Client) (bool, bool, bool) { calls.Add(1); return false, false, false }
-	t.Cleanup(func() { guardedTransportProbe = orig })
+	l := captureLog(t)
 	f.s.noteGuardedSyncResult(f.sid, nil, heldBack)
 	f.s.StopGuardedRetries()
 	f.s.noteGuardedSyncResult(f.sid, nil, heldBack)
-	time.Sleep(150 * time.Millisecond)
-	if n := calls.Load(); n != 0 {
-		t.Errorf("a retry sync ran after StopGuardedRetries (%d probes)", n)
+	time.Sleep(200 * time.Millisecond)
+	if n := l.count("automatic retry"); n != 0 {
+		t.Errorf("a retry sync ran after StopGuardedRetries (%d log lines)", n)
 	}
 	f.s.guardedRetry.mu.Lock()
 	n := len(f.s.guardedRetry.by)

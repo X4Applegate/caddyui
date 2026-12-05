@@ -101,10 +101,18 @@ func TestUsersQueryFailureRecordsNoCandidates(t *testing.T) {
 	addHost(t, f, f.adminID, "admin.example.test")
 	addHost(t, f, f.tenantID, "t.example.test")
 	f.refuseLoadContaining = []string{"admin.example.test"}
-	if _, err := f.conn.Exec(`ALTER TABLE users RENAME TO users_gone`); err != nil {
+	// The administrator's user row cannot be read (a value that does not
+	// scan): the one read of the users table fails, and so does the
+	// per-owner fallback, which then answers "tenant" for the administrator.
+	if _, err := f.conn.Exec(`UPDATE users SET is_admin = 'x' WHERE id = ?`, f.adminID); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.s.syncCaddy(f.sid, false); err == nil {
+	if f.s.newOwnerTenancy().usersKnown() || !f.s.isTenantOwner(sql.NullInt64{Int64: f.adminID, Valid: true}) {
+		t.Fatal("precondition: the users table should be unreadable and the administrator taken for a tenant")
+	}
+	err := f.s.syncCaddy(f.sid, false)
+	t.Logf("sync: err=%v loads=%d", err, f.loads)
+	if err == nil {
 		t.Fatal("sync succeeded: the administrator's row was isolated as a tenant's")
 	}
 	if strings.Contains(f.lastLoad, "t.example.test") {
