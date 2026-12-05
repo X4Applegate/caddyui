@@ -119,6 +119,9 @@ func TestAnalyticsNetFilterRetentionHint(t *testing.T) {
 		if got := strings.Contains(body, `id="net-retention-hint"`); got != c.want {
 			t.Errorf("%s: hint shown=%v, want %v", c.path, got, c.want)
 		}
+		if c.want && !strings.Contains(body, "the Last 7 days and Status mix (7d) cards") {
+			t.Errorf("%s: hint does not name the overview cards that read the rollup", c.path)
+		}
 	}
 	hostPage := func(query string) string {
 		req := httptest.NewRequest("GET", "/analytics/mine.example.com?"+query, nil)
@@ -138,6 +141,10 @@ func TestAnalyticsNetFilterRetentionHint(t *testing.T) {
 	}
 	if body := hostPage("window=30d&server=all&net=wan"); !strings.Contains(body, `id="net-retention-hint"`) {
 		t.Errorf("host page 30d WAN with 7 d retention: hint missing")
+	} else if !strings.Contains(body, "the Success rate and HTTP status breakdown cards") {
+		// Views / Visitors there use AccessTotalsBetween (always raw); only
+		// the status cards read the rollup for All.
+		t.Errorf("host page hint does not name the status cards")
 	}
 	if body := hostPage("window=1d&server=all&net=wan"); strings.Contains(body, `id="net-retention-hint"`) {
 		t.Errorf("host page 1d WAN: hint shown")
