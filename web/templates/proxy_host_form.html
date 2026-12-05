@@ -1317,11 +1317,11 @@ document.addEventListener('DOMContentLoaded', function() {
       <div class="flex items-center gap-3">
         <label class="text-sm text-gray-700 dark:text-gray-300 w-48 shrink-0">Request Body Buffer (KB)</label>
         <div class="flex items-center gap-2">
-          <input type="number" name="request_buffers_kb" min="0"
+          <input type="number" name="request_buffers_kb" min="0"{{if not (and .User (eq .User.Role "admin"))}} max="1024"{{end}}
             value="{{.Host.RequestBuffersKB}}"
             placeholder="0 = disabled"
             class="w-28 text-sm px-3 py-1.5 rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500">
-          <span class="text-sm text-gray-500 dark:text-gray-400">Buffer this many KB of the request body before forwarding (0 = stream directly)</span>
+          <span class="text-sm text-gray-500 dark:text-gray-400">Buffer this many KB of the request body before forwarding (0 = stream directly){{if not (and .User (eq .User.Role "admin"))}}; at most 1,024 KB for a non-admin account{{end}}</span>
         </div>
       </div>
 
@@ -2005,10 +2005,10 @@ document.addEventListener('DOMContentLoaded', function() {
       <!-- v2.9.114: max_buffer_size_kb -->
       <div class="mb-4">
         <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Max Buffer Size (KB)</label>
-        <input type="number" min="0" name="max_buffer_size_kb" value="{{.Host.MaxBufferSizeKB}}"
+        <input type="number" min="0"{{if not (and .User (eq .User.Role "admin"))}} max="1024"{{end}} name="max_buffer_size_kb" value="{{.Host.MaxBufferSizeKB}}"
           placeholder="0"
           class="w-32 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white px-3 py-1.5 text-sm">
-        <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Maximum response buffer size in KB when Buffer Full Response is enabled. 0 = unlimited. Ignored unless Buffer Full Response is on.</p>
+        <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Maximum response buffer size in KB when Buffer Full Response is enabled. 0 = {{if not (and .User (eq .User.Role "admin"))}}1,024 KB (the most for a non-admin account){{else}}16 MB{{end}}. Ignored unless Buffer Full Response is on.</p>
       </div>
 
       <!-- v2.9.49: response_buffers_kb -->
@@ -2016,8 +2016,8 @@ document.addEventListener('DOMContentLoaded', function() {
         <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Response Buffer Size (KB)</label>
         <input type="number" name="response_buffers_kb" value="{{.Host.ResponseBuffersKB}}"
           class="w-32 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white px-3 py-1.5 text-sm"
-          min="0" placeholder="0 = default">
-        <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Buffers up to this many KB of each upstream response before sending it (Caddy <code>response_buffers</code>; 0 = no buffering). Same Caddy setting as Buffer Full Response, and this value wins. Breaks WebSockets and streaming responses, like Buffer Full Response.</p>
+          min="0"{{if not (and .User (eq .User.Role "admin"))}} max="1024"{{end}} placeholder="0 = default">
+        <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Buffers up to this many KB of each upstream response before sending it (Caddy <code>response_buffers</code>; 0 = no buffering). Same Caddy setting as Buffer Full Response, and this value wins. Breaks WebSockets and streaming responses, like Buffer Full Response.{{if not (and .User (eq .User.Role "admin"))}} At most 1,024 KB for a non-admin account.{{end}}</p>
       </div>
 
       <!-- v2.9.70: upstream_read_buffer_size_kb -->
