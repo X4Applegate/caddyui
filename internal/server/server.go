@@ -65,6 +65,12 @@ type Server struct {
 	// client while requests may read it (issue #184 round 13): read it
 	// with caddyClient, set it with setCaddyClient.
 	caddyMu sync.RWMutex
+	// guardPlan is set for the duration of a sync whose target Caddy has
+	// the caddyui_guarded transport module (T-0976, guarded_transport.go).
+	guardPlan atomic.Pointer[guardedPlan]
+	// lastGuardPlan is the plan of the sync that ran last, read by
+	// syncCaddyOpts to record the routes it left out (syncWarning).
+	lastGuardPlan atomic.Pointer[guardedPlan]
 	// rawMigMu guards rawMig, the state of the one-time migration of
 	// non-admin Advanced routes (tenant_raw_migration.go, issue #184).
 	rawMigMu sync.Mutex
@@ -967,9 +973,10 @@ func (s *Server) Routes() http.Handler {
 			r.Get("/servers/{id}/config", s.viewServerConfig)
 			r.Post("/servers/{id}", s.updateServer)
 			r.Post("/servers/{id}/sync-from-current", s.syncServerFromCurrent)
-			r.Post("/servers/{id}/sync-reapply", s.reapplySyncHandler)        // v2.38.0
-			r.Post("/servers/{id}/sync-hold/clear", s.clearSyncHoldHandler)   // v2.38.0
-			r.Post("/servers/{id}/sync-error/clear", s.clearSyncErrorHandler) // v2.42.1
+			r.Post("/servers/{id}/sync-reapply", s.reapplySyncHandler)              // v2.38.0
+			r.Post("/servers/{id}/sync-hold/clear", s.clearSyncHoldHandler)         // v2.38.0
+			r.Post("/servers/{id}/sync-error/clear", s.clearSyncErrorHandler)       // v2.42.1
+			r.Post("/servers/{id}/guarded-transport", s.setGuardedTransportHandler) // T-1011
 			r.Post("/servers/{id}/delete", s.deleteServer)
 			r.Post("/servers/{id}/pending-deletions/retry", s.retryFleetPendingDeletions)    // v2.59.0 (issue #120)
 			r.Post("/servers/{id}/pending-deletions/discard", s.discardFleetPendingDeletion) // v2.59.0 (issue #120)
@@ -1344,6 +1351,14 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, name string, dat
 				}
 			}
 			data["SyncErrors"] = errs
+		}
+	}
+	// T-0976: non-admin routes the last sync left out because their
+	// upstream connections cannot be checked — layout banner, each viewer
+	// sees only their own routes unless they are an administrator.
+	if _, ok := data["SyncWarnings"]; !ok && r != nil {
+		if servers, ok := data["Servers"].([]models.CaddyServer); ok && len(servers) > 0 {
+			data["SyncWarnings"] = s.activeSyncWarnings(servers, s.currentUser(r))
 		}
 	}
 	if _, ok := data["CurrentServer"]; !ok {

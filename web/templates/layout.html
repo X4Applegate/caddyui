@@ -750,6 +750,16 @@ if ('serviceWorker' in navigator) {
             </div>
           </div>
           {{end}}
+          {{/* T-0976: non-admin routes the last sync left out because the Caddy checks every upstream connection and these cannot be checked — owners see their own, administrators all */}}
+          {{range .SyncWarnings}}
+          <div class="mb-4 rounded-xl border border-amber-300 bg-amber-50 px-5 py-4 text-sm text-amber-900" role="status" data-sync-warning="{{.ServerID}}">
+            <div class="font-semibold">Not deployed on {{.ServerName}}: {{len .Skipped}} route{{if ne (len .Skipped) 1}}s{{end}} whose upstream connections cannot be checked.</div>
+            <ul class="text-xs mt-1 list-disc pl-5 space-y-0.5">
+              {{range .Skipped}}<li><span class="font-mono break-all">{{.What}}</span> — {{.Why}}</li>{{end}}
+            </ul>
+            <div class="text-xs mt-2 text-amber-800">This Caddy checks every upstream connection of a non-administrator route against internal addresses (DNS rebinding). PROXY protocol to the upstream, HTTP/3 to the upstream, an upstream TLS server name taken from the request, and transports other than <code>http</code> cannot be checked, so routes using them are left out. Remove that setting and save, or ask an administrator. This notice clears once a sync deploys every route. · {{fmtIn .At "2006-01-02 15:04:05"}}</div>
+          </div>
+          {{end}}
           {{block "content" .}}{{end}}
         </div>
       </main>

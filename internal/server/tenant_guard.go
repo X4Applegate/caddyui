@@ -82,9 +82,15 @@ var extraBlockedIPs = []net.IP{
 }
 
 func extraBlockedIP(ip net.IP) bool {
+	v4s := embeddedIPv4s(ip) // T-0976: NAT64 / SIIT / 6to4 / IPv4-compatible forms
 	for _, b := range extraBlockedIPs {
 		if b.Equal(ip) {
 			return true
+		}
+		for _, v4 := range v4s {
+			if b.Equal(v4) {
+				return true
+			}
 		}
 	}
 	return false
@@ -883,6 +889,12 @@ func (s *Server) sanitizeTenantRouteState(g *tenantGuard, owner sql.NullInt64, w
 		// values, so it is not written to the log; the owner sees the full
 		// reason as a form error when saving the resource.
 		log.Printf("caddy sync: %s: route skipped, not allowed for a non-admin owner", what)
+		return nil, false, tenantStateSkipped, true
+	}
+	// T-0976: when the sync's target Caddy has the guarded transport module,
+	// every upstream dial of this route is checked against the deny set.
+	route, ok = s.applyGuardedTransport(owner, what, route)
+	if !ok {
 		return nil, false, tenantStateSkipped, true
 	}
 	return route, true, strings.Join(altered, ", "), true

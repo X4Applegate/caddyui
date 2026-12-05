@@ -211,6 +211,7 @@ func (s *Server) previewLayer4Validate(serverID int64, p *models.Layer4Proxy) st
 	}
 	applyLayer4App(proposed, app)
 	s.applyLayer4ListenerWrappers(proposed, serverID, proxies) // v2.61.0 (issue #126)
+	s.scrubGuardedTransport(serverID, cl, proposed)            // T-1011
 	// Applies the config when Caddy accepts it (T-0965).
 	if err := cl.LoadConfig(proposed); err != nil {
 		return "Caddy rejected this layer4 proxy: " + err.Error() + " (Layer4 needs a Caddy build with the caddy-l4 module, such as applegater/caddyui-caddy.)"

@@ -1,0 +1,219 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package caddy
+
+import (
+	"regexp"
+	"slices"
+	"strings"
+)
+
+// GuardedTransportProtocol is the reverse_proxy transport CaddyUI emits for
+// routes owned by a non-admin when the target Caddy has the module
+// (caddymodules/guardedtransport, T-0976). It is the stock `http` transport
+// plus a dial-time check of the connected peer address, which closes the DNS
+// rebinding gap the save-time upstream guard cannot.
+const GuardedTransportProtocol = "caddyui_guarded"
+
+// guardedTransportProbeCaddyfile adapts only when the guarded transport module
+// is compiled in. Kept in step with probeCaddyfile in the module's tests.
+const guardedTransportProbeCaddyfile = ":65531 {\n\treverse_proxy 127.0.0.1:65532 {\n\t\ttransport caddyui_guarded {\n\t\t\tdial_timeout 1s\n\t\t}\n\t}\n}\n"
+
+// HasGuardedTransportModule reports whether this Caddy has the
+// http.reverse_proxy.transport.caddyui_guarded module. Like HasWAFModule it
+// asks /adapt, which never applies anything. known is false when Caddy could
+// not be asked (or answered something unexpected).
+func (c *Client) HasGuardedTransportModule() (present, known bool) {
+	if c == nil {
+		return false, false
+	}
+	_, err := c.Adapt(guardedTransportProbeCaddyfile)
+	if err == nil {
+		return true, true
+	}
+	if IsGuardedTransportMissingError(err.Error()) {
+		return false, true
+	}
+	return false, false
+}
+
+// guardedModuleMissingRe matches Caddy's own words for an unregistered
+// module, naming exactly the guarded transport's full module id (not a
+// longer id that starts with it).
+var guardedModuleMissingRe = regexp.MustCompile(`(?:unknown module|module not registered): http\.reverse_proxy\.transport\.caddyui_guarded(?:[^A-Za-z0-9_.]|$)`)
+
+// IsGuardedTransportMissingError reports whether an adapt or load error says
+// the guarded transport module is not registered in that Caddy. Caddy copies
+// route text into its errors, so for a /load this is only a hint: the module
+// probe decides (server.guardedLoadError).
+func IsGuardedTransportMissingError(msg string) bool {
+	return guardedModuleMissingRe.MatchString(msg)
+}
+
+// The reasons ApplyGuardedTransport returns: CaddyUI's own fixed sentences,
+// so they can be shown to the route's owner and to administrators as they
+// are (GuardSkipReasons). None carries any of the route's text.
+const (
+	GuardSkipUnreadableTransport = "its upstream transport cannot be read"
+	GuardSkipOtherTransport      = "an upstream transport other than http cannot be checked for DNS rebinding"
+	GuardSkipProxyProtocol       = "PROXY protocol to the upstream cannot be checked for DNS rebinding"
+	GuardSkipPlaceholderSNI      = "a placeholder upstream TLS server name cannot be checked for DNS rebinding"
+	GuardSkipHTTP3               = "HTTP/3 to the upstream cannot be checked for DNS rebinding"
+	// GuardSkipGeneric replaces, when shown, any stored reason that is not
+	// one of the above (a record written by an earlier build).
+	GuardSkipGeneric = "its upstream connections cannot be checked for DNS rebinding"
+)
+
+// GuardSkipReasons is every reason ApplyGuardedTransport can return.
+var GuardSkipReasons = []string{GuardSkipUnreadableTransport, GuardSkipOtherTransport, GuardSkipProxyProtocol, GuardSkipPlaceholderSNI, GuardSkipHTTP3}
+
+// ApplyGuardedTransport rewrites every reverse_proxy handler in route — at
+// any depth: subroutes, handle_response routes — to the guarded transport,
+// with denyCIDRs as its deny_cidrs. route must be plain JSON data
+// (map[string]any / []any), as a jsonRoundTrip leaves it; it is changed in
+// place.
+//
+// It returns a non-empty reason when a reverse_proxy in route uses a setting
+// the guarded transport refuses to provision (proxy_protocol, a placeholder in
+// the upstream TLS server name, HTTP/3) or a transport other than `http`.
+// Those dials would not be checked, so the caller must not deploy the route:
+// emitting it guarded would fail the whole config load, and emitting it
+// unguarded would let any non-admin opt out of the check.
+func ApplyGuardedTransport(route any, denyCIDRs []string) string {
+	var why string
+	walkReverseProxies(route, func(h map[string]any) {
+		if why != "" {
+			return
+		}
+		why = guardReverseProxy(h, denyCIDRs)
+	})
+	return why
+}
+
+func guardReverseProxy(h map[string]any, denyCIDRs []string) string {
+	tr, _ := h["transport"].(map[string]any)
+	if tr == nil {
+		if _, present := h["transport"]; present && h["transport"] != nil {
+			return GuardSkipUnreadableTransport
+		}
+		tr = map[string]any{"protocol": "http"}
+	}
+	proto, _ := tr["protocol"].(string)
+	if proto != "http" && proto != GuardedTransportProtocol {
+		// T-0976 review round 2 (F4): never the route's own text (proto
+		// is tenant-written and the reason is shown in a banner).
+		return GuardSkipOtherTransport
+	}
+	if pp, _ := tr["proxy_protocol"].(string); pp != "" {
+		return GuardSkipProxyProtocol
+	}
+	if tlsCfg, ok := tr["tls"].(map[string]any); ok {
+		if sn, _ := tlsCfg["server_name"].(string); strings.Contains(sn, "{") {
+			return GuardSkipPlaceholderSNI
+		}
+	}
+	if vs, ok := tr["versions"].([]any); ok {
+		for _, v := range vs {
+			if s, _ := v.(string); s == "3" {
+				return GuardSkipHTTP3
+			}
+		}
+	}
+	tr["protocol"] = GuardedTransportProtocol
+	if len(denyCIDRs) > 0 {
+		d := make([]any, 0, len(denyCIDRs))
+		for _, c := range denyCIDRs {
+			d = append(d, c)
+		}
+		tr["deny_cidrs"] = d
+	} else {
+		delete(tr, "deny_cidrs")
+	}
+	h["transport"] = tr
+	return ""
+}
+
+// walkReverseProxies calls fn for every map in v whose handler is
+// reverse_proxy.
+func walkReverseProxies(v any, fn func(map[string]any)) {
+	switch t := v.(type) {
+	case map[string]any:
+		if hn, _ := t["handler"].(string); hn == "reverse_proxy" {
+			fn(t)
+		}
+		keys := make([]string, 0, len(t))
+		for k := range t {
+			keys = append(keys, k)
+		}
+		slices.Sort(keys) // deterministic order for the first reason reported
+		for _, k := range keys {
+			walkReverseProxies(t[k], fn)
+		}
+	case []any:
+		for _, e := range t {
+			walkReverseProxies(e, fn)
+		}
+	}
+}
+
+// StripGuardedTransport puts every reverse_proxy transport in v that uses the
+// guarded transport — anywhere in the config, not only CaddyUI's own routes —
+// back on the stock `http` transport, dropping the guarded-only deny_cidrs,
+// so a stock Caddy (without the module) can load the result, also from its
+// autosave.json at the next start (T-1011). v is changed in place; it returns
+// how many transports it changed.
+func StripGuardedTransport(v any) int {
+	n := 0
+	var walk func(any)
+	walk = func(v any) {
+		switch t := v.(type) {
+		case map[string]any:
+			if tr, ok := t["transport"].(map[string]any); ok {
+				if p, _ := tr["protocol"].(string); p == GuardedTransportProtocol {
+					tr["protocol"] = "http"
+					delete(tr, "deny_cidrs")
+					n++
+				}
+			}
+			for _, e := range t {
+				walk(e)
+			}
+		case []any:
+			for _, e := range t {
+				walk(e)
+			}
+		}
+	}
+	walk(v)
+	return n
+}
+
+// ReferencesGuardedTransport reports whether any reverse_proxy transport in v
+// still uses the guarded transport.
+func ReferencesGuardedTransport(v any) bool {
+	found := false
+	var walk func(any)
+	walk = func(v any) {
+		if found {
+			return
+		}
+		switch t := v.(type) {
+		case map[string]any:
+			if tr, ok := t["transport"].(map[string]any); ok {
+				if p, _ := tr["protocol"].(string); p == GuardedTransportProtocol {
+					found = true
+					return
+				}
+			}
+			for _, e := range t {
+				walk(e)
+			}
+		case []any:
+			for _, e := range t {
+				walk(e)
+			}
+		}
+	}
+	walk(v)
+	return found
+}
