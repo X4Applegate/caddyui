@@ -48,11 +48,14 @@ func TestCELTenantProblem(t *testing.T) {
 		"[1].all(x, file('/x'))", "path(['/a'].map(x, x))", "size('a') == 1", "host('a', x)",
 		"ph(req, 'a').startsWith(ph(req, 'b'))",
 		// T-1034: ph() names outside http.* and its shorthands
-		"ph(req, 'secrets.db') == 'a'", "{system.hostname} == 'a'", "{time.now} == 'a'", "ph(req, 'header.') == 'a'",
+		"ph(req, 'secrets.db') == 'a'", "{system.hostname} == 'a'", "ph(req, 'header.') == 'a'",
 		// T-1034: value methods need an allowed target and no arguments
 		"ph(req, 'secrets.x').lowerAscii() == 'a'", "{env.X}.trim() == 'a'", "file('/x').size() == 1",
 		"{path}.lowerAscii('x') == 'a'", "{path}.lowerAscii()", `'\{env.X}'.upperAscii() == 'a'`,
 		"host({host}.lowerAscii())",
+		// T-1034 review: a method on a shorthand is null at run time (500 on every request)
+		"{header.X}.upperAscii() == 'A'", "{path}.trim().size() > 1", "{query.q}.lowerAscii().startsWith('a')",
+		"{time.now}.lowerAscii() == 'a'",
 	}
 	allowed := []string{
 		"path('/file')", `header({'X-File': 'file'})`, "'''file('/x')'''", "path('/ph')",
@@ -63,8 +66,9 @@ func TestCELTenantProblem(t *testing.T) {
 		"query({'a': ['b', 'c']}) && vars({'k': 'v'})", "header_regexp('X', '^a$') && remote_ip('10.0.0.0/8')",
 		"{path}.startsWith('/api') && {method} in ['GET', 'HEAD']", "ph(req, 'http.request.host') != 'x'",
 		// T-1034: string-extension methods and shorthands
-		"{http.request.header.X}.lowerAscii() == 'a'", "{header.X}.upperAscii() == 'A'",
-		"{path}.trim().size() > 1", "{query.q}.lowerAscii().startsWith('a')", "{vars.k} == 'v'",
+		"{http.request.header.X}.lowerAscii() == 'a'", "{http.request.header.X}.upperAscii() == 'A'",
+		"{http.request.uri.path}.trim().size() > 1", "{http.request.uri.query.q}.lowerAscii().startsWith('a')", "{vars.k} == 'v'",
+		"{path} == '/b'", "{time.now} == 'a'", "'AbC'.lowerAscii() == 'abc'",
 		"ph(req, 'client_ip') == '1.2.3.4'",
 	}
 	for _, e := range refused {

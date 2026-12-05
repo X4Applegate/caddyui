@@ -19,13 +19,18 @@ import (
 //
 //   - Caddy's matcher shorthands (host, path, header, ...), every argument a
 //     string literal or a list/map of string literals;
-//   - ph(req, "<literal>") for an http.* placeholder or a Caddyfile
-//     shorthand of one ({path}, {header.X}, ...) — an allowlist, so a
-//     future global placeholder provider cannot be read (T-1034);
+//   - ph(req, "<literal>") for an http.* or time.* placeholder or a
+//     Caddyfile shorthand of an http.* one ({path}, {header.X}, ...). This
+//     list covers expressions only: other route strings (vars keys,
+//     headers) are held to the general env./file. check, so it is not a
+//     complete barrier against future global placeholders (T-1034);
 //   - &&, ||, !, comparisons and `in` between those, startsWith /
 //     endsWith / contains / matches with a literal argument, and the
-//     argument-free string-extension methods lowerAscii / upperAscii /
-//     trim / size on any allowed value (T-1034).
+//     argument-free methods lowerAscii / upperAscii / trim (cel-go string
+//     extension) and size (CEL built-in) on a literal or on a full http.*
+//     placeholder (T-1034). Not on a shorthand: CaddyUI stores JSON, and
+//     Caddy expands shorthands only in a Caddyfile, so ph(req, "path") is
+//     null at run time and a method on it makes every request a 500.
 //
 // Every string literal is checked after CEL decodes it, so escapes (\x,
 // \u, octal) cannot hide a placeholder, and nothing can build a matcher
@@ -58,11 +63,16 @@ var celCompareOps = map[string]bool{
 
 var celStringMethods = map[string]bool{"startsWith": true, "endsWith": true, "contains": true, "matches": true}
 
-// celValueMethods are argument-free cel-go string-extension methods (Caddy
-// loads ext.Strings()) whose result is a value like their target (T-1034).
+// celValueMethods are argument-free methods whose result is a value like
+// their target: lowerAscii / upperAscii / trim from cel-go's string
+// extension (Caddy loads ext.Strings()) and CEL's built-in size (T-1034).
 var celValueMethods = map[string]bool{"lowerAscii": true, "upperAscii": true, "trim": true, "size": true}
 
-const tenantCELPhNameReason = "ph() in a non-admin expression may only read http.* placeholders (or their Caddyfile shorthands)"
+const tenantCELPhNameReason = "ph() in a non-admin expression may only read http.* or time.* placeholders (or their Caddyfile shorthands)"
+
+// tenantCELMethodTargetReason is refused for a value method on anything but
+// a literal or a full http.* placeholder.
+const tenantCELMethodTargetReason = "a value method in a non-admin expression needs the full placeholder name, e.g. {http.request.uri.path} instead of {path}"
 
 // celShorthandNames are Caddy's Caddyfile placeholder shorthands that
 // expand to an http.* placeholder (httpcaddyfile/shorthands.go).
@@ -89,7 +99,8 @@ var celShorthandPrefixes = []string{
 // celPhNameAllowed reports whether a ph() name is an http.* placeholder or
 // a shorthand of one.
 func celPhNameAllowed(name string) bool {
-	if strings.HasPrefix(name, "http.") || celShorthandNames[name] {
+	// time.* holds clock values only; v2.69.x tenant rows already use it.
+	if strings.HasPrefix(name, "http.") || strings.HasPrefix(name, "time.") || celShorthandNames[name] {
 		return true
 	}
 	for _, p := range celShorthandPrefixes {
@@ -187,11 +198,32 @@ func celValueProblem(e ast.Expr) string {
 			return celPhProblem(c)
 		}
 		if c.IsMemberFunction() && celValueMethods[c.FunctionName()] && len(c.Args()) == 0 {
-			return celValueProblem(c.Target())
+			if why := celValueProblem(c.Target()); why != "" {
+				return why
+			}
+			return celMethodTargetProblem(c.Target())
 		}
 		return celCallReason(c.FunctionName())
 	}
 	return celLiteralProblem(e)
+}
+
+// celMethodTargetProblem allows a value method on a literal, on another
+// value method, or on ph() of a full http.* placeholder.
+func celMethodTargetProblem(e ast.Expr) string {
+	if e.Kind() != ast.CallKind {
+		return ""
+	}
+	c := e.AsCall()
+	if c.IsMemberFunction() && celValueMethods[c.FunctionName()] {
+		return celMethodTargetProblem(c.Target())
+	}
+	if !c.IsMemberFunction() && c.FunctionName() == "ph" && len(c.Args()) == 2 && c.Args()[1].Kind() == ast.LiteralKind {
+		if name, ok := c.Args()[1].AsLiteral().(types.String); ok && strings.HasPrefix(string(name), "http.") {
+			return ""
+		}
+	}
+	return tenantCELMethodTargetReason
 }
 
 // celPhProblem allows ph(req, "<name>") with a literal, safe name.
