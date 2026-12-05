@@ -33,6 +33,20 @@ jobs:
             exit 1
           fi
 
+      # T-1089: TestRequestMatcherSetFieldsMatchCaddySource compares
+      # CaddyUI's list of request-matcher fields with the source of Caddy and
+      # of the http plugins Dockerfile.caddy builds, read from the module
+      # cache. Nothing else puts the plugins there, so it used to skip here.
+      # This step runs it with CADDYUI_FETCH_CADDY_SOURCES=1: it reads the
+      # pins from Dockerfile.caddy and `go mod download`s exactly those
+      # versions (go.mod is not changed), so a pin bump needs no edit here.
+      # In the full run below (CI=true) the test fails instead of skipping
+      # when a source is missing.
+      - name: Download the Caddy image's plugin sources for the matcher drift test
+        env:
+          CADDYUI_FETCH_CADDY_SOURCES: "1"
+        run: go test ./internal/server -run '^TestRequestMatcherSetFieldsMatchCaddySource$' -count=1 -v
+
       - name: Run tests
         run: go test ./...
 
