@@ -1944,6 +1944,8 @@ type certView struct {
 	ExpirySource  string
 	Probe         *liveCertificateInfo
 	ServedDiffers bool
+	// T-1013: CA certificates in the chain with an ECDSA P-256 key.
+	P256CAs []string
 }
 
 type autoDomainView struct {

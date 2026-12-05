@@ -282,6 +282,12 @@ updateFleetPushVisibility();
         detail.textContent = 'Probe SNI: ' + row.probe_name;
       }
       left.appendChild(detail);
+      if (row.p256_ca_warning) { // T-1013
+        var warn = document.createElement('div');
+        warn.className = 'text-xs text-amber-700 mt-0.5';
+        warn.textContent = row.p256_ca_warning + ' (' + (row.p256_cas || []).join(', ') + ')';
+        left.appendChild(warn);
+      }
       var badge = document.createElement('span');
       badge.className = 'inline-flex self-start px-2 py-0.5 rounded-full text-xs font-medium ' + colorFor(row.status);
       badge.textContent = labelFor(row);
