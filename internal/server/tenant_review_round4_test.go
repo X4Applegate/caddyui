@@ -85,9 +85,12 @@ func TestHeldRouteDoesNotUseTheBudget(t *testing.T) {
 	_, _ = models.CreateRawRoute(e.db, 1, e.ids["bob"], &models.RawRoute{Label: "bob", JSONData: claimRoute("taken.example.test", "10.0.0.7:80"), Enabled: true})
 	// Stored before the rules: a route held for its host, with 16 ports...
 	_, _ = models.CreateRawRoute(e.db, 1, e.ids["alice"], &models.RawRoute{Label: "held", JSONData: claimRoute("taken.example.test", "203.0.113.9:80"),
-		Listen: `[":40000-40015"]`, Enabled: true})
+		Listen: `[":21000-21015"]`, Enabled: true})
 	// ...and four legitimate routes that use the whole budget of 64.
-	for i, l := range []string{`[":41000-41015"]`, `[":41016-41031"]`, `[":41032-41047"]`, `[":41048-41063"]`} {
+	// Ports stay below 32768: the fake Caddy admin URL is an httptest port
+	// from the ephemeral range, and reservedListenPorts reserves it, so a
+	// range in there could collide with it and hold a route (T-1047).
+	for i, l := range []string{`[":21100-21115"]`, `[":21116-21131"]`, `[":21132-21147"]`, `[":21148-21163"]`} {
 		_, _ = models.CreateRawRoute(e.db, 1, e.ids["alice"], &models.RawRoute{Label: "ok", JSONData: claimRoute(fmt.Sprintf("ok%d.alice.test", i), "203.0.113.9:80"), Listen: l, Enabled: true})
 	}
 	_, _, raws, _, _ := e.s.serverResources(1)

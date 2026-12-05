@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -221,7 +222,8 @@ func TestCaddyfileImportArgumentsFindsQuotedImports(t *testing.T) {
 // made an absolute wall-clock budget here flaky (T-0955).
 func fastestOf(f func()) time.Duration {
 	best := time.Duration(1<<63 - 1)
-	for i := 0; i < 3; i++ {
+	for i := 0; i < 5; i++ {
+		runtime.GC()
 		start := time.Now()
 		f()
 		if d := time.Since(start); d < best {
@@ -231,10 +233,12 @@ func fastestOf(f func()) time.Duration {
 	return best
 }
 
-// assertLinear fails when growing the input 4x grows the run time by more than
-// 10x. Linear work grows ~4x and the quadratic shapes this guards against grow
-// ~16x. The baseline is floored at 2 ms so a very fast small run cannot turn
-// timer granularity into a failure.
+// assertLinear fails when growing the input 8x grows the run time by more than
+// 24x. Linear work grows ~8x and the quadratic shapes this guards against grow
+// ~64x, so the limit leaves 3x headroom for CI noise on either side (the old
+// 4x input / 10x limit sat at 2.5x and flaked at exactly 10.0x, T-1047). Each
+// side is the fastest of five runs after a GC, and the baseline is floored at
+// 2 ms so timer granularity cannot turn into a failure.
 func assertLinear(t *testing.T, what string, small, big func()) {
 	t.Helper()
 	ds, db := fastestOf(small), fastestOf(big)
@@ -242,9 +246,9 @@ func assertLinear(t *testing.T, what string, small, big func()) {
 	if base < 2*time.Millisecond {
 		base = 2 * time.Millisecond
 	}
-	t.Logf("%s: %v for 1x, %v for 4x (%.1fx)", what, ds, db, float64(db)/float64(ds))
-	if db > 10*base {
-		t.Errorf("%s does not scale linearly: 4x the input took %v vs %v (%.1fx, want <= 10x)",
+	t.Logf("%s: %v for 1x, %v for 8x (%.1fx)", what, ds, db, float64(db)/float64(ds))
+	if db > 24*base {
+		t.Errorf("%s does not scale linearly: 8x the input took %v vs %v (%.1fx, want <= 24x)",
 			what, db, ds, float64(db)/float64(ds))
 	}
 }
@@ -257,8 +261,8 @@ func TestCaddyfileIndentIsLinear(t *testing.T) {
 		}
 		return b.String()
 	}
-	small, big := lines(10000), lines(40000)
-	if want := strings.Repeat("\theader X-A \"a\nb\"\n", 40000); caddyfileIndent(big, "\t", false) != want {
+	small, big := lines(10000), lines(80000)
+	if want := strings.Repeat("\theader X-A \"a\nb\"\n", 80000); caddyfileIndent(big, "\t", false) != want {
 		t.Errorf("the indented text changed a quoted string")
 	}
 	assertLinear(t, "indenting a quoted-string Caddyfile",
