@@ -439,7 +439,24 @@ func TestSyncHoldsStoredNamesCaddyRefuses(t *testing.T) {
 		{"invalid punycode raw", nil, nil, pickRaw(raws, badRaw)},
 		{"repeated raw", nil, nil, pickRaw(raws, dupRaw)},
 	} {
-		err := validate(e.s.buildMergedRoutes(c.proxies, c.redirs, c.raws))
+		// The rows are built as an administrator's: the route builder's
+		// own non-admin check (tenantRouteViolationG, which since T-1043
+		// round 3 also refuses these names) would otherwise leave them out
+		// as well, and the control would validate an empty config.
+		for i := range c.proxies {
+			c.proxies[i].OwnerID.Valid = false
+		}
+		for i := range c.redirs {
+			c.redirs[i].OwnerID.Valid = false
+		}
+		for i := range c.raws {
+			c.raws[i].OwnerID.Valid = false
+		}
+		routes := e.s.buildMergedRoutes(c.proxies, c.redirs, c.raws)
+		if len(routes) == 0 {
+			t.Fatalf("%s: no route was built, so the control would test nothing", c.name)
+		}
+		err := validate(routes)
 		if err == nil || !(strings.Contains(err.Error(), "to ASCII") || strings.Contains(err.Error(), "repeated")) {
 			t.Errorf("%s: caddy validate without the hold = %v, want Caddy to refuse it", c.name, err)
 		}
