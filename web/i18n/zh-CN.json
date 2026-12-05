@@ -349,7 +349,7 @@
   "settings.security.trusted_proxies.label": "受信任代理 IP/CIDR",
   "settings.security.trusted_proxies.help": "每行一个或用逗号分隔。用于从 X-Forwarded-For 头中提取真实客户端 IP（例如 Cloudflare、负载均衡器）。IP 允许列表和屏蔽列表随后校验的就是这个真实地址。只列出你掌控的代理：列在这里的任何地址都可以声称自己是任意客户端地址。",
   "settings.security.client_headers.label": "客户端 IP 头",
-  "settings.security.client_headers.help": "当直连对端匹配「受信任代理 IP/CIDR」后，按顺序检查这些头。Caddy 默认使用 X-Forwarded-For；Cloudflare 用户可以把 CF-Connecting-IP 放在最前面。",
+  "settings.security.client_headers.help": "当直连对端匹配「受信任代理 IP/CIDR」后，按顺序检查这些头。Caddy 默认使用 X-Forwarded-For；Cloudflare 用户可以把 CF-Connecting-IP 放在最前面。读取 X-Forwarded-For 时，Caddy 取最右侧且不属于受信任代理的地址（即你的代理添加的那个），因此请把 Caddy 前面的每一层代理都填入「受信任代理 IP/CIDR」。",
   "settings.security.certificate_roots.label": "额外证书目录",
   "settings.security.certificate_roots.help": "每行一个绝对路径。CaddyUI 只会打开这些目录内的证书和密钥文件——用于到期时间列、查看（Inspect）和集群按值复制。Caddy 自己加载证书，因此位于这些目录之外的文件仍能正常提供服务，只是在这里会显示为无法读取。只有当你的证书挂载在非常规位置时才需要添加目录。",
   "settings.security.certificate_roots.allowed": "当前允许：",

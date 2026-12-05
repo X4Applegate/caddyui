@@ -358,7 +358,7 @@
   "settings.security.certificate_roots.allowed": "Permitidos ahora:",
   "settings.security.certificate_roots.help": "Una ruta absoluta por línea. CaddyUI solo abre archivos de certificado y de clave dentro de estos directorios: para la columna de caducidad, para Inspeccionar y para la copia entre servidores por valor. Caddy carga los certificados por su cuenta, así que un archivo fuera de ellos se sirve con normalidad; solo aparece como ilegible aquí. Añade un directorio únicamente si tus certificados están montados en un sitio poco habitual.",
   "settings.security.certificate_roots.label": "Directorios de certificados adicionales",
-  "settings.security.client_headers.help": "Se comprueban en orden después de que el par directo coincida con las IP/CIDR de proxies de confianza. Caddy usa X-Forwarded-For por defecto; los usuarios de Cloudflare pueden poner CF-Connecting-IP primero.",
+  "settings.security.client_headers.help": "Se comprueban en orden después de que el par directo coincida con las IP/CIDR de proxies de confianza. Caddy usa X-Forwarded-For por defecto; los usuarios de Cloudflare pueden poner CF-Connecting-IP primero. Cuando se lee X-Forwarded-For, Caddy toma la dirección más a la derecha que no sea un proxy de confianza (la que añadió tu proxy), así que incluye en las IP/CIDR de proxies de confianza todos los proxies que haya delante de Caddy.",
   "settings.security.client_headers.label": "Cabeceras de IP del cliente",
   "settings.security.disable_http3.help": "Restringe Caddy a HTTP/1.1 y HTTP/2. Corrige los errores de \"proxy mismatch\" o de certificado en clientes Android antiguos (Bitwarden, Chrome). Requiere recargar Caddy para que surta efecto.",
   "settings.security.disable_http3.label": "Desactivar HTTP/3 (QUIC)",
