@@ -562,16 +562,21 @@ func TestTenantPerHostRateLimitLimited(t *testing.T) {
 	if n, ev := countHosts("ok.alice.test"); n != 1 || ev != 10000 {
 		t.Errorf("alice's host with 10000: stored %d, events %d", n, ev)
 	}
+	// T-1091: an administrator's form is held to caddy.MaxRateLimitEvents.
 	e.do(t, "admin", http.MethodPost, "/proxy-hosts", form("big.example.test", "1000000"))
-	if n, ev := countHosts("big.example.test"); n != 1 || ev != 1000000 {
-		t.Errorf("the administrator's host with 1000000: stored %d, events %d (administrators keep the form's limit)", n, ev)
+	if n, ev := countHosts("big.example.test"); n != 1 || ev != caddy.MaxRateLimitEvents {
+		t.Errorf("the administrator's host with 1000000: stored %d, events %d, want %d", n, ev, caddy.MaxRateLimitEvents)
+	}
+	e.do(t, "admin", http.MethodPost, "/proxy-hosts", form("mid.example.test", "50000"))
+	if n, ev := countHosts("mid.example.test"); n != 1 || ev != 50000 {
+		t.Errorf("the administrator's host with 50000: stored %d, events %d (administrators keep more than a non-admin)", n, ev)
 	}
 	// The form's own field says so.
 	if rec := e.do(t, "alice", http.MethodGet, "/proxy-hosts/new", nil); !strings.Contains(rec.Body.String(), `name="rate_limit_events" min="1" max="10000"`) {
 		t.Error("alice's form does not limit the field to 10000")
 	}
-	if rec := e.do(t, "admin", http.MethodGet, "/proxy-hosts/new", nil); !strings.Contains(rec.Body.String(), `name="rate_limit_events" min="1" max="1000000"`) {
-		t.Error("the administrator's form does not keep 1000000")
+	if rec := e.do(t, "admin", http.MethodGet, "/proxy-hosts/new", nil); !strings.Contains(rec.Body.String(), `name="rate_limit_events" min="1" max="100000"`) {
+		t.Error("the administrator's form does not limit the field to 100000 (T-1091)")
 	}
 	// The common save check (API, import, clone, AI tool).
 	p := &models.ProxyHost{Domains: "api.alice.test", ForwardScheme: "http", ForwardHost: "203.0.113.9", ForwardPort: 80, Enabled: true,
@@ -586,7 +591,12 @@ func TestTenantPerHostRateLimitLimited(t *testing.T) {
 	}
 
 	// Stored rows: alice's is deployed with 10000 (and 24h), not held;
-	// the administrator's keeps 1000000.
+	// the administrator's, stored with 1000000, is deployed with
+	// caddy.MaxRateLimitEvents (T-1091).
+	if _, err := models.CreateProxyHost(e.db, 1, e.ids["admin"], &models.ProxyHost{Domains: "stored.example.test", ForwardScheme: "http", ForwardHost: "203.0.113.72", ForwardPort: 80, Enabled: true,
+		RateLimitEnabled: true, RateLimitEvents: 1000000, RateLimitWindowSec: 60}); err != nil {
+		t.Fatal(err)
+	}
 	aliceBig, err := models.CreateProxyHost(e.db, 1, alice.Int64, &models.ProxyHost{Domains: "stored.alice.test", ForwardScheme: "http", ForwardHost: "203.0.113.71", ForwardPort: 80, Enabled: true,
 		RateLimitEnabled: true, RateLimitEvents: 1000000, RateLimitWindowSec: 200000})
 	if err != nil {
@@ -604,14 +614,18 @@ func TestTenantPerHostRateLimitLimited(t *testing.T) {
 	if !strings.Contains(string(b), `"window":"86400s"`) {
 		t.Errorf("alice's stored host with a 200000 s window is not deployed with 86400s")
 	}
-	adminZone := ""
+	adminZones := 0
 	for name, ev := range got {
-		if !strings.HasPrefix(name, "caddyui_t") && ev == 1000000 {
-			adminZone = name
+		if strings.HasPrefix(name, "caddyui_t") {
+			continue
+		}
+		adminZones++
+		if ev > caddy.MaxRateLimitEvents {
+			t.Errorf("an administrator's zone %s is deployed with %v, over %d", name, ev, caddy.MaxRateLimitEvents)
 		}
 	}
-	if adminZone == "" {
-		t.Errorf("the administrator's host is not deployed with 1000000 (zones %v)", got)
+	if adminZones == 0 {
+		t.Errorf("no administrator's host is deployed (zones %v)", got)
 	}
 	if msg, ok := caddyValidateRoutes(t, routes); ok && msg != "" {
 		t.Errorf("caddy validate of what is deployed: %s", msg)
