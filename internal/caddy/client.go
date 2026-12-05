@@ -602,7 +602,7 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 				cookiePolicy["max_age"] = fmt.Sprintf("%ds", p.LBCookieMaxAgeSec)
 			}
 			policyMap = cookiePolicy
-		} else if p.LBPolicy != "" {
+		} else if LBPolicyOK(p.LBPolicy) { // T-1010: an unknown policy is left out
 			// T-0980: Caddy's module is random_choose; random_choice made Caddy
 			// refuse the config. Accept the old spelling.
 			policy := caddyLBPolicy(p.LBPolicy)
@@ -689,7 +689,7 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 		// Caddy refuse the whole server config. No effect.
 		_ = p.UpstreamTLSMinVersion
 		// v2.9.59: upstream_tls_ca_pem_file — custom CA bundle for upstream TLS verification.
-		if p.UpstreamTLSCAPEMFile != "" {
+		if pemPathOK(p.UpstreamTLSCAPEMFile) { // T-1010
 			tlsCfg, _ := transport["tls"].(map[string]any)
 			if tlsCfg == nil {
 				tlsCfg = map[string]any{}
@@ -698,19 +698,18 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 			transport["tls"] = tlsCfg
 		}
 		// v2.9.86/87: mutual TLS client certificate for upstream connections.
-		if p.UpstreamTLSClientCertFile != "" {
+		// T-1010: Caddy needs both files; a pair with a bad path is left out.
+		if pemPathOK(p.UpstreamTLSClientCertFile) && pemPathOK(p.UpstreamTLSClientKeyFile) {
 			tlsCfg, _ := transport["tls"].(map[string]any)
 			if tlsCfg == nil {
 				tlsCfg = map[string]any{}
 			}
 			tlsCfg["client_certificate_file"] = p.UpstreamTLSClientCertFile
-			if p.UpstreamTLSClientKeyFile != "" {
-				tlsCfg["client_certificate_key_file"] = p.UpstreamTLSClientKeyFile
-			}
+			tlsCfg["client_certificate_key_file"] = p.UpstreamTLSClientKeyFile
 			transport["tls"] = tlsCfg
 		}
 		// v2.9.95: upstream_tls_renegotiation — TLS renegotiation policy for upstream connections.
-		if p.UpstreamTLSRenegotiation != "" {
+		if caddyRenegotiation[p.UpstreamTLSRenegotiation] { // T-1010
 			tlsCfg, _ := transport["tls"].(map[string]any)
 			if tlsCfg == nil {
 				tlsCfg = map[string]any{}
@@ -724,14 +723,8 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 			if tlsCfg == nil {
 				tlsCfg = map[string]any{}
 			}
-			curves := []any{}
-			for _, c := range strings.Split(p.UpstreamTLSCurves, ",") {
-				c = strings.TrimSpace(c)
-				if c != "" {
-					curves = append(curves, c)
-				}
-			}
-			if len(curves) > 0 {
+			// T-1010: curves Caddy does not know are left out.
+			if curves := keepListed(p.UpstreamTLSCurves, caddyTLSCurves); len(curves) > 0 {
 				tlsCfg["curves"] = curves
 			}
 			transport["tls"] = tlsCfg
@@ -777,7 +770,7 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 			transport["tls"] = tlsCfg
 		}
 		// v2.9.23: forward_proxy_url — chain outbound requests through an HTTP proxy.
-		if p.ForwardProxyURL != "" {
+		if forwardProxyURLOK(p.ForwardProxyURL) { // T-1010
 			transport["forward_proxy_url"] = p.ForwardProxyURL
 		}
 		// v2.9.31: max_conn_duration — maximum lifetime of an upstream TCP connection.
@@ -840,7 +833,7 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 			transport["write_buffer_size"] = p.UpstreamWriteBufferSizeKB * 1024
 		}
 		// v2.9.94: upstream_local_addr — bind this local IP for upstream connections.
-		if p.UpstreamLocalAddr != "" {
+		if localAddrOK(p.UpstreamLocalAddr) { // T-1010
 			transport["local_address"] = p.UpstreamLocalAddr
 		}
 		reverseProxy["transport"] = transport
@@ -851,7 +844,8 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 	// Caddy refuse the whole server config. No effect.
 	_ = p.DecompressResponse
 	// v2.9.4: active upstream health check.
-	if p.HealthCheckURI != "" {
+	// T-1010: a probe URI Caddy cannot parse leaves the active check out.
+	if probeURI := healthProbeURI(p); probeURI != "" {
 		interval := p.HealthCheckIntervalSec
 		if interval <= 0 {
 			interval = 30
@@ -864,14 +858,6 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 		// probe URL. Lets you ping endpoints that expect e.g. ?token=xyz or
 		// ?check=deep without baking it into HealthCheckURI itself (which
 		// would conflate path with parameters).
-		probeURI := p.HealthCheckURI
-		if p.HealthCheckQueryParams != "" {
-			sep := "?"
-			if strings.Contains(probeURI, "?") {
-				sep = "&"
-			}
-			probeURI = probeURI + sep + strings.TrimPrefix(p.HealthCheckQueryParams, "?")
-		}
 		activeCheck := map[string]any{
 			"uri":      probeURI,
 			"interval": fmt.Sprintf("%ds", interval),
@@ -1110,14 +1096,8 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 		if transport == nil {
 			transport = map[string]any{"protocol": "http"}
 		}
-		var versions []any
-		for _, v := range strings.Split(p.UpstreamHTTPVersions, ",") {
-			v = strings.TrimSpace(v)
-			if v != "" {
-				versions = append(versions, v)
-			}
-		}
-		if len(versions) > 0 {
+		// T-1010: versions Caddy does not know are left out.
+		if versions := keepListed(p.UpstreamHTTPVersions, caddyHTTPVersions); len(versions) > 0 {
 			transport["versions"] = versions
 		}
 		reverseProxy["transport"] = transport
@@ -1438,7 +1418,8 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 	// v2.9.5: IP blocklist — deny requests from specific CIDR ranges before
 	// the allowlist check so blocklisted IPs are always rejected.
 	if p.IPBlocklist != "" {
-		if blockRanges := parseCIDRList(p.IPBlocklist); len(blockRanges) > 0 {
+		// T-1010: entries Caddy cannot parse are left out (the form refuses them).
+		if blockRanges, _ := clientIPRanges(p.IPBlocklist); len(blockRanges) > 0 {
 			handlers = append(handlers, ipBlocklistSubroute(blockRanges))
 		}
 	}
@@ -1453,10 +1434,7 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 	}
 	// Feature C: prepend IP allowlist subroute if access_list is set.
 	if p.AccessList != "" {
-		cidrList := parseCIDRList(p.AccessList)
-		if len(cidrList) > 0 {
-			handlers = append(handlers, ipAllowlistSubroute(cidrList))
-		}
+		handlers = append(handlers, accessListHandler(p.AccessList)...)
 	}
 	// v2.51.0 (issue #102): per-host rate limiting via caddy-ratelimit. Keyed by
 	// client IP (honours trusted_proxies), sliding window; excess requests get a
@@ -3278,12 +3256,12 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 		}
 		// v2.9.118: maintenance_allowed_ips — IPs/CIDRs that bypass maintenance and reach the upstream.
 		if p.MaintenanceAllowedIPs != "" {
+			// T-1010: entries Caddy cannot parse are left out; with none
+			// left, maintenance applies to everyone (fails closed).
 			var allowedRanges []any
-			for _, cidr := range strings.Split(p.MaintenanceAllowedIPs, ",") {
-				cidr = strings.TrimSpace(cidr)
-				if cidr != "" {
-					allowedRanges = append(allowedRanges, cidr)
-				}
+			ok, _ := clientIPRanges(p.MaintenanceAllowedIPs)
+			for _, cidr := range ok {
+				allowedRanges = append(allowedRanges, cidr)
 			}
 			if len(allowedRanges) > 0 {
 				handlers = append(handlers, map[string]any{
@@ -4211,14 +4189,16 @@ func BuildRedirectRoute(r models.RedirectionHost) map[string]any {
 
 	// v2.9.21: IP blocklist — deny matching IPs with 403 before the redirect fires.
 	if r.IPBlocklist != "" {
-		if blockRanges := parseCIDRList(r.IPBlocklist); len(blockRanges) > 0 {
+		if blockRanges, _ := clientIPRanges(r.IPBlocklist); len(blockRanges) > 0 {
 			handlers = append(handlers, ipBlocklistSubroute(blockRanges))
 		}
 	}
 
 	// IP allowlist: deny non-matching IPs before the redirect fires.
 	if r.AccessList != "" {
-		if allowed := parseCIDRList(r.AccessList); len(allowed) > 0 {
+		if allowed, dropped := clientIPRanges(r.AccessList); len(allowed) == 0 && dropped {
+			handlers = append(handlers, denyAllSubroute()) // T-1010: fail closed
+		} else if len(allowed) > 0 {
 			handlers = append(handlers, map[string]any{
 				"handler": "subroute",
 				"routes": []any{
@@ -5001,4 +4981,29 @@ func zstdLevel(n int) string {
 		return "better"
 	}
 	return "best"
+}
+
+// accessListHandler is the allowlist gate for a non-empty Access List. Entries
+// Caddy cannot parse are left out, which only narrows access; a list with no
+// usable entry denies everyone rather than dropping the gate (T-1010).
+func accessListHandler(raw string) []any {
+	ranges, _ := clientIPRanges(raw)
+	if len(ranges) > 0 {
+		return []any{ipAllowlistSubroute(ranges)}
+	}
+	if len(parseCIDRList(raw)) == 0 {
+		return nil // only separators: same as empty
+	}
+	return []any{denyAllSubroute()}
+}
+
+// denyAllSubroute answers every request 403.
+func denyAllSubroute() map[string]any {
+	return map[string]any{
+		"handler": "subroute",
+		"routes": []any{map[string]any{
+			"handle":   []any{denyForbidden()},
+			"terminal": true,
+		}},
+	}
 }

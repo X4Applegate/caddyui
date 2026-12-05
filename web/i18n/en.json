@@ -467,6 +467,7 @@
   "proxy_host.error.path_matcher_control": "The path matcher must not contain line breaks or other control characters.",
   "proxy_host.error.path_matcher_regexp": "The path matcher is not a valid regular expression: {error}",
   "proxy_host.error.field_regexp": "{field} is not a valid regular expression: {error}",
+  "proxy_host.error.field_value": "{field}: \"{value}\" is not a value Caddy accepts. Saving it would stop the whole server's config from loading.",
   "proxy_host.error.trusted_proxy": "Trusted Proxies: \"{value}\" is not an IP address or CIDR range (private_ranges is also accepted).",
   "settings.smtp.skip_verify_help": "Use only if your mail server uses a self-signed or untrusted certificate. Disables certificate chain validation.",
   "settings.smtp.help": "CaddyUI will send email alerts for certificate expiry and proxy upstream health changes.",

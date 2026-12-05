@@ -152,6 +152,13 @@ func (s *Server) tenantRouteViolationG(g *tenantGuard, route any) string {
 		}
 		switch t := v.(type) {
 		case map[string]any:
+			// T-1010: the file matcher and CEL file() are admin-only.
+			if m, ok := t["match"]; ok {
+				if why := matcherSetsFileProblem(m); why != "" {
+					reason = why
+					return
+				}
+			}
 			if h, _ := t["handler"].(string); h != "" {
 				if why, ok := forbiddenTenantHandlers[h]; ok {
 					reason = fmt.Sprintf("the %q handler %s and is admin-only", h, why)
@@ -288,6 +295,10 @@ func reverseProxyViolation(h map[string]any, g *tenantGuard) string {
 					return why
 				}
 			}
+		}
+		// T-1010: TLS files read from the Caddy server.
+		if why := tlsFileProblem(tr["tls"]); why != "" {
+			return why
 		}
 		// A TLS CA pool that Caddy fetches over HTTP (provider "http",
 		// also inside "lazy"): every endpoint is an address Caddy connects
@@ -883,6 +894,11 @@ func (s *Server) sanitizeTenantRouteState(g *tenantGuard, owner sql.NullInt64, w
 	if neutraliseTenantResolvers(route) {
 		log.Printf("caddy sync: %s: a custom upstream DNS resolver, not allowed for a non-admin owner, was left out", what)
 		altered = append(altered, "upstream DNS resolver")
+	}
+	// And upstream TLS file settings (T-1010).
+	if neutraliseTenantTLSFiles(route) {
+		log.Printf("caddy sync: %s: upstream TLS file settings, not allowed for a non-admin owner, were left out", what)
+		altered = append(altered, "upstream TLS files")
 	}
 	if why := s.tenantRouteViolationG(g, route); why != "" {
 		// why is derived from the route, which carries header and API-key
@@ -1948,7 +1964,16 @@ func isAdminUser(cu *models.User) bool {
 // non-admin's redirect is held to the same rules as the route it generates
 // (placeholders in the target, the rh_advanced_config JSON, ...).
 func (s *Server) validateRedirectionForUser(cu *models.User, rh *models.RedirectionHost) string {
-	if isAdminUser(cu) || rh == nil {
+	if rh == nil {
+		return ""
+	}
+	// T-1010: for every account, IP list entries Caddy would refuse (the
+	// whole server config would stop loading).
+	if pr := caddy.RedirectValueProblems(rh); len(pr) > 0 {
+		labels, values := caddy.JoinRouteValueProblems(pr)
+		return fmt.Sprintf("%s: \"%s\" is not an IP address or CIDR range Caddy accepts.", labels, values)
+	}
+	if isAdminUser(cu) {
 		return ""
 	}
 	if msg := s.certificateRefusal(cu, rh.CertificateID); msg != "" {

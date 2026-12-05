@@ -302,6 +302,10 @@ func (s *Server) apiV1CreateProxyHost(w http.ResponseWriter, r *http.Request) {
 	}
 	// SSRF guard (GHSA-r4wm-rgc5-q834): non-admins may not point an upstream at
 	// loopback/link-local/internal management addresses (e.g. the Caddy admin API).
+	if msg := s.pathMatcherError(r, ph); msg != "" { // T-1010
+		writeJSONError(w, http.StatusBadRequest, msg)
+		return
+	}
 	if msg := s.validateProxyUpstreamsForUser(cu, ph); msg != "" {
 		writeJSONError(w, http.StatusForbidden, msg)
 		return
@@ -478,6 +482,10 @@ func (s *Server) apiV1UpdateProxyHost(w http.ResponseWriter, r *http.Request) {
 	}
 	// SSRF guard (GHSA-r4wm-rgc5-q834): re-validate the merged upstreams so a
 	// non-admin can't edit an existing host to target an internal address.
+	if msg := s.pathMatcherError(r, existing); msg != "" { // T-1010
+		writeJSONError(w, http.StatusBadRequest, msg)
+		return
+	}
 	if msg := s.validateProxyUpstreamsForUser(cu, existing); msg != "" {
 		writeJSONError(w, http.StatusForbidden, msg)
 		return
