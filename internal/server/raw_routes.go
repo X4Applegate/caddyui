@@ -1469,7 +1469,7 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool) error
 	if removeCrowdSecProbeServer(proposed) { // T-0965: leftover of the old CrowdSec check
 		log.Printf("sync(server=%d): removing leftover %s server", serverID, crowdSecProbeServerName)
 	}
-	s.scrubGuardedTransport(serverID, s.caddyClient(), proposed) // T-1011
+	s.scrubGuardedTransport(serverID, s.caddyClient(), proposed, routes, httpRoutes, rawListenServers) // T-1011
 
 	// Apply the whole proposed config. This /load IS the apply: Caddy runs
 	// full provisioning and either switches to it or rejects it and changes

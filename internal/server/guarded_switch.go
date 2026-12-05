@@ -53,7 +53,10 @@ func (s *Server) guardedTransportDisabled(serverID int64) bool {
 // proposed, the whole config about to be loaded into serverID's Caddy, when
 // the switch is off for that server or its Caddy is known to lack the module.
 // Neither Caddy could load (or later resume) such a reference.
-func (s *Server) scrubGuardedTransport(serverID int64, cl *caddy.Client, proposed map[string]any) {
+// also are further values written to Caddy after the /load (the route
+// subtrees); they are usually the same maps as in proposed, but are scrubbed
+// on their own so that never has to hold (T-1011 review round 1).
+func (s *Server) scrubGuardedTransport(serverID int64, cl *caddy.Client, proposed map[string]any, also ...any) {
 	off := s.guardedTransportDisabled(serverID)
 	if !off && cl != nil {
 		if present, known := guardedTransportCached(cl.AdminURL); known && !present {
@@ -62,6 +65,16 @@ func (s *Server) scrubGuardedTransport(serverID int64, cl *caddy.Client, propose
 	}
 	if !off {
 		return
+	}
+	for _, v := range also {
+		switch t := v.(type) {
+		case map[string]map[string]any: // buildRawListenServers
+			for _, srv := range t {
+				caddy.StripGuardedTransport(srv)
+			}
+		default:
+			caddy.StripGuardedTransport(v)
+		}
 	}
 	if n := caddy.StripGuardedTransport(proposed); n > 0 {
 		log.Printf("sync(server=%d): guarded transport off: %d reverse_proxy transport(s) put back on plain http", serverID, n)

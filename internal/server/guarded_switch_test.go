@@ -293,3 +293,50 @@ func TestGuardedSwitchOffSavePreviewDeploysUnguardableRoute(t *testing.T) {
 		t.Error("preview with the switch off left the PROXY-protocol tenant route out")
 	}
 }
+
+// Review r1 bug 1: an admin Advanced route (on :443, on :80 and on its own
+// listener) that names caddyui_guarded itself must not reach Caddy with the
+// switch off — neither in the /load nor in the subtree writes that follow it.
+func TestGuardedSwitchOffScrubsAdminRawRoutesInEveryWrite(t *testing.T) {
+	f := newGuardedFixture(t, true)
+	rp := `{"handler":"reverse_proxy","transport":{"protocol":"caddyui_guarded"},"upstreams":[{"dial":"10.9.9.9:80"}]}`
+	for i, rr := range []models.RawRoute{
+		{Label: "tls", JSONData: `{"match":[{"host":["raw.example.test"]}],"handle":[` + rp + `]}`, Enabled: true},
+		{Label: "own", JSONData: `{"match":[{"host":["own.example.test"]}],"handle":[` + rp + `]}`, Enabled: true, Listen: `[":7070"]`},
+	} {
+		rr := rr
+		if _, err := models.CreateRawRoute(f.conn, f.sid, 0, &rr); err != nil {
+			t.Fatalf("raw route %d: %v", i, err)
+		}
+	}
+	if err := models.SetSetting(f.conn, guardedOffKey(f.sid), "1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.syncCaddy(f.sid, false); err != nil {
+		t.Fatal(err)
+	}
+	if pushedMention(f, "10.9.9.9:80") == 0 {
+		t.Fatal("the admin raw routes were not deployed")
+	}
+	if n := pushedMention(f, "caddyui_guarded"); n != 0 {
+		t.Errorf("%d writes to Caddy still name caddyui_guarded with the switch off", n)
+	}
+}
+
+// The subtree values are scrubbed on their own too, also when they are not
+// the maps the /load carried (review round 1).
+func TestScrubGuardedTransportAlsoValues(t *testing.T) {
+	f := newGuardedFixture(t, true)
+	if err := models.SetSetting(f.conn, guardedOffKey(f.sid), "1"); err != nil {
+		t.Fatal(err)
+	}
+	g := func() map[string]any {
+		return map[string]any{"handler": "reverse_proxy", "transport": map[string]any{"protocol": "caddyui_guarded"}}
+	}
+	routes := []any{g()}
+	listen := map[string]map[string]any{"raw_7070": {"routes": []any{g()}}}
+	f.s.scrubGuardedTransport(f.sid, f.s.caddyClient(), map[string]any{}, routes, listen)
+	if caddy.ReferencesGuardedTransport(routes) || caddy.ReferencesGuardedTransport(listen["raw_7070"]) {
+		t.Error("subtree values still use caddyui_guarded")
+	}
+}
