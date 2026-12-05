@@ -76,6 +76,15 @@ func TestManagedChainProbeFlagsACMEAndAutoHosts(t *testing.T) {
 	if _, err := s.DB.Exec(`DELETE FROM certificates`); err != nil {
 		t.Fatal(err)
 	}
+	// A second pass inside managedChainMinGap (the Refresh button) skips
+	// the chain probe and keeps the stored result.
+	if _, err := s.refreshCertificateProbes(0); err != nil {
+		t.Fatal(err)
+	}
+	if p := s.managedChainProbesFor(sid); len(p) != 3 {
+		t.Fatalf("pass inside the gap changed the stored probe: %v", p)
+	}
+	s.chainProbeAt[sid] = time.Now().Add(-managedChainMinGap - time.Second)
 	if _, err := s.refreshCertificateProbes(0); err != nil {
 		t.Fatal(err)
 	}
@@ -107,5 +116,22 @@ func TestManagedChainProbeNamesWildcard(t *testing.T) {
 	probes := map[string]managedChainResult{"caddyui-probe.wild.test": {P256CAs: []string{"CA"}}}
 	if got := managedP256CAHosts(probes, certs, nil, nil, nil); strings.Join(got, "|") != "*.wild.test" {
 		t.Fatalf("wildcard hosts = %v", got)
+	}
+}
+
+// With no node address the chain probe does not fall back to dialling the
+// user-entered name (review r1 finding 5).
+func TestManagedChainProbeNeedsNodeAddress(t *testing.T) {
+	s := newProbeTestServer(t, "")
+	s.certProbeTargetFn = nil
+	if _, err := s.DB.Exec(`UPDATE caddy_servers SET admin_url=''`); err != nil {
+		t.Fatal(err)
+	}
+	servers, _ := models.ListCaddyServers(s.DB)
+	if got := s.managedChainProbeTarget(servers[0].ID, "internal.example.test"); got != "" {
+		t.Fatalf("target = %q, want none", got)
+	}
+	if r := s.probeManagedChain(servers[0].ID, "internal.example.test"); r.Error != "no node address to probe" {
+		t.Fatalf("result = %+v", r)
 	}
 }

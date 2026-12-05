@@ -5,6 +5,7 @@ package server
 import (
 	"encoding/json"
 	"fmt"
+	"net"
 	"sort"
 	"strconv"
 	"strings"
@@ -74,10 +75,34 @@ func managedChainProbeNames(certs []models.Certificate, hosts []models.ProxyHost
 	return out
 }
 
+// managedChainMinGap is the shortest interval between two chain probe
+// passes on one server; a manual Refresh inside it skips the chain part.
+const managedChainMinGap = 5 * time.Minute
+
+// managedChainProbeTarget is the node's address on 443. Unlike custom
+// certificate probes it never falls back to dialling the host name itself:
+// these names are every user-entered domain, and CaddyUI should not open
+// outbound connections to them (review r1 finding 5).
+func (s *Server) managedChainProbeTarget(serverID int64, name string) string {
+	if s.certProbeTargetFn != nil {
+		return s.certProbeTargetFn(serverID, name)
+	}
+	host := s.caddyDialHost(serverID)
+	if host == "" {
+		return ""
+	}
+	return net.JoinHostPort(strings.Trim(host, "[]"), "443")
+}
+
 // probeManagedChain dials serverID for name and reports the P-256 CAs.
 func (s *Server) probeManagedChain(serverID int64, name string) managedChainResult {
 	res := managedChainResult{CheckedAt: time.Now().UTC()}
-	chain, err := dialCertificateChain(s.certificateProbeTarget(serverID, name), name, customCertificateProbeTimeout)
+	target := s.managedChainProbeTarget(serverID, name)
+	if target == "" {
+		res.Error = "no node address to probe"
+		return res
+	}
+	chain, err := dialCertificateChain(target, name, customCertificateProbeTimeout)
 	if err != nil {
 		res.Error = err.Error()
 		return res
@@ -96,9 +121,18 @@ func (s *Server) managedChainJobs(serverID int64) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list certificates: %w", err)
 	}
-	hosts, _ := models.ListProxyHosts(s.DB, serverID, 0, true, nil)
-	redirs, _ := models.ListRedirectionHosts(s.DB, serverID, 0, true, nil)
-	raws, _ := models.ListRawRoutes(s.DB, serverID, 0, true, nil)
+	hosts, err := models.ListProxyHosts(s.DB, serverID, 0, true, nil)
+	if err != nil {
+		return nil, fmt.Errorf("list proxy hosts: %w", err)
+	}
+	redirs, err := models.ListRedirectionHosts(s.DB, serverID, 0, true, nil)
+	if err != nil {
+		return nil, fmt.Errorf("list redirection hosts: %w", err)
+	}
+	raws, err := models.ListRawRoutes(s.DB, serverID, 0, true, nil)
+	if err != nil {
+		return nil, fmt.Errorf("list advanced routes: %w", err)
+	}
 	return managedChainProbeNames(certs, hosts, redirs, raws), nil
 }
 
@@ -148,6 +182,8 @@ func managedP256CAHosts(probes map[string]managedChainResult, certs []models.Cer
 		if c.Source != models.CertSourceManaged || len(managedChainP256(probes, managedCertificateProbeName(c))) == 0 {
 			continue
 		}
+		// One ACME certificate has one chain, so the name dialled stands
+		// for every name on it.
 		out = append(out, c.DomainList()...)
 	}
 	for _, d := range collectAutoManagedDomains(certs, nil, hosts, redirs, raws) {

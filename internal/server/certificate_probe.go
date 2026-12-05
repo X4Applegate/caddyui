@@ -345,6 +345,7 @@ func (s *Server) refreshCertificateProbes(serverID int64) (int, error) {
 	// T-1022: names of ACME-managed certificates and auto-managed domains,
 	// per managed server, for the stored chain probe.
 	chainJobs := map[int64][]string{}
+	var chainErrs []string
 	for _, srv := range servers {
 		if srv.Type != models.CaddyServerTypeManaged || (serverID != 0 && srv.ID != serverID) {
 			continue
@@ -358,9 +359,16 @@ func (s *Server) refreshCertificateProbes(serverID int64) (int, error) {
 				jobs = append(jobs, job{serverID: srv.ID, cert: c})
 			}
 		}
+		// T-1022: a DB error here skips only this server's chain probe
+		// (review r1 finding 2); a pass inside managedChainMinGap is skipped
+		// so the Refresh button cannot re-dial every host back to back.
+		if last, ok := s.chainProbeAt[srv.ID]; ok && time.Since(last) < managedChainMinGap {
+			continue
+		}
 		names, err := s.managedChainJobs(srv.ID)
 		if err != nil {
-			return 0, fmt.Errorf("%s: %w", srv.Name, err)
+			chainErrs = append(chainErrs, fmt.Sprintf("%s: chain probe: %v", srv.Name, err))
+			continue
 		}
 		chainJobs[srv.ID] = names
 	}
@@ -398,11 +406,17 @@ func (s *Server) refreshCertificateProbes(serverID int64) (int, error) {
 		}(j)
 	}
 	wg.Wait()
+	if s.chainProbeAt == nil {
+		s.chainProbeAt = map[int64]time.Time{}
+	}
 	for sid, results := range chainResults {
 		if err := s.storeManagedChainProbes(sid, results); err != nil {
 			failures = append(failures, fmt.Sprintf("chain probe server %d: %v", sid, err))
+			continue
 		}
+		s.chainProbeAt[sid] = time.Now()
 	}
+	failures = append(failures, chainErrs...)
 	if len(failures) > 0 {
 		return len(jobs), fmt.Errorf("store probe results: %s", strings.Join(failures, "; "))
 	}
