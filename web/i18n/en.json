@@ -798,6 +798,8 @@
   "page.servers.this_node_can_t_reach_its_log_target": "⚠ this node can't reach its log target —",
   "page.servers.set_one_it_can": "set one it can",
   "page.servers.admin_api_every_interface": "admin API listens on every interface —",
+  "page.servers.primary_admin_url_env_changed": "Still on the old default admin URL, but CADDY_ADMIN_URL is now",
+  "page.servers.update_admin_url": "Update Admin URL",
   "page.servers.harden_it": "harden it",
   "page.servers.select": "Select",
   "page.servers.no_caddy_environments_registered": "No Caddy environments registered",
