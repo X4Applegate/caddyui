@@ -497,7 +497,7 @@
   "analytics.net.lan": "LAN",
   "analytics.net.wan": "WAN",
   "analytics.net.hint": "LAN means private (RFC 1918, IPv6 ULA), CGNAT 100.64.0.0/10, loopback and link-local client addresses, including their IPv4-mapped IPv6 forms. WAN is everything else. Your choice is remembered in this browser.",
-  "analytics.net.retention_short": "Window longer than raw-event retention",
+  "analytics.net.retention_short": "Window longer than raw-event retention ({days} d)",
   "analytics.net.retention_hint": "LAN and WAN figures are counted from raw access events, which are kept for the configured number of days (Settings → Analytics). With All picked, the Last 7 days and Status mix (7d) cards also count older days from the daily rollup, which has no LAN / WAN split, so on those two cards LAN + WAN will not add up to All.",
   "analytics.net.retention_hint_host": "LAN and WAN figures are counted from raw access events, which are kept for the configured number of days (Settings → Analytics). With All picked, the Success rate and HTTP status breakdown cards also count older days from the daily rollup, which has no LAN / WAN split, so on those two cards LAN + WAN will not add up to All. The other figures on this page read raw events only.",
   "page.snapshots.config_snapshots": "Config snapshots",

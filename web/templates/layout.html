@@ -1092,7 +1092,7 @@ if ('serviceWorker' in navigator) {
   {{- /* T-1024: name the cards that read the rollup; they differ per page. */}}
   {{- $hint := t $.Root "analytics.net.retention_hint"}}
   {{- if $.HostPage}}{{$hint = t $.Root "analytics.net.retention_hint_host"}}{{end}}
-  <span id="net-retention-hint" class="text-xs text-amber-700 dark:text-amber-400" title="{{$hint}}">&#9888; {{t $.Root "analytics.net.retention_short"}} ({{.}} d)</span>
+  <span id="net-retention-hint" class="text-xs text-amber-700 dark:text-amber-400" title="{{$hint}}">&#9888; {{t $.Root "analytics.net.retention_short" "days" .}}</span>
   {{- end}}
 </div>
 <script>
