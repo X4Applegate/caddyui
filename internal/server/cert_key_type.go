@@ -86,7 +86,7 @@ func policyIsACMEOnly(p map[string]any) bool {
 	}
 	for _, is := range issuers {
 		m, _ := is.(map[string]any)
-		if mod, _ := m["module"].(string); mod != "acme" {
+		if mod, _ := m["module"].(string); mod != "acme" && mod != "zerossl" {
 			return false
 		}
 	}

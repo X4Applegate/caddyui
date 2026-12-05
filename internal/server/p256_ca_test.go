@@ -295,6 +295,7 @@ func TestWithACMEKeyTypeOnlyTouchesACMEPolicies(t *testing.T) {
 		{"subjects": []any{"a.example"}, "issuers": []any{map[string]any{"module": "acme"}}},
 		{"subjects": []any{"b.example"}, "issuers": []any{map[string]any{"module": "internal"}}},
 	}
+	policies = append(policies, map[string]any{"subjects": []any{"z.example"}, "issuers": []any{map[string]any{"module": "zerossl"}, map[string]any{"module": "acme"}}})
 	withACMEKeyType(policies, "")
 	if _, ok := policies[0]["key_type"]; ok {
 		t.Fatal("Caddy default must write nothing")
@@ -305,6 +306,9 @@ func TestWithACMEKeyTypeOnlyTouchesACMEPolicies(t *testing.T) {
 	}
 	if _, ok := policies[1]["key_type"]; ok {
 		t.Fatal("internal-CA policy must not get key_type")
+	}
+	if policies[2]["key_type"] != "p384" {
+		t.Fatal("ZeroSSL + ACME policy should get key_type")
 	}
 }
 
