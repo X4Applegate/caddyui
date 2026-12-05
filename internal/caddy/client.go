@@ -616,6 +616,19 @@ func basicAuthAccounts(users []models.BasicAuthUser) []any {
 // {http.request.client_ip} (T-1088).
 const RateLimitClientKey = "{http.vars.client_ip}"
 
+// MaxRateLimitEvents is the most requests per window a per-host rate limit
+// is deployed with, for every account (T-1091). caddy-ratelimit v0.1.0
+// reserves a ring of max_events timestamps, 24 bytes each, for every key
+// on its first request, and the key is the client IP
+// (RateLimitClientKey), so every client address seen within the window
+// costs max_events x 24 bytes of Caddy's heap. Measured on Caddy v2.11.9
+// with 200 client addresses: 240 KB of heap per address at 10,000, 2.3 MB
+// at 100,000, and 23 MB at 1,000,000, the form's limit until v2.69.4 (200
+// addresses took 4.7 GB). A host saved with more is deployed with this
+// many; a non-admin's host is held to less (the server package's
+// tenantRateLimitMaxEvents).
+const MaxRateLimitEvents = 100000
+
 func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any {
 	domains := models.NormalizeHostnames(p.DomainList())
 
@@ -1507,9 +1520,10 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 			"handler": "rate_limit",
 			"rate_limits": map[string]any{
 				fmt.Sprintf("caddyui_rl_%d", p.ID): map[string]any{
-					"key":        RateLimitClientKey,
-					"window":     fmt.Sprintf("%ds", p.RateLimitWindowSec),
-					"max_events": p.RateLimitEvents,
+					"key":    RateLimitClientKey,
+					"window": fmt.Sprintf("%ds", p.RateLimitWindowSec),
+					// T-1091: memory per client address.
+					"max_events": min(p.RateLimitEvents, MaxRateLimitEvents),
 				},
 			},
 		})

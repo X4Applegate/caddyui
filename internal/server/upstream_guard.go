@@ -203,6 +203,10 @@ func (s *Server) validateProxyUpstreamsForUser(cu *models.User, p *models.ProxyH
 	if msg := tenantPerHostRateLimitProblem(p); msg != "" {
 		return msg
 	}
+	// T-1091: request and response buffering, with its own message too.
+	if msg := tenantProxyBufferProblem(p); msg != "" {
+		return msg
+	}
 	if msg := s.certificateRefusal(cu, p.CertificateID); msg != "" { // v2.57.1
 		return msg
 	}

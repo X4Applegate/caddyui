@@ -91,7 +91,8 @@ import (
 // caddy-ratelimit v0.1.0, keyed on the client IP: each key costs 240 KB of
 // Go heap at 10,000 (resident: about 9 KB for a client that sends one
 // request, up to the full ring for one that sends 10,000), against 23 MB of
-// heap per key at 1,000,000, the form's limit for an administrator.
+// heap per key at 1,000,000, the form's limit for an administrator until
+// T-1091 (now caddy.MaxRateLimitEvents, 100,000: 2.3 MB per key).
 const tenantRateLimitMaxEvents = 10000
 
 // tenantRateLimitMaxWindow is the longest window of a non-admin's zone: the

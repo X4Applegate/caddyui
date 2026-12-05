@@ -266,6 +266,10 @@ func reverseProxyViolation(h map[string]any, g *tenantGuard) string {
 	if _, ok := h["dynamic_upstreams"]; ok {
 		return "dynamic upstreams are admin-only"
 	}
+	// T-1091: how much of a body Caddy may hold in memory.
+	if why := reverseProxyBufferProblem(h); why != "" {
+		return why
+	}
 	check := dialCheck(g)
 	checkHost := hostHeaderCheck(g)
 	for _, up := range asAnySlice(h["upstreams"]) {
@@ -949,6 +953,12 @@ func (s *Server) sanitizeTenantRouteState(g *tenantGuard, owner sql.NullInt64, w
 	if neutraliseTenantTLSFiles(route) {
 		log.Printf("caddy sync: %s: upstream TLS file settings, not allowed for a non-admin owner, were left out", what)
 		altered = append(altered, "upstream TLS files")
+	}
+	// T-1091: a request or response buffer over a non-admin's limit (or
+	// -1, no limit) is deployed at the limit rather than held.
+	if clampTenantBuffers(route) {
+		log.Printf("caddy sync: %s: request or response buffering over the limit for a non-admin owner was deployed at %d bytes", what, tenantBufferMaxBytes)
+		altered = append(altered, "request or response buffer sizes over the limit")
 	}
 	if why := s.tenantRouteViolationG(g, route); why != "" {
 		// why is derived from the route, which carries header and API-key

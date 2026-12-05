@@ -1766,10 +1766,11 @@ func (s *Server) validateProxyAdvanced(caddyCl *caddy.Client, p *models.ProxyHos
 		// And the host's own reverse_proxy with the settings the text merges
 		// into it (MergeReverseProxyOverrides: health checks, transport,
 		// headers), as the sync builds it.
-		// (The per-host rate limit's size is refused with its own message
-		// by validateProxyUpstreamsForUser; here it is built as the sync
-		// would deploy it.)
-		merged := caddy.BuildProxyRoute(clampTenantPerHostRateLimit(*p), handlers)
+		// (The per-host rate limit's size and the buffering fields are
+		// refused with their own messages by validateProxyUpstreamsForUser;
+		// here they are built as the sync would deploy them. A buffer size
+		// the Advanced text sets is still checked here.)
+		merged := caddy.BuildProxyRoute(clampTenantProxyBuffers(clampTenantPerHostRateLimit(*p)), handlers)
 		caddy.MergeReverseProxyOverrides(merged, overrides)
 		if msg := s.validateTenantRoute(merged); msg != "" {
 			return msg

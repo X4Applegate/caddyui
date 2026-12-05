@@ -95,3 +95,44 @@ func TestBuildProxyRouteRateLimitKeyIsClientIP(t *testing.T) {
 		t.Fatalf("route still names {http.request.client_ip}: %s", blob)
 	}
 }
+
+// T-1091: the per-host rate limit is deployed with at most
+// MaxRateLimitEvents per window, for every account: the plugin reserves
+// max_events x 24 bytes for every client IP within the window (23 MB per
+// client IP at 1,000,000, the form's old limit).
+func TestBuildProxyRouteRateLimitCapped(t *testing.T) {
+	for _, c := range []struct{ events, want int }{
+		{1000000, MaxRateLimitEvents},
+		{MaxRateLimitEvents + 1, MaxRateLimitEvents},
+		{MaxRateLimitEvents, MaxRateLimitEvents}, // control: at the limit
+		{50000, 50000},                           // control: under it
+		{100, 100},
+	} {
+		p := models.ProxyHost{ID: 3, Domains: "app.example.com", ForwardHost: "backend", ForwardPort: 8080,
+			RateLimitEnabled: true, RateLimitEvents: c.events, RateLimitWindowSec: 60}
+		blob, err := json.Marshal(BuildProxyRoute(p, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var route struct {
+			Handle []struct {
+				Handler    string `json:"handler"`
+				RateLimits map[string]struct {
+					MaxEvents int `json:"max_events"`
+				} `json:"rate_limits"`
+			} `json:"handle"`
+		}
+		if err := json.Unmarshal(blob, &route); err != nil {
+			t.Fatal(err)
+		}
+		got := -1
+		for _, h := range route.Handle {
+			if h.Handler == "rate_limit" {
+				got = h.RateLimits["caddyui_rl_3"].MaxEvents
+			}
+		}
+		if got != c.want {
+			t.Errorf("RateLimitEvents %d: deployed max_events %d, want %d", c.events, got, c.want)
+		}
+	}
+}

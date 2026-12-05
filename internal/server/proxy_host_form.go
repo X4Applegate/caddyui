@@ -766,7 +766,9 @@ func parseProxyHostForm(r *http.Request) (*models.ProxyHost, error) {
 	ph.InternalTLS = r.FormValue("internal_tls") == "on"
 	// v2.51.0 (issue #102): per-host rate limiting (caddy-ratelimit).
 	ph.RateLimitEnabled = r.FormValue("rate_limit_enabled") == "on"
-	ph.RateLimitEvents = clampAtoi(r.FormValue("rate_limit_events"), 0, 1, 1000000)
+	// T-1091: at most caddy.MaxRateLimitEvents for every account (each
+	// client address within the window costs max_events x 24 bytes).
+	ph.RateLimitEvents = clampAtoi(r.FormValue("rate_limit_events"), 0, 1, caddy.MaxRateLimitEvents)
 	ph.RateLimitWindowSec = clampAtoi(r.FormValue("rate_limit_window_sec"), 0, 1, 86400)
 	// If enabled with the fields left blank, apply the form's placeholder
 	// defaults (100 requests / 60s) so a ticked box is never a silent no-op.

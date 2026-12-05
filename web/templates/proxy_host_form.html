@@ -3413,14 +3413,14 @@ document.addEventListener('DOMContentLoaded', function() {
         </label>
         <div class="flex flex-wrap items-center gap-2 text-sm text-ink-700">
           <span>Allow</span>
-          <input type="number" name="rate_limit_events" min="1" max="{{if and .User (eq .User.Role "admin")}}1000000{{else}}10000{{end}}" value="{{if .Host.RateLimitEvents}}{{.Host.RateLimitEvents}}{{end}}" placeholder="100"
+          <input type="number" name="rate_limit_events" min="1" max="{{if and .User (eq .User.Role "admin")}}100000{{else}}10000{{end}}" value="{{if .Host.RateLimitEvents}}{{.Host.RateLimitEvents}}{{end}}" placeholder="100"
             class="w-24 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white px-3 py-1.5 text-sm">
           <span>requests per</span>
           <input type="number" name="rate_limit_window_sec" min="1" max="86400" value="{{if .Host.RateLimitWindowSec}}{{.Host.RateLimitWindowSec}}{{end}}" placeholder="60"
             class="w-24 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white px-3 py-1.5 text-sm">
           <span>seconds, per client IP.</span>
         </div>
-        <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Excess requests get a <strong>429</strong> (sliding window). Keyed by client IP (honours Trusted Proxies). Each client's count is kept in memory on the Caddy server for the window, so keep the number of requests modest{{if not (and .User (eq .User.Role "admin"))}} (at most 10,000 for a non-admin account){{end}}. Requires the <code class="font-mono">caddy-ratelimit</code> module in your Caddy build — the shipped <code class="font-mono">Dockerfile.caddy</code> includes it; enabling this on a build without it is refused when you save.</p>
+        <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Excess requests get a <strong>429</strong> (sliding window). Keyed by client IP (honours Trusted Proxies). Each client IP seen within the window reserves about 24 bytes per allowed request in the Caddy server's memory (2.3 MB per client IP at 100,000), so keep the number of requests modest (at most {{if and .User (eq .User.Role "admin")}}100,000{{else}}10,000 for a non-admin account{{end}}). Requires the <code class="font-mono">caddy-ratelimit</code> module in your Caddy build — the shipped <code class="font-mono">Dockerfile.caddy</code> includes it; enabling this on a build without it is refused when you save.</p>
       </div>
 
       <!-- v2.9.258: force_canonical_host -->

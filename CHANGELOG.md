@@ -7,11 +7,23 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+### Security
+
+- **A non-admin account's proxy can no longer make Caddy hold whole request or response bodies in memory.** Caddy's `reverse_proxy` reads up to `request_buffers` bytes of each request body, and up to `response_buffers` bytes of each upstream response, into memory before passing them on, and `-1` reads all of it. A non-admin account controls both its clients and its upstream, so with `-1` or a large value a few slow requests could use up the Caddy server's memory and stop every site on it. For non-admin accounts, the proxy host form's **Request buffering**, **Response buffering** and **Max buffer size** fields, and `request_buffers` / `response_buffers` anywhere in an Advanced config or Advanced route, now allow at most 16 MB (16,384 KB), the size CaddyUI already uses for **Buffer full response**; `-1` is refused. Past the limit Caddy streams the rest, so no body is cut short. Rows already stored with more are deployed with 16 MB, not held, and the Activity Log records them as `tenant_route_altered`. Administrators are not restricted. [[T-1091]]
+
+### Changed
+
+- **The per-host rate limit allows at most 100,000 requests per window, also for administrators.** Since 2.69.4 the limit counts each client IP separately, and Caddy's rate-limit plugin reserves 24 bytes per allowed request for every client IP it sees within the window. Measured on Caddy 2.11.9 with 200 client IPs: 240 KB of Caddy's memory per client IP at 10,000, 2.3 MB at 100,000, and 23 MB at 1,000,000, the form's limit until now (the 200 client IPs took 4.7 GB). **Upgrade note:** a host saved with more than 100,000 is deployed with 100,000 from the next sync, and the form asks for 100,000 or less when you next edit it. Rate limits in an administrator's Advanced config or Advanced route are not changed. Non-admin accounts keep their limit of 10,000. [[T-1091]]
+
 ### Fixed
 - **"Add X-Request-Hostname" sent the literal text `{http.request.hostname}`** to the upstream instead of the host name. Broken since v2.10.0; it now sends the request's host (`{http.request.host}`).
 - **Trailing slash "Remove" redirected to the literal text `{http.regexp.capture.1}`** instead of the path without its trailing slash. Broken since v2.10.0; it now redirects `/a/b/` to `/a/b` (the query string is not kept, as before).
 - **Redirection hosts with "Strip path prefix" redirected to a broken Location** (`{http.request.uri.path.suffix-after.…}{http.request.uri.search}` as literal text). Broken since v2.10.0. The prefix is now removed by a rewrite just before the redirect, whole path segments only (`/old` strips `/old/a` but not `/older`), and the query string is kept: `/old/a?x=1` → `https://new.example.com/a?x=1`.
 - A new test checks every `{http.*}` placeholder CaddyUI emits against the placeholders Caddy v2.11.9 knows, so a misspelt placeholder fails the build instead of shipping.
+
+### Notes
+
+- **Known limit: a per-client rate limit is bounded per client address only.** A client that changes its address, which is easy over IPv6, gets a new count, and new memory, for each one. Counting IPv6 clients per /64 network, or capping the number of clients a zone keeps, needs a change to the rate-limit plugin (caddy-ratelimit v0.1.0 has neither). [[T-1091]]
 
 ## [2.69.5] - 2026-12-05 - Caddy image rebuilt with the 2.69.4 dependency updates, code-scanning fixes
 
