@@ -7,11 +7,13 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"regexp"
@@ -112,6 +114,47 @@ func (c *Client) Ping(ctx context.Context) (int, error) {
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
 	return resp.StatusCode, nil
+}
+
+// AdminBindProbe reports how the admin endpoint is bound (T-1004 review
+// round 3). Caddy checks the Host header of admin requests only when its
+// admin endpoint listens on one interface; bound to a wildcard address
+// (0.0.0.0, [::], ":2019" — the shipped compose's CADDY_ADMIN) it checks
+// none, so every address of the Caddy host answers. hostCheckOff is true
+// when a GET of /config/admin with a Host header that names no allowed
+// origin is answered; listen is the admin listen address from the config,
+// when it sets one. known is false when it cannot tell: an admin endpoint on
+// a unix socket (not reachable over the network), one behind a proxy that
+// authenticates (the proxy, not Caddy, sees the Host header), or no answer.
+func (c *Client) AdminBindProbe(ctx context.Context) (hostCheckOff bool, listen string, known bool) {
+	if c.socketPath != "" || c.Username != "" || c.Password != "" {
+		return false, "", false
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.AdminURL+"/config/admin", nil)
+	if err != nil {
+		return false, "", false
+	}
+	req.Host = "caddyui-bind-probe.invalid"
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return false, "", false
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	switch {
+	case resp.StatusCode == http.StatusForbidden && strings.Contains(string(body), "host not allowed"):
+		// Caddy's own Host check refused it. (A 403 for anything else —
+		// enforce_origin's missing Origin, a proxy in front — says
+		// nothing about the Host check.)
+		return false, "", true
+	case resp.StatusCode/100 != 2:
+		return false, "", false
+	}
+	var admin struct {
+		Listen string `json:"listen"`
+	}
+	_ = json.Unmarshal(body, &admin)
+	return true, admin.Listen, true
 }
 
 type LoadedConfig struct {
@@ -545,39 +588,31 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 				cookieName = "lb_backend"
 			}
 			cookiePolicy := map[string]any{"policy": "cookie", "name": cookieName}
-			// v2.9.45: lb_cookie_path — scope the sticky-session cookie to a sub-path.
-			if p.LBCookiePath != "" {
-				cookiePolicy["path"] = p.LBCookiePath
-			}
+			// T-0980: Caddy's cookie policy has only name, secret, max_age and
+			// fallback. Path, HttpOnly, Secure and SameSite made Caddy refuse the
+			// config; they have no effect.
+			_, _, _, _ = p.LBCookiePath, p.LBCookieHTTPOnly, p.LBCookieSecure, p.LBCookieSameSite
 			// v2.9.83: lb_cookie_secret — HMAC secret to sign/verify cookie values.
 			if p.LBCookieSecret != "" {
 				cookiePolicy["secret"] = p.LBCookieSecret
 			}
-			// v2.9.122: lb_cookie_httponly — HttpOnly flag on the sticky cookie.
-			if p.LBCookieHTTPOnly {
-				cookiePolicy["http_only"] = true
-			}
-			// v2.9.123: lb_cookie_secure — Secure flag on the sticky cookie.
-			if p.LBCookieSecure {
-				cookiePolicy["secure"] = true
-			}
-			// v2.9.124: lb_cookie_same_site — SameSite attribute on the sticky cookie.
-			if p.LBCookieSameSite != "" {
-				cookiePolicy["same_site"] = p.LBCookieSameSite
-			}
 			// v2.9.133: lb_cookie_max_age_sec — max-age of the sticky cookie in seconds (0 = session).
 			if p.LBCookieMaxAgeSec > 0 {
-				cookiePolicy["max_age"] = p.LBCookieMaxAgeSec
+				// T-0980: max_age is a Caddy duration; a bare int meant nanoseconds.
+				cookiePolicy["max_age"] = fmt.Sprintf("%ds", p.LBCookieMaxAgeSec)
 			}
 			policyMap = cookiePolicy
 		} else if p.LBPolicy != "" {
-			policyMap = map[string]any{"policy": p.LBPolicy}
+			// T-0980: Caddy's module is random_choose; random_choice made Caddy
+			// refuse the config. Accept the old spelling.
+			policy := caddyLBPolicy(p.LBPolicy)
+			policyMap = map[string]any{"policy": policy}
 			// v2.9.99: lb_header_field — header name for the 'header' sticky selection policy.
 			if p.LBHeaderField != "" {
 				policyMap["field"] = p.LBHeaderField
 			}
 			// v2.9.142: lb_random_choose_count — "choose" count for the random_choice policy.
-			if p.LBRandomChooseCount > 0 && p.LBPolicy == "random_choice" {
+			if p.LBRandomChooseCount > 0 && policy == "random_choose" {
 				policyMap["choose"] = p.LBRandomChooseCount
 			}
 		}
@@ -593,15 +628,14 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 	}
 	needsTransport := p.ForwardScheme == "https" ||
 		p.UpstreamTimeoutSec > 0 || p.ReadTimeoutSec > 0 || p.DialTimeoutSec > 0 || p.WriteTimeoutSec > 0 ||
-		p.ResponseHeaderTimeoutSec > 0 || p.MaxConnDurationSec > 0 || p.UpstreamMaxRespHeaderKB > 0 ||
+		p.ResponseHeaderTimeoutSec > 0 || p.UpstreamMaxRespHeaderKB > 0 ||
 		p.TLSHandshakeTimeoutSec > 0 || p.ExpectContinueTimeoutSec > 0 || p.UpstreamTLSCAPEMFile != "" ||
 		p.KeepaliveDisabled || p.DialFallbackDelayMS > 0 || p.UpstreamNetwork != "" || p.DNSResolver != "" ||
-		p.UpstreamTLSMinVersion != "" || p.ForwardProxyURL != "" || p.UpstreamResolveTimeoutSec > 0 ||
+		p.ForwardProxyURL != "" ||
 		p.UpstreamReadBufferSizeKB > 0 || p.UpstreamWriteBufferSizeKB > 0 ||
 		p.UpstreamTLSClientCertFile != "" || p.UpstreamLocalAddr != "" ||
-		p.UpstreamTLSRenegotiation != "" || p.UpstreamTLSCurves != "" || p.UpstreamTLSMaxVersion != "" ||
-		p.UpstreamTLSPins != "" || p.UpstreamTLSCipherSuites != "" || p.UpstreamTLSEarlyData ||
-		p.UpstreamTLSALPN != "" || p.UpstreamTLSCAPEMInline != "" ||
+		p.UpstreamTLSRenegotiation != "" || p.UpstreamTLSCurves != "" ||
+		p.UpstreamTLSCAPEMInline != "" ||
 		p.UpstreamTLSServerNameFromHost ||
 		p.DisableUpstreamCompression // v2.12.52
 	if needsTransport {
@@ -651,14 +685,9 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 			transport["write_timeout"] = fmt.Sprintf("%ds", p.WriteTimeoutSec)
 		}
 		// v2.9.23: upstream TLS minimum version — merges into the tls sub-object.
-		if p.UpstreamTLSMinVersion != "" {
-			tlsCfg, _ := transport["tls"].(map[string]any)
-			if tlsCfg == nil {
-				tlsCfg = map[string]any{}
-			}
-			tlsCfg["min_version"] = "tls" + p.UpstreamTLSMinVersion
-			transport["tls"] = tlsCfg
-		}
+		// T-0980: Caddy's upstream TLS config has no min_version field; writing it made
+		// Caddy refuse the whole server config. No effect.
+		_ = p.UpstreamTLSMinVersion
 		// v2.9.59: upstream_tls_ca_pem_file — custom CA bundle for upstream TLS verification.
 		if p.UpstreamTLSCAPEMFile != "" {
 			tlsCfg, _ := transport["tls"].(map[string]any)
@@ -708,86 +737,36 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 			transport["tls"] = tlsCfg
 		}
 		// v2.9.97: upstream_tls_max_version — maximum TLS version for upstream connections.
-		if p.UpstreamTLSMaxVersion != "" {
-			tlsCfg, _ := transport["tls"].(map[string]any)
-			if tlsCfg == nil {
-				tlsCfg = map[string]any{}
-			}
-			tlsCfg["max_version"] = "tls" + p.UpstreamTLSMaxVersion
-			transport["tls"] = tlsCfg
-		}
+		// T-0980: Caddy's upstream TLS config has no max_version field; writing it made
+		// Caddy refuse the whole server config. No effect.
+		_ = p.UpstreamTLSMaxVersion
 		// v2.9.98: upstream_tls_pins — pin the upstream certificate by SPKI SHA-256 fingerprint(s).
-		if p.UpstreamTLSPins != "" {
-			tlsCfg, _ := transport["tls"].(map[string]any)
-			if tlsCfg == nil {
-				tlsCfg = map[string]any{}
-			}
-			pins := []any{}
-			for _, pin := range strings.Split(p.UpstreamTLSPins, "\n") {
-				pin = strings.TrimSpace(pin)
-				if pin != "" && !strings.HasPrefix(pin, "#") {
-					pins = append(pins, pin)
-				}
-			}
-			if len(pins) > 0 {
-				tlsCfg["pins"] = pins
-			}
-			transport["tls"] = tlsCfg
-		}
+		// T-0980: Caddy's upstream TLS config has no pins field; writing it made
+		// Caddy refuse the whole server config. No effect.
+		_ = p.UpstreamTLSPins
 		// v2.9.119: upstream_tls_cipher_suites — restrict cipher suites for upstream TLS connections.
-		if p.UpstreamTLSCipherSuites != "" {
-			tlsCfg, _ := transport["tls"].(map[string]any)
-			if tlsCfg == nil {
-				tlsCfg = map[string]any{}
-			}
-			var suites []any
-			for _, s := range strings.Split(p.UpstreamTLSCipherSuites, ",") {
-				s = strings.TrimSpace(s)
-				if s != "" {
-					suites = append(suites, s)
-				}
-			}
-			if len(suites) > 0 {
-				tlsCfg["cipher_suites"] = suites
-			}
-			transport["tls"] = tlsCfg
-		}
+		// T-0980: Caddy's upstream TLS config has no cipher_suites field; writing it made
+		// Caddy refuse the whole server config. No effect.
+		_ = p.UpstreamTLSCipherSuites
 		// v2.9.125: upstream_tls_early_data — allow TLS 1.3 early data (0-RTT) for upstream connections.
-		if p.UpstreamTLSEarlyData {
-			tlsCfg, _ := transport["tls"].(map[string]any)
-			if tlsCfg == nil {
-				tlsCfg = map[string]any{}
-			}
-			tlsCfg["early_data"] = true
-			transport["tls"] = tlsCfg
-		}
+		// T-0980: Caddy's upstream TLS config has no early_data field, so
+		// writing it made Caddy refuse the whole server config. No effect.
+		_ = p.UpstreamTLSEarlyData
 		// v2.9.160: upstream_tls_ca_pem_inline — inline PEM CA certificate for upstream TLS verification.
-		if p.UpstreamTLSCAPEMInline != "" {
+		// T-0980: Caddy has no root_ca_pem; inline CAs go in root_ca_pool as
+		// base64 DER. PEM blocks that are not certificates are skipped.
+		if pool := pemToRootCAPool(p.UpstreamTLSCAPEMInline); len(pool) > 0 {
 			tlsCfg, _ := transport["tls"].(map[string]any)
 			if tlsCfg == nil {
 				tlsCfg = map[string]any{}
 			}
-			tlsCfg["root_ca_pem"] = p.UpstreamTLSCAPEMInline
+			tlsCfg["root_ca_pool"] = pool
 			transport["tls"] = tlsCfg
 		}
 		// v2.9.153: upstream_tls_alpn — ALPN protocol list for upstream TLS connections.
-		if p.UpstreamTLSALPN != "" {
-			tlsCfg, _ := transport["tls"].(map[string]any)
-			if tlsCfg == nil {
-				tlsCfg = map[string]any{}
-			}
-			alpnList := []any{}
-			for _, proto := range strings.Split(p.UpstreamTLSALPN, ",") {
-				proto = strings.TrimSpace(proto)
-				if proto != "" {
-					alpnList = append(alpnList, proto)
-				}
-			}
-			if len(alpnList) > 0 {
-				tlsCfg["alpn"] = alpnList
-			}
-			transport["tls"] = tlsCfg
-		}
+		// T-0980: Caddy's upstream TLS config has no alpn field; writing it made
+		// Caddy refuse the whole server config. No effect.
+		_ = p.UpstreamTLSALPN
 		// v2.9.166: upstream_tls_server_name_from_host — derive upstream TLS SNI from the Host header.
 		if p.UpstreamTLSServerNameFromHost {
 			tlsCfg, _ := transport["tls"].(map[string]any)
@@ -802,9 +781,9 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 			transport["forward_proxy_url"] = p.ForwardProxyURL
 		}
 		// v2.9.31: max_conn_duration — maximum lifetime of an upstream TCP connection.
-		if p.MaxConnDurationSec > 0 {
-			transport["max_conn_duration"] = fmt.Sprintf("%ds", p.MaxConnDurationSec)
-		}
+		// T-0980: Caddy's http transport has no max_conn_duration; writing it
+		// made Caddy refuse the whole server config. No effect.
+		_ = p.MaxConnDurationSec
 		// v2.9.42: upstream_max_resp_header_kb — limit response header bytes from upstream.
 		if p.UpstreamMaxRespHeaderKB > 0 {
 			transport["max_response_header_size"] = p.UpstreamMaxRespHeaderKB * 1024
@@ -814,8 +793,13 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 			transport["keep_alive"] = map[string]any{"enabled": false}
 		}
 		// v2.9.47: tls_handshake_timeout_sec — timeout for TLS handshake with upstream.
+		// T-0980: Caddy reads this as tls.handshake_timeout, not
+		// transport.tls_handshake_timeout. Only written when the upstream
+		// already uses TLS, so it never turns TLS on for an http upstream.
 		if p.TLSHandshakeTimeoutSec > 0 {
-			transport["tls_handshake_timeout"] = fmt.Sprintf("%ds", p.TLSHandshakeTimeoutSec)
+			if tlsCfg, ok := transport["tls"].(map[string]any); ok {
+				tlsCfg["handshake_timeout"] = fmt.Sprintf("%ds", p.TLSHandshakeTimeoutSec)
+			}
 		}
 		// v2.9.48: expect_continue_timeout_sec — wait for upstream 100-Continue response.
 		if p.ExpectContinueTimeoutSec > 0 {
@@ -837,17 +821,14 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 		_ = p.UpstreamNetwork
 		// v2.9.64: dns_resolver — custom DNS server for upstream hostname resolution.
 		// v2.9.69: upstream_resolve_timeout_sec — timeout added to the resolver map.
-		if p.DNSResolver != "" || p.UpstreamResolveTimeoutSec > 0 {
+		if p.DNSResolver != "" {
 			resolver, _ := transport["resolver"].(map[string]any)
 			if resolver == nil {
 				resolver = map[string]any{}
 			}
-			if p.DNSResolver != "" {
-				resolver["addresses"] = []any{p.DNSResolver}
-			}
-			if p.UpstreamResolveTimeoutSec > 0 {
-				resolver["timeout"] = fmt.Sprintf("%ds", p.UpstreamResolveTimeoutSec)
-			}
+			resolver["addresses"] = []any{p.DNSResolver}
+			// T-0980: Caddy's resolver has only `addresses`; the timeout
+			// field made Caddy refuse the config. No effect.
 			transport["resolver"] = resolver
 		}
 		// v2.9.70: upstream_read_buffer_size_kb — transport read buffer size.
@@ -866,9 +847,9 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 	}
 	// v2.9.32: decompress_response — decompress gzip/br upstream responses before
 	// forwarding to the client (enables response-body transforms downstream).
-	if p.DecompressResponse {
-		reverseProxy["decompress_response"] = true
-	}
+	// T-0980: reverse_proxy has no decompress_response; writing it made
+	// Caddy refuse the whole server config. No effect.
+	_ = p.DecompressResponse
 	// v2.9.4: active upstream health check.
 	if p.HealthCheckURI != "" {
 		interval := p.HealthCheckIntervalSec
@@ -914,7 +895,7 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 		if p.HealthCheckExpectStatus > 0 {
 			activeCheck["expect_status"] = p.HealthCheckExpectStatus
 		}
-		if p.HealthCheckExpectBody != "" {
+		if validRouteRegexp(p.HealthCheckExpectBody) { // T-0981 review: Caddy compiles it at load
 			activeCheck["expect_body"] = p.HealthCheckExpectBody
 		}
 		if p.HealthCheckFollowRedirects {
@@ -972,14 +953,9 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 			existing["Authorization"] = []string{"Basic " + encoded}
 			activeCheck["headers"] = existing
 		}
-		// v2.9.148: health_check_tls_server_name — TLS SNI override for health check connections.
-		if p.HealthCheckTLSServerName != "" {
-			activeCheck["tls_server_name"] = p.HealthCheckTLSServerName
-		}
-		// v2.9.151: health_check_tls_insecure_skip_verify — skip TLS cert verification for health check probes.
-		if p.HealthCheckTLSInsecureSkipVerify {
-			activeCheck["tls_insecure_skip_verify"] = true
-		}
+		// T-0980: Caddy's active health checks have no TLS options (they use
+		// the proxy transport); these made Caddy refuse the config. No effect.
+		_, _ = p.HealthCheckTLSServerName, p.HealthCheckTLSInsecureSkipVerify
 		reverseProxy["health_checks"] = map[string]any{
 			"active": activeCheck,
 		}
@@ -1024,7 +1000,7 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 	}
 
 	// Configure upstream retry on failure.
-	if p.UpstreamRetries > 0 || p.RetryStatusCodes != "" || p.LBRetryOn != "" {
+	if p.UpstreamRetries > 0 {
 		lb, _ := reverseProxy["load_balancing"].(map[string]any)
 		if lb == nil {
 			lb = map[string]any{}
@@ -1032,36 +1008,13 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 		if p.UpstreamRetries > 0 {
 			lb["retries"] = p.UpstreamRetries
 		}
-		// v2.9.22: retry_status_codes — retry on specific upstream HTTP response codes.
-		if p.RetryStatusCodes != "" {
-			var codes []any
-			for _, s := range strings.Split(p.RetryStatusCodes, ",") {
-				s = strings.TrimSpace(s)
-				if s == "" {
-					continue
-				}
-				var code int
-				if _, err := fmt.Sscanf(s, "%d", &code); err == nil && code > 0 {
-					codes = append(codes, code)
-				}
-			}
-			if len(codes) > 0 {
-				lb["retry_status_codes"] = codes
-			}
-		}
-		// v2.9.113: lb_retry_on — retry trigger conditions ("error","5xx","4xx","connect_error","timeout","reset").
-		if p.LBRetryOn != "" {
-			var triggers []any
-			for _, t := range strings.Split(p.LBRetryOn, ",") {
-				t = strings.TrimSpace(t)
-				if t != "" {
-					triggers = append(triggers, t)
-				}
-			}
-			if len(triggers) > 0 {
-				lb["retry_on"] = triggers
-			}
-		}
+		// T-0980: Caddy's load_balancing has no retry_status_codes (retries are
+		// for failed connections or retry_match request matchers); it made Caddy
+		// refuse the config. No effect.
+		_ = p.RetryStatusCodes
+		// T-0980: Caddy's load_balancing has no retry_on; writing it made Caddy
+		// refuse the whole server config. No effect.
+		_ = p.LBRetryOn
 		reverseProxy["load_balancing"] = lb
 	}
 
@@ -1088,23 +1041,28 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 		reverseProxy["transport"] = transport
 	}
 
+	// max_conns_per_host is a field of the http transport itself, not of
+	// keep_alive (Caddy rejects keep_alive.max_conns_per_host as an unknown
+	// field, which fails validation of the whole server config).
 	if p.MaxConnsPerHost > 0 {
 		transport, _ := reverseProxy["transport"].(map[string]any)
 		if transport == nil {
 			transport = map[string]any{"protocol": "http"}
 		}
-		keepAlive, _ := transport["keep_alive"].(map[string]any)
-		if keepAlive == nil {
-			keepAlive = map[string]any{"enabled": true}
-		}
-		keepAlive["max_conns_per_host"] = p.MaxConnsPerHost
-		transport["keep_alive"] = keepAlive
+		transport["max_conns_per_host"] = p.MaxConnsPerHost
 		reverseProxy["transport"] = transport
 	}
 
 	// v2.9.50/51: upstream keepalive pool — max total idle conns and probe interval.
-	// v2.9.115: upstream_keepalive_probes — TCP keepalive probe count.
-	if p.UpstreamMaxIdleConns > 0 || p.UpstreamKeepAliveProbeIntervalSec > 0 || p.UpstreamKeepaliveProbes > 0 || p.UpstreamKeepaliveMaxLifetimeSec > 0 {
+	//
+	// UpstreamKeepaliveProbes (v2.9.115) and UpstreamKeepaliveMaxLifetimeSec
+	// (v2.9.158) are NOT written: Caddy's http transport has no TCP probe
+	// count and no connection lifetime option, and the keys this used to
+	// write (keep_alive.probes, keep_alive.maximum_connection_lifetime) are
+	// unknown fields that made Caddy refuse the whole config. The stored
+	// values are kept so nothing is lost, and the form says they have no
+	// effect.
+	if p.UpstreamMaxIdleConns > 0 || p.UpstreamKeepAliveProbeIntervalSec > 0 {
 		transport, _ := reverseProxy["transport"].(map[string]any)
 		if transport == nil {
 			transport = map[string]any{"protocol": "http"}
@@ -1118,13 +1076,6 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 		}
 		if p.UpstreamKeepAliveProbeIntervalSec > 0 {
 			keepAlive["probe_interval"] = fmt.Sprintf("%ds", p.UpstreamKeepAliveProbeIntervalSec)
-		}
-		if p.UpstreamKeepaliveProbes > 0 {
-			keepAlive["probes"] = p.UpstreamKeepaliveProbes
-		}
-		// v2.9.158: upstream_keepalive_max_lifetime_sec — max duration before a keepalive connection is recycled.
-		if p.UpstreamKeepaliveMaxLifetimeSec > 0 {
-			keepAlive["maximum_connection_lifetime"] = fmt.Sprintf("%ds", p.UpstreamKeepaliveMaxLifetimeSec)
 		}
 		transport["keep_alive"] = keepAlive
 		reverseProxy["transport"] = transport
@@ -1258,16 +1209,24 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 	// v2.9.6: buffer_responses — buffer the full upstream response body before
 	// forwarding it to the client. Useful when the upstream is slow and you want
 	// to free the upstream connection quickly.
+	// T-0980: Caddy dropped buffer_responses / max_buffer_size; both made it
+	// refuse the whole server config. The current field is response_buffers
+	// (bytes, -1 = unlimited). BufferResponses maps to it, capped by
+	// MaxBufferSizeKB. ResponseBuffersKB (below) sets the same field and wins.
 	if p.BufferResponses {
-		reverseProxy["buffer_responses"] = true
+		if p.MaxBufferSizeKB > 0 {
+			reverseProxy["response_buffers"] = p.MaxBufferSizeKB * 1024
+		} else {
+			// T-0981 review: never -1. Unlimited buffering lets one large
+			// response use up Caddy's memory (Caddy logs "UNLIMITED
+			// BUFFERING" on load). Past the cap Caddy streams the rest, so
+			// a cap never cuts a response short.
+			reverseProxy["response_buffers"] = defaultResponseBufferBytes
+		}
 	}
-	// v2.9.114: max_buffer_size_kb — cap the amount of data Caddy will buffer when
-	// buffer_responses is enabled. 0 means unlimited (Caddy default).
-	if p.MaxBufferSizeKB > 0 {
-		reverseProxy["max_buffer_size"] = p.MaxBufferSizeKB * 1024
-	}
-	// v2.9.49: response_buffers_kb — granular per-connection response streaming buffer.
-	// Distinct from buffer_responses: this controls streaming chunk size, not full buffering.
+	// v2.9.49: response_buffers_kb — the same Caddy field as Buffer Full
+	// Response: up to N KB of each upstream response is buffered before it is
+	// sent. When set, it wins over Buffer Full Response.
 	if p.ResponseBuffersKB > 0 {
 		reverseProxy["response_buffers"] = p.ResponseBuffersKB * 1024
 	}
@@ -1275,11 +1234,12 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 	// v2.9.6: per-host trusted proxies — override which upstream IP ranges are
 	// trusted to supply X-Forwarded-For / X-Real-IP headers.
 	if p.TrustedProxies != "" {
-		if tpRanges := parseCIDRList(p.TrustedProxies); len(tpRanges) > 0 {
-			reverseProxy["trusted_proxies"] = map[string]any{
-				"source": "static",
-				"ranges": tpRanges,
-			}
+		if tpRanges := trustedProxyList(p.TrustedProxies); len(tpRanges) > 0 {
+			// T-0980: reverse_proxy.trusted_proxies is a plain list of
+			// CIDRs; the {source,ranges} object made Caddy refuse the config.
+			// T-0981 review: private_ranges is expanded and entries Caddy
+			// would refuse are left out (the form refuses them on save).
+			reverseProxy["trusted_proxies"] = tpRanges
 		}
 	}
 
@@ -1539,7 +1499,7 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 		}
 	}
 	// v2.9.146: deny_path_regexp — reject requests whose full path matches a custom regex (403).
-	if p.DenyPathRegexp != "" {
+	if validRouteRegexp(p.DenyPathRegexp) {
 		handlers = append(handlers, map[string]any{
 			"handler": "subroute",
 			"routes": []any{map[string]any{
@@ -1595,20 +1555,16 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 		zstdCfg := map[string]any{}
 		if p.CompressionLevel > 0 {
 			gzipCfg["level"] = p.CompressionLevel
-			// zstd levels are different from gzip (1-22); map gzip 1-9 proportionally.
-			zstdCfg["level"] = p.CompressionLevel
+			// T-0980: Caddy's zstd level is a named preset, not a number.
+			zstdCfg["level"] = zstdLevel(p.CompressionLevel)
 		}
 		encodings := map[string]any{"gzip": gzipCfg, "zstd": zstdCfg}
-		// v2.9.89: enable_brotli — add brotli (br) encoding to the handler.
-		if p.EnableBrotli {
-			encodings["br"] = map[string]any{}
-		}
+		// T-0980: neither Caddy nor the caddyui-caddy image has a brotli
+		// encoder; "br" made Caddy refuse the config. No effect.
+		_ = p.EnableBrotli
 		preferOrder := []any{"zstd", "gzip"}
 		if p.CompressionPreferGzip {
 			preferOrder = []any{"gzip", "zstd"}
-		}
-		if p.EnableBrotli {
-			preferOrder = append([]any{"br"}, preferOrder...)
 		}
 		encHandler := map[string]any{
 			"handler":   "encode",
@@ -1620,7 +1576,7 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 		}
 		// v2.9.138: compression_exclude_regexp — skip compression for paths matching this regexp.
 		// Wrap the encode handler in a subroute that fires only for non-matching paths.
-		if p.CompressionExcludeRegexp != "" {
+		if validRouteRegexp(p.CompressionExcludeRegexp) {
 			handlers = append(handlers, map[string]any{
 				"handler": "subroute",
 				"routes": []any{map[string]any{
@@ -2150,7 +2106,7 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 		})
 	}
 	// v2.9.178: deny_user_agent_regexp — block requests whose User-Agent matches the regexp with 403.
-	if p.DenyUserAgentRegexp != "" {
+	if validRouteRegexp(p.DenyUserAgentRegexp) {
 		handlers = append(handlers, map[string]any{
 			"handler": "subroute",
 			"routes": []any{
@@ -2493,7 +2449,7 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 		})
 	}
 	// v2.9.245: deny_referer_regexp — return 403 when Referer header matches the regexp.
-	if p.DenyRefererRegexp != "" {
+	if validRouteRegexp(p.DenyRefererRegexp) {
 		handlers = append(handlers, map[string]any{
 			"handler": "subroute",
 			"routes": []any{
@@ -2772,14 +2728,21 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 		})
 	}
 	// v2.9.196: block_query_param_regexp — return 403 when the request's raw query string matches the regexp.
-	if p.BlockQueryParamRegexp != "" {
+	if validRouteRegexp(p.BlockQueryParamRegexp) {
 		handlers = append(handlers, map[string]any{
 			"handler": "subroute",
 			"routes": []any{
 				map[string]any{
 					"match": []any{
 						map[string]any{
-							"expression": fmt.Sprintf("{http.request.uri.query} matches '%s'", strings.ReplaceAll(p.BlockQueryParamRegexp, "'", "\\'")),
+							// T-0981 review: vars_regexp, not CEL. Caddy expands
+							// {placeholders} inside a CEL string literal before
+							// parsing it, so a regexp with braces in it made Caddy
+							// refuse the whole config. vars_regexp reads the
+							// placeholder key and never expands the pattern.
+							"vars_regexp": map[string]any{
+								"{http.request.uri.query}": map[string]any{"pattern": p.BlockQueryParamRegexp},
+							},
 						},
 					},
 					"handle": []any{
@@ -3133,14 +3096,16 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 			if to == "" {
 				to = "/"
 			}
+			// T-0981 review: rewrite.uri is a string, so the {path:{find,
+			// replace}} object made Caddy refuse the whole config for any
+			// Regex rule since v2.9.202. Caddy's field for this is
+			// path_regexp. A pattern that doesn't compile is left out.
+			if !validRouteRegexp(from) {
+				continue
+			}
 			handlers = append(handlers, map[string]any{
-				"handler": "rewrite",
-				"uri": map[string]any{
-					"path": map[string]any{
-						"find":    from,
-						"replace": to,
-					},
-				},
+				"handler":     "rewrite",
+				"path_regexp": []any{map[string]any{"find": from, "replace": to}},
 			})
 		}
 	}
@@ -3214,7 +3179,7 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 		for _, path := range strings.Split(p.HTTP2PushPaths, "\n") {
 			path = strings.TrimSpace(path)
 			if path != "" && !strings.HasPrefix(path, "#") {
-				resources = append(resources, map[string]any{"path": path})
+				resources = append(resources, map[string]any{"target": path}) // T-0980: push resources use target
 			}
 		}
 		if len(resources) > 0 {
@@ -3256,15 +3221,13 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 	}
 	// v2.9.3: request body size limit (Caddy request_body handler).
 	// v2.9.29: also sets read_timeout when RequestBodyReadTimeoutSec > 0.
-	if p.MaxRequestBodyMB > 0 || p.RequestBodyReadTimeoutSec > 0 {
-		rbHandler := map[string]any{"handler": "request_body"}
-		if p.MaxRequestBodyMB > 0 {
-			rbHandler["max_size"] = int64(p.MaxRequestBodyMB) * 1024 * 1024
-		}
-		if p.RequestBodyReadTimeoutSec > 0 {
-			rbHandler["read_timeout"] = fmt.Sprintf("%ds", p.RequestBodyReadTimeoutSec)
-		}
-		handlers = append(handlers, rbHandler)
+	// T-0980: request_body has no read_timeout in Caddy v2.11 (it made Caddy
+	// refuse the config), so RequestBodyReadTimeoutSec has no effect.
+	if p.MaxRequestBodyMB > 0 {
+		handlers = append(handlers, map[string]any{
+			"handler":  "request_body",
+			"max_size": int64(p.MaxRequestBodyMB) * 1024 * 1024,
+		})
 	}
 	// v2.9.3: maintenance mode — serve 503 with a simple HTML body instead
 	// of forwarding to the upstream. Also honoured during a scheduled window.
@@ -3523,7 +3486,7 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 					map[string]any{
 						"match": []any{map[string]any{
 							"header_regexp": map[string]any{
-								"User-Agent": "(?i)(" + combined + ")",
+								"User-Agent": map[string]any{"pattern": "(?i)(" + combined + ")"}, // T-0980: header_regexp takes {pattern}
 							},
 						}},
 						"handle":   []any{denyResponse(403, "Access denied.", nil)},
@@ -3534,14 +3497,14 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 		}
 	}
 	// v2.9.78: block_ua_regexp — block requests whose User-Agent matches the Go regexp (403).
-	if p.BlockUARegexp != "" {
+	if validRouteRegexp(p.BlockUARegexp) {
 		handlers = append(handlers, map[string]any{
 			"handler": "subroute",
 			"routes": []any{
 				map[string]any{
 					"match": []any{map[string]any{
 						"header_regexp": map[string]any{
-							"User-Agent": p.BlockUARegexp,
+							"User-Agent": map[string]any{"pattern": p.BlockUARegexp}, // T-0980: header_regexp takes {pattern}
 						},
 					}},
 					"handle":   []any{denyResponse(403, "Access denied.", nil)},
@@ -3551,14 +3514,14 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 		})
 	}
 	// v2.9.107: block_referer_regexp — block requests whose Referer header matches the Go regexp (hotlink protection).
-	if p.BlockRefererRegexp != "" {
+	if validRouteRegexp(p.BlockRefererRegexp) {
 		handlers = append(handlers, map[string]any{
 			"handler": "subroute",
 			"routes": []any{
 				map[string]any{
 					"match": []any{map[string]any{
 						"header_regexp": map[string]any{
-							"Referer": p.BlockRefererRegexp,
+							"Referer": map[string]any{"pattern": p.BlockRefererRegexp}, // T-0980: header_regexp takes {pattern}
 						},
 					}},
 					"handle":   []any{denyResponse(403, "Access denied.", nil)},
@@ -3582,7 +3545,7 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 				"handler": "subroute",
 				"routes": []any{map[string]any{
 					"match": []any{map[string]any{
-						"header_regexp": map[string]any{"Content-Type": combined},
+						"header_regexp": map[string]any{"Content-Type": map[string]any{"pattern": combined}},
 					}},
 					"handle": []any{map[string]any{
 						"handler":     "static_response",
@@ -3695,13 +3658,14 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 		reverseProxy["handle_response"] = []any{
 			map[string]any{
 				"match": map[string]any{"status_code": []any{4, 5}},
-				"handle": []any{
+				// T-0980: handle_response takes routes, not handle.
+				"routes": []any{map[string]any{"handle": []any{
 					map[string]any{
 						"handler":     "static_response",
 						"status_code": 302,
 						"headers":     map[string]any{"Location": []any{p.ErrorRedirectURL}},
 					},
-				},
+				}}},
 			},
 		}
 	} else if p.ErrorPageHTML != "" {
@@ -3725,14 +3689,14 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 		reverseProxy["handle_response"] = []any{
 			map[string]any{
 				"match": epMatch,
-				"handle": []any{
+				"routes": []any{map[string]any{"handle": []any{
 					map[string]any{
 						"handler":     "static_response",
 						"status_code": "{http.reverse_proxy.status_code}",
 						"headers":     map[string]any{"Content-Type": []any{"text/html; charset=utf-8"}},
 						"body":        p.ErrorPageHTML,
 					},
-				},
+				}}},
 			},
 		}
 	}
@@ -3811,9 +3775,9 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 	// v2.9.53: grpc_web_enabled — transcode gRPC-Web requests to standard gRPC for the upstream.
 	// Must be placed immediately before the reverse_proxy handler so it intercepts gRPC-Web
 	// Content-Type frames before the proxy forwards them.
-	if p.GRPCWebEnabled {
-		handlers = append(handlers, map[string]any{"handler": "grpc_web"})
-	}
+	// T-0980: no grpc_web handler module ships in Caddy or the caddyui-caddy
+	// image, so this made Caddy refuse the whole server config. No effect.
+	_ = p.GRPCWebEnabled
 
 	// v2.9.16: strip path prefix before forwarding to upstream.
 	if p.StripPathPrefix && p.PathMatcher != "" {
@@ -3863,9 +3827,17 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 			}
 		}
 		if len(addQuery) > 0 {
-			qAny := map[string]any{}
-			for k, vs := range addQuery {
-				qAny[k] = vs
+			// T-0980: rewrite query.add is a list of {key,val}, not a map.
+			keys := make([]string, 0, len(addQuery))
+			for k := range addQuery {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			qAny := []any{}
+			for _, k := range keys {
+				for _, v := range addQuery[k] {
+					qAny = append(qAny, map[string]any{"key": k, "val": v})
+				}
 			}
 			handlers = append(handlers, map[string]any{
 				"handler": "rewrite",
@@ -4636,6 +4608,11 @@ func parseHeaderReplaceRules(raw string) map[string][]any {
 		if name == "" || pattern == "" {
 			continue
 		}
+		// T-0981 review: a pattern Caddy compiles at load and can't is left
+		// out; it would make Caddy refuse the whole server config.
+		if HeaderReplacePatternError(pattern) != nil {
+			continue
+		}
 		out[name] = append(out[name], map[string]any{
 			"search_regexp": pattern,
 			"replace":       replacement,
@@ -4778,10 +4755,18 @@ func BuildWAFDirectives(w *models.WAFSettings) string {
 }
 
 // BuildWAFHandler is the coraza-caddy handler (module http.handlers.waf).
+//
+// load_owasp_crs is always true (T-0981): in coraza-caddy it only mounts the
+// embedded rule files so "@" includes resolve; it loads no rules by itself.
+// BuildWAFDirectives always includes @coraza.conf-recommended, so with it
+// false a profile with the Core Rule Set off made Caddy refuse the whole
+// config ("open @coraza.conf-recommended: no such file or directory"). The
+// CRS rules are still loaded only by the "Include @owasp_crs/*.conf" line,
+// which BuildWAFDirectives writes only when CRS is on.
 func BuildWAFHandler(w *models.WAFSettings) map[string]any {
 	return map[string]any{
 		"handler":        "waf",
-		"load_owasp_crs": w.CRS,
+		"load_owasp_crs": true,
 		"directives":     BuildWAFDirectives(w),
 	}
 }
@@ -4862,4 +4847,158 @@ func SanitizeCaddyError(body string) string {
 		b = b[:maxSanitizedCaddyError] + "…"
 	}
 	return b
+}
+
+// pemToRootCAPool converts PEM certificates to the base64-DER list Caddy's
+// tls.root_ca_pool expects (T-0980).
+func pemToRootCAPool(src string) []any {
+	var out []any
+	rest := []byte(src)
+	for {
+		var b *pem.Block
+		b, rest = pem.Decode(rest)
+		if b == nil {
+			return out
+		}
+		if b.Type == "CERTIFICATE" {
+			out = append(out, base64.StdEncoding.EncodeToString(b.Bytes))
+		}
+	}
+}
+
+// defaultResponseBufferBytes caps Buffer Full Response when Max Buffer Size
+// is 0 (T-0981 review). Caddy streams whatever is past the cap.
+const defaultResponseBufferBytes = 16 << 20
+
+// validRouteRegexp reports whether s is a non-empty regexp Caddy can compile.
+// An invalid one makes Caddy refuse the whole server config, so the route
+// leaves that rule out; the form refuses it on save (T-0981 review).
+func validRouteRegexp(s string) bool {
+	if s == "" {
+		return false
+	}
+	_, err := regexp.Compile(s)
+	return err == nil
+}
+
+// RouteRegexpField is a proxy-host field Caddy compiles as a Go regexp.
+type RouteRegexpField struct {
+	Field, Label, Value string
+}
+
+// RouteRegexpFields lists the regexp fields the route builder writes, with
+// their form labels, so the form can check them on save (T-0981 review).
+func RouteRegexpFields(p *models.ProxyHost) []RouteRegexpField {
+	return []RouteRegexpField{
+		{"DenyPathRegexp", "Deny Path Regexp", p.DenyPathRegexp},
+		{"CompressionExcludeRegexp", "Compression Exclude Regexp", p.CompressionExcludeRegexp},
+		{"DenyUserAgentRegexp", "Block User-Agent (Regexp)", p.DenyUserAgentRegexp},
+		{"DenyRefererRegexp", "Block Referer (Regexp)", p.DenyRefererRegexp},
+		{"BlockQueryParamRegexp", "Block Query String (Regexp)", p.BlockQueryParamRegexp},
+		{"BlockUARegexp", "Block User-Agent (Regexp)", p.BlockUARegexp},
+		{"BlockRefererRegexp", "Block Referer (Regexp)", p.BlockRefererRegexp},
+		{"HealthCheckExpectBody", "Expected body (regexp)", p.HealthCheckExpectBody},
+	}
+}
+
+// HeaderReplacePatterns returns the search patterns of Header Replace Rules
+// text ("Header|regexp|replacement" per line), as the route builder reads it.
+func HeaderReplacePatterns(raw string) []string {
+	var out []string
+	for _, line := range strings.Split(raw, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		parts := strings.SplitN(line, "|", 3)
+		if len(parts) == 3 && strings.TrimSpace(parts[0]) != "" && strings.TrimSpace(parts[1]) != "" {
+			out = append(out, strings.TrimSpace(parts[1]))
+		}
+	}
+	return out
+}
+
+// HeaderReplacePatternError is Caddy's load-time check of a header replace
+// search_regexp (caddyhttp/headers, v2.11.9): a pattern with a {placeholder}
+// is compiled per request and passes; any other must compile.
+func HeaderReplacePatternError(pattern string) error {
+	if _, after, ok := strings.Cut(pattern, "{"); ok {
+		if i := strings.Index(after, "}"); i > 0 {
+			return nil
+		}
+	}
+	_, err := regexp.Compile(pattern)
+	return err
+}
+
+// URLRewriteRegexps returns the patterns of a host's Regex URL rewrites.
+func URLRewriteRegexps(p *models.ProxyHost) []string {
+	var out []string
+	for _, r := range p.URLRewriteList() {
+		if r.Type == "regex" && strings.TrimSpace(r.From) != "" {
+			out = append(out, strings.TrimSpace(r.From))
+		}
+	}
+	return out
+}
+
+// caddyPrivateRanges is what Caddy's private_ranges shorthand expands to
+// (caddy internal/ranges.go, v2.11.9). JSON config has no shorthand.
+var caddyPrivateRanges = []string{
+	"192.168.0.0/16", "172.16.0.0/12", "10.0.0.0/8", "127.0.0.1/8", "fd00::/8", "::1",
+}
+
+// TrustedProxyEntries splits a Trusted Proxies value the way the route
+// builder does.
+func TrustedProxyEntries(s string) []string { return parseCIDRList(s) }
+
+// TrustedProxyEntryOK reports whether reverse_proxy's trusted_proxies accepts
+// e: an IP, a CIDR, or the private_ranges shorthand (expanded here).
+func TrustedProxyEntryOK(e string) bool {
+	if e == "private_ranges" {
+		return true
+	}
+	if strings.Contains(e, "/") {
+		_, err := netip.ParsePrefix(e)
+		return err == nil
+	}
+	_, err := netip.ParseAddr(e)
+	return err == nil
+}
+
+// trustedProxyList is the Trusted Proxies list as Caddy's JSON takes it:
+// private_ranges expanded, entries Caddy would refuse left out.
+func trustedProxyList(s string) []string {
+	var out []string
+	for _, e := range parseCIDRList(s) {
+		switch {
+		case e == "private_ranges":
+			out = append(out, caddyPrivateRanges...)
+		case TrustedProxyEntryOK(e):
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// caddyLBPolicy maps a stored LB policy onto Caddy's module name: the old
+// random_choice spelling is random_choose in Caddy (T-0980).
+func caddyLBPolicy(s string) string {
+	if s == "random_choice" {
+		return "random_choose"
+	}
+	return s
+}
+
+// zstdLevel maps a gzip-style 1-9 level onto Caddy's zstd presets (T-0980).
+func zstdLevel(n int) string {
+	switch {
+	case n <= 3:
+		return "fastest"
+	case n <= 6:
+		return "default"
+	case n <= 8:
+		return "better"
+	}
+	return "best"
 }

@@ -3,15 +3,15 @@
 <div class="enterprise-page">
   <header class="enterprise-page-header">
     <div>
-      <div class="enterprise-page-header__eyebrow">Administration · control plane</div>
-      <h1>Caddy fleet</h1>
-      <p>Manage the Caddy environments this control plane can observe or configure. Resource changes always apply to the environment selected in the application shell.</p>
+      <div class="enterprise-page-header__eyebrow">{{t $ "page.servers.administration_control_plane"}}</div>
+      <h1>{{t $ "page.admin.caddy_fleet"}}</h1>
+      <p>{{t $ "page.servers.manage_the_caddy_environments_this_control_plane"}}</p>
     </div>
     <div class="enterprise-page-header__actions">
-      <a href="/onboarding" class="ui-button ui-button--secondary">Readiness guide</a>
+      <a href="/onboarding" class="ui-button ui-button--secondary">{{t $ "page.servers.readiness_guide"}}</a>
       <a href="/servers/new" class="ui-button ui-button--primary">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-        Add Caddy server
+        {{t $ "page.servers.add_caddy_server"}}
       </a>
     </div>
   </header>
@@ -25,24 +25,24 @@
 
   <section class="fleet-context ui-panel">
     <div class="fleet-context__metric">
-      <span>Registered environments</span>
+      <span>{{t $ "page.servers.registered_environments"}}</span>
       <strong>{{len .Servers}}</strong>
     </div>
     <div class="fleet-context__message">
-      <span class="ui-status ui-status--automation">Managed</span>
-      <p>CaddyUI validates and pushes configuration.</p>
+      <span class="ui-status ui-status--automation">{{t $ "status.managed"}}</span>
+      <p>{{t $ "page.servers.caddyui_validates_and_pushes_configuration"}}</p>
     </div>
     <div class="fleet-context__message">
-      <span class="ui-status ui-status--neutral">External</span>
-      <p>Monitoring and inventory only; configuration is never pushed.</p>
+      <span class="ui-status ui-status--neutral">{{t $ "status.external"}}</span>
+      <p>{{t $ "page.servers.monitoring_and_inventory_only_configuration_is_n"}}</p>
     </div>
   </section>
 
   <section class="ui-section" aria-labelledby="fleet-inventory-title">
     <div class="ui-section-header">
       <div>
-        <h2 class="ui-section-header__title" id="fleet-inventory-title">Environment inventory</h2>
-        <p class="ui-section-header__description">Health refreshes every 30 seconds. Use <strong>Sync from current</strong> to merge all proxy hosts, redirects, advanced routes, and managed certificate definitions from the environment selected in the application shell. Matching routes are updated; target-only routes, DNS records, and custom certificate choices are preserved.</p>
+        <h2 class="ui-section-header__title" id="fleet-inventory-title">{{t $ "page.admin.environment_inventory"}}</h2>
+        <p class="ui-section-header__description">{{t $ "page.servers.health_refreshes_every_30_seconds_use"}} <strong>{{t $ "page.servers.sync_from_current"}}</strong> {{t $ "page.servers.to_merge_all_proxy_hosts_redirects_advanced_rout"}}</p>
       </div>
     </div>
 
@@ -56,12 +56,12 @@
       <table class="ui-table fleet-table" data-fleet-sort-table>
         <thead>
           <tr>
-            <th data-fleet-sort-col="name"><button type="button" class="fleet-sort" data-fleet-sort="name">Environment<span class="fleet-sort__arrow" aria-hidden="true">↕</span></button></th>
-            <th data-fleet-sort-col="health"><button type="button" class="fleet-sort" data-fleet-sort="health">Health<span class="fleet-sort__arrow" aria-hidden="true">↕</span></button></th>
-            <th data-fleet-sort-col="endpoint"><button type="button" class="fleet-sort" data-fleet-sort="endpoint">Admin endpoint<span class="fleet-sort__arrow" aria-hidden="true">↕</span></button></th>
-            <th data-fleet-sort-col="policy"><button type="button" class="fleet-sort" data-fleet-sort="policy">Policy<span class="fleet-sort__arrow" aria-hidden="true">↕</span></button></th>
-            <th data-fleet-sort-col="contact"><button type="button" class="fleet-sort" data-fleet-sort="contact">Last contact<span class="fleet-sort__arrow" aria-hidden="true">↕</span></button></th>
-            <th class="text-right">Actions</th>
+            <th data-fleet-sort-col="name"><button type="button" class="fleet-sort" data-fleet-sort="name">{{t $ "page.servers.environment"}}<span class="fleet-sort__arrow" aria-hidden="true">↕</span></button></th>
+            <th data-fleet-sort-col="health"><button type="button" class="fleet-sort" data-fleet-sort="health">{{t $ "page.admin.health"}}<span class="fleet-sort__arrow" aria-hidden="true">↕</span></button></th>
+            <th data-fleet-sort-col="endpoint"><button type="button" class="fleet-sort" data-fleet-sort="endpoint">{{t $ "page.servers.admin_endpoint"}}<span class="fleet-sort__arrow" aria-hidden="true">↕</span></button></th>
+            <th data-fleet-sort-col="policy"><button type="button" class="fleet-sort" data-fleet-sort="policy">{{t $ "page.servers.policy"}}<span class="fleet-sort__arrow" aria-hidden="true">↕</span></button></th>
+            <th data-fleet-sort-col="contact"><button type="button" class="fleet-sort" data-fleet-sort="contact">{{t $ "page.admin.last_contact"}}<span class="fleet-sort__arrow" aria-hidden="true">↕</span></button></th>
+            <th class="text-right">{{t $ "ui.actions"}}</th>
           </tr>
         </thead>
         <tbody data-fleet-sort-body>
@@ -70,7 +70,7 @@
             <td>
               <div class="fleet-name">
                 <strong>{{.Name}}</strong>
-                {{if and $.CurrentServer (eq $.CurrentServer.ID .ID)}}<span class="ui-status ui-status--info">Current</span>{{end}}
+                {{if and $.CurrentServer (eq $.CurrentServer.ID .ID)}}<span class="ui-status ui-status--info">{{t $ "page.servers.current"}}</span>{{end}}
               </div>
               <div class="fleet-tags">
                 {{if .Version}}<span class="version-pill">{{.Version}}</span>{{end}}
@@ -78,17 +78,17 @@
               </div>
             </td>
             <td>
-              {{if eq .Status "online"}}<span class="ui-status ui-status--success">Online</span>
-              {{else if eq .Status "offline"}}<span class="ui-status ui-status--danger">Offline</span>
-              {{else}}<span class="ui-status ui-status--neutral">Unknown</span>{{end}}
+              {{if eq .Status "online"}}<span class="ui-status ui-status--success">{{t $ "status.online"}}</span>
+              {{else if eq .Status "offline"}}<span class="ui-status ui-status--danger">{{t $ "status.offline"}}</span>
+              {{else}}<span class="ui-status ui-status--neutral">{{t $ "page.servers.unknown"}}</span>{{end}}
             </td>
             <td><code class="fleet-endpoint" title="{{.AdminURL}}">{{.AdminURL}}</code>
               {{/* v2.37.0: where this node ships its logs, with a warning when it plainly can't get there */}}
               {{with .LogSourceID}}<div class="text-xs text-ink-400 mt-1">{{t $ "servers.log_source_id.list"}} → <code class="font-mono">{{.}}</code></div>{{end}}
-              {{$sid := .ID}}{{with index $.IngestTargets .ID}}<div class="text-xs text-ink-400 mt-1">logs → <code class="font-mono">{{.}}</code></div>{{end}}{{with index $.IngestWarnings $sid}}<div class="text-xs text-amber-700 mt-1" title="{{.}}">⚠ this node can't reach its log target — <a href="/servers/{{$sid}}/edit" class="underline">set one it can</a></div>{{end}}</td>
+              {{$sid := .ID}}{{with index $.IngestTargets .ID}}<div class="text-xs text-ink-400 mt-1">{{t $ "page.servers.logs"}} <code class="font-mono">{{.}}</code></div>{{end}}{{with index $.IngestWarnings $sid}}<div class="text-xs text-amber-700 mt-1" title="{{.}}">{{t $ "page.servers.this_node_can_t_reach_its_log_target"}} <a href="/servers/{{$sid}}/edit" class="underline">{{t $ "page.servers.set_one_it_can"}}</a></div>{{end}}{{with index $.AdminBindWarnings $sid}}<div class="text-xs text-amber-700 mt-1" data-admin-bind-warning title="{{.}}">⚠ {{t $ "page.servers.admin_api_every_interface"}} <a href="{{$.AdminBindDocsURL}}" class="underline" target="_blank" rel="noopener">{{t $ "page.servers.harden_it"}}</a></div>{{end}}</td>
             <td>
-              {{if eq .Type "managed"}}<span class="ui-status ui-status--automation">Managed</span>
-              {{else}}<span class="ui-status ui-status--neutral">External</span>{{end}}
+              {{if eq .Type "managed"}}<span class="ui-status ui-status--automation">{{t $ "status.managed"}}</span>
+              {{else}}<span class="ui-status ui-status--neutral">{{t $ "status.external"}}</span>{{end}}
             </td>
             <td class="fleet-last-contact">
               {{if .LastContactAt.Valid}}{{fmtRel .LastContactAt.Time}}{{else}}Never{{end}}
@@ -96,19 +96,19 @@
             <td>
               <div class="fleet-actions">
                 {{if not (and $.CurrentServer (eq $.CurrentServer.ID .ID))}}
-                <form method="post" action="/servers/{{.ID}}/select"><button class="ui-button ui-button--secondary">Select</button></form>
+                <form method="post" action="/servers/{{.ID}}/select"><button class="ui-button ui-button--secondary">{{t $ "page.servers.select"}}</button></form>
                 {{end}}
                 {{if and $.CurrentServer (eq .Type "managed") (eq $.CurrentServer.Type "managed")}}
                 {{if ne $.CurrentServer.ID .ID}}
                 <form method="post" action="/servers/{{.ID}}/sync-from-current" onsubmit="return confirm('Merge every managed route from the current environment into this target? Matching routes will be updated; target-only routes will remain.')">
-                  <button class="ui-button ui-button--secondary">Sync from current</button>
+                  <button class="ui-button ui-button--secondary">{{t $ "page.servers.sync_from_current"}}</button>
                 </form>
                 {{end}}
                 {{end}}
-                <a href="/servers/{{.ID}}/config" class="ui-button ui-button--quiet">Config</a>
-                <a href="/servers/{{.ID}}/edit" class="ui-button ui-button--quiet">Edit</a>
+                <a href="/servers/{{.ID}}/config" class="ui-button ui-button--quiet">{{t $ "ui.config"}}</a>
+                <a href="/servers/{{.ID}}/edit" class="ui-button ui-button--quiet">{{t $ "ui.edit"}}</a>
                 <form method="post" action="/servers/{{.ID}}/delete" onsubmit="return confirm('Delete server {{.Name}}? Its config rows will be orphaned.')">
-                  <button class="fleet-delete">Delete</button>
+                  <button class="fleet-delete">{{t $ "ui.delete"}}</button>
                 </form>
               </div>
             </td>
@@ -117,9 +117,9 @@
           <tr>
             <td colspan="6">
               <div class="ui-empty">
-                <div class="ui-empty__title">No Caddy environments registered</div>
-                <div class="ui-empty__body">Add a managed or external Caddy server to begin.</div>
-                <a href="/servers/new" class="ui-button ui-button--primary mt-4">Add Caddy server</a>
+                <div class="ui-empty__title">{{t $ "page.servers.no_caddy_environments_registered"}}</div>
+                <div class="ui-empty__body">{{t $ "page.servers.add_a_managed_or_external_caddy_server_to_begin"}}</div>
+                <a href="/servers/new" class="ui-button ui-button--primary mt-4">{{t $ "page.servers.add_caddy_server"}}</a>
               </div>
             </td>
           </tr>
@@ -135,42 +135,42 @@
           <div>
             <div class="fleet-name">
               <strong>{{.Name}}</strong>
-              {{if and $.CurrentServer (eq $.CurrentServer.ID .ID)}}<span class="ui-status ui-status--info">Current</span>{{end}}
+              {{if and $.CurrentServer (eq $.CurrentServer.ID .ID)}}<span class="ui-status ui-status--info">{{t $ "page.servers.current"}}</span>{{end}}
             </div>
             <code class="fleet-endpoint">{{.AdminURL}}</code>
             {{with .LogSourceID}}<div class="text-xs text-ink-400 mt-1">{{t $ "servers.log_source_id.list"}} → <code class="font-mono">{{.}}</code></div>{{end}}
-            {{$sid := .ID}}{{with index $.IngestTargets .ID}}<div class="text-xs text-ink-400 mt-1">logs → <code class="font-mono">{{.}}</code></div>{{end}}{{with index $.IngestWarnings $sid}}<div class="text-xs text-amber-700 mt-1" title="{{.}}">⚠ this node can't reach its log target — <a href="/servers/{{$sid}}/edit" class="underline">set one it can</a></div>{{end}}
+            {{$sid := .ID}}{{with index $.IngestTargets .ID}}<div class="text-xs text-ink-400 mt-1">{{t $ "page.servers.logs"}} <code class="font-mono">{{.}}</code></div>{{end}}{{with index $.IngestWarnings $sid}}<div class="text-xs text-amber-700 mt-1" title="{{.}}">{{t $ "page.servers.this_node_can_t_reach_its_log_target"}} <a href="/servers/{{$sid}}/edit" class="underline">{{t $ "page.servers.set_one_it_can"}}</a></div>{{end}}{{with index $.AdminBindWarnings $sid}}<div class="text-xs text-amber-700 mt-1" data-admin-bind-warning title="{{.}}">⚠ {{t $ "page.servers.admin_api_every_interface"}} <a href="{{$.AdminBindDocsURL}}" class="underline" target="_blank" rel="noopener">{{t $ "page.servers.harden_it"}}</a></div>{{end}}
           </div>
-          {{if eq .Status "online"}}<span class="ui-status ui-status--success">Online</span>
-          {{else if eq .Status "offline"}}<span class="ui-status ui-status--danger">Offline</span>
-          {{else}}<span class="ui-status ui-status--neutral">Unknown</span>{{end}}
+          {{if eq .Status "online"}}<span class="ui-status ui-status--success">{{t $ "status.online"}}</span>
+          {{else if eq .Status "offline"}}<span class="ui-status ui-status--danger">{{t $ "status.offline"}}</span>
+          {{else}}<span class="ui-status ui-status--neutral">{{t $ "page.servers.unknown"}}</span>{{end}}
         </div>
         <div class="fleet-mobile-card__meta">
-          {{if eq .Type "managed"}}<span class="ui-status ui-status--automation">Managed</span>{{else}}<span class="ui-status ui-status--neutral">External</span>{{end}}
+          {{if eq .Type "managed"}}<span class="ui-status ui-status--automation">{{t $ "status.managed"}}</span>{{else}}<span class="ui-status ui-status--neutral">{{t $ "status.external"}}</span>{{end}}
           {{if .Version}}<span class="version-pill">{{.Version}}</span>{{end}}
           <span>Last contact: {{if .LastContactAt.Valid}}{{fmtRel .LastContactAt.Time}}{{else}}never{{end}}</span>
         </div>
         <div class="fleet-actions">
           {{if not (and $.CurrentServer (eq $.CurrentServer.ID .ID))}}
-          <form method="post" action="/servers/{{.ID}}/select"><button class="ui-button ui-button--secondary">Select</button></form>
+          <form method="post" action="/servers/{{.ID}}/select"><button class="ui-button ui-button--secondary">{{t $ "page.servers.select"}}</button></form>
           {{end}}
           {{if and $.CurrentServer (eq .Type "managed") (eq $.CurrentServer.Type "managed")}}
           {{if ne $.CurrentServer.ID .ID}}
           <form method="post" action="/servers/{{.ID}}/sync-from-current" onsubmit="return confirm('Merge every managed route from the current environment into this target? Matching routes will be updated; target-only routes will remain.')">
-            <button class="ui-button ui-button--secondary">Sync from current</button>
+            <button class="ui-button ui-button--secondary">{{t $ "page.servers.sync_from_current"}}</button>
           </form>
           {{end}}
           {{end}}
-          <a href="/servers/{{.ID}}/config" class="ui-button ui-button--quiet">Config</a>
-          <a href="/servers/{{.ID}}/edit" class="ui-button ui-button--quiet">Edit</a>
-          <form method="post" action="/servers/{{.ID}}/delete" class="ml-auto" onsubmit="return confirm('Delete server {{.Name}}?')"><button class="fleet-delete">Delete</button></form>
+          <a href="/servers/{{.ID}}/config" class="ui-button ui-button--quiet">{{t $ "ui.config"}}</a>
+          <a href="/servers/{{.ID}}/edit" class="ui-button ui-button--quiet">{{t $ "ui.edit"}}</a>
+          <form method="post" action="/servers/{{.ID}}/delete" class="ml-auto" onsubmit="return confirm('Delete server {{.Name}}?')"><button class="fleet-delete">{{t $ "ui.delete"}}</button></form>
         </div>
       </article>
       {{else}}
       <div class="ui-panel ui-empty">
-        <div class="ui-empty__title">No Caddy environments registered</div>
-        <div class="ui-empty__body">Add a managed or external Caddy server to begin.</div>
-        <a href="/servers/new" class="ui-button ui-button--primary mt-4">Add Caddy server</a>
+        <div class="ui-empty__title">{{t $ "page.servers.no_caddy_environments_registered"}}</div>
+        <div class="ui-empty__body">{{t $ "page.servers.add_a_managed_or_external_caddy_server_to_begin"}}</div>
+        <a href="/servers/new" class="ui-button ui-button--primary mt-4">{{t $ "page.servers.add_caddy_server"}}</a>
       </div>
       {{end}}
     </div>
@@ -178,7 +178,7 @@
 
   <div class="fleet-footnote">
     <span class="semantic-dot semantic-dot--warning"></span>
-    <p>Protect TCP admin endpoints with a private network, WireGuard/Tailscale, or an authenticated reverse proxy. For local Caddy, a Unix socket avoids network exposure entirely.</p>
+    <p>{{t $ "page.servers.protect_tcp_admin_endpoints_with_a_private_netwo"}}</p>
   </div>
 </div>
 <script>

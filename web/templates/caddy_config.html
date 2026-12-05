@@ -1,14 +1,14 @@
-{{define "title"}}Caddy Config · CaddyUI{{end}}
+{{define "title"}}{{t $ "nav.caddy_config"}} · CaddyUI{{end}}
 {{define "content"}}
 <div class="mb-6 flex items-start justify-between gap-4">
   <div>
-    <h1 class="text-2xl font-semibold tracking-tight text-ink-900">Live Caddy Config</h1>
-    <p class="text-sm text-ink-500 mt-1">Current JSON config loaded in Caddy. Read-only — edit proxy hosts/routes to make changes.</p>
+    <h1 class="text-2xl font-semibold tracking-tight text-ink-900">{{t $ "page.snapshots.live_caddy_config"}}</h1>
+    <p class="text-sm text-ink-500 mt-1">{{t $ "page.snapshots.current_json_config_loaded_in_caddy_read_only_edit_proxy_hosts_routes_"}}</p>
   </div>
-  <button onclick="navigator.clipboard&&navigator.clipboard.writeText(document.getElementById('caddy-json').textContent).then(function(){var b=document.getElementById('copy-btn');b.textContent='Copied!';setTimeout(function(){b.textContent='Copy JSON'},2000)})" id="copy-btn"
+  <button onclick="navigator.clipboard&&navigator.clipboard.writeText(document.getElementById('caddy-json').textContent).then(function(){var b=document.getElementById('copy-btn');b.textContent=b.dataset.copied;setTimeout(function(){b.textContent=b.dataset.copy},2000)})" id="copy-btn" data-copy="{{t $ "ui.copy_json"}}" data-copied="{{t $ "js.copied"}}"
     class="inline-flex items-center gap-1.5 bg-white border border-ink-200 hover:bg-ink-50 text-ink-700 text-sm font-medium px-4 py-2 rounded-lg transition shrink-0">
     <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 5H6a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2v-1M8 5a2 2 0 002 2h2a2 2 0 002-2M8 5a2 2 0 012-2h2a2 2 0 012 2m0 0h2a2 2 0 012 2v3m2 4H10m0 0l3-3m-3 3l3 3"/></svg>
-    Copy JSON
+    {{t $ "ui.copy_json"}}
   </button>
 </div>
 
@@ -17,8 +17,8 @@
 {{else}}
 <div class="bg-white border border-ink-200 rounded-xl shadow-card overflow-hidden">
   <div class="flex items-center justify-between px-4 py-2 bg-ink-50 border-b border-ink-100">
-    <span class="text-xs font-medium text-ink-500 font-mono">Caddy JSON</span>
-    <span class="text-xs text-ink-400">Fetched live from admin API</span>
+    <span class="text-xs font-medium text-ink-500 font-mono">{{t $ "page.snapshots.caddy_json"}}</span>
+    <span class="text-xs text-ink-400">{{t $ "page.snapshots.fetched_live_from_admin_api"}}</span>
   </div>
   <pre id="caddy-json" class="p-4 text-xs font-mono text-ink-700 overflow-x-auto whitespace-pre max-h-[70vh] overflow-y-auto leading-relaxed">{{.ConfigJSON}}</pre>
 </div>

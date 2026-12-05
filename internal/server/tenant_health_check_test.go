@@ -123,7 +123,7 @@ func TestTenantRawRouteHealthCheckIsRefusedAndNotDeployed(t *testing.T) {
 	// sync builds the same merged route and the guard drops the check.
 	p := models.ProxyHost{Domains: "hc.example.test", ForwardScheme: "http", ForwardHost: "203.0.113.5", ForwardPort: 80, Enabled: true, OwnerID: ownerNull(e.ids["alice"])}
 	r := buildProxyRouteWithOverrides(p, map[string]any{"health_checks": map[string]any{"active": map[string]any{"upstream": "127.0.0.1:2019"}}})
-	safe, ok := e.s.sanitizeTenantRoute(p.OwnerID, "proxy host", r)
+	safe, ok := e.s.sanitizeTenantRoute(e.s.newTenantGuard(false), tenantRowRef{what: "proxy host", owner: p.OwnerID}, r)
 	if b, _ := json.Marshal(safe); !ok || strings.Contains(string(b), "127.0.0.1:2019") {
 		t.Errorf("want the host deployed without the admin-API health check (ok=%v): %s", ok, b)
 	}

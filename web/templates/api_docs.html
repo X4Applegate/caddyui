@@ -1,20 +1,20 @@
 {{define "title"}}API Reference · CaddyUI{{end}}
 {{define "content"}}
 <div class="mb-8">
-  <h1 class="text-2xl font-semibold tracking-tight text-ink-900">REST API Reference</h1>
+  <h1 class="text-2xl font-semibold tracking-tight text-ink-900">{{t $ "page.settings.rest_api_reference"}}</h1>
   <p class="text-sm text-ink-500 mt-1 max-w-2xl">
-    CaddyUI exposes a versioned REST API under <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">/api/v1</code>. All endpoints return JSON.
+    {{t $ "page.api_docs.caddyui_exposes_a_versioned_rest_api_under"}} <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">/api/v1</code>{{t $ "page.api_docs.all_endpoints_return_json"}}
   </p>
 </div>
 
 {{/* ── Table of contents ── */}}
 <nav class="bg-white border border-ink-200 rounded-xl shadow-card p-5 mb-8 max-w-3xl">
-  <div class="text-xs uppercase tracking-wider text-ink-500 font-medium mb-3">On this page</div>
+  <div class="text-xs uppercase tracking-wider text-ink-500 font-medium mb-3">{{t $ "page.api_docs.on_this_page"}}</div>
   <ul class="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1.5 text-sm">
-    <li><a href="#authentication" class="text-brand-600 hover:text-brand-700 hover:underline">Authentication</a></li>
-    <li><a href="#servers" class="text-brand-600 hover:text-brand-700 hover:underline">Caddy Fleet</a></li>
-    <li><a href="#proxy-hosts" class="text-brand-600 hover:text-brand-700 hover:underline">Proxy Hosts</a></li>
-    <li><a href="#redirection-hosts" class="text-brand-600 hover:text-brand-700 hover:underline">Redirection Hosts</a></li>
+    <li><a href="#authentication" class="text-brand-600 hover:text-brand-700 hover:underline">{{t $ "ui.authentication"}}</a></li>
+    <li><a href="#servers" class="text-brand-600 hover:text-brand-700 hover:underline">{{t $ "nav.caddy_fleet"}}</a></li>
+    <li><a href="#proxy-hosts" class="text-brand-600 hover:text-brand-700 hover:underline">{{t $ "nav.proxy_hosts"}}</a></li>
+    <li><a href="#redirection-hosts" class="text-brand-600 hover:text-brand-700 hover:underline">{{t $ "page.api_docs.redirection_hosts"}}</a></li>
   </ul>
 </nav>
 
@@ -26,24 +26,24 @@
     <span class="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-brand-50 text-brand-600">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
     </span>
-    Authentication
+    {{t $ "ui.authentication"}}
   </h2>
   <div class="bg-white border border-ink-200 rounded-xl shadow-card p-5 text-sm text-ink-700 leading-relaxed space-y-3">
-    <p>All endpoints require authentication via either a session cookie or an <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">Authorization: Bearer &lt;token&gt;</code> header. API tokens can be created on the <a href="/api-tokens" class="text-brand-600 hover:text-brand-700">API Tokens</a> page (sidebar → API Tokens).</p>
+    <p>{{t $ "page.api_docs.all_endpoints_require_authentication_via_either_a"}} <code class="px-1 py-0.5 bg-ink-100 rounded font-mono text-xs">Authorization: Bearer &lt;token&gt;</code> {{t $ "page.api_docs.header_api_tokens_can_be_created_on_the"}} <a href="/api-tokens" class="text-brand-600 hover:text-brand-700">{{t $ "nav.api_tokens"}}</a> {{t $ "page.api_docs.page_sidebar_api_tokens"}}</p>
     <div class="bg-ink-50 border border-ink-200 rounded-lg px-4 py-3">
-      <p class="text-xs font-medium text-ink-800 mb-2">Example — Bearer token header</p>
+      <p class="text-xs font-medium text-ink-800 mb-2">{{t $ "page.api_docs.example_bearer_token_header"}}</p>
       <pre class="font-mono text-xs text-ink-700 overflow-x-auto">Authorization: Bearer caddyui_tok_abc123…</pre>
     </div>
     <div class="bg-ink-50 border border-ink-200 rounded-lg px-4 py-3">
-      <p class="text-xs font-medium text-ink-800 mb-2">Token scopes</p>
+      <p class="text-xs font-medium text-ink-800 mb-2">{{t $ "page.settings.token_scopes"}}</p>
       <ul class="list-disc pl-5 text-xs text-ink-600 space-y-1">
-        <li><strong>Read-only</strong> allows <code class="font-mono">GET</code> and <code class="font-mono">HEAD</code> requests only.</li>
-        <li><strong>Proxy write</strong> allows writes to <code class="font-mono">/api/v1/proxy-hosts</code> and reads elsewhere.</li>
-        <li><strong>Full access</strong> allows all API writes that the token owner's user account is allowed to perform.</li>
+        <li><strong>{{t $ "status.read_only"}}</strong> {{t $ "page.api_docs.allows"}} <code class="font-mono">GET</code> {{t $ "page.middleware_profiles.and"}} <code class="font-mono">HEAD</code> {{t $ "page.api_docs.requests_only"}}</li>
+        <li><strong>{{t $ "page.api_tokens.proxy_write"}}</strong> {{t $ "page.api_docs.allows_writes_to"}} <code class="font-mono">/api/v1/proxy-hosts</code> {{t $ "page.api_docs.and_reads_elsewhere"}}</li>
+        <li><strong>{{t $ "page.api_tokens.full_access"}}</strong> {{t $ "page.api_docs.allows_all_api_writes_that_the_token_owner_s_use"}}</li>
       </ul>
-      <p class="text-xs text-ink-500 mt-3">For agent or MCP automation, create a dedicated CaddyUI user and use the narrowest token that matches the workflow. Community integrations that manage redirections, raw routes, or certificates require a full-access token from an appropriately limited user.</p>
+      <p class="text-xs text-ink-500 mt-3">{{t $ "page.api_docs.for_agent_or_mcp_automation_create_a_dedicated_c"}}</p>
     </div>
-    <p class="text-xs text-ink-500">Requests without a valid credential receive <code class="font-mono">401 Unauthorized</code>.</p>
+    <p class="text-xs text-ink-500">{{t $ "page.api_docs.requests_without_a_valid_credential_receive"}} <code class="font-mono">401 Unauthorized</code>.</p>
   </div>
 </section>
 
@@ -53,17 +53,17 @@
     <span class="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-brand-50 text-brand-600">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7h.01M7 17h.01"/></svg>
     </span>
-    Caddy Fleet
+    {{t $ "nav.caddy_fleet"}}
   </h2>
   <div class="bg-white border border-ink-200 rounded-xl shadow-card p-5 space-y-3">
     <div class="flex items-center gap-2">
       <span class="inline-block px-2 py-0.5 rounded text-xs font-semibold bg-brand-100 text-brand-700 font-mono">GET</span>
       <code class="font-mono text-sm text-ink-800">/api/v1/servers</code>
     </div>
-    <p class="text-sm text-ink-600">List every configured Caddy environment. The endpoint is read-only and available to every authenticated role.</p>
-    <p class="text-xs text-ink-500">The response never includes admin usernames, passwords, or configured public IPs.</p>
+    <p class="text-sm text-ink-600">{{t $ "page.api_docs.list_every_configured_caddy_environment_the_endp"}}</p>
+    <p class="text-xs text-ink-500">{{t $ "page.api_docs.the_response_never_includes_admin_usernames_pass"}}</p>
     <div>
-      <p class="text-xs font-medium text-ink-500 uppercase tracking-wider mb-1">Response</p>
+      <p class="text-xs font-medium text-ink-500 uppercase tracking-wider mb-1">{{t $ "page.api_docs.response"}}</p>
       <pre class="bg-ink-50 border border-ink-200 rounded-lg p-3 font-mono text-xs text-ink-800 overflow-x-auto">[
   {
     "id": 9,
@@ -86,7 +86,7 @@
     <span class="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-brand-50 text-brand-600">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
     </span>
-    Proxy Hosts
+    {{t $ "nav.proxy_hosts"}}
   </h2>
 
   {{/* List */}}
@@ -97,9 +97,9 @@
         <span class="inline-block px-2 py-0.5 rounded text-xs font-semibold bg-brand-100 text-brand-700 font-mono">GET</span>
         <code class="font-mono text-sm text-ink-800">/api/v1/proxy-hosts</code>
       </div>
-      <p class="text-sm text-ink-600">List all proxy hosts for the current server.</p>
+      <p class="text-sm text-ink-600">{{t $ "page.api_docs.list_all_proxy_hosts_for_the_current_server"}}</p>
       <div>
-        <p class="text-xs font-medium text-ink-500 uppercase tracking-wider mb-1">Response</p>
+        <p class="text-xs font-medium text-ink-500 uppercase tracking-wider mb-1">{{t $ "page.api_docs.response"}}</p>
         <pre class="bg-ink-50 border border-ink-200 rounded-lg p-3 font-mono text-xs text-ink-800 overflow-x-auto">[
   {
     "id": 1,
@@ -130,9 +130,9 @@
         <span class="inline-block px-2 py-0.5 rounded text-xs font-semibold bg-brand-100 text-brand-700 font-mono">GET</span>
         <code class="font-mono text-sm text-ink-800">/api/v1/proxy-hosts/{id}</code>
       </div>
-      <p class="text-sm text-ink-600">Get a single proxy host by its numeric ID.</p>
+      <p class="text-sm text-ink-600">{{t $ "page.api_docs.get_a_single_proxy_host_by_its_numeric_id"}}</p>
       <div>
-        <p class="text-xs font-medium text-ink-500 uppercase tracking-wider mb-1">Response</p>
+        <p class="text-xs font-medium text-ink-500 uppercase tracking-wider mb-1">{{t $ "page.api_docs.response"}}</p>
         <pre class="bg-ink-50 border border-ink-200 rounded-lg p-3 font-mono text-xs text-ink-800 overflow-x-auto">{
   "id": 1,
   "domains": "app.example.com",
@@ -161,9 +161,9 @@
         <span class="inline-block px-2 py-0.5 rounded text-xs font-semibold bg-green-100 text-green-700 font-mono">POST</span>
         <code class="font-mono text-sm text-ink-800">/api/v1/proxy-hosts</code>
       </div>
-      <p class="text-sm text-ink-600">Create a new proxy host. Returns the created object with its assigned <code class="font-mono text-xs">id</code>.</p>
+      <p class="text-sm text-ink-600">{{t $ "page.api_docs.create_a_new_proxy_host_returns_the_created_obje"}} <code class="font-mono text-xs">id</code>.</p>
       <div>
-        <p class="text-xs font-medium text-ink-500 uppercase tracking-wider mb-1">Request body</p>
+        <p class="text-xs font-medium text-ink-500 uppercase tracking-wider mb-1">{{t $ "page.api_docs.request_body"}}</p>
         <pre class="bg-ink-50 border border-ink-200 rounded-lg p-3 font-mono text-xs text-ink-800 overflow-x-auto">{
   "domains": "app.example.com",
   "forward_scheme": "http",
@@ -185,7 +185,7 @@
 }</pre>
       </div>
       <div>
-        <p class="text-xs font-medium text-ink-500 uppercase tracking-wider mb-1">Response — <span class="font-mono normal-case">201 Created</span></p>
+        <p class="text-xs font-medium text-ink-500 uppercase tracking-wider mb-1">{{t $ "page.api_docs.response_de8acf5b"}} <span class="font-mono normal-case">201 Created</span></p>
         <pre class="bg-ink-50 border border-ink-200 rounded-lg p-3 font-mono text-xs text-ink-800 overflow-x-auto">{ "id": 7, "domains": "app.example.com", … }</pre>
       </div>
     </div>
@@ -195,16 +195,16 @@
         <span class="inline-block px-2 py-0.5 rounded text-xs font-semibold bg-amber-100 text-amber-700 font-mono">PUT</span>
         <code class="font-mono text-sm text-ink-800">/api/v1/proxy-hosts/{id}</code>
       </div>
-      <p class="text-sm text-ink-600">Replace a proxy host's configuration. Send only the fields you wish to update; omitted fields retain their current values.</p>
+      <p class="text-sm text-ink-600">{{t $ "page.api_docs.replace_a_proxy_host_s_configuration_send_only_t"}}</p>
       <div>
-        <p class="text-xs font-medium text-ink-500 uppercase tracking-wider mb-1">Request body</p>
+        <p class="text-xs font-medium text-ink-500 uppercase tracking-wider mb-1">{{t $ "page.api_docs.request_body"}}</p>
         <pre class="bg-ink-50 border border-ink-200 rounded-lg p-3 font-mono text-xs text-ink-800 overflow-x-auto">{
   "forward_host": "192.168.1.20",
   "forward_port": 8080
 }</pre>
       </div>
       <div>
-        <p class="text-xs font-medium text-ink-500 uppercase tracking-wider mb-1">Response — <span class="font-mono normal-case">200 OK</span></p>
+        <p class="text-xs font-medium text-ink-500 uppercase tracking-wider mb-1">{{t $ "page.api_docs.response_de8acf5b"}} <span class="font-mono normal-case">200 OK</span></p>
         <pre class="bg-ink-50 border border-ink-200 rounded-lg p-3 font-mono text-xs text-ink-800 overflow-x-auto">{ "id": 7, "forward_host": "192.168.1.20", "forward_port": 8080, … }</pre>
       </div>
     </div>
@@ -214,9 +214,9 @@
         <span class="inline-block px-2 py-0.5 rounded text-xs font-semibold bg-red-100 text-red-700 font-mono">DELETE</span>
         <code class="font-mono text-sm text-ink-800">/api/v1/proxy-hosts/{id}</code>
       </div>
-      <p class="text-sm text-ink-600">Delete a proxy host. The corresponding Caddy route is removed immediately.</p>
+      <p class="text-sm text-ink-600">{{t $ "page.api_docs.delete_a_proxy_host_the_corresponding_caddy_rout"}}</p>
       <div>
-        <p class="text-xs font-medium text-ink-500 uppercase tracking-wider mb-1">Response</p>
+        <p class="text-xs font-medium text-ink-500 uppercase tracking-wider mb-1">{{t $ "page.api_docs.response"}}</p>
         <pre class="bg-ink-50 border border-ink-200 rounded-lg p-3 font-mono text-xs text-ink-800 overflow-x-auto">204 No Content</pre>
       </div>
     </div>
@@ -226,9 +226,9 @@
         <span class="inline-block px-2 py-0.5 rounded text-xs font-semibold bg-green-100 text-green-700 font-mono">POST</span>
         <code class="font-mono text-sm text-ink-800">/api/v1/proxy-hosts/{id}/toggle</code>
       </div>
-      <p class="text-sm text-ink-600">Toggle a proxy host between enabled and disabled. The route is added to or removed from Caddy accordingly.</p>
+      <p class="text-sm text-ink-600">{{t $ "page.api_docs.toggle_a_proxy_host_between_enabled_and_disabled"}}</p>
       <div>
-        <p class="text-xs font-medium text-ink-500 uppercase tracking-wider mb-1">Response</p>
+        <p class="text-xs font-medium text-ink-500 uppercase tracking-wider mb-1">{{t $ "page.api_docs.response"}}</p>
         <pre class="bg-ink-50 border border-ink-200 rounded-lg p-3 font-mono text-xs text-ink-800 overflow-x-auto">{ "id": 7, "enabled": false, … }</pre>
       </div>
     </div>
@@ -238,9 +238,9 @@
         <span class="inline-block px-2 py-0.5 rounded text-xs font-semibold bg-green-100 text-green-700 font-mono">POST</span>
         <code class="font-mono text-sm text-ink-800">/api/v1/proxy-hosts/{id}/maintenance</code>
       </div>
-      <p class="text-sm text-ink-600">Toggle maintenance mode on a proxy host. When active, all requests to the domain receive a branded maintenance page instead of being proxied upstream.</p>
+      <p class="text-sm text-ink-600">{{t $ "page.api_docs.toggle_maintenance_mode_on_a_proxy_host_when_act"}}</p>
       <div>
-        <p class="text-xs font-medium text-ink-500 uppercase tracking-wider mb-1">Response</p>
+        <p class="text-xs font-medium text-ink-500 uppercase tracking-wider mb-1">{{t $ "page.api_docs.response"}}</p>
         <pre class="bg-ink-50 border border-ink-200 rounded-lg p-3 font-mono text-xs text-ink-800 overflow-x-auto">{ "id": 7, "maintenance_mode": true, … }</pre>
       </div>
     </div>
@@ -254,7 +254,7 @@
     <span class="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-brand-50 text-brand-600">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
     </span>
-    Redirection Hosts
+    {{t $ "page.api_docs.redirection_hosts"}}
   </h2>
 
   <div class="bg-white border border-ink-200 rounded-xl shadow-card divide-y divide-ink-100">
@@ -264,9 +264,9 @@
         <span class="inline-block px-2 py-0.5 rounded text-xs font-semibold bg-brand-100 text-brand-700 font-mono">GET</span>
         <code class="font-mono text-sm text-ink-800">/api/v1/redirection-hosts</code>
       </div>
-      <p class="text-sm text-ink-600">List all redirection hosts for the current server.</p>
+      <p class="text-sm text-ink-600">{{t $ "page.api_docs.list_all_redirection_hosts_for_the_current_serve"}}</p>
       <div>
-        <p class="text-xs font-medium text-ink-500 uppercase tracking-wider mb-1">Response</p>
+        <p class="text-xs font-medium text-ink-500 uppercase tracking-wider mb-1">{{t $ "page.api_docs.response"}}</p>
         <pre class="bg-ink-50 border border-ink-200 rounded-lg p-3 font-mono text-xs text-ink-800 overflow-x-auto">[
   {
     "id": 1,
@@ -291,9 +291,9 @@
         <span class="inline-block px-2 py-0.5 rounded text-xs font-semibold bg-brand-100 text-brand-700 font-mono">GET</span>
         <code class="font-mono text-sm text-ink-800">/api/v1/redirection-hosts/{id}</code>
       </div>
-      <p class="text-sm text-ink-600">Get a single redirection host by its numeric ID.</p>
+      <p class="text-sm text-ink-600">{{t $ "page.api_docs.get_a_single_redirection_host_by_its_numeric_id"}}</p>
       <div>
-        <p class="text-xs font-medium text-ink-500 uppercase tracking-wider mb-1">Response</p>
+        <p class="text-xs font-medium text-ink-500 uppercase tracking-wider mb-1">{{t $ "page.api_docs.response"}}</p>
         <pre class="bg-ink-50 border border-ink-200 rounded-lg p-3 font-mono text-xs text-ink-800 overflow-x-auto">{
   "id": 1,
   "domains": "old.example.com",
@@ -316,9 +316,9 @@
         <span class="inline-block px-2 py-0.5 rounded text-xs font-semibold bg-green-100 text-green-700 font-mono">POST</span>
         <code class="font-mono text-sm text-ink-800">/api/v1/redirection-hosts</code>
       </div>
-      <p class="text-sm text-ink-600">Create a new redirection host. Returns the created object with its assigned <code class="font-mono text-xs">id</code>.</p>
+      <p class="text-sm text-ink-600">{{t $ "page.api_docs.create_a_new_redirection_host_returns_the_create"}} <code class="font-mono text-xs">id</code>.</p>
       <div>
-        <p class="text-xs font-medium text-ink-500 uppercase tracking-wider mb-1">Request body</p>
+        <p class="text-xs font-medium text-ink-500 uppercase tracking-wider mb-1">{{t $ "page.api_docs.request_body"}}</p>
         <pre class="bg-ink-50 border border-ink-200 rounded-lg p-3 font-mono text-xs text-ink-800 overflow-x-auto">{
   "domains": "old.example.com",
   "forward_scheme": "https",
@@ -330,7 +330,7 @@
 }</pre>
       </div>
       <div>
-        <p class="text-xs font-medium text-ink-500 uppercase tracking-wider mb-1">Response — <span class="font-mono normal-case">201 Created</span></p>
+        <p class="text-xs font-medium text-ink-500 uppercase tracking-wider mb-1">{{t $ "page.api_docs.response_de8acf5b"}} <span class="font-mono normal-case">201 Created</span></p>
         <pre class="bg-ink-50 border border-ink-200 rounded-lg p-3 font-mono text-xs text-ink-800 overflow-x-auto">{ "id": 3, "domains": "old.example.com", … }</pre>
       </div>
     </div>
@@ -340,16 +340,16 @@
         <span class="inline-block px-2 py-0.5 rounded text-xs font-semibold bg-amber-100 text-amber-700 font-mono">PUT</span>
         <code class="font-mono text-sm text-ink-800">/api/v1/redirection-hosts/{id}</code>
       </div>
-      <p class="text-sm text-ink-600">Update a redirection host's configuration.</p>
+      <p class="text-sm text-ink-600">{{t $ "page.api_docs.update_a_redirection_host_s_configuration"}}</p>
       <div>
-        <p class="text-xs font-medium text-ink-500 uppercase tracking-wider mb-1">Request body</p>
+        <p class="text-xs font-medium text-ink-500 uppercase tracking-wider mb-1">{{t $ "page.api_docs.request_body"}}</p>
         <pre class="bg-ink-50 border border-ink-200 rounded-lg p-3 font-mono text-xs text-ink-800 overflow-x-auto">{
   "forward_http_code": 308,
   "preserve_path": false
 }</pre>
       </div>
       <div>
-        <p class="text-xs font-medium text-ink-500 uppercase tracking-wider mb-1">Response — <span class="font-mono normal-case">200 OK</span></p>
+        <p class="text-xs font-medium text-ink-500 uppercase tracking-wider mb-1">{{t $ "page.api_docs.response_de8acf5b"}} <span class="font-mono normal-case">200 OK</span></p>
         <pre class="bg-ink-50 border border-ink-200 rounded-lg p-3 font-mono text-xs text-ink-800 overflow-x-auto">{ "id": 3, "forward_http_code": 308, "preserve_path": false, … }</pre>
       </div>
     </div>
@@ -359,9 +359,9 @@
         <span class="inline-block px-2 py-0.5 rounded text-xs font-semibold bg-red-100 text-red-700 font-mono">DELETE</span>
         <code class="font-mono text-sm text-ink-800">/api/v1/redirection-hosts/{id}</code>
       </div>
-      <p class="text-sm text-ink-600">Delete a redirection host. The corresponding Caddy route is removed immediately.</p>
+      <p class="text-sm text-ink-600">{{t $ "page.api_docs.delete_a_redirection_host_the_corresponding_cadd"}}</p>
       <div>
-        <p class="text-xs font-medium text-ink-500 uppercase tracking-wider mb-1">Response</p>
+        <p class="text-xs font-medium text-ink-500 uppercase tracking-wider mb-1">{{t $ "page.api_docs.response"}}</p>
         <pre class="bg-ink-50 border border-ink-200 rounded-lg p-3 font-mono text-xs text-ink-800 overflow-x-auto">204 No Content</pre>
       </div>
     </div>
@@ -371,9 +371,9 @@
         <span class="inline-block px-2 py-0.5 rounded text-xs font-semibold bg-green-100 text-green-700 font-mono">POST</span>
         <code class="font-mono text-sm text-ink-800">/api/v1/redirection-hosts/{id}/toggle</code>
       </div>
-      <p class="text-sm text-ink-600">Toggle a redirection host between enabled and disabled.</p>
+      <p class="text-sm text-ink-600">{{t $ "page.api_docs.toggle_a_redirection_host_between_enabled_and_di"}}</p>
       <div>
-        <p class="text-xs font-medium text-ink-500 uppercase tracking-wider mb-1">Response</p>
+        <p class="text-xs font-medium text-ink-500 uppercase tracking-wider mb-1">{{t $ "page.api_docs.response"}}</p>
         <pre class="bg-ink-50 border border-ink-200 rounded-lg p-3 font-mono text-xs text-ink-800 overflow-x-auto">{ "id": 3, "enabled": false, … }</pre>
       </div>
     </div>
@@ -399,18 +399,18 @@
         <span class="inline-block px-2 py-0.5 rounded text-xs font-semibold bg-amber-100 text-amber-700 font-mono">PUT</span>
         <code class="font-mono text-sm text-ink-800">/api/v1/raw-routes</code>, <code class="font-mono text-sm text-ink-800">/api/v1/raw-routes/{id}</code>
       </div>
-      <p class="text-sm text-ink-600">Create or update an Advanced (raw) route from either <code class="font-mono">caddyfile_src</code> or <code class="font-mono">json_data</code>.</p>
+      <p class="text-sm text-ink-600">{{t $ "docs.api.create_or_update_an_advanced_raw_route_from_either"}} <code class="font-mono">caddyfile_src</code> {{t $ "settings.security.oidc.rules_or"}} <code class="font-mono">json_data</code>.</p>
       <ul class="text-sm text-ink-600 list-disc pl-5 space-y-1">
-        <li><strong>With <code class="font-mono">caddyfile_src</code></strong>, the Caddyfile is authoritative: CaddyUI adapts it through Caddy and stores the result as <code class="font-mono">json_data</code> (any <code class="font-mono">json_data</code> sent alongside is ignored), and its listen set is derived from the site addresses — text that only uses the standard ports clears a custom listen set.</li>
-        <li><strong>A <code class="font-mono">PUT</code> with <code class="font-mono">json_data</code> and no <code class="font-mono">caddyfile_src</code></strong> replaces the route's JSON and <strong>clears its stored <code class="font-mono">caddyfile_src</code></strong>, which no longer describes the route.</li>
-        <li>For a non-admin account the Caddyfile may only produce routes: text that also adapts to site-level settings the route cannot carry is refused with <span class="font-mono">400</span> — <code class="font-mono">log</code>, <code class="font-mono">handle_errors</code>, global options and any <code class="font-mono">tls</code> directive. <code class="font-mono">bind</code> is accepted only when the address it produces is one the route listens on (a custom port, which joins the route's listen set), never for a unix socket. <code class="font-mono">import</code> may only start a line, however the word is quoted, and may only name a snippet the administrator defined in the server Caddyfile; any other <code class="font-mono">import</code> is refused, and with no administrator snippets every <code class="font-mono">import</code> is. The word <code class="font-mono">import</code> may not appear anywhere else, and the text may not define snippets (<code class="font-mono">(name) { … }</code>, in any address position) or use the placeholders Caddy substitutes in snippets (<code class="font-mono">{args[…]}</code>, <code class="font-mono">{args.N}</code> with a numeric <code class="font-mono">N</code>, <code class="font-mono">{block}</code>, <code class="font-mono">{blocks.NAME}</code>). The text is read on the same tokens as Caddy's lexer produces, so text inside a quoted, backtick or heredoc value never counts as an <code class="font-mono">import</code> or a snippet definition. The text may nest blocks at most 32 levels deep, may be at most 64 KiB and may hold at most 16 <code class="font-mono">import</code> lines; each <code class="font-mono">import</code> counts toward those limits at an upper bound of what it expands to — the snippet, the snippets it imports in turn, and the arguments and block the <code class="font-mono">import</code> passes as often as the snippets use them. Every token counts as at least 4 bytes, and a site block whose addresses name several listener ports counts once per port (a site on <code class="font-mono">http://</code> and <code class="font-mono">https://</code> counts twice). The number of matcher references (<code class="font-mono">@name</code>) times the size of the matcher definitions may be at most 1 MiB. An <code class="font-mono">import</code> argument may not be a lone <code class="font-mono">{</code> or <code class="font-mono">}</code>, or hold the word <code class="font-mono">import</code> or a line break, and an <code class="font-mono">import</code> may not be written inside a matcher definition. The configuration Caddy adapts the text to may be at most 4 MiB, and the stored <code class="font-mono">json_data</code> at most 2 MiB (also for a JSON-only route). An administrator snippet that reads the server's environment or files (<code class="font-mono">{env.…}</code>, <code class="font-mono">{file.…}</code>, <code class="font-mono">{$…}</code>), that imports anything other than another snippet, that imports such a snippet, or that is part of an import cycle cannot be imported by a non-admin account; nor can one in which an <code class="font-mono">{args…}</code> placeholder can start a line (a placeholder after the first token of a line, as in <code class="font-mono">reverse_proxy {args[0]}</code>, is fine), one with a token made only of placeholders and braces, or one that puts the importer's block on a line with other text or inside a matcher definition. Text over any limit is refused with <span class="font-mono">400</span>. These checks run before the text is sent to Caddy, and the administrator's snippets a non-admin account may import are always put ahead of the text Caddy adapts.</li>
-        <li>In the Caddyfile export, a non-admin's route is written only after the exact text is checked with Caddy again; if it is refused, does not adapt, or Caddy cannot be reached, the route is left out with an <code class="font-mono"># (omitted: …)</code> comment. A route whose Caddyfile has a global options block is always left out. Every proxy host and redirection host owned by a non-admin account is checked as well, with or without an Advanced config, and is exported as a site that answers <span class="font-mono">503</span> when its settings or its block break the rules the live configuration applies to that account, when its Advanced config does not adapt, or when Caddy cannot be reached to check it. A non-admin's route whose Caddyfile breaks these rules is also not deployed, and does not open its own listen addresses. A proxy host whose Advanced config cannot be applied at sync — Caddy does not adapt it, or, for a non-admin's host, it breaks these rules — answers <span class="font-mono">503</span> on its domains until the config is fixed, rather than being proxied without it. A non-admin's proxy host whose Advanced config imports an administrator's snippet is served with the snippet, but is exported as a site that answers <span class="font-mono">503</span>: the export keeps <code class="font-mono">import</code> lines only for admin-owned hosts.</li>
-        <li>When upgrading, every non-admin route stored by an earlier version is held back from the live configuration until it has been adapted again under these rules, once. A route whose text adapts to exactly the routes it stored is kept. A route whose stored routes differ from what its text adapts to now, whose text no longer adapts or is refused, or that has no Caddyfile text (routes the paste import stored without text, JSON-only routes) is disabled, with its stored <code class="font-mono">json_data</code> cleared; a route with text comes back when it is saved again. So a route goes offline on upgrade when its stored JSON no longer matches what its text adapts to now — for example when it was saved before an administrator edited a snippet it imports, or before a Caddy version changed what the text adapts to — and so does a route written as plain HTTP on a port of its own, <code class="font-mono">http://host:8080 { … }</code>: Caddy adapts that with a server-level automatic-HTTPS setting a non-admin's route cannot carry, so it is refused for non-admins now. To bring a route back, save it again (fixing its text if it is refused), or an administrator reviews its held JSON and restores it (below). A route refused only because an administrator's snippet it imports is missing or not available to non-admins is tried again for about an hour, then held the same way (its reason begins <code class="font-mono">held: snippet unavailable</code>). The cleared routes are kept for administrators only (see below). Routes created or saved by this version are never taken by this check.</li>
-        <li><span class="inline-block px-2 py-0.5 rounded text-xs font-semibold bg-blue-100 text-blue-700 font-mono">GET</span> <code class="font-mono">/api/v1/raw-routes/{id}/held-json</code> — administrators only (<span class="font-mono">403</span> otherwise): returns <code class="font-mono">{"id": …, "held_json": "…"}</code>, the routes the upgrade check cleared from a non-admin's route (empty when it cleared none). They may hold content an <code class="font-mono">import</code> read from the Caddy server, so they are never shown to the route's owner; an administrator can review them and restore them with a <code class="font-mono">PUT</code> of <code class="font-mono">json_data</code>. <strong>Restoring hands that JSON to the route's owner</strong>: it becomes the route's <code class="font-mono">json_data</code>, which the owner can then read with <code class="font-mono">GET</code> — so review it before restoring, and remove anything the owner should not see. Send <code class="font-mono">"enabled": true</code> with it, or the route stays disabled: <code class="font-mono">{"json_data": "…", "enabled": true}</code>.</li>
-        <li>For a non-admin account, a closing <code class="font-mono">}</code> must end its line anywhere in the text (a comment may follow it). An <code class="font-mono">import</code> may not be written inside another <code class="font-mono">import</code>'s block; in an <code class="font-mono">import</code>'s block, every <code class="font-mono">{</code> and <code class="font-mono">}</code> must end its line (the block's content starts on the line after the <code class="font-mono">{</code>), and for a snippet that uses <code class="font-mono">{blocks.KEY}</code> the word after a key may not be a matcher definition (<code class="font-mono">@name</code>) or a snippet name. Some administrator snippets are not available (the response says only that the snippet is not available, as for an undefined name).</li>
+        <li><strong>{{t $ "page.docs.with_b708724a"}} <code class="font-mono">caddyfile_src</code></strong>{{t $ "docs.api.the_caddyfile_is_authoritative_caddyui_adapts_it_through_c"}} <code class="font-mono">json_data</code> (any <code class="font-mono">json_data</code> {{t $ "docs.api.sent_alongside_is_ignored_and_its_listen_set_is_derived_fr"}}</li>
+        <li><strong>A <code class="font-mono">PUT</code> {{t $ "page.docs.with"}} <code class="font-mono">json_data</code> and no <code class="font-mono">caddyfile_src</code></strong> {{t $ "docs.api.replaces_the_route_s_json_and"}} <strong>clears its stored <code class="font-mono">caddyfile_src</code></strong>{{t $ "docs.api.which_no_longer_describes_the_route"}}</li>
+        <li>{{t $ "docs.api.for_a_non_admin_account_the_caddyfile_may_only_produce_rou"}} <span class="font-mono">400</span> — <code class="font-mono">log</code>, <code class="font-mono">handle_errors</code>{{t $ "docs.api.global_options_and_any"}} <code class="font-mono">tls</code> directive. <code class="font-mono">bind</code> {{t $ "docs.api.is_accepted_only_when_the_address_it_produces_is_one_the_r"}} <code class="font-mono">import</code> {{t $ "docs.api.may_only_start_a_line_however_the_word_is_quoted_and_may_o"}} <code class="font-mono">import</code> {{t $ "docs.api.is_refused_and_with_no_administrator_snippets_every"}} <code class="font-mono">import</code> is. The word <code class="font-mono">import</code> {{t $ "docs.api.may_not_appear_anywhere_else_and_the_text_may_not_define_s"}}<code class="font-mono">(name) { … }</code>{{t $ "docs.api.in_any_address_position_or_use_the_placeholders_caddy_subs"}}<code class="font-mono">{args[…]}</code>, <code class="font-mono">{args.N}</code> with a numeric <code class="font-mono">N</code>, <code class="font-mono">{block}</code>, <code class="font-mono">{blocks.NAME}</code>{{t $ "docs.api.the_text_is_read_on_the_same_tokens_as_caddy_s_lexer_produ"}} <code class="font-mono">import</code> {{t $ "docs.api.or_a_snippet_definition_the_text_may_nest_blocks_at_most_3"}} <code class="font-mono">import</code> lines; each <code class="font-mono">import</code> {{t $ "docs.api.counts_toward_those_limits_at_an_upper_bound_of_what_it_ex"}} <code class="font-mono">import</code> {{t $ "docs.api.passes_as_often_as_the_snippets_use_them_every_token_count"}} <code class="font-mono">http://</code> {{t $ "page.middleware_profiles.and"}} <code class="font-mono">https://</code> {{t $ "docs.api.counts_twice_the_number_of_matcher_references"}}<code class="font-mono">@name</code>{{t $ "docs.api.times_the_size_of_the_matcher_definitions_may_be_at_most_1"}} <code class="font-mono">import</code> {{t $ "docs.api.argument_may_not_be_a_lone"}} <code class="font-mono">{</code> {{t $ "settings.security.oidc.rules_or"}} <code class="font-mono">}</code>{{t $ "docs.api.or_hold_the_word"}} <code class="font-mono">import</code> {{t $ "docs.api.or_a_line_break_and_an"}} <code class="font-mono">import</code> {{t $ "docs.api.may_not_be_written_inside_a_matcher_definition_the_configu"}} <code class="font-mono">json_data</code> {{t $ "docs.api.at_most_2_mib_also_for_a_json_only_route_an_administrator"}}<code class="font-mono">{env.…}</code>, <code class="font-mono">{file.…}</code>, <code class="font-mono">{$…}</code>{{t $ "docs.api.that_imports_anything_other_than_another_snippet_that_impo"}} <code class="font-mono">{args…}</code> {{t $ "docs.api.placeholder_can_start_a_line_a_placeholder_after_the_first"}} <code class="font-mono">reverse_proxy {args[0]}</code>{{t $ "docs.api.is_fine_one_with_a_token_made_only_of_placeholders_and_bra"}} <span class="font-mono">400</span>{{t $ "docs.api.these_checks_run_before_the_text_is_sent_to_caddy_and_the"}}</li>
+        <li>{{t $ "docs.api.in_the_caddyfile_export_a_non_admin_s_route_is_written_onl"}} <code class="font-mono"># (omitted: …)</code> {{t $ "docs.api.comment_a_route_whose_caddyfile_has_a_global_options_block"}} <span class="font-mono">503</span> {{t $ "docs.api.when_its_settings_or_its_block_break_the_rules_the_live_co"}} <span class="font-mono">503</span> {{t $ "docs.api.on_its_domains_until_the_config_is_fixed_rather_than_being"}} <span class="font-mono">503</span>{{t $ "docs.api.the_export_keeps"}} <code class="font-mono">import</code> {{t $ "docs.api.lines_only_for_admin_owned_hosts"}}</li>
+        <li>{{t $ "docs.api.when_upgrading_every_non_admin_route_stored_by_an_earlier"}} <code class="font-mono">json_data</code> {{t $ "docs.api.cleared_a_route_with_text_comes_back_when_it_is_saved_agai"}} <code class="font-mono">http://host:8080 { … }</code>{{t $ "docs.api.caddy_adapts_that_with_a_server_level_automatic_https_sett"}} <code class="font-mono">held: snippet unavailable</code>{{t $ "docs.api.the_cleared_routes_are_kept_for_administrators_only_see_be"}}</li>
+        <li><span class="inline-block px-2 py-0.5 rounded text-xs font-semibold bg-blue-100 text-blue-700 font-mono">GET</span> <code class="font-mono">/api/v1/raw-routes/{id}/held-json</code> {{t $ "docs.api.administrators_only"}}<span class="font-mono">403</span> otherwise): returns <code class="font-mono">{"id": …, "held_json": "…"}</code>{{t $ "docs.api.the_routes_the_upgrade_check_cleared_from_a_non_admin_s_ro"}} <code class="font-mono">import</code> {{t $ "docs.api.read_from_the_caddy_server_so_they_are_never_shown_to_the"}} <code class="font-mono">PUT</code> of <code class="font-mono">json_data</code>. <strong>{{t $ "docs.api.restoring_hands_that_json_to_the_route_s_owner"}}</strong>{{t $ "docs.api.it_becomes_the_route_s"}} <code class="font-mono">json_data</code>{{t $ "docs.api.which_the_owner_can_then_read_with"}} <code class="font-mono">GET</code> {{t $ "docs.api.so_review_it_before_restoring_and_remove_anything_the_owne"}} <code class="font-mono">"enabled": true</code> {{t $ "docs.api.with_it_or_the_route_stays_disabled"}} <code class="font-mono">{"json_data": "…", "enabled": true}</code>.</li>
+        <li>{{t $ "docs.api.for_a_non_admin_account_a_closing"}} <code class="font-mono">}</code> {{t $ "docs.api.must_end_its_line_anywhere_in_the_text_a_comment_may_follo"}} <code class="font-mono">import</code> {{t $ "docs.api.may_not_be_written_inside_another"}} <code class="font-mono">import</code>{{t $ "docs.api.s_block_in_an"}} <code class="font-mono">import</code>'s block, every <code class="font-mono">{</code> {{t $ "page.middleware_profiles.and"}} <code class="font-mono">}</code> {{t $ "docs.api.must_end_its_line_the_block_s_content_starts_on_the_line_a"}} <code class="font-mono">{</code>{{t $ "docs.api.and_for_a_snippet_that_uses"}} <code class="font-mono">{blocks.KEY}</code> {{t $ "docs.api.the_word_after_a_key_may_not_be_a_matcher_definition"}}<code class="font-mono">@name</code>{{t $ "docs.api.or_a_snippet_name_some_administrator_snippets_are_not_avai"}}</li>
       </ul>
       <div>
-        <p class="text-xs font-medium text-ink-500 uppercase tracking-wider mb-1">Request body</p>
+        <p class="text-xs font-medium text-ink-500 uppercase tracking-wider mb-1">{{t $ "page.api_docs.request_body"}}</p>
         <pre class="bg-ink-50 border border-ink-200 rounded-lg p-3 font-mono text-xs text-ink-800 overflow-x-auto">{
   "label": "app",
   "enabled": true,

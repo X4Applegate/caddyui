@@ -2,34 +2,34 @@
 {{define "content"}}
 <div class="flex flex-col xl:flex-row xl:items-start xl:justify-between gap-4 mb-6">
   <div>
-    <h1 class="text-2xl font-semibold tracking-tight text-ink-900">Caddy server logs</h1>
+    <h1 class="text-2xl font-semibold tracking-tight text-ink-900">{{t $ "page.observe.caddy_server_logs"}}</h1>
     <p class="text-sm text-ink-500 mt-1 max-w-3xl">
       Stream structured runtime logs from a managed Caddy node. Full capture is temporary, stays in memory, and stops automatically after {{.CaptureTTLMinutes}} minutes. Caddy's normal container or journal output continues unchanged.
     </p>
   </div>
   <div class="flex items-center gap-2 flex-wrap">
-    <span id="capture-status" class="ui-status ui-status--neutral">Checking…</span>
-    <span id="stream-status" class="ui-status ui-status--neutral">Stream connecting…</span>
-    <button id="refresh-logs" type="button" class="ui-button ui-button--quiet">Refresh / reconnect</button>
-    <button id="clear-logs" type="button" class="ui-button ui-button--quiet" title="Empties the table and discards CaddyUI's buffered runtime log entries for this server, so they don't come back on the next load. Nothing on disk is affected.">Clear logs</button>
+    <span id="capture-status" class="ui-status ui-status--neutral">{{t $ "page.server_logs.checking"}}</span>
+    <span id="stream-status" class="ui-status ui-status--neutral">{{t $ "js.server_logs.stream_connecting"}}</span>
+    <button id="refresh-logs" type="button" class="ui-button ui-button--quiet">{{t $ "page.observe.refresh_reconnect"}}</button>
+    <button id="clear-logs" type="button" class="ui-button ui-button--quiet" title="{{t $ "page.server_logs.title.empties_the_table_and_discards_caddyui_s_buffere"}}">{{t $ "page.observe.clear_logs"}}</button>
   </div>
 </div>
 
 {{if not .HubAvailable}}
 <div class="rounded-xl border border-red-200 bg-red-50 px-5 py-4 mb-6 text-sm text-red-900">
-  Caddy's log ingest listener is unavailable. Check <code class="font-mono">CADDYUI_INGEST_LISTEN</code> and restart CaddyUI before enabling capture.
+  {{t $ "page.server_logs.caddy_s_log_ingest_listener_is_unavailable_check"}} <code class="font-mono">CADDYUI_INGEST_LISTEN</code> {{t $ "page.server_logs.and_restart_caddyui_before_enabling_capture"}}
 </div>
 {{end}}
 {{if not .Servers}}
 <div class="rounded-xl border border-amber-200 bg-amber-50 px-5 py-4 mb-6 text-sm text-amber-900">
-  Add a managed Caddy server before starting runtime log capture.
+  {{t $ "page.server_logs.add_a_managed_caddy_server_before_starting_runti"}}
 </div>
 {{end}}
 
 <div class="ui-panel p-4 mb-4">
   <div class="flex flex-wrap items-end gap-3">
     <label class="block min-w-56 flex-1 max-w-md">
-      <span class="block text-xs font-medium text-ink-600 mb-1">Caddy server</span>
+      <span class="block text-xs font-medium text-ink-600 mb-1">{{t $ "page.server_logs.caddy_server"}}</span>
       <select id="log-server" class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none">
         {{range .Servers}}
         <option value="{{.ID}}" {{if eq $.SelectedServerID .ID}}selected{{end}}>{{.Name}} · {{.AdminURL}}</option>
@@ -37,48 +37,48 @@
       </select>
     </label>
     <label class="block">
-      <span class="block text-xs font-medium text-ink-600 mb-1">Minimum level</span>
+      <span class="block text-xs font-medium text-ink-600 mb-1">{{t $ "page.server_logs.minimum_level"}}</span>
       <select id="log-level" class="rounded-lg border border-ink-200 px-3 py-2 text-sm bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none">
-        <option value="INFO">Info</option>
-        <option value="DEBUG">Debug</option>
-        <option value="WARN">Warning</option>
-        <option value="ERROR">Error</option>
+        <option value="INFO">{{t $ "page.server_logs.info"}}</option>
+        <option value="DEBUG">{{t $ "page.server_logs.debug"}}</option>
+        <option value="WARN">{{t $ "page.server_logs.warning"}}</option>
+        <option value="ERROR">{{t $ "page.server_logs.error"}}</option>
       </select>
     </label>
-    <button id="enable-capture" type="button" class="ui-button ui-button--primary" {{if or (not .HubAvailable) (not .Servers)}}disabled{{end}}>Start full capture</button>
-    <button id="disable-capture" type="button" class="ui-button ui-button--secondary" {{if or (not .HubAvailable) (not .Servers)}}disabled{{end}}>Stop full capture</button>
+    <button id="enable-capture" type="button" class="ui-button ui-button--primary" {{if or (not .HubAvailable) (not .Servers)}}disabled{{end}}>{{t $ "page.observe.start_full_capture"}}</button>
+    <button id="disable-capture" type="button" class="ui-button ui-button--secondary" {{if or (not .HubAvailable) (not .Servers)}}disabled{{end}}>{{t $ "page.observe.stop_full_capture"}}</button>
   </div>
-  <p id="capture-detail" class="text-xs text-ink-500 mt-3">Certificate issuance and renewal events remain monitored even when full capture is off.</p>
+  <p id="capture-detail" class="text-xs text-ink-500 mt-3">{{t $ "js.server_logs.certificate_issuance_and_renewal_events_remain_m"}}</p>
 </div>
 
 <div class="flex flex-wrap items-center gap-3 mb-3">
-  <input id="log-filter" type="search" placeholder="Filter logger, message, or fields…" autocomplete="off"
+  <input id="log-filter" type="search" placeholder="{{t $ "page.observe.filter_logger_message_or_fields"}}" autocomplete="off"
     class="min-w-64 flex-1 max-w-xl rounded-lg border border-ink-200 px-3 py-2 text-sm bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none">
   <select id="visible-level" class="rounded-lg border border-ink-200 px-3 py-2 text-sm bg-white">
-    <option value="">All levels</option>
-    <option value="DEBUG">Debug</option>
-    <option value="INFO">Info</option>
-    <option value="WARN">Warning</option>
-    <option value="ERROR">Error</option>
+    <option value="">{{t $ "page.server_logs.all_levels"}}</option>
+    <option value="DEBUG">{{t $ "page.server_logs.debug"}}</option>
+    <option value="INFO">{{t $ "page.server_logs.info"}}</option>
+    <option value="WARN">{{t $ "page.server_logs.warning"}}</option>
+    <option value="ERROR">{{t $ "page.server_logs.error"}}</option>
   </select>
-  <span id="log-count" class="text-xs text-ink-500 ml-auto">0 entries</span>
+  <span id="log-count" class="text-xs text-ink-500 ml-auto">{{t $ "page.server_logs.0_entries"}}</span>
 </div>
 
 <div class="bg-white border border-ink-200 rounded-xl shadow-card overflow-x-auto">
   <table class="w-full text-sm min-w-[980px]">
     <thead class="bg-ink-50/50 text-left">
       <tr class="text-xs uppercase tracking-wider text-ink-500">
-        <th class="px-4 py-3 font-medium"><button type="button" data-log-sort="0" class="inline-flex items-center gap-1 hover:text-ink-800">Time <span aria-hidden="true">↕</span></button></th>
-        <th class="px-4 py-3 font-medium"><button type="button" data-log-sort="1" class="inline-flex items-center gap-1 hover:text-ink-800">Server <span aria-hidden="true">↕</span></button></th>
-        <th class="px-4 py-3 font-medium"><button type="button" data-log-sort="2" class="inline-flex items-center gap-1 hover:text-ink-800">Level <span aria-hidden="true">↕</span></button></th>
-        <th class="px-4 py-3 font-medium"><button type="button" data-log-sort="3" class="inline-flex items-center gap-1 hover:text-ink-800">Logger <span aria-hidden="true">↕</span></button></th>
+        <th class="px-4 py-3 font-medium"><button type="button" data-log-sort="0" class="inline-flex items-center gap-1 hover:text-ink-800">{{t $ "ui.time"}} <span aria-hidden="true">↕</span></button></th>
+        <th class="px-4 py-3 font-medium"><button type="button" data-log-sort="1" class="inline-flex items-center gap-1 hover:text-ink-800">{{t $ "ui.server"}} <span aria-hidden="true">↕</span></button></th>
+        <th class="px-4 py-3 font-medium"><button type="button" data-log-sort="2" class="inline-flex items-center gap-1 hover:text-ink-800">{{t $ "ui.level"}} <span aria-hidden="true">↕</span></button></th>
+        <th class="px-4 py-3 font-medium"><button type="button" data-log-sort="3" class="inline-flex items-center gap-1 hover:text-ink-800">{{t $ "page.server_logs.logger"}} <span aria-hidden="true">↕</span></button></th>
         <th class="px-4 py-3 font-medium"><button type="button" data-log-sort="4" class="inline-flex items-center gap-1 hover:text-ink-800">Message <span aria-hidden="true">↕</span></button></th>
-        <th class="px-4 py-3 font-medium"><button type="button" data-log-sort="5" class="inline-flex items-center gap-1 hover:text-ink-800">Fields <span aria-hidden="true">↕</span></button></th>
+        <th class="px-4 py-3 font-medium"><button type="button" data-log-sort="5" class="inline-flex items-center gap-1 hover:text-ink-800">{{t $ "ui.fields"}} <span aria-hidden="true">↕</span></button></th>
       </tr>
     </thead>
     <tbody id="server-log-body" class="divide-y divide-ink-100 font-mono text-xs"></tbody>
   </table>
-  <div id="server-log-empty" class="py-16 text-center text-sm text-ink-400">Waiting for structured log entries…</div>
+  <div id="server-log-empty" class="py-16 text-center text-sm text-ink-400">{{t $ "page.server_logs.waiting_for_structured_log_entries"}}</div>
 </div>
 
 <script>

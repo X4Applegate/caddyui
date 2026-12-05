@@ -1,0 +1,125 @@
+{
+	order rate_limit before basic_auth
+}
+tenant.example.test {
+	@ua header User-Agent *curl*
+	@uare header_regexp ua User-Agent ^Mozilla
+	@q query Token=*
+	@v vars {http.request.uri.path} /x
+	@vr vars_regexp vr {http.request.uri.path} ^/y
+	@n not header X-Internal 1
+	@e expression {http.request.uri.path}.startsWith("/z")
+	@ip remote_ip 10.0.0.0/8
+	@cip client_ip 10.0.0.0/8
+	@m method GET POST
+	@p path /a/* /b
+	@pr path_regexp pr ^/c
+	@pro protocol https
+	header X-Frame-Options DENY
+	header -Server
+	header >Cache-Control "no-store"
+	header ?X-Default yes
+	header X-Replace "a" "b"
+	request_header X-Req 1
+	request_header -X-Old
+	vars MyVar 1
+	map {http.request.host} {my_var} {
+		tenant.example.test Yes
+		default No
+	}
+	encode {
+		gzip
+		zstd
+		match {
+			header Content-Type text/*
+		}
+	}
+	basic_auth /admin/* {
+		u $2a$14$Zkx19XLiW6VYouLHR5NmfOFU0z2GTNmpkT/5qqR7hx4IjWJPDhjvG
+	}
+	rate_limit {
+		zone Zone_A {
+			key {http.request.client_ip}
+			events 10
+			window 1m
+			match {
+				header X-Api 1
+			}
+		}
+	}
+	tracing {
+		span s
+		span_attributes {
+			Service.Name x
+		}
+	}
+	push /a.css {
+		headers {
+			X-Push 1
+		}
+	}
+	intercept {
+		@404 status 404
+		handle_response @404 {
+			respond "nf" 404
+		}
+	}
+	handle /fwd/* {
+		forward_auth 10.0.0.9:9091 {
+			uri /api/verify
+			copy_headers Remote-User Remote-Groups
+		}
+	}
+	handle /php/* {
+		php_fastcgi 10.0.0.8:9000 {
+			env SERVER_SOFTWARE Caddy
+			env HTTPS on
+		}
+	}
+	handle /redir {
+		redir https://b.example.test/ 302
+	}
+	handle /resp {
+		header Location https://c.example.test/
+		respond "ok" 200
+	}
+	handle_path /strip/* {
+		uri replace /a /b
+		rewrite * /x?{query}
+		respond 204
+	}
+	handle {
+		reverse_proxy 10.0.0.5:8080 10.0.0.6:8080 {
+			header_up Host {upstream_hostport}
+			header_up X-Real-IP {remote_host}
+			header_down -Server
+			header_down X-Down 1
+			lb_policy header X-Sticky
+			lb_retries 2
+			lb_retry_match {
+				method GET
+				header X-Retry 1
+			}
+			health_uri /health
+			health_interval 10s
+			health_headers {
+				User-Agent probe
+				X-Probe 1
+			}
+			transport http {
+				versions 1.1 2
+				tls_server_name app.internal
+				dial_timeout 5s
+				keepalive 30s
+			}
+			@accel header X-Accel-Redirect *
+			handle_response @accel {
+				header Cache-Control no-cache
+				respond 200
+			}
+		}
+	}
+	handle_errors {
+		respond "err" 500
+	}
+}

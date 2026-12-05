@@ -406,7 +406,7 @@
      pressing Tab as the very first action surfaces it as a brand-coloured
      pill so screen-reader / keyboard-only users can jump past the
      sidebar nav directly to page content. Lighthouse a11y picks this up. */}}
-<a href="#main-content" class="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:bg-brand-600 focus:text-white focus:px-3 focus:py-1.5 focus:rounded-lg focus:shadow-lg focus:text-sm focus:font-medium">Skip to main content</a>
+<a href="#main-content" class="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:bg-brand-600 focus:text-white focus:px-3 focus:py-1.5 focus:rounded-lg focus:shadow-lg focus:text-sm focus:font-medium">{{t $ "ui.skip_to_main_content"}}</a>
 <script>
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', function() {
@@ -427,18 +427,18 @@ if ('serviceWorker' in navigator) {
           </span>
           <span class="app-brand__name text-sm font-semibold tracking-tight text-white">{{if .SiteTitle}}{{.SiteTitle}}{{else}}CaddyUI{{end}}</span>
         </a>
-        <button type="button" aria-label="Close navigation" onclick="document.getElementById('sidebar').classList.add('-translate-x-full');document.getElementById('sidebar-scrim').classList.add('hidden');" class="lg:hidden inline-flex items-center justify-center w-8 h-8 rounded-lg text-slate-400 hover:bg-slate-800 transition">
+        <button type="button" aria-label="{{t $ "page.layout.aria-label.close_navigation"}}" onclick="document.getElementById('sidebar').classList.add('-translate-x-full');document.getElementById('sidebar-scrim').classList.add('hidden');" class="lg:hidden inline-flex items-center justify-center w-8 h-8 rounded-lg text-slate-400 hover:bg-slate-800 transition">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
         </button>
       </div>
 
       {{if .CurrentServer}}
       <div class="app-environment">
-        <p class="app-environment__eyebrow">Current environment</p>
+        <p class="app-environment__eyebrow">{{t $ "ui.current_environment"}}</p>
         {{if and .Servers (gt (len .Servers) 1)}}
         <form id="server-picker-form" method="post" action="">
           <select onchange="var _id=parseInt(this.value,10);if(_id>0){document.getElementById('server-picker-form').action='/servers/'+_id+'/select';document.getElementById('server-picker-form').submit();}"
-            aria-label="Current Caddy server"
+            aria-label="{{t $ "page.layout.aria-label.current_caddy_server"}}"
             class="app-environment__select">
             {{range .Servers}}
             <option value="{{.ID}}" {{if and $.CurrentServer (eq $.CurrentServer.ID .ID)}}selected{{end}}>
@@ -458,7 +458,7 @@ if ('serviceWorker' in navigator) {
         <div class="app-environment__url" title="{{.CurrentServer.AdminURL}}">{{.CurrentServer.AdminURL}}</div>
       </div>
       {{end}}
-      <nav class="app-nav flex-1 overflow-y-auto text-sm" aria-label="Primary navigation">
+      <nav class="app-nav flex-1 overflow-y-auto text-sm" aria-label="{{t $ "page.layout.aria-label.primary_navigation"}}">
         {{$sec := .Section}}
 	        <div class="app-nav__group">
 	          <span class="app-nav__label">{{t $ "nav.section.overview"}}</span>
@@ -528,12 +528,12 @@ if ('serviceWorker' in navigator) {
         <div class="text-[10px] text-slate-500 flex items-center gap-1.5 flex-wrap">
           <span>&copy; 2026</span>
           <span class="text-slate-700">·</span>
-          <a href="https://github.com/X4Applegate/caddyui" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 hover:text-slate-300 transition" title="GitHub repository">
+          <a href="https://github.com/X4Applegate/caddyui" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 hover:text-slate-300 transition" title="{{t $ "page.layout.title.github_repository"}}">
             <svg viewBox="0 0 24 24" fill="currentColor" class="w-3 h-3"><path d="M12 .5C5.37.5 0 5.78 0 12.29c0 5.21 3.44 9.62 8.21 11.18.6.11.82-.26.82-.57v-2c-3.34.72-4.04-1.41-4.04-1.41-.55-1.37-1.34-1.74-1.34-1.74-1.09-.74.08-.72.08-.72 1.21.08 1.84 1.22 1.84 1.22 1.07 1.8 2.81 1.28 3.5.98.11-.76.42-1.28.76-1.57-2.67-.3-5.47-1.31-5.47-5.83 0-1.29.47-2.34 1.23-3.17-.12-.3-.54-1.51.12-3.14 0 0 1.01-.32 3.3 1.21.96-.26 1.98-.39 3-.4 1.02.01 2.05.14 3 .4 2.29-1.53 3.3-1.21 3.3-1.21.66 1.63.24 2.84.12 3.14.77.83 1.23 1.88 1.23 3.17 0 4.53-2.81 5.53-5.49 5.82.43.37.82 1.1.82 2.21v3.28c0 .32.22.69.82.57C20.57 21.91 24 17.5 24 12.29 24 5.78 18.63.5 12 .5z"/></svg>
             GitHub
           </a>
           <span class="text-slate-700">·</span>
-          <a href="https://github.com/X4Applegate/caddyui/blob/main/LICENSE" target="_blank" rel="noopener noreferrer" class="hover:text-slate-300 transition" title="Apache License 2.0">License</a>
+          <a href="https://github.com/X4Applegate/caddyui/blob/main/LICENSE" target="_blank" rel="noopener noreferrer" class="hover:text-slate-300 transition" title="{{t $ "page.layout.title.apache_license_2_0"}}">{{t $ "page.layout.license"}}</a>
         </div>
       </div>
     </aside>
@@ -549,7 +549,7 @@ if ('serviceWorker' in navigator) {
            branded orange bottom border / warmer dark surface here without
            bleeding the rule into every other .border-b on the page. */}}
       <div data-topbar class="app-topbar sticky top-0 z-10 border-b border-ink-100 bg-white/95 backdrop-blur-sm flex items-center gap-2 sm:gap-3 min-w-0">
-        <button type="button" aria-label="Open navigation" onclick="document.getElementById('sidebar').classList.remove('-translate-x-full');document.getElementById('sidebar-scrim').classList.remove('hidden');" class="lg:hidden inline-flex items-center justify-center w-8 h-8 rounded-lg text-ink-600 hover:bg-ink-100 dark:text-slate-400 dark:hover:bg-slate-800 transition shrink-0">
+        <button type="button" aria-label="{{t $ "page.layout.aria-label.open_navigation"}}" onclick="document.getElementById('sidebar').classList.remove('-translate-x-full');document.getElementById('sidebar-scrim').classList.remove('hidden');" class="lg:hidden inline-flex items-center justify-center w-8 h-8 rounded-lg text-ink-600 hover:bg-ink-100 dark:text-slate-400 dark:hover:bg-slate-800 transition shrink-0">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4" aria-hidden="true"><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
         </button>
         {{if .CurrentServer}}
@@ -564,7 +564,7 @@ if ('serviceWorker' in navigator) {
              anywhere to switch to. */}}
         {{if and .Servers (gt (len .Servers) 1)}}
         <div class="app-topbar__environment relative min-w-0" data-server-menu>
-          <button type="button" data-server-menu-toggle aria-label="Switch Caddy server" aria-haspopup="menu" aria-expanded="false"
+          <button type="button" data-server-menu-toggle aria-label="{{t $ "page.layout.aria-label.switch_caddy_server"}}" aria-haspopup="menu" aria-expanded="false"
                   class="flex items-center gap-2 -mx-1 px-2 py-1 rounded-lg hover:bg-ink-100 dark:hover:bg-slate-800 transition min-w-0 max-w-full">
             {{if eq .CurrentServer.Status "online"}}
             <span class="w-2 h-2 rounded-full bg-emerald-500 shrink-0 status-online-pulse"></span>
@@ -604,7 +604,7 @@ if ('serviceWorker' in navigator) {
               </form>
               {{end}}
             </div>
-            <a href="/servers" class="block px-3.5 py-2 text-[11px] text-ink-500 hover:bg-ink-50 dark:hover:bg-slate-700/50 border-t border-ink-100 dark:border-slate-700 transition">Manage servers →</a>
+            <a href="/servers" class="block px-3.5 py-2 text-[11px] text-ink-500 hover:bg-ink-50 dark:hover:bg-slate-700/50 border-t border-ink-100 dark:border-slate-700 transition">{{t $ "page.layout.manage_servers"}}</a>
           </div>
         </div>
         {{else}}
@@ -641,7 +641,7 @@ if ('serviceWorker' in navigator) {
 	        <button type="button"
 	                class="app-command-trigger"
 	                data-command-palette-trigger
-                aria-label="Open command palette"
+                aria-label="{{t $ "page.layout.aria-label.open_command_palette"}}"
                 aria-haspopup="dialog">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4 shrink-0" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
 	          <span class="truncate">{{t $ "topbar.search"}}</span>
@@ -649,7 +649,7 @@ if ('serviceWorker' in navigator) {
 	        </button>
 	        {{if ne .User.Role "viewer"}}
 	        <details class="app-create-menu">
-	          <summary class="ui-button ui-button--primary" aria-label="Create a resource">
+	          <summary class="ui-button ui-button--primary" aria-label="{{t $ "page.layout.aria-label.create_a_resource"}}">
 	            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
 	            <span class="hidden sm:inline">{{t $ "topbar.create"}}</span>
 	            <svg class="app-create-menu__chevron hidden sm:block" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
@@ -676,16 +676,16 @@ if ('serviceWorker' in navigator) {
 	        </details>
 	        {{end}}
 	        <div class="flex items-center gap-1 shrink-0">
-          <a href="/search" aria-label="Search" title="Search" class="lg:hidden inline-flex items-center justify-center w-8 h-8 rounded-full text-ink-500 hover:text-ink-800 hover:bg-ink-100 dark:hover:bg-slate-800 dark:hover:text-slate-100 transition shrink-0">
+          <a href="/search" aria-label="{{t $ "ui.search"}}" title="{{t $ "ui.search"}}" class="lg:hidden inline-flex items-center justify-center w-8 h-8 rounded-full text-ink-500 hover:text-ink-800 hover:bg-ink-100 dark:hover:bg-slate-800 dark:hover:text-slate-100 transition shrink-0">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
           </a>
-          <button data-theme-toggle type="button" aria-label="Toggle theme" title="Theme: auto" class="inline-flex items-center justify-center w-8 h-8 rounded-full text-ink-500 hover:text-ink-800 hover:bg-ink-100 dark:text-slate-400 dark:hover:text-slate-100 dark:hover:bg-slate-800 transition shrink-0">
+          <button data-theme-toggle type="button" aria-label="{{t $ "page.layout.aria-label.toggle_theme"}}" title="{{t $ "page.layout.title.theme_auto"}}" class="inline-flex items-center justify-center w-8 h-8 rounded-full text-ink-500 hover:text-ink-800 hover:bg-ink-100 dark:text-slate-400 dark:hover:text-slate-100 dark:hover:bg-slate-800 transition shrink-0">
             <svg data-theme-icon="auto" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4 hidden"><circle cx="12" cy="12" r="9"/><path d="M12 3v18"/><path d="M3 12a9 9 0 0 0 18 0"/></svg>
             <svg data-theme-icon="light" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4 hidden"><circle cx="12" cy="12" r="4"/><path d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707"/></svg>
             <svg data-theme-icon="dark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4 hidden"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
           </button>
           <div class="relative ml-1" data-user-menu>
-            <button type="button" data-user-menu-toggle aria-label="Account menu" aria-haspopup="menu" aria-expanded="false"
+            <button type="button" data-user-menu-toggle aria-label="{{t $ "page.layout.aria-label.account_menu"}}" aria-haspopup="menu" aria-expanded="false"
                     class="inline-flex items-center gap-2 p-1 pr-2 rounded-lg hover:bg-ink-100 dark:hover:bg-slate-800 transition shrink-0">
               <span class="inline-flex items-center justify-center w-7 h-7 rounded-full bg-brand-500 text-white font-semibold text-[11px] shrink-0" title="{{.User.Email}}">
                 {{if .User.Email}}{{slice .User.Email 0 1}}{{else}}?{{end}}
@@ -729,11 +729,11 @@ if ('serviceWorker' in navigator) {
           {{/* v2.38.0: a config change failed its post-apply checks — shown on every page until resolved */}}
           {{range .SyncHolds}}
           <div class="mb-4 rounded-xl border border-red-200 bg-red-50 px-5 py-4 text-sm text-red-900" role="alert" data-sync-hold="{{.ServerID}}">
-            <div class="font-semibold">Config change on {{.ServerName}} was {{if .RolledBack}}rolled back{{else}}not applied cleanly{{end}} — your saved changes are <u>not</u> live.</div>
+            <div class="font-semibold">Config change on {{.ServerName}} was {{if .RolledBack}}rolled back{{else}}not applied cleanly{{end}} — your saved changes are <u>{{t $ "page.import.not"}}</u> {{t $ "page.layout.live"}}</div>
             <div class="text-xs mt-1 break-words">{{.Detail}}</div>
             <div class="mt-2 flex flex-wrap items-center gap-2">
-              <form method="post" action="/servers/{{.ServerID}}/sync-reapply"><button type="submit" class="text-xs px-3 py-1.5 rounded-lg bg-red-600 text-white hover:bg-red-700 transition">Re-apply now</button></form>
-              <form method="post" action="/servers/{{.ServerID}}/sync-hold/clear"><button type="submit" class="text-xs px-3 py-1.5 rounded-lg border border-red-300 text-red-800 hover:bg-red-100 transition">Keep the rolled-back config</button></form>
+              <form method="post" action="/servers/{{.ServerID}}/sync-reapply"><button type="submit" class="text-xs px-3 py-1.5 rounded-lg bg-red-600 text-white hover:bg-red-700 transition">{{t $ "page.layout.re_apply_now"}}</button></form>
+              <form method="post" action="/servers/{{.ServerID}}/sync-hold/clear"><button type="submit" class="text-xs px-3 py-1.5 rounded-lg border border-red-300 text-red-800 hover:bg-red-100 transition">{{t $ "page.layout.keep_the_rolled_back_config"}}</button></form>
               <span class="text-xs text-red-700">{{fmtIn .At "2006-01-02 15:04:05"}} · automatic syncs for this server are paused until you choose</span>
             </div>
           </div>
@@ -741,11 +741,11 @@ if ('serviceWorker' in navigator) {
           {{/* v2.42.1 (issue #74): the last sync to a server failed — shown on every page until a sync succeeds */}}
           {{range .SyncErrors}}
           <div class="mb-4 rounded-xl border border-amber-300 bg-amber-50 px-5 py-4 text-sm text-amber-900" role="alert" data-sync-error="{{.ServerID}}">
-            <div class="font-semibold">Caddy on {{.ServerName}} rejected the last sync — your latest changes there are <u>not</u> live.</div>
+            <div class="font-semibold">Caddy on {{.ServerName}} rejected the last sync — your latest changes there are <u>{{t $ "page.import.not"}}</u> {{t $ "page.layout.live"}}</div>
             <div class="text-xs mt-1 break-words font-mono">{{.Error}}</div>
             <div class="mt-2 flex flex-wrap items-center gap-2">
-              <form method="post" action="/servers/{{.ServerID}}/sync-reapply"><button type="submit" class="text-xs px-3 py-1.5 rounded-lg bg-amber-600 text-white hover:bg-amber-700 transition">Retry sync now</button></form>
-              <form method="post" action="/servers/{{.ServerID}}/sync-error/clear"><button type="submit" class="text-xs px-3 py-1.5 rounded-lg border border-amber-300 text-amber-900 hover:bg-amber-100 transition">Dismiss</button></form>
+              <form method="post" action="/servers/{{.ServerID}}/sync-reapply"><button type="submit" class="text-xs px-3 py-1.5 rounded-lg bg-amber-600 text-white hover:bg-amber-700 transition">{{t $ "page.layout.retry_sync_now"}}</button></form>
+              <form method="post" action="/servers/{{.ServerID}}/sync-error/clear"><button type="submit" class="text-xs px-3 py-1.5 rounded-lg border border-amber-300 text-amber-900 hover:bg-amber-100 transition">{{t $ "dashboard.attention.dismiss"}}</button></form>
               <span class="text-xs text-amber-800">{{fmtIn .At "2006-01-02 15:04:05"}} · fix the cause (a certificate file Caddy cannot open, for example), then retry</span>
             </div>
           </div>
@@ -761,26 +761,26 @@ if ('serviceWorker' in navigator) {
   <div id="kbd-overlay" class="hidden fixed inset-0 z-50 bg-ink-900/60 backdrop-blur-sm flex items-center justify-center p-4" onclick="if(event.target===this)this.classList.add('hidden')">
     <div class="bg-white dark:bg-slate-800 border border-ink-200 dark:border-slate-700 rounded-xl shadow-card max-w-lg w-full p-6">
       <div class="flex items-center justify-between mb-4">
-        <h2 class="text-lg font-semibold text-ink-900 dark:text-slate-100">Keyboard shortcuts</h2>
-        <button type="button" onclick="document.getElementById('kbd-overlay').classList.add('hidden')" class="text-ink-400 hover:text-ink-700 dark:hover:text-slate-200 transition" aria-label="Close">
+        <h2 class="text-lg font-semibold text-ink-900 dark:text-slate-100">{{t $ "page.layout.keyboard_shortcuts"}}</h2>
+        <button type="button" onclick="document.getElementById('kbd-overlay').classList.add('hidden')" class="text-ink-400 hover:text-ink-700 dark:hover:text-slate-200 transition" aria-label="{{t $ "page.layout.aria-label.close"}}">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-5 h-5"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
         </button>
       </div>
       <dl class="space-y-2 text-sm">
-        <div class="flex items-center justify-between"><dt class="text-ink-700 dark:text-slate-300">Show this help</dt><dd><kbd class="font-mono text-xs bg-ink-100 dark:bg-slate-700 dark:text-slate-200 px-1.5 py-0.5 rounded border border-ink-200 dark:border-slate-600">?</kbd></dd></div>
-        <div class="flex items-center justify-between"><dt class="text-ink-700 dark:text-slate-300">Open command palette</dt><dd><kbd class="font-mono text-xs bg-ink-100 dark:bg-slate-700 dark:text-slate-200 px-1.5 py-0.5 rounded border border-ink-200 dark:border-slate-600">⌘ / Ctrl + K</kbd></dd></div>
-        <div class="flex items-center justify-between"><dt class="text-ink-700 dark:text-slate-300">Focus filter / search</dt><dd><kbd class="font-mono text-xs bg-ink-100 dark:bg-slate-700 dark:text-slate-200 px-1.5 py-0.5 rounded border border-ink-200 dark:border-slate-600">/</kbd></dd></div>
-        <div class="flex items-center justify-between"><dt class="text-ink-700 dark:text-slate-300">Close dialog / dropdown</dt><dd><kbd class="font-mono text-xs bg-ink-100 dark:bg-slate-700 dark:text-slate-200 px-1.5 py-0.5 rounded border border-ink-200 dark:border-slate-600">Esc</kbd></dd></div>
-        <div class="flex items-center justify-between"><dt class="text-ink-700 dark:text-slate-300">Submit form (from textarea)</dt><dd><kbd class="font-mono text-xs bg-ink-100 dark:bg-slate-700 dark:text-slate-200 px-1.5 py-0.5 rounded border border-ink-200 dark:border-slate-600">Ctrl/⌘+Enter</kbd></dd></div>
+        <div class="flex items-center justify-between"><dt class="text-ink-700 dark:text-slate-300">{{t $ "page.layout.show_this_help"}}</dt><dd><kbd class="font-mono text-xs bg-ink-100 dark:bg-slate-700 dark:text-slate-200 px-1.5 py-0.5 rounded border border-ink-200 dark:border-slate-600">?</kbd></dd></div>
+        <div class="flex items-center justify-between"><dt class="text-ink-700 dark:text-slate-300">{{t $ "page.layout.aria-label.open_command_palette"}}</dt><dd><kbd class="font-mono text-xs bg-ink-100 dark:bg-slate-700 dark:text-slate-200 px-1.5 py-0.5 rounded border border-ink-200 dark:border-slate-600">⌘ / Ctrl + K</kbd></dd></div>
+        <div class="flex items-center justify-between"><dt class="text-ink-700 dark:text-slate-300">{{t $ "page.layout.focus_filter_search"}}</dt><dd><kbd class="font-mono text-xs bg-ink-100 dark:bg-slate-700 dark:text-slate-200 px-1.5 py-0.5 rounded border border-ink-200 dark:border-slate-600">/</kbd></dd></div>
+        <div class="flex items-center justify-between"><dt class="text-ink-700 dark:text-slate-300">{{t $ "page.layout.close_dialog_dropdown"}}</dt><dd><kbd class="font-mono text-xs bg-ink-100 dark:bg-slate-700 dark:text-slate-200 px-1.5 py-0.5 rounded border border-ink-200 dark:border-slate-600">Esc</kbd></dd></div>
+        <div class="flex items-center justify-between"><dt class="text-ink-700 dark:text-slate-300">{{t $ "page.layout.submit_form_from_textarea"}}</dt><dd><kbd class="font-mono text-xs bg-ink-100 dark:bg-slate-700 dark:text-slate-200 px-1.5 py-0.5 rounded border border-ink-200 dark:border-slate-600">Ctrl/⌘+Enter</kbd></dd></div>
         <div class="border-t border-ink-100 dark:border-slate-700 pt-2 mt-3">
-          <p class="text-xs text-ink-500 dark:text-slate-400 mb-2">Quick navigation (press <kbd class="font-mono text-[10px] bg-ink-100 dark:bg-slate-700 px-1 rounded">g</kbd> then a letter):</p>
+          <p class="text-xs text-ink-500 dark:text-slate-400 mb-2">{{t $ "page.layout.quick_navigation_press"}} <kbd class="font-mono text-[10px] bg-ink-100 dark:bg-slate-700 px-1 rounded">g</kbd> {{t $ "page.layout.then_a_letter"}}</p>
         </div>
-        <div class="flex items-center justify-between"><dt class="text-ink-700 dark:text-slate-300">Dashboard</dt><dd><kbd class="font-mono text-xs bg-ink-100 dark:bg-slate-700 dark:text-slate-200 px-1.5 py-0.5 rounded border border-ink-200 dark:border-slate-600">g d</kbd></dd></div>
-        <div class="flex items-center justify-between"><dt class="text-ink-700 dark:text-slate-300">Proxy Hosts</dt><dd><kbd class="font-mono text-xs bg-ink-100 dark:bg-slate-700 dark:text-slate-200 px-1.5 py-0.5 rounded border border-ink-200 dark:border-slate-600">g p</kbd></dd></div>
+        <div class="flex items-center justify-between"><dt class="text-ink-700 dark:text-slate-300">{{t $ "page.layout.dashboard"}}</dt><dd><kbd class="font-mono text-xs bg-ink-100 dark:bg-slate-700 dark:text-slate-200 px-1.5 py-0.5 rounded border border-ink-200 dark:border-slate-600">g d</kbd></dd></div>
+        <div class="flex items-center justify-between"><dt class="text-ink-700 dark:text-slate-300">{{t $ "nav.proxy_hosts"}}</dt><dd><kbd class="font-mono text-xs bg-ink-100 dark:bg-slate-700 dark:text-slate-200 px-1.5 py-0.5 rounded border border-ink-200 dark:border-slate-600">g p</kbd></dd></div>
         <div class="flex items-center justify-between"><dt class="text-ink-700 dark:text-slate-300">Redirections</dt><dd><kbd class="font-mono text-xs bg-ink-100 dark:bg-slate-700 dark:text-slate-200 px-1.5 py-0.5 rounded border border-ink-200 dark:border-slate-600">g r</kbd></dd></div>
-        <div class="flex items-center justify-between"><dt class="text-ink-700 dark:text-slate-300">Advanced routes</dt><dd><kbd class="font-mono text-xs bg-ink-100 dark:bg-slate-700 dark:text-slate-200 px-1.5 py-0.5 rounded border border-ink-200 dark:border-slate-600">g a</kbd></dd></div>
-        <div class="flex items-center justify-between"><dt class="text-ink-700 dark:text-slate-300">Certificates</dt><dd><kbd class="font-mono text-xs bg-ink-100 dark:bg-slate-700 dark:text-slate-200 px-1.5 py-0.5 rounded border border-ink-200 dark:border-slate-600">g c</kbd></dd></div>
-        <div class="flex items-center justify-between"><dt class="text-ink-700 dark:text-slate-300">Analytics</dt><dd><kbd class="font-mono text-xs bg-ink-100 dark:bg-slate-700 dark:text-slate-200 px-1.5 py-0.5 rounded border border-ink-200 dark:border-slate-600">g n</kbd></dd></div>
+        <div class="flex items-center justify-between"><dt class="text-ink-700 dark:text-slate-300">{{t $ "dashboard.raw.heading"}}</dt><dd><kbd class="font-mono text-xs bg-ink-100 dark:bg-slate-700 dark:text-slate-200 px-1.5 py-0.5 rounded border border-ink-200 dark:border-slate-600">g a</kbd></dd></div>
+        <div class="flex items-center justify-between"><dt class="text-ink-700 dark:text-slate-300">{{t $ "nav.certificates"}}</dt><dd><kbd class="font-mono text-xs bg-ink-100 dark:bg-slate-700 dark:text-slate-200 px-1.5 py-0.5 rounded border border-ink-200 dark:border-slate-600">g c</kbd></dd></div>
+        <div class="flex items-center justify-between"><dt class="text-ink-700 dark:text-slate-300">{{t $ "nav.analytics"}}</dt><dd><kbd class="font-mono text-xs bg-ink-100 dark:bg-slate-700 dark:text-slate-200 px-1.5 py-0.5 rounded border border-ink-200 dark:border-slate-600">g n</kbd></dd></div>
       </dl>
     </div>
   </div>
@@ -788,7 +788,7 @@ if ('serviceWorker' in navigator) {
   {{/* v2.11.15: AI assistant — floating chat bubble (bottom-right). Hidden
        at page load; /api/ai/status reveals it when AI is enabled in
        Settings. Modal renders the chat history; Esc closes. */}}
-  <button id="ai-fab" class="hidden fixed bottom-6 right-6 z-40 w-12 h-12 rounded-full bg-brand-600 hover:bg-brand-700 text-white shadow-xl flex items-center justify-center transition" title="Ask AI" aria-label="Open AI assistant">
+  <button id="ai-fab" class="hidden fixed bottom-6 right-6 z-40 w-12 h-12 rounded-full bg-brand-600 hover:bg-brand-700 text-white shadow-xl flex items-center justify-center transition" title="{{t $ "page.layout.title.ask_ai"}}" aria-label="{{t $ "page.layout.aria-label.open_ai_assistant"}}">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-5 h-5"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
   </button>
   <div id="ai-modal" class="hidden fixed inset-0 z-50 bg-ink-900/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-4" onclick="if(event.target===this)this.classList.add('hidden')">
@@ -796,21 +796,21 @@ if ('serviceWorker' in navigator) {
       <div class="flex items-center justify-between gap-3 px-4 py-3 border-b border-ink-100 dark:border-slate-700">
         <div class="flex items-center gap-2">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4 text-brand-600"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-          <h2 class="text-sm font-semibold text-ink-900 dark:text-slate-100">AI assistant</h2>
+          <h2 class="text-sm font-semibold text-ink-900 dark:text-slate-100">{{t $ "settings.section.ai.label"}}</h2>
           <span id="ai-model-pill" class="text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-brand-100 text-brand-700 dark:bg-brand-900/40 dark:text-brand-300 font-medium"></span>
         </div>
         <div class="flex items-center gap-2">
           {{/* v2.12.10: New chat button — clears conversation memory so the
                assistant starts a fresh topic without prior turns leaking
                in. */}}
-          <button id="ai-new-chat" type="button" class="text-xs text-ink-500 hover:text-ink-900 dark:text-slate-400 dark:hover:text-slate-100 transition border border-ink-200 dark:border-slate-700 rounded-md px-2 py-1" title="Start a new conversation">New chat</button>
-          <button type="button" onclick="document.getElementById('ai-modal').classList.add('hidden')" class="text-ink-400 hover:text-ink-700 dark:hover:text-slate-200 transition" aria-label="Close">
+          <button id="ai-new-chat" type="button" class="text-xs text-ink-500 hover:text-ink-900 dark:text-slate-400 dark:hover:text-slate-100 transition border border-ink-200 dark:border-slate-700 rounded-md px-2 py-1" title="{{t $ "page.layout.title.start_a_new_conversation"}}">{{t $ "page.layout.new_chat"}}</button>
+          <button type="button" onclick="document.getElementById('ai-modal').classList.add('hidden')" class="text-ink-400 hover:text-ink-700 dark:hover:text-slate-200 transition" aria-label="{{t $ "page.layout.aria-label.close"}}">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
           </button>
         </div>
       </div>
       <div id="ai-history" class="flex-1 overflow-y-auto p-4 space-y-3 text-sm">
-        <div class="text-xs text-ink-400 dark:text-slate-500 text-center">Ask anything about your CaddyUI config — proxy hosts, redirects, certs, Caddyfile snippets…</div>
+        <div class="text-xs text-ink-400 dark:text-slate-500 text-center">{{t $ "page.layout.ask_anything_about_your_caddyui_config_proxy_hos"}}</div>
       </div>
       {{/* v2.12.32: chat input is now a textarea instead of a single-line
            <input>. Pasting a multi-line Caddyfile previously rendered as
@@ -826,13 +826,13 @@ if ('serviceWorker' in navigator) {
         <textarea id="ai-input" rows="1" placeholder="Type your question — Shift+Enter for newline" autocomplete="off"
                   class="flex-1 rounded-lg border border-ink-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm text-ink-900 dark:text-slate-100 focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition font-sans resize-none leading-relaxed"
                   style="max-height: 8rem; min-height: 2.4rem; overflow-y:auto;"></textarea>
-        <button type="submit" id="ai-submit" class="shrink-0 px-4 py-2 rounded-lg bg-brand-600 hover:bg-brand-700 text-white text-sm font-medium transition disabled:opacity-50">Send</button>
+        <button type="submit" id="ai-submit" class="shrink-0 px-4 py-2 rounded-lg bg-brand-600 hover:bg-brand-700 text-white text-sm font-medium transition disabled:opacity-50">{{t $ "page.layout.send"}}</button>
       </form>
     </div>
   </div>
 
   {{/* v2.11.5: ⌘K / Ctrl+K command palette — global resource search. */}}
-  <div id="cmd-palette" role="dialog" aria-modal="true" aria-label="Search resources and actions" class="hidden fixed inset-0 z-50 bg-ink-900/60 backdrop-blur-sm flex items-start justify-center p-4 pt-[15vh]" onclick="if(event.target===this)this.classList.add('hidden')">
+  <div id="cmd-palette" role="dialog" aria-modal="true" aria-label="{{t $ "topbar.search"}}" class="hidden fixed inset-0 z-50 bg-ink-900/60 backdrop-blur-sm flex items-start justify-center p-4 pt-[15vh]" onclick="if(event.target===this)this.classList.add('hidden')">
     <div class="bg-white dark:bg-slate-800 border border-ink-200 dark:border-slate-700 rounded-xl shadow-card max-w-xl w-full overflow-hidden">
       <div class="flex items-center gap-3 px-4 py-3 border-b border-ink-100 dark:border-slate-700">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4 text-ink-400 dark:text-slate-500 shrink-0"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
@@ -841,7 +841,7 @@ if ('serviceWorker' in navigator) {
       </div>
       <div id="cmd-results" class="max-h-[50vh] overflow-y-auto p-2"></div>
       <div class="px-4 py-2 border-t border-ink-100 dark:border-slate-700 text-[11px] text-ink-500 dark:text-slate-400 flex items-center justify-between">
-        <span><kbd class="font-mono">↑ ↓</kbd> navigate · <kbd class="font-mono">↵</kbd> open · <kbd class="font-mono">Esc</kbd> close</span>
+        <span><kbd class="font-mono">↑ ↓</kbd> {{t $ "page.layout.navigate"}} <kbd class="font-mono">↵</kbd> {{t $ "page.layout.open"}} <kbd class="font-mono">Esc</kbd> {{t $ "page.layout.close"}}</span>
       </div>
     </div>
   </div>
@@ -1048,7 +1048,7 @@ if ('serviceWorker' in navigator) {
       });
     })();
     </script>
-    <p class="text-[11px] text-ink-400 text-center mt-2">Protected by reCAPTCHA. <a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer" class="hover:text-ink-600 underline">Privacy</a> · <a href="https://policies.google.com/terms" target="_blank" rel="noopener noreferrer" class="hover:text-ink-600 underline">Terms</a></p>
+    <p class="text-[11px] text-ink-400 text-center mt-2">{{t $ "page.layout.protected_by_recaptcha"}} <a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer" class="hover:text-ink-600 underline">{{t $ "page.layout.privacy"}}</a> · <a href="https://policies.google.com/terms" target="_blank" rel="noopener noreferrer" class="hover:text-ink-600 underline">{{t $ "page.layout.terms"}}</a></p>
   {{end}}
 {{end}}
 {{end}}

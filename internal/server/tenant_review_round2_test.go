@@ -63,7 +63,7 @@ func TestTenantProxyHostHealthCheckFieldsStillDeploy(t *testing.T) {
 	}
 	// A refused health-check upstream drops the active check, not the host.
 	raw := route(healthRP(map[string]any{"upstream": "127.0.0.1:2019", "uri": "/x"}))
-	out, ok := e.s.sanitizeTenantRoute(ownerNull(e.ids["alice"]), "r", raw)
+	out, ok := e.s.sanitizeTenantRoute(e.s.newTenantGuard(false), tenantRowRef{what: "r", owner: ownerNull(e.ids["alice"])}, raw)
 	ob, _ := json.Marshal(out)
 	if !ok || strings.Contains(string(ob), "2019") || !strings.Contains(string(ob), "203.0.113.5") {
 		t.Errorf("sanitised route %v: %s", ok, ob)

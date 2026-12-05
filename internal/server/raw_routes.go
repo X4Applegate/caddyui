@@ -441,10 +441,13 @@ func (s *Server) validateProposedConfig(serverID int64, proxies []models.ProxyHo
 	if err != nil {
 		return ""
 	}
-	previewRoutes := append(s.buildMergedRoutes(proxies, redirs, httpsRawRoutes(raws)), buildManagedCertificateRoutes(certs, s.fallbackRoute()["handle"].([]any))...)
+	// One guard for the preview; a preview notes nothing in the Activity Log
+	// (T-1004 review round 3).
+	tg := s.newTenantGuard(false)
+	previewRoutes := append(s.buildMergedRoutesG(tg, proxies, redirs, httpsRawRoutes(raws)), buildManagedCertificateRoutes(certs, s.fallbackRoute()["handle"].([]any))...)
 	previewRoutes = sortRoutesBySpecificity(previewRoutes) // v2.61.3 (issue #129): wildcard certificate routes after exact hosts
 	previewRoutes = s.withFallbackRoute(previewRoutes)     // v2.59.4 (issue #123)
-	httpRoutes := s.buildHTTPRoutes(proxies, redirs, raws)
+	httpRoutes := s.buildHTTPRoutesG(tg, proxies, redirs, raws)
 	crowdSecCfg := loadCrowdSecConfig(s.DB) // as syncCaddyInner (T-0966)
 	previewRoutes = protectRoutesWithCrowdSec(previewRoutes, crowdSecCfg, serverID)
 	httpRoutes = protectRoutesWithCrowdSec(httpRoutes, crowdSecCfg, serverID)
@@ -458,7 +461,7 @@ func (s *Server) validateProposedConfig(serverID int64, proxies []models.ProxyHo
 	}
 	applyRoutes(proposed, previewRoutes)
 	applyPlainHTTPServer(proposed, httpRoutes)
-	rawListenServers := s.buildRawListenServers(raws)
+	rawListenServers := s.buildRawListenServersG(tg, raws)
 	for name, srv := range rawListenServers {
 		if routes, ok := srv["routes"].([]any); ok {
 			srv["routes"] = protectRoutesWithCrowdSec(routes, crowdSecCfg, serverID)
@@ -1334,10 +1337,16 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool) error
 
 	accessLogCfg := loadFleetAccessLogConfig(s.DB)
 	crowdSecCfg := loadCrowdSecConfig(s.DB)
-	routes := append(s.buildMergedRoutes(proxies, redirs, httpsRawRoutes(raws)), buildManagedCertificateRoutes(certs, s.fallbackRoute()["handle"].([]any))...)
+	// One guard for the whole sync: one lookup per host name, one budget,
+	// and the Activity Log notes of non-admin rows (T-1004).
+	tg := s.newTenantGuard(true)
+	s.startFollowUpGuard(serverID, tg)
+	// Rows deployed unverified get one follow-up sync (round 6).
+	defer s.scheduleTenantFollowUp(serverID, tg)
+	routes := append(s.buildMergedRoutesG(tg, proxies, redirs, httpsRawRoutes(raws)), buildManagedCertificateRoutes(certs, s.fallbackRoute()["handle"].([]any))...)
 	routes = sortRoutesBySpecificity(routes) // v2.61.3 (issue #129): wildcard certificate routes after exact hosts
 	routes = s.withFallbackRoute(routes)     // v2.59.4 (issue #123)
-	httpRoutes := s.buildHTTPRoutes(proxies, redirs, raws)
+	httpRoutes := s.buildHTTPRoutesG(tg, proxies, redirs, raws)
 	routes = protectRoutesWithCrowdSec(routes, crowdSecCfg, serverID)
 	httpRoutes = protectRoutesWithCrowdSec(httpRoutes, crowdSecCfg, serverID)
 	// issue #100: fleet-wide IP blocklist — a top-level 403 route ahead of all
@@ -1350,7 +1359,7 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool) error
 	}
 	// v2.36.1 (issue #64): Advanced routes bound to their own port(s) become
 	// separate servers; give them the same CrowdSec protection as the rest.
-	rawListenServers := s.buildRawListenServers(raws)
+	rawListenServers := s.buildRawListenServersG(tg, raws)
 	for name, srv := range rawListenServers {
 		if routes, ok := srv["routes"].([]any); ok {
 			srv["routes"] = protectRoutesWithCrowdSec(routes, crowdSecCfg, serverID)

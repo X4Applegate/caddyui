@@ -1,0 +1,778 @@
+{
+	"apps": {
+		"http": {
+			"servers": {
+				"srv0": {
+					"errors": {
+						"routes": [
+							{
+								"handle": [
+									{
+										"handler": "subroute",
+										"routes": [
+											{
+												"handle": [
+													{
+														"handler": "subroute",
+														"routes": [
+															{
+																"handle": [
+																	{
+																		"body": "err",
+																		"handler": "static_response",
+																		"status_code": 500
+																	}
+																]
+															}
+														]
+													}
+												]
+											}
+										]
+									}
+								],
+								"match": [
+									{
+										"host": [
+											"tenant.example.test"
+										]
+									}
+								],
+								"terminal": true
+							}
+						]
+					},
+					"listen": [
+						":443"
+					],
+					"routes": [
+						{
+							"handle": [
+								{
+									"handler": "subroute",
+									"routes": [
+										{
+											"handle": [
+												{
+													"handler": "tracing",
+													"span": "s",
+													"span_attributes": {
+														"Service.Name": "x"
+													}
+												},
+												{
+													"defaults": [
+														"No"
+													],
+													"destinations": [
+														"{my_var}"
+													],
+													"handler": "map",
+													"mappings": [
+														{
+															"input": "tenant.example.test",
+															"outputs": [
+																"Yes"
+															]
+														}
+													],
+													"source": "{http.request.host}"
+												},
+												{
+													"MyVar": 1,
+													"handler": "vars"
+												},
+												{
+													"handler": "headers",
+													"response": {
+														"set": {
+															"X-Frame-Options": [
+																"DENY"
+															]
+														}
+													}
+												},
+												{
+													"handler": "headers",
+													"response": {
+														"deferred": true,
+														"delete": [
+															"Server"
+														]
+													}
+												},
+												{
+													"handler": "headers",
+													"response": {
+														"deferred": true,
+														"set": {
+															"Cache-Control": [
+																"no-store"
+															]
+														}
+													}
+												},
+												{
+													"handler": "headers",
+													"response": {
+														"require": {
+															"headers": {
+																"X-Default": null
+															}
+														},
+														"set": {
+															"X-Default": [
+																"yes"
+															]
+														}
+													}
+												},
+												{
+													"handler": "headers",
+													"response": {
+														"replace": {
+															"X-Replace": [
+																{
+																	"replace": "b",
+																	"search_regexp": "a"
+																}
+															]
+														}
+													}
+												},
+												{
+													"handler": "rate_limit",
+													"rate_limits": {
+														"Zone_A": {
+															"key": "{http.request.client_ip}",
+															"match": [
+																{
+																	"header": {
+																		"X-Api": [
+																			"1"
+																		]
+																	}
+																}
+															],
+															"max_events": 10,
+															"window": 60000000000
+														}
+													}
+												}
+											]
+										},
+										{
+											"handle": [
+												{
+													"handler": "authentication",
+													"providers": {
+														"http_basic": {
+															"accounts": [
+																{
+																	"password": "$2a$14$Zkx19XLiW6VYouLHR5NmfOFU0z2GTNmpkT/5qqR7hx4IjWJPDhjvG",
+																	"username": "u"
+																}
+															],
+															"hash": {
+																"algorithm": "bcrypt"
+															},
+															"hash_cache": {}
+														}
+													}
+												}
+											],
+											"match": [
+												{
+													"path": [
+														"/admin/*"
+													]
+												}
+											]
+										},
+										{
+											"handle": [
+												{
+													"handler": "headers",
+													"request": {
+														"set": {
+															"X-Req": [
+																"1"
+															]
+														}
+													}
+												},
+												{
+													"handler": "headers",
+													"request": {
+														"delete": [
+															"X-Old"
+														]
+													}
+												},
+												{
+													"encodings": {
+														"gzip": {},
+														"zstd": {}
+													},
+													"handler": "encode",
+													"match": {
+														"headers": {
+															"Content-Type": [
+																"text/*"
+															]
+														}
+													},
+													"prefer": [
+														"gzip",
+														"zstd"
+													]
+												}
+											]
+										},
+										{
+											"handle": [
+												{
+													"handler": "push",
+													"headers": {
+														"set": {
+															"X-Push": [
+																"1"
+															]
+														}
+													}
+												}
+											],
+											"match": [
+												{
+													"path": [
+														"/a.css"
+													]
+												}
+											]
+										},
+										{
+											"handle": [
+												{
+													"handle_response": [
+														{
+															"match": {
+																"status_code": [
+																	404
+																]
+															},
+															"routes": [
+																{
+																	"handle": [
+																		{
+																			"body": "nf",
+																			"handler": "static_response",
+																			"status_code": 404
+																		}
+																	]
+																}
+															]
+														}
+													],
+													"handler": "intercept"
+												}
+											]
+										},
+										{
+											"group": "group9",
+											"handle": [
+												{
+													"handler": "subroute",
+													"routes": [
+														{
+															"handle": [
+																{
+																	"handler": "rewrite",
+																	"strip_path_prefix": "/strip"
+																}
+															]
+														},
+														{
+															"group": "group5",
+															"handle": [
+																{
+																	"handler": "rewrite",
+																	"uri": "/x?{http.request.uri.query}"
+																}
+															]
+														},
+														{
+															"handle": [
+																{
+																	"handler": "rewrite",
+																	"uri_substring": [
+																		{
+																			"find": "/a",
+																			"replace": "/b"
+																		}
+																	]
+																},
+																{
+																	"handler": "static_response",
+																	"status_code": 204
+																}
+															]
+														}
+													]
+												}
+											],
+											"match": [
+												{
+													"path": [
+														"/strip/*"
+													]
+												}
+											]
+										},
+										{
+											"group": "group9",
+											"handle": [
+												{
+													"handler": "subroute",
+													"routes": [
+														{
+															"handle": [
+																{
+																	"handler": "static_response",
+																	"headers": {
+																		"Location": [
+																			"https://b.example.test/"
+																		]
+																	},
+																	"status_code": 302
+																}
+															]
+														}
+													]
+												}
+											],
+											"match": [
+												{
+													"path": [
+														"/redir"
+													]
+												}
+											]
+										},
+										{
+											"group": "group9",
+											"handle": [
+												{
+													"handler": "subroute",
+													"routes": [
+														{
+															"handle": [
+																{
+																	"handle_response": [
+																		{
+																			"match": {
+																				"status_code": [
+																					2
+																				]
+																			},
+																			"routes": [
+																				{
+																					"handle": [
+																						{
+																							"handler": "vars"
+																						}
+																					]
+																				},
+																				{
+																					"handle": [
+																						{
+																							"handler": "headers",
+																							"request": {
+																								"delete": [
+																									"Remote-Groups"
+																								]
+																							}
+																						}
+																					]
+																				},
+																				{
+																					"handle": [
+																						{
+																							"handler": "headers",
+																							"request": {
+																								"set": {
+																									"Remote-Groups": [
+																										"{http.reverse_proxy.header.Remote-Groups}"
+																									]
+																								}
+																							}
+																						}
+																					],
+																					"match": [
+																						{
+																							"not": [
+																								{
+																									"vars": {
+																										"{http.reverse_proxy.header.Remote-Groups}": [
+																											""
+																										]
+																									}
+																								}
+																							]
+																						}
+																					]
+																				},
+																				{
+																					"handle": [
+																						{
+																							"handler": "headers",
+																							"request": {
+																								"delete": [
+																									"Remote-User"
+																								]
+																							}
+																						}
+																					]
+																				},
+																				{
+																					"handle": [
+																						{
+																							"handler": "headers",
+																							"request": {
+																								"set": {
+																									"Remote-User": [
+																										"{http.reverse_proxy.header.Remote-User}"
+																									]
+																								}
+																							}
+																						}
+																					],
+																					"match": [
+																						{
+																							"not": [
+																								{
+																									"vars": {
+																										"{http.reverse_proxy.header.Remote-User}": [
+																											""
+																										]
+																									}
+																								}
+																							]
+																						}
+																					]
+																				}
+																			]
+																		}
+																	],
+																	"handler": "reverse_proxy",
+																	"headers": {
+																		"request": {
+																			"set": {
+																				"X-Forwarded-Method": [
+																					"{http.request.method}"
+																				],
+																				"X-Forwarded-Uri": [
+																					"{http.request.uri}"
+																				]
+																			}
+																		}
+																	},
+																	"rewrite": {
+																		"method": "GET",
+																		"uri": "/api/verify"
+																	},
+																	"upstreams": [
+																		{
+																			"dial": "10.0.0.9:9091"
+																		}
+																	]
+																}
+															]
+														}
+													]
+												}
+											],
+											"match": [
+												{
+													"path": [
+														"/fwd/*"
+													]
+												}
+											]
+										},
+										{
+											"group": "group9",
+											"handle": [
+												{
+													"handler": "subroute",
+													"routes": [
+														{
+															"handle": [
+																{
+																	"handler": "static_response",
+																	"headers": {
+																		"Location": [
+																			"./{http.request.orig_uri.path.file_escaped}/{http.request.orig_uri.prefixed_query}"
+																		]
+																	},
+																	"status_code": 308
+																}
+															],
+															"match": [
+																{
+																	"file": {
+																		"try_files": [
+																			"{http.request.uri.path}/index.php"
+																		]
+																	},
+																	"not": [
+																		{
+																			"path": [
+																				"*/"
+																			]
+																		}
+																	]
+																}
+															]
+														},
+														{
+															"handle": [
+																{
+																	"handler": "rewrite",
+																	"uri": "{http.matchers.file.relative}"
+																}
+															],
+															"match": [
+																{
+																	"file": {
+																		"split_path": [
+																			".php"
+																		],
+																		"try_files": [
+																			"{http.request.uri.path}",
+																			"{http.request.uri.path}/index.php",
+																			"index.php"
+																		],
+																		"try_policy": "first_exist_fallback"
+																	}
+																}
+															]
+														},
+														{
+															"handle": [
+																{
+																	"handler": "reverse_proxy",
+																	"transport": {
+																		"env": {
+																			"HTTPS": "on",
+																			"SERVER_SOFTWARE": "Caddy"
+																		},
+																		"protocol": "fastcgi",
+																		"split_path": [
+																			".php"
+																		]
+																	},
+																	"upstreams": [
+																		{
+																			"dial": "10.0.0.8:9000"
+																		}
+																	]
+																}
+															],
+															"match": [
+																{
+																	"path": [
+																		"*.php"
+																	]
+																}
+															]
+														}
+													]
+												}
+											],
+											"match": [
+												{
+													"path": [
+														"/php/*"
+													]
+												}
+											]
+										},
+										{
+											"group": "group9",
+											"handle": [
+												{
+													"handler": "subroute",
+													"routes": [
+														{
+															"handle": [
+																{
+																	"handler": "headers",
+																	"response": {
+																		"set": {
+																			"Location": [
+																				"https://c.example.test/"
+																			]
+																		}
+																	}
+																},
+																{
+																	"body": "ok",
+																	"handler": "static_response",
+																	"status_code": 200
+																}
+															]
+														}
+													]
+												}
+											],
+											"match": [
+												{
+													"path": [
+														"/resp"
+													]
+												}
+											]
+										},
+										{
+											"group": "group9",
+											"handle": [
+												{
+													"handler": "subroute",
+													"routes": [
+														{
+															"handle": [
+																{
+																	"handle_response": [
+																		{
+																			"match": {
+																				"headers": {
+																					"X-Accel-Redirect": [
+																						"*"
+																					]
+																				}
+																			},
+																			"routes": [
+																				{
+																					"handle": [
+																						{
+																							"handler": "headers",
+																							"response": {
+																								"set": {
+																									"Cache-Control": [
+																										"no-cache"
+																									]
+																								}
+																							}
+																						},
+																						{
+																							"handler": "static_response",
+																							"status_code": 200
+																						}
+																					]
+																				}
+																			]
+																		}
+																	],
+																	"handler": "reverse_proxy",
+																	"headers": {
+																		"request": {
+																			"set": {
+																				"Host": [
+																					"{http.reverse_proxy.upstream.hostport}"
+																				],
+																				"X-Real-Ip": [
+																					"{http.request.remote.host}"
+																				]
+																			}
+																		},
+																		"response": {
+																			"delete": [
+																				"Server"
+																			],
+																			"set": {
+																				"X-Down": [
+																					"1"
+																				]
+																			}
+																		}
+																	},
+																	"health_checks": {
+																		"active": {
+																			"headers": {
+																				"User-Agent": [
+																					"probe"
+																				],
+																				"X-Probe": [
+																					"1"
+																				]
+																			},
+																			"interval": 10000000000,
+																			"uri": "/health"
+																		}
+																	},
+																	"load_balancing": {
+																		"retries": 2,
+																		"retry_match": [
+																			{
+																				"header": {
+																					"X-Retry": [
+																						"1"
+																					]
+																				},
+																				"method": [
+																					"GET"
+																				]
+																			}
+																		],
+																		"selection_policy": {
+																			"field": "X-Sticky",
+																			"policy": "header"
+																		}
+																	},
+																	"transport": {
+																		"dial_timeout": 5000000000,
+																		"keep_alive": {
+																			"idle_timeout": 30000000000
+																		},
+																		"protocol": "http",
+																		"tls": {
+																			"server_name": "app.internal"
+																		},
+																		"versions": [
+																			"1.1",
+																			"2"
+																		]
+																	},
+																	"upstreams": [
+																		{
+																			"dial": "10.0.0.5:8080"
+																		},
+																		{
+																			"dial": "10.0.0.6:8080"
+																		}
+																	]
+																}
+															]
+														}
+													]
+												}
+											]
+										}
+									]
+								}
+							],
+							"match": [
+								{
+									"host": [
+										"tenant.example.test"
+									]
+								}
+							],
+							"terminal": true
+						}
+					]
+				}
+			}
+		}
+	}
+}

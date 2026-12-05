@@ -216,25 +216,61 @@ func TestCaddyfileImportArgumentsFindsQuotedImports(t *testing.T) {
 // every token, so a large Advanced config took seconds to render. 80k
 // lines with quoted strings now render well under a second, and the
 // lines of a multi-line string are still left as they are.
+// fastestOf runs f three times and returns the quickest run. The minimum of a
+// few runs filters out scheduler noise on shared CI runners, which is what
+// made an absolute wall-clock budget here flaky (T-0955).
+func fastestOf(f func()) time.Duration {
+	best := time.Duration(1<<63 - 1)
+	for i := 0; i < 3; i++ {
+		start := time.Now()
+		f()
+		if d := time.Since(start); d < best {
+			best = d
+		}
+	}
+	return best
+}
+
+// assertLinear fails when growing the input 4x grows the run time by more than
+// 10x. Linear work grows ~4x and the quadratic shapes this guards against grow
+// ~16x. The baseline is floored at 2 ms so a very fast small run cannot turn
+// timer granularity into a failure.
+func assertLinear(t *testing.T, what string, small, big func()) {
+	t.Helper()
+	ds, db := fastestOf(small), fastestOf(big)
+	base := ds
+	if base < 2*time.Millisecond {
+		base = 2 * time.Millisecond
+	}
+	t.Logf("%s: %v for 1x, %v for 4x (%.1fx)", what, ds, db, float64(db)/float64(ds))
+	if db > 10*base {
+		t.Errorf("%s does not scale linearly: 4x the input took %v vs %v (%.1fx, want <= 10x)",
+			what, db, ds, float64(db)/float64(ds))
+	}
+}
+
 func TestCaddyfileIndentIsLinear(t *testing.T) {
-	var b strings.Builder
-	for i := 0; i < 40000; i++ {
-		b.WriteString("header X-A \"a\nb\"\n")
+	lines := func(n int) string {
+		var b strings.Builder
+		for i := 0; i < n; i++ {
+			b.WriteString("header X-A \"a\nb\"\n")
+		}
+		return b.String()
 	}
-	src := b.String()
-	start := time.Now()
-	out := caddyfileIndent(src, "\t", false)
-	if d := time.Since(start); d > time.Second {
-		t.Errorf("indenting 80k lines took %v", d)
-	}
-	if want := strings.Repeat("\theader X-A \"a\nb\"\n", 40000); out != want {
+	small, big := lines(10000), lines(40000)
+	if want := strings.Repeat("\theader X-A \"a\nb\"\n", 40000); caddyfileIndent(big, "\t", false) != want {
 		t.Errorf("the indented text changed a quoted string")
 	}
-	p := models.ProxyHost{ID: 1, Domains: "big.example.test", ForwardScheme: "http", ForwardHost: "203.0.113.10", ForwardPort: 8080,
-		Enabled: true, SSLEnabled: true, AdvancedConfig: "reverse_proxy {\n" + src + "}\n" + src}
-	start = time.Now()
-	_ = RenderProxyHostCaddyfile(p)
-	if d := time.Since(start); d > 2*time.Second {
-		t.Errorf("rendering a host with a 160k-line Advanced config took %v", d)
+	assertLinear(t, "indenting a quoted-string Caddyfile",
+		func() { caddyfileIndent(small, "\t", false) },
+		func() { caddyfileIndent(big, "\t", false) })
+
+	host := func(src string) models.ProxyHost {
+		return models.ProxyHost{ID: 1, Domains: "big.example.test", ForwardScheme: "http", ForwardHost: "203.0.113.10", ForwardPort: 8080,
+			Enabled: true, SSLEnabled: true, AdvancedConfig: "reverse_proxy {\n" + src + "}\n" + src}
 	}
+	smallHost, bigHost := host(small), host(big)
+	assertLinear(t, "rendering a host with a large Advanced config",
+		func() { _ = RenderProxyHostCaddyfile(smallHost) },
+		func() { _ = RenderProxyHostCaddyfile(bigHost) })
 }

@@ -226,7 +226,7 @@ func TestTenantHealthCheckInterval(t *testing.T) {
 	if why := e.s.tenantRouteViolation(route(healthRP(map[string]any{"uri": "/h", "interval": "30s"}))); why != "" {
 		t.Errorf("30s refused: %s", why)
 	}
-	out, ok := e.s.sanitizeTenantRoute(ownerNull(e.ids["alice"]), "r", route(healthRP(map[string]any{"uri": "/h", "interval": 1000})))
+	out, ok := e.s.sanitizeTenantRoute(e.s.newTenantGuard(false), tenantRowRef{what: "r", owner: ownerNull(e.ids["alice"])}, route(healthRP(map[string]any{"uri": "/h", "interval": 1000})))
 	if b, _ := json.Marshal(out); !ok || strings.Contains(string(b), "interval") {
 		t.Errorf("1µs interval not stripped (ok=%v): %s", ok, b)
 	}

@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/X4Applegate/caddyui/internal/caddy"
 	"github.com/X4Applegate/caddyui/internal/dns"
 	"github.com/X4Applegate/caddyui/internal/models"
 )
@@ -816,11 +817,48 @@ func parseProxyHostForm(r *http.Request) (*models.ProxyHost, error) {
 func (s *Server) pathMatcherError(r *http.Request, p *models.ProxyHost) string {
 	switch models.PathMatcherProblem(p.PathMatcher, p.PathMatcherType) {
 	case models.PathMatcherOK:
-		return ""
 	case models.PathMatcherBadRegexp:
 		_, err := regexp.Compile(p.PathMatcher)
 		return s.tr(r, "proxy_host.error.path_matcher_regexp", "error", err)
 	default:
 		return s.tr(r, "proxy_host.error.path_matcher_control")
 	}
+	return s.routeFieldError(r, p)
+}
+
+// routeFieldError returns the translated error for a regexp or Trusted
+// Proxies value Caddy would refuse, or "". Before this check such a value
+// saved fine and then made Caddy refuse the whole server config, which a
+// tenant on a shared server could use to block every sync (T-0981 review).
+// The route builder also leaves such values out, for rows saved earlier.
+func (s *Server) routeFieldError(r *http.Request, p *models.ProxyHost) string {
+	for _, f := range caddy.RouteRegexpFields(p) {
+		if f.Value == "" {
+			continue
+		}
+		if _, err := regexp.Compile(f.Value); err != nil {
+			return s.tr(r, "proxy_host.error.field_regexp", "field", f.Label, "error", err)
+		}
+	}
+	for _, hr := range []struct{ label, raw string }{
+		{"Request Header Replace Rules", p.ReqHeaderReplace},
+		{"Response Header Replace Rules", p.RespHeaderReplace},
+	} {
+		for _, pat := range caddy.HeaderReplacePatterns(hr.raw) {
+			if err := caddy.HeaderReplacePatternError(pat); err != nil {
+				return s.tr(r, "proxy_host.error.field_regexp", "field", hr.label, "error", err)
+			}
+		}
+	}
+	for _, pat := range caddy.URLRewriteRegexps(p) {
+		if _, err := regexp.Compile(pat); err != nil {
+			return s.tr(r, "proxy_host.error.field_regexp", "field", "URL Rewrite (Regex)", "error", err)
+		}
+	}
+	for _, e := range caddy.TrustedProxyEntries(p.TrustedProxies) {
+		if !caddy.TrustedProxyEntryOK(e) {
+			return s.tr(r, "proxy_host.error.trusted_proxy", "value", e)
+		}
+	}
+	return ""
 }

@@ -260,7 +260,7 @@
             <button type="submit" class="text-xs text-ink-400 hover:text-ink-600 underline underline-offset-2 transition whitespace-nowrap">{{t $ "dashboard.attention.dismiss"}}</button>
           </form>
           {{end}}
-          {{if .URL}}<a href="{{.URL}}" class="ui-section-header__action">{{if .Action}}{{.Action}}{{else}}{{t $ "dashboard.attention.open"}}{{end}} →</a>{{end}}
+          {{if .URL}}<a href="{{.URL}}" class="ui-section-header__action">{{if .Action}}{{t $ .Action}}{{else}}{{t $ "dashboard.attention.open"}}{{end}} →</a>{{end}}
         </div>
       </div>
       {{end}}
