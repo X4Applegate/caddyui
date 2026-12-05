@@ -1,0 +1,190 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package guardedtransport
+
+import (
+	"context"
+	"errors"
+	"net"
+	"net/netip"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/caddyserver/caddy/v2"
+	"github.com/caddyserver/caddy/v2/modules/caddyhttp/reverseproxy"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
+	"go.uber.org/zap/zaptest/observer"
+)
+
+func TestDeniedSet(t *testing.T) {
+	extra, err := parsePrefixes([]string{"10.20.0.0/16", "203.0.113.7", "::ffff:198.51.100.0/120"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deny := append(append([]netip.Prefix{}, builtinDeny...), extra...)
+	cases := []struct {
+		ip   string
+		want bool
+	}{
+		{"127.0.0.1", true},
+		{"127.8.9.10", true},
+		{"::1", true},
+		{"::ffff:127.0.0.1", true}, // v4-mapped v6
+		{"0.0.0.0", true},
+		{"::", true},
+		{"::ffff:0.0.0.0", true},
+		{"0.1.2.3", true},
+		{"169.254.169.254", true},
+		{"::ffff:169.254.169.254", true},
+		{"fe80::1", true},
+		{"fe80::1%eth0", true},
+		{"fd00:ec2::254", true},
+		{"100.100.100.200", true},
+		{"192.0.0.192", true},
+		{"168.63.129.16", true},
+		{"224.0.0.251", true},
+		{"ff02::1", true},
+		// extra CIDRs (deny_cidrs), e.g. the admin endpoint and a tenant range
+		{"203.0.113.7", true},
+		{"::ffff:203.0.113.7", true},
+		{"10.20.5.5", true},
+		{"198.51.100.9", true},
+		// allowed
+		{"203.0.113.8", false},
+		{"8.8.8.8", false},
+		{"::ffff:8.8.8.8", false},
+		{"2606:4700:4700::1111", false},
+		{"10.21.0.1", false},    // private LAN outside deny_cidrs stays allowed, as at save time
+		{"192.168.1.10", false}, // ditto
+	}
+	for _, c := range cases {
+		a := netip.MustParseAddr(c.ip)
+		if got := Denied(a, deny); got != c.want {
+			t.Errorf("Denied(%s) = %v, want %v", c.ip, got, c.want)
+		}
+	}
+	if !Denied(netip.Addr{}, deny) {
+		t.Error("an invalid address must be denied")
+	}
+}
+
+func TestParsePrefixesRejectsJunk(t *testing.T) {
+	for _, s := range []string{"nope", "10.0.0.0/99", "localhost"} {
+		if _, err := parsePrefixes([]string{s}); err == nil {
+			t.Errorf("parsePrefixes(%q) accepted junk", s)
+		}
+	}
+}
+
+func provisionCtx(t *testing.T) caddy.Context {
+	t.Helper()
+	ctx, cancel := caddy.NewContext(caddy.Context{Context: context.Background()})
+	t.Cleanup(cancel)
+	return ctx
+}
+
+func TestProvisionRefusesUnguardablePaths(t *testing.T) {
+	cases := map[string]Transport{
+		"proxy_protocol": {HTTPTransport: reverseproxy.HTTPTransport{ProxyProtocol: "v2"}},
+		"placeholder SNI": {HTTPTransport: reverseproxy.HTTPTransport{
+			TLS: &reverseproxy.TLSConfig{ServerName: "{http.request.host}"}}},
+		"http3":          {HTTPTransport: reverseproxy.HTTPTransport{Versions: []string{"3"}}},
+		"bad deny_cidrs": {DenyCIDRs: []string{"not-a-cidr"}},
+	}
+	for name, tr := range cases {
+		tr := tr
+		if err := tr.Provision(provisionCtx(t)); err == nil {
+			t.Errorf("%s: Provision succeeded, want refusal", name)
+		}
+	}
+}
+
+func TestProvisionWrapsDialContext(t *testing.T) {
+	tr := &Transport{HTTPTransport: reverseproxy.HTTPTransport{
+		TLS:      &reverseproxy.TLSConfig{ServerName: "example.com"},
+		Versions: []string{"1.1", "2"},
+	}}
+	if err := tr.Provision(provisionCtx(t)); err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	accepted := make(chan []byte, 1)
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		_ = c.SetReadDeadline(time.Now().Add(2 * time.Second))
+		buf := make([]byte, 64)
+		n, _ := c.Read(buf)
+		accepted <- buf[:n]
+		c.Close()
+	}()
+	_, err = tr.Transport.DialContext(context.Background(), "tcp", ln.Addr().String())
+	var de reverseproxy.DialError
+	if err == nil || !errors.As(err, &de) {
+		t.Fatalf("dial to loopback: err=%v, want a DialError refusal", err)
+	}
+	select {
+	case b := <-accepted:
+		if len(b) != 0 {
+			t.Fatalf("peer received %d bytes before the refusal, want 0", len(b))
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("listener never saw the connection")
+	}
+}
+
+type fakeConn struct {
+	net.Conn
+	remote net.Addr
+	closed bool
+}
+
+func (f *fakeConn) RemoteAddr() net.Addr { return f.remote }
+func (f *fakeConn) Close() error         { f.closed = true; return nil }
+
+func TestGuardDecisionsAndLog(t *testing.T) {
+	core, logs := observer.New(zapcore.InfoLevel)
+	extra, _ := parsePrefixes([]string{"198.51.100.5"})
+	tr := &Transport{deny: append(append([]netip.Prefix{}, builtinDeny...), extra...), logger: zap.New(core)}
+	try := func(remote net.Addr) (*fakeConn, error) {
+		fc := &fakeConn{remote: remote}
+		g := tr.guard(func(context.Context, string, string) (net.Conn, error) { return fc, nil })
+		_, err := g(context.Background(), "tcp", "rebind.example:80")
+		return fc, err
+	}
+	for _, ip := range []string{"8.8.8.8", "2606:4700:4700::1111", "192.168.1.2"} {
+		fc, err := try(&net.TCPAddr{IP: net.ParseIP(ip), Port: 80})
+		if err != nil || fc.closed {
+			t.Errorf("%s: err=%v closed=%v, want allowed", ip, err, fc.closed)
+		}
+	}
+	for _, ip := range []string{"127.0.0.1", "::ffff:127.0.0.1", "::1", "0.0.0.0", "::", "169.254.169.254", "198.51.100.5"} {
+		fc, err := try(&net.TCPAddr{IP: net.ParseIP(ip), Port: 80})
+		if err == nil || !fc.closed {
+			t.Errorf("%s: err=%v closed=%v, want refused and closed", ip, err, fc.closed)
+		}
+	}
+	// Not an IP connection (unix socket): refused.
+	if fc, err := try(&net.UnixAddr{Name: "/run/x.sock", Net: "unix"}); err == nil || !fc.closed {
+		t.Errorf("unix peer: err=%v closed=%v, want refused", err, fc.closed)
+	}
+	if logs.Len() == 0 {
+		t.Fatal("no log entry for a refused dial")
+	}
+	e := logs.All()[0]
+	if e.Level != zapcore.ErrorLevel || !strings.Contains(e.Message, "refused") {
+		t.Errorf("log entry = %v %q", e.Level, e.Message)
+	}
+	f := e.ContextMap()
+	if f["upstream"] != "rebind.example:80" || f["peer_ip"] != "127.0.0.1" {
+		t.Errorf("log fields = %v", f)
+	}
+}

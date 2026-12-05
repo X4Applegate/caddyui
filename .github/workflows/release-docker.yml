@@ -257,12 +257,15 @@ jobs:
               caddy=true
               caddy_changed=true
               caddy_reason="no previous release tag to compare against; treating the module set as newly defined"
-            elif ! git diff --quiet "$prev" "$version" -- Dockerfile.caddy; then
+            # T-0976: the image also compiles caddymodules/ (CaddyUI's own
+            # caddyui_guarded transport, a local --with), so a change there is
+            # a change to the image's source exactly like a Dockerfile edit.
+            elif ! git diff --quiet "$prev" "$version" -- Dockerfile.caddy caddymodules/; then
               caddy=true
               caddy_changed=true
-              caddy_reason="Dockerfile.caddy changed since ${prev}"
+              caddy_reason="Dockerfile.caddy or caddymodules/ changed since ${prev}"
             else
-              caddy_reason="Dockerfile.caddy unchanged since ${prev}"
+              caddy_reason="Dockerfile.caddy and caddymodules/ unchanged since ${prev}"
             fi
           else
             caddy_reason="build-only run (no release tag), so nothing publishes"

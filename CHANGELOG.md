@@ -7,6 +7,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+### Security
+
+- **Non-admin upstreams are now checked when Caddy connects, not only when the host is saved (DNS rebinding).** The save-time guard refuses loopback, link-local / cloud-metadata and Caddy admin addresses for non-admin accounts, but a hostname that resolved to a public address at save time and to `127.0.0.1` later still reached the forbidden address. The `applegater/caddyui-caddy` image now includes CaddyUI's own reverse-proxy transport, `caddyui_guarded`: the stock `http` transport plus a check of the address each new upstream connection actually reached. A connection to a forbidden address is closed before any request byte is sent, the request gets `502`, and Caddy logs `upstream dial refused` with the upstream and the address. CaddyUI uses it for every reverse proxy in a non-admin's routes when the target Caddy has the module, and passes the addresses of every Caddy admin endpoint it knows about. Admin routes keep the plain `http` transport. A stock Caddy keeps the save-time check only, and the Caddy servers page shows **stock Caddy: DNS rebinding not guarded** for it. **Behaviour change:** on a Caddy with the module, a non-admin route that uses PROXY protocol to the upstream, an upstream TLS server name taken from the request, HTTP/3 to the upstream, or a transport other than `http` is not deployed (it is logged at sync), because those connections cannot be checked. [[T-0976]]
+
 ## [2.68.24] - 2026-12-04 - Security fixes for non-admin accounts
 
 ### Security

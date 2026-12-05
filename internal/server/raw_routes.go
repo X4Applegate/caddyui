@@ -1259,6 +1259,9 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool) error
 	origClient := s.caddyClient()
 	s.setCaddyClient(newCaddyClient(srv.AdminURL, srv.AdminUsername, srv.AdminPassword))
 	defer s.setCaddyClient(origClient)
+	// T-0976: non-admin routes go on the dial-time guarded transport when
+	// this server's Caddy has the module (guarded_transport.go).
+	defer s.beginGuardedSync(s.caddyClient())()
 	metricsCfg := loadPrometheusMetricsConfig(s.DB)
 
 	// Use admin view for sync — all routes must be pushed to Caddy regardless of owner.

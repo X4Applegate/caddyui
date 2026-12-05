@@ -33,10 +33,18 @@ import (
 // delegated users can still front their own internal apps.
 //
 // This is config-time validation. Caddy dials by the configured host on every
-// request, so a determined attacker could still use DNS rebinding (resolve to a
-// public IP at save time, loopback at dial time); defeating that needs
-// per-dial enforcement Caddy does not expose here. The guard decisively closes
-// the reported literal-address exploit and best-effort-resolves hostnames.
+// request, so on its own it cannot stop DNS rebinding (a name that resolves to
+// a public IP at save time and to loopback at dial time). Stock Caddy has no
+// per-dial IP policy, so CaddyUI ships its own transport module for that
+// (T-0976): caddymodules/guardedtransport, `caddyui_guarded`, built into the
+// applegater/caddyui-caddy image. When the target Caddy has it, the sync
+// emits it for every reverse_proxy in a non-admin-owned route
+// (guarded_transport.go), and it closes any connection whose ACTUAL peer
+// address is loopback, unspecified, link-local / metadata, or a Caddy admin
+// endpoint address, before a request byte is written. On a stock Caddy this
+// save-time check is the only one, and the Caddy servers page says so
+// ("stock Caddy: DNS rebinding not guarded"). Keep the two deny sets in step:
+// ipBlockedForNonAdmin + extraBlockedIPs here, builtinDeny in the module.
 
 // ipBlockedForNonAdmin reports whether a resolved IP is one a non-admin account
 // must not be able to reach as a proxy upstream.

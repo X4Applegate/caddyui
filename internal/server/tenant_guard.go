@@ -885,6 +885,12 @@ func (s *Server) sanitizeTenantRouteState(g *tenantGuard, owner sql.NullInt64, w
 		log.Printf("caddy sync: %s: route skipped, not allowed for a non-admin owner", what)
 		return nil, false, tenantStateSkipped, true
 	}
+	// T-0976: when the sync's target Caddy has the guarded transport module,
+	// every upstream dial of this route is checked against the deny set.
+	route, ok = s.applyGuardedTransport(what, route)
+	if !ok {
+		return nil, false, tenantStateSkipped, true
+	}
 	return route, true, strings.Join(altered, ", "), true
 }
 

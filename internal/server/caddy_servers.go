@@ -88,6 +88,7 @@ func (s *Server) listServersPage(w http.ResponseWriter, r *http.Request) {
 		// non-admin accounts exist.
 		"AdminBindWarnings": s.adminBindWarnings(servers),
 		"AdminBindDocsURL":  adminBindDocsURL,
+		"RebindingNotes":    rebindingNotes(servers), // T-0976
 		"Section":           "servers",
 		"Flash":             strings.TrimSpace(r.URL.Query().Get("flash")),
 		"Error":             strings.TrimSpace(r.URL.Query().Get("error")),

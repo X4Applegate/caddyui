@@ -65,6 +65,9 @@ type Server struct {
 	// client while requests may read it (issue #184 round 13): read it
 	// with caddyClient, set it with setCaddyClient.
 	caddyMu sync.RWMutex
+	// guardPlan is set for the duration of a sync whose target Caddy has
+	// the caddyui_guarded transport module (T-0976, guarded_transport.go).
+	guardPlan atomic.Pointer[guardedPlan]
 	// rawMigMu guards rawMig, the state of the one-time migration of
 	// non-admin Advanced routes (tenant_raw_migration.go, issue #184).
 	rawMigMu sync.Mutex
