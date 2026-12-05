@@ -3,7 +3,10 @@
 package db
 
 import (
+	"bytes"
+	"log"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -112,5 +115,20 @@ func TestAccessClientLANBackfillLeavesFreshDatabaseEmpty(t *testing.T) {
 	}
 	if n != 0 {
 		t.Fatalf("fresh database has the %s marker; want none", accessLANBackfillKey)
+	}
+}
+
+func TestWarnSlowAccessLAN(t *testing.T) {
+	var buf bytes.Buffer
+	prev := log.Writer()
+	log.SetOutput(&buf)
+	defer log.SetOutput(prev)
+	warnSlowAccessLAN("x", accessLANSlowThreshold)
+	if buf.Len() != 0 {
+		t.Fatalf("warned at threshold: %q", buf.String())
+	}
+	warnSlowAccessLAN("x", accessLANSlowThreshold+1)
+	if !strings.Contains(buf.String(), "may take a while") {
+		t.Fatalf("no warning above threshold: %q", buf.String())
 	}
 }

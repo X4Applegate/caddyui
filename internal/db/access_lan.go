@@ -22,6 +22,21 @@ const accessLANBackfillKey = "access_events_client_lan_backfill_v1"
 // SQLite's 32766 bound-parameter cap and MariaDB's packet limits.
 const accessLANBackfillChunk = 200
 
+// accessLANSlowThreshold is the event-id span above which the startup
+// migration logs a "this may take a while" notice before it starts, so an
+// admin of a multi-million-row install does not mistake a slow first start
+// for a hang (T-1025). 653k events took 0.57 s on SQLite, so 1M stays quiet
+// for normal installs. The span (MAX(id) - watermark) is used instead of
+// COUNT(*) because it costs one index lookup, not a table scan.
+const accessLANSlowThreshold = 1_000_000
+
+// warnSlowAccessLAN logs the pre-migration notice when span is large.
+func warnSlowAccessLAN(step string, span int64) {
+	if span > accessLANSlowThreshold {
+		log.Printf("db: %s over ~%d access events; this may take a while on large installs, CaddyUI starts serving when it finishes", step, span)
+	}
+}
+
 // migrateAccessClientLAN adds access_events.client_lan (issue #213) and
 // classifies the rows that existed before it.
 //
@@ -36,6 +51,11 @@ const accessLANBackfillChunk = 200
 // each UPDATE uses the (client_ip, ts) index.
 func migrateAccessClientLAN(db *sql.DB) error {
 	if !columnExists2(db, "access_events", "client_lan") {
+		// Older MariaDB may rebuild the table for ADD COLUMN; warn first.
+		var size int64
+		if err := db.QueryRow(`SELECT COALESCE(MAX(id), 0) FROM access_events`).Scan(&size); err == nil {
+			warnSlowAccessLAN("adding client_lan column", size)
+		}
 		// Fatal, unlike most steps: InsertAccessEvent writes client_lan, so
 		// without the column every analytics insert would fail.
 		if _, err := db.Exec(`ALTER TABLE access_events ADD COLUMN client_lan INTEGER NOT NULL DEFAULT 0`); err != nil {
@@ -71,6 +91,7 @@ func migrateAccessClientLAN(db *sql.DB) error {
 	if top == 0 {
 		return nil
 	}
+	warnSlowAccessLAN("classifying LAN clients (one-time)", top-watermark)
 	start := time.Now()
 	n, err := backfillAccessClientLANFrom(db, watermark, top)
 	if err != nil {

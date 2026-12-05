@@ -87,12 +87,14 @@ func (s *Server) listServersPage(w http.ResponseWriter, r *http.Request) {
 		// T-1004: admin endpoints that check no Host header, while
 		// non-admin accounts exist.
 		"AdminBindWarnings": s.adminBindWarnings(servers),
-		"AdminBindDocsURL":  adminBindDocsURL,
-		"RebindingNotes":    rebindingNotes(servers),  // T-0976
-		"GuardedStates":     s.guardedStates(servers), // T-1011
-		"Section":           "servers",
-		"Flash":             strings.TrimSpace(r.URL.Query().Get("flash")),
-		"Error":             strings.TrimSpace(r.URL.Query().Get("error")),
+		// T-1019: Primary still on the old default while CADDY_ADMIN_URL changed.
+		"PrimaryAdminURLHints": s.primaryAdminURLHints(servers),
+		"AdminBindDocsURL":     adminBindDocsURL,
+		"RebindingNotes":       rebindingNotes(servers),  // T-0976
+		"GuardedStates":        s.guardedStates(servers), // T-1011
+		"Section":              "servers",
+		"Flash":                strings.TrimSpace(r.URL.Query().Get("flash")),
+		"Error":                strings.TrimSpace(r.URL.Query().Get("error")),
 	})
 }
 

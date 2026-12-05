@@ -90,6 +90,7 @@ Fix by:
 	if err != nil {
 		log.Fatalf("server: %v", err)
 	}
+	srv.EnvAdminURL = caddyAdmin
 	if err := srv.SeedBootstrapServer(caddyAdmin, caddyAdminUser, caddyAdminPass); err != nil {
 		log.Fatalf("seed bootstrap server: %v", err)
 	}

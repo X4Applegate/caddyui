@@ -255,6 +255,7 @@
               {{else}}<span class="ui-status ui-status--danger" title="{{if .Lifecycle.Error}}{{.Lifecycle.Error}}{{else}}{{.Lifecycle.Message}}{{end}}">{{if eq .Lifecycle.Phase "revoked"}}Revoked{{else}}Issuance error{{end}}</span>{{end}}
               <div class="text-[10px] text-ink-400 mt-1">{{fmtRel .Lifecycle.UpdatedAt}}</div>
             {{else}}<span class="ui-status ui-status--neutral" title="{{t $ "page.certificates.title.no_certificate_lifecycle_event_has_been_received"}}">{{t $ "page.certificates.awaiting_event"}}</span>{{end}}
+            {{if .P256CAs}}<div class="text-[10px] text-amber-700 mt-1" data-p256-ca title="P-256 CA in chain: Chrome stops trusting it from 15 Mar 2027 — get a certificate from a CA with a P-384 or RSA chain">P-256 CA in chain</div>{{end}}
           {{else}}
             <span class="text-ink-400 text-xs italic">—</span>
           {{end}}
@@ -348,6 +349,7 @@
               {{else}}<span class="ui-status ui-status--danger" title="{{if .Lifecycle.Error}}{{.Lifecycle.Error}}{{else}}{{.Lifecycle.Message}}{{end}}">{{if eq .Lifecycle.Phase "revoked"}}Revoked{{else}}Issuance error{{end}}</span>{{end}}
               <div class="text-[10px] text-ink-400 mt-1">{{fmtRel .Lifecycle.UpdatedAt}}</div>
             {{else}}<span class="ui-status ui-status--neutral">{{t $ "page.certificates.awaiting_event"}}</span>{{end}}
+            {{if .P256CAs}}<div class="text-[10px] text-amber-700 mt-1" data-p256-ca title="P-256 CA in chain: Chrome stops trusting it from 15 Mar 2027 — get a certificate from a CA with a P-384 or RSA chain">P-256 CA in chain</div>{{end}}
           </td>
         </tr>
         {{end}}
@@ -361,6 +363,7 @@
           <div class="text-xs mt-1 {{if .UsesWildcard}}text-brand-600{{else}}text-ink-500{{end}}">
             {{if .UsesWildcard}}Wildcard: {{.CertificateName}}{{else}}Direct certificate{{end}}
           </div>
+          {{if .P256CAs}}<div class="text-[10px] text-amber-700 mt-1" data-p256-ca title="P-256 CA in chain: Chrome stops trusting it from 15 Mar 2027 — get a certificate from a CA with a P-384 or RSA chain">P-256 CA in chain</div>{{end}}
         </div>
         {{if .Lifecycle}}
           {{if eq .Lifecycle.Phase "active"}}<span class="ui-status ui-status--success shrink-0">{{t $ "page.certificates.issued"}}</span>

@@ -136,6 +136,7 @@ func (s *Server) listCertificates(w http.ResponseWriter, r *http.Request) {
 	unusedCount := 0
 	// Resolved once for the whole page rather than per row (v2.53.0).
 	readRoots := s.certificateReadRoots()
+	chainProbes := s.managedChainProbesFor(sid) // T-1022
 	for _, c := range certs {
 		// Edit/delete predicate: admin → always; user-role → their own rows
 		// and rows owned by a group peer (access-groups grant collaborative
@@ -181,6 +182,8 @@ func (s *Server) listCertificates(w http.ResponseWriter, r *http.Request) {
 		}
 		if isCustomCertificate(c) {
 			view.P256CAs = s.customCertificateP256CAs(c, readRoots) // T-1013
+		} else if c.Source == models.CertSourceManaged {
+			view.P256CAs = managedChainP256(chainProbes, managedCertificateProbeName(c)) // T-1022
 		}
 		if exp != nil {
 			view.ExpiresAt = exp
@@ -197,6 +200,9 @@ func (s *Server) listCertificates(w http.ResponseWriter, r *http.Request) {
 	// Use admin view to see all hosts regardless of owner. v2.36.2 (issue
 	// #65): Advanced routes are included — see collectAutoManagedDomains.
 	autoDomains := collectAutoManagedDomains(certs, lifecycleStates, allHosts, allRedirs, allRoutes)
+	for i := range autoDomains {
+		autoDomains[i].P256CAs = managedChainP256(chainProbes, autoDomains[i].Domain) // T-1022
+	}
 
 	pbAPIKey, _ := models.GetSetting(s.DB, settingPBAPIKey)
 	pbSecretKey, _ := models.GetSetting(s.DB, settingPBSecretKey)

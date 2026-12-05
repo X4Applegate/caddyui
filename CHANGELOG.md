@@ -11,6 +11,29 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 - **Non-admin routes are held back, not sent on plain `http`, when CaddyUI cannot ask Caddy about the guarded transport.** If the first module check after CaddyUI starts gets no answer (Caddy still starting, a short outage) and no earlier answer is remembered, a sync no longer deploys non-admin routes on the plain transport, which on a Caddy with the module would skip the connect-time check. It deploys admin routes as usual and leaves the non-admin ones out; the **Not deployed on <server>** notice names them with the reason "CaddyUI could not confirm that this Caddy can check its upstream connections". CaddyUI then syncs that server again on its own after 30 seconds, 2, 5 and 15 minutes, and stops as soon as a sync deploys them; a manual sync works at any time. A Caddy that answers the check, three times in a row, with an error CaddyUI does not recognise (another version's wording, a build without the Caddyfile adapter) is treated as a stock Caddy: save-time check only, with the **stock Caddy: DNS rebinding not guarded** note, so its routes are not held back for ever. An unreachable Caddy never counts toward that. The save-time check also refuses all of `0.0.0.0/8`, as the connect-time check does. [[T-1021]] [[T-1033]]
 
+## [2.69.3] - 2026-12-05 - Upstream Local Address host names checked at every sync
+
+Patch release: CaddyUI only. `applegater/caddyui-caddy` is unchanged; keep v2.69.0.
+
+### Fixed
+- **Upstream Local Address with a host name no longer breaks the whole server config.** Caddy looks the name up when it loads the config and refuses all of it if the lookup fails. CaddyUI now looks the name up again at each sync, on the CaddyUI host: once per name, all names in parallel, 2 s per lookup and 4 s for the whole batch, administrators' names first and at most 8 names per non-admin owner per sync (a name over that limit or past the deadline counts as not resolving). If it does not resolve, that proxy host is deployed without the setting, so its upstream connections use the default source address, and the Activity Log gets one `local_address_skipped` entry. When the name resolves again the setting is deployed and a `local_address_restored` entry is written. IP addresses are not affected. A `restored` entry is written only when the name resolves again, not when the field is edited or the host disabled. Known limits: with more than about 30 slow or unresolvable names in one sync, later names can miss the 4 s deadline and are left out for that sync; a `local_address` set through a host's Advanced config is not checked, and a name that resolves on the CaddyUI host but not on a remote Caddy server is not caught.
+
+## [2.69.2] - 2026-12-04 - P-256 CA warning for ACME and auto-managed hosts
+
+Patch release: CaddyUI only. `applegater/caddyui-caddy` is unchanged; keep v2.69.0.
+
+### Added
+
+- **ACME and auto-managed hosts are checked for P-256 CA chains too.** The scheduled certificate probe (every 30 minutes, and the Refresh status button) now also connects to every ACME-managed certificate and every auto-TLS host on each managed server and stores the chain Caddy serves. The Certificates list shows the "P-256 CA in chain" badge on those rows, and the dashboard recommendation names those hosts as well, limited to hosts and certificates the viewer can already see. A host whose served certificate doesn't cover its name is not flagged.
+
+## [2.69.1] - 2026-12-04 - Stricter check of non-admin expression matchers
+
+Patch release: CaddyUI only. `applegater/caddyui-caddy` is unchanged; keep v2.69.0.
+
+### Security
+
+- **Non-admin `expression` matchers are now checked on the parsed CEL tree instead of the raw text.** CaddyUI rewrites the expression the way Caddy does (`{name}` becomes `ph(req, "name")`), parses it with the same cel-go version Caddy uses, and allows only: Caddy's matcher shorthands (`host`, `path`, `header`, `query`, `method`, `remote_ip`, …) with literal values; `{placeholder}` / `ph(req, 'name')` comparisons; `&&`, `||`, `!`, comparisons and `in`; and `startsWith`, `endsWith`, `contains` and `matches` with a literal argument. Placeholder names are checked after escapes are decoded, so `\x7b`, `\u` and octal forms of `{env.…}` are refused. **Behaviour change (non-admin accounts only):** unknown functions, macros (`has`, `all`, `exists`, `map`), bytes literals, ternaries and `+` are now refused when the route is saved; a stored route that breaks these rules is not deployed. Administrators are not affected. [[T-1017]]
+
 ## [2.69.0] - 2026-12-04 - Guarded upstream transport, admin API on a unix socket, LAN/WAN analytics
 
 Minor release: the shipped `docker-compose.yml` default changes and there are new settings. Read the upgrade notes first.

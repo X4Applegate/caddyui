@@ -46,8 +46,11 @@ import (
 )
 
 type Server struct {
-	DB            *sql.DB
-	Caddy         *caddy.Client
+	DB    *sql.DB
+	Caddy *caddy.Client
+	// EnvAdminURL is CADDY_ADMIN_URL as configured (the client rewrites unix://
+	// URLs, so keep the original). Used by the T-1019 Primary hint.
+	EnvAdminURL   string
 	Templates     map[string]*template.Template
 	Static        fs.FS
 	CaddyfilePath string
@@ -113,6 +116,10 @@ type Server struct {
 	// (T-1004, noteTenantRouteState).
 	tenantNoteMu     sync.Mutex
 	tenantRouteNotes map[string]string
+	// localAddrDropped is the proxy hosts deployed without their Upstream
+	// Local Address at the last sync (T-1018, local_addr_sync.go).
+	localAddrMu      sync.Mutex
+	localAddrDropped map[int64]bool
 	// advGood is the last Advanced config output, per proxy host, that
 	// applied at sync, with the text it came from: kept while Caddy cannot
 	// be reached (issue #184 round 12).
@@ -191,7 +198,11 @@ type Server struct {
 	// v2.39.0: live TLS probes of custom (PEM / file-path) certificates, see
 	// certificate_probe.go. certProbeTargetFn lets tests point the dial at a
 	// local listener instead of <admin host>:443.
-	certProbeRunMu    sync.Mutex
+	certProbeRunMu sync.Mutex
+	// T-1022: when each server's ACME/auto-host chain probe last ran
+	// (guarded by certProbeRunMu), so the Refresh button cannot re-dial
+	// every host back to back.
+	chainProbeAt      map[int64]time.Time
 	certProbeTargetFn func(serverID int64, probeName string) string
 	// v2.42.0: serializes certificate export passes (certificate_export.go).
 	certExportRunMu sync.Mutex
@@ -3117,8 +3128,9 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 		DismissedUnused:     dismissedUnused,
 		DismissedTOTPPolicy: mustGetSetting(s.DB, settingTOTPPolicyDismissed) == "1",
 		CertificateExpiry:   s.customCertificateExpiries(certs),
-		P256CAHosts:         s.p256CAHosts(certs),
-		Now:                 time.Now(),
+		P256CAHosts: mergeHostNames(s.p256CAHosts(certs), // T-1022: plus ACME/auto-managed hosts
+			managedP256CAHosts(s.managedChainProbesFor(sid), certs, hosts, redirs, raws)),
+		Now: time.Now(),
 	})
 
 	s.render(w, r, "dashboard.html", map[string]any{
@@ -5471,10 +5483,20 @@ func (s *Server) buildMergedRoutesG(g *tenantGuard, proxies []models.ProxyHost, 
 	// then all non-admin names are looked up at once, then each route is
 	// judged, in order.
 	var built []tenantBuiltRoute
+	// T-1018: Upstream Local Address host names, looked up in parallel.
+	var localAddrs *localAddrSync
+	if g != nil {
+		localAddrs = g.localAddrs()
+	} else {
+		localAddrs = s.newLocalAddrSync(false)
+	}
+	localAddrs.prefetch(proxies)
 	for _, p := range proxies {
 		if !p.Enabled || len(p.DomainList()) == 0 {
+			localAddrs.forget(&p)
 			continue
 		}
+		localAddrs.apply(&p)
 		// Prepend basicauth authentication handler if enabled.
 		var preHandlers []any
 		if p.BasicAuthEnabled {
