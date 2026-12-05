@@ -513,7 +513,7 @@ func TestPushAutomationPoliciesCreatesMissingTLSApp(t *testing.T) {
 		"subjects": []any{"example.com"},
 		"issuers":  []any{map[string]any{"module": "acme"}},
 	}}
-	if err := pushAutomationPoliciesVia(caddy.New(admin.URL, "", ""), incoming); err != nil {
+	if err := pushAutomationPoliciesVia(caddy.New(admin.URL, "", ""), incoming, ""); err != nil {
 		t.Fatal(err)
 	}
 	if postedPath != "/config/apps/tls" {
@@ -553,7 +553,7 @@ func TestPushAutomationPoliciesPreservesExistingTLSAndUsesAutomationPath(t *test
 	defer admin.Close()
 
 	incoming := []map[string]any{{"subjects": []any{"example.com"}}}
-	if err := pushAutomationPoliciesVia(caddy.New(admin.URL, "", ""), incoming); err != nil {
+	if err := pushAutomationPoliciesVia(caddy.New(admin.URL, "", ""), incoming, ""); err != nil {
 		t.Fatal(err)
 	}
 	if postedPath != "/config/apps/tls/automation" {

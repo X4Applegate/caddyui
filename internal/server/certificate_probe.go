@@ -70,8 +70,10 @@ type liveCertificateInfo struct {
 	Fingerprint   string     `json:"fingerprint,omitempty"`
 	KeyType       string     `json:"key_type,omitempty"`
 	KeyBits       int        `json:"key_bits,omitempty"`
-	Error         string     `json:"error,omitempty"`
-	CheckedAt     time.Time  `json:"checked_at"`
+	// T-1013: CA certificates in the served chain with an ECDSA P-256 key.
+	P256CAs   []string  `json:"p256_cas,omitempty"`
+	Error     string    `json:"error,omitempty"`
+	CheckedAt time.Time `json:"checked_at"`
 }
 
 // DaysLeft is days until the served certificate expires; negative once it
@@ -203,12 +205,14 @@ func readCertificateFile(path string, roots []string) ([]byte, error) {
 	return os.ReadFile(clean)
 }
 
-// dialLeafCertificate opens a TLS connection to target with serverName as
-// SNI and returns the leaf certificate presented. Nothing is verified here:
-// callers judge the name and the dates themselves, so an expired or
-// mismatched certificate is reported rather than hidden behind a handshake
-// error. The timeout covers the TCP connect and the handshake together.
-func dialLeafCertificate(target, serverName string, timeout time.Duration) (*x509.Certificate, error) {
+// dialCertificateChain opens a TLS connection to target with serverName as
+// SNI and returns the certificates presented, leaf first. Nothing is
+// verified here: callers judge the name and the dates themselves, so an
+// expired or mismatched certificate is reported rather than hidden behind a
+// handshake error. The timeout covers the TCP connect and the handshake
+// together. T-1013: the whole chain is returned so the P-256 CA check can
+// see the intermediates.
+func dialCertificateChain(target, serverName string, timeout time.Duration) ([]*x509.Certificate, error) {
 	dialer := &net.Dialer{Timeout: timeout}
 	conn, err := tls.DialWithDialer(dialer, "tcp", target, &tls.Config{
 		ServerName:         serverName,
@@ -223,7 +227,7 @@ func dialLeafCertificate(target, serverName string, timeout time.Duration) (*x50
 	if len(peers) == 0 {
 		return nil, fmt.Errorf("server returned no peer certificate")
 	}
-	return peers[0], nil
+	return peers, nil
 }
 
 // certificateProbeTarget is the host:port a probe for serverID dials: the
@@ -259,11 +263,13 @@ func (s *Server) probeCustomCertificate(serverID int64, cert models.Certificate)
 		return info
 	}
 	info.Target = s.certificateProbeTarget(serverID, info.ProbeName)
-	leaf, err := dialLeafCertificate(info.Target, info.ProbeName, customCertificateProbeTimeout)
+	chain, err := dialCertificateChain(info.Target, info.ProbeName, customCertificateProbeTimeout)
 	if err != nil {
 		info.Error = err.Error()
 		return info
 	}
+	leaf := chain[0]
+	info.P256CAs = p256CAsInChain(chain)
 	sum := summarizeX509(leaf)
 	notBefore, notAfter := sum.NotBefore.UTC(), sum.NotAfter.UTC()
 	info.Subject, info.Issuer, info.IssuerCN, info.SANs = sum.Subject, sum.Issuer, sum.IssuerCN, sum.SANs

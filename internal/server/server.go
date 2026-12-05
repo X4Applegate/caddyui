@@ -2701,6 +2701,8 @@ type dashboardRecommendationInput struct {
 	// file, or the last live TLS probe) — see customCertificateExpiries.
 	// Callers that leave it nil still get stored-PEM expiries.
 	CertificateExpiry map[int64]time.Time
+	// T-1013: hosts whose certificate chain has an ECDSA P-256 CA key.
+	P256CAHosts []string
 }
 
 func buildDashboardRecommendations(in dashboardRecommendationInput) []dashboardRecommendation {
@@ -2804,6 +2806,12 @@ func buildDashboardRecommendations(in dashboardRecommendationInput) []dashboardR
 		add("critical", "Custom certificates are expired", fmt.Sprintf("%d custom certificate(s) are already expired.", expired), "/certificates", "Review certs")
 	} else if expiringSoon > 0 {
 		add("warning", "Custom certificates expire soon", fmt.Sprintf("%d custom certificate(s) expire within 30 days.", expiringSoon), "/certificates", "Review certs")
+	}
+	// T-1013: Chrome distrusts P-256 CA chains from 15 March 2027.
+	if len(in.P256CAHosts) > 0 {
+		add("warning", "Certificates with a P-256 CA chain",
+			fmt.Sprintf("%s. Affected: %s.", p256CAWarning, summarizeNames(in.P256CAHosts, 5)),
+			"/certificates", "Review certs")
 	}
 	unusedFingerprint := unusedCertificateFingerprint(in.Certificates, referencedCerts)
 	if in.IsAdmin && len(unusedCustomCerts) > 0 && unusedFingerprint != in.DismissedUnused {
@@ -3086,6 +3094,7 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 		DismissedUnused:     dismissedUnused,
 		DismissedTOTPPolicy: mustGetSetting(s.DB, settingTOTPPolicyDismissed) == "1",
 		CertificateExpiry:   s.customCertificateExpiries(certs),
+		P256CAHosts:         s.p256CAHosts(certs),
 		Now:                 time.Now(),
 	})
 
@@ -4640,7 +4649,7 @@ func (s *Server) pushAutomationPolicies(r *http.Request, incoming []map[string]a
 	if len(incoming) == 0 {
 		return nil
 	}
-	return pushAutomationPoliciesVia(s.caddyForRequest(r), incoming)
+	return pushAutomationPoliciesVia(s.caddyForRequest(r), incoming, s.certificateKeyType())
 }
 
 func applyAutomationPolicies(cfg map[string]any, incoming []map[string]any) {
@@ -4659,31 +4668,45 @@ func applyAutomationPolicies(cfg map[string]any, incoming []map[string]any) {
 // client and operates without an http.Request; this lets that path push
 // auto-detected wildcard policies on the same client without re-deriving
 // from a request cookie.
-func pushAutomationPoliciesVia(cl *caddy.Client, incoming []map[string]any) error {
-	if len(incoming) == 0 || cl == nil {
+//
+// T-1013: keyType ("" = Caddy default) is also reconciled onto the catch-all
+// policy (applyCatchAllKeyType). Nothing is written when there are no
+// incoming policies and the key type leaves the live automation unchanged.
+func pushAutomationPoliciesVia(cl *caddy.Client, incoming []map[string]any, keyType string) error {
+	if cl == nil {
 		return nil
 	}
 	cfg, _, err := cl.FetchConfig()
 	if err != nil {
 		return fmt.Errorf("fetch config: %w", err)
 	}
-	apps := ensureMap(cfg, "apps")
-	tlsApp, tlsAppExists := apps["tls"].(map[string]any)
+	if cfg == nil {
+		cfg = map[string]any{}
+	}
+	apps, _ := cfg["apps"].(map[string]any)
+	tlsApp, _ := apps["tls"].(map[string]any)
+	tlsAppExists := tlsApp != nil
+	before, _ := json.Marshal(tlsApp["automation"])
+	applyAutomationPolicies(cfg, incoming)
+	applyCatchAllKeyType(cfg, keyType)
+	apps, _ = cfg["apps"].(map[string]any)
+	tlsApp, _ = apps["tls"].(map[string]any)
 	if tlsApp == nil {
-		tlsApp = map[string]any{}
+		return nil // nothing to write: no incoming policies, Caddy default key type
+	}
+	after, _ := json.Marshal(tlsApp["automation"])
+	if len(incoming) == 0 && string(before) == string(after) {
+		return nil
 	}
 	automation, _ := tlsApp["automation"].(map[string]any)
 	if automation == nil {
 		automation = map[string]any{}
 	}
-	existing, _ := automation["policies"].([]any)
-	automation["policies"] = mergeAutomationPolicies(existing, incoming)
 	// A fresh Caddy JSON config commonly has apps.http but no apps.tls.
 	// Caddy's admin API can create the final path segment with POST, but it
 	// cannot traverse a missing parent, so POST /config/apps/tls/automation
 	// fails with "invalid traversal path". Create the TLS app in that case.
 	if !tlsAppExists {
-		tlsApp["automation"] = automation
 		return cl.PutPath("/config/apps/tls", tlsApp)
 	}
 	return cl.PutPath("/config/apps/tls/automation", automation)

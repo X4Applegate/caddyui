@@ -7,6 +7,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+### Added
+
+- **P-256 CA chains are flagged.** From 15 March 2027 Chrome shows a full-page warning for any site whose certificate chain has an ECDSA P-256 CA key (leaf P-256 keys stay allowed). CaddyUI now checks every chain it sees — stored PEM and readable certificate files, the live TLS probe of what Caddy serves, and the managed-certificate live status — and shows "P-256 CA in chain: Chrome stops trusting it from 15 Mar 2027 — get a certificate from a CA with a P-384 or RSA chain" on the Certificates list, on Inspect and as a dashboard recommendation naming the affected hosts. Let's Encrypt chains are P-384/RSA and are not flagged; Google Trust Services WE1 and some ZeroSSL, SSL.com and Sectigo intermediates are.
+- **Settings › DNS › Certificate key type** for certificates Caddy obtains over ACME: Caddy default (P-256), P-384, RSA 2048, RSA 4096 or Ed25519. Written as `key_type` on CaddyUI's Managed DNS automation policies and on the catch-all automation policy (added when there is none). The default stays "Caddy default", which writes nothing, so nothing changes on upgrade. P-384 is recommended (Let's Encrypt, 3 Dec 2026). Only certificates obtained or renewed after the change get the new key type. Internal-CA hosts are not affected.
+
+### Documentation
+
+- **Internal CA key type.** The per-host Internal CA option and the docs now say Caddy's local CA uses P-256 keys, that this only matters if browsers are made to trust it, and how to give Caddy a P-384 root and intermediate (`apps.pki.certificate_authorities.local.root` / `intermediate`).
+
 ## [2.68.24] - 2026-12-04 - Security fixes for non-admin accounts
 
 ### Security

@@ -1452,6 +1452,9 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 		"DNSVerifyResolver": mustGetSetting(s.DB, settingDNSVerifyResolver),
 		// issue #116: resolver override for Caddy's own ACME DNS-01 challenge.
 		"ACMEDNSResolvers": mustGetSetting(s.DB, settingACMEDNSResolvers),
+		// T-1013: key type for certificates Caddy obtains.
+		"CertificateKeyType":  s.certificateKeyType(),
+		"CertificateKeyTypes": certificateKeyTypes,
 		// issue #100: fleet-wide IP blocklist.
 		"GlobalIPBlocklist": mustGetSetting(s.DB, settingGlobalIPBlocklist),
 		// issue #104: scheduled backups.
@@ -2042,6 +2045,11 @@ func (s *Server) postSettings(w http.ResponseWriter, r *http.Request) {
 	// line, de-duplicated, with relative/traversing/"/" entries dropped — so
 	// the field always shows exactly what is in effect. An empty textarea
 	// means "no extras", falling back to the built-in roots.
+	// T-1013: an unknown value is stored as "" (Caddy default) so nothing
+	// Caddy would reject can be written to its config.
+	if _, present := r.PostForm["certificate_key_type"]; present {
+		kv[settingCertificateKeyType] = normalizeCertificateKeyType(r.FormValue("certificate_key_type"))
+	}
 	if _, present := r.PostForm["certificate_read_roots"]; present {
 		fields := strings.FieldsFunc(r.FormValue("certificate_read_roots"), func(c rune) bool { return c == ',' || c == '\n' })
 		kv[settingCertificateReadRoots] = strings.Join(normalizeReadRoots(fields), "\n")

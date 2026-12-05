@@ -476,8 +476,10 @@ func (s *Server) validateProposedConfig(serverID int64, proxies []models.ProxyHo
 	applyDisableAutomaticHTTPSRedirects(proposed, len(httpRoutes) > 0)
 	applySkipAccessLogs(proposed, buildSkipAccessLogs(proxies))
 	previewPolicies := s.buildDNSAutomationPolicies(proxies, redirs, httpsRawRoutes(raws), certs)
+	previewPolicies = withACMEKeyType(previewPolicies, s.certificateKeyType())                // T-1013
 	previewPolicies = append(previewPolicies, buildInternalTLSAutomationPolicies(proxies)...) // v2.46.0
 	applyAutomationPolicies(proposed, previewPolicies)
+	applyCatchAllKeyType(proposed, s.certificateKeyType()) // T-1013
 	// Mirror syncCaddy: preview-validation must match the config we'd push
 	// for real, otherwise a raw_route edit could validate clean here but
 	// fail with errors.routes rejection at sync time.
@@ -1376,7 +1378,10 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool) error
 	tlsConnPolicies := caddy.BuildTLSConnectionPolicies(proxies)
 	// DNS-01 issuance policies plus (v2.46.0) internal-CA issuance policies,
 	// pushed together into apps.tls.automation.
-	tlsAutomationPolicies := s.buildDNSAutomationPolicies(proxies, redirs, httpsRawRoutes(raws), certs)
+	// T-1013: the global Certificate key type goes on the ACME policies and
+	// on the catch-all policy ("" = Caddy default, nothing written).
+	keyType := s.certificateKeyType()
+	tlsAutomationPolicies := withACMEKeyType(s.buildDNSAutomationPolicies(proxies, redirs, httpsRawRoutes(raws), certs), keyType)
 	tlsAutomationPolicies = append(tlsAutomationPolicies, buildInternalTLSAutomationPolicies(proxies)...)
 
 	// v2.56.0 (issue #113): adapt the optional layer4 Caddyfile block through
@@ -1410,6 +1415,7 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool) error
 	applySkipAccessLogs(proposed, skipAccessLogs)
 	applyTLSConnectionPolicies(proposed, tlsConnPolicies)
 	applyAutomationPolicies(proposed, tlsAutomationPolicies)
+	applyCatchAllKeyType(proposed, keyType)
 	applyClientIPSettings(proposed, s.DB)
 	applyFleetAccessLog(proposed, accessLogCfg, loadAnalyticsConfig(s.DB).Enabled, serverID)
 	applyPrometheusMetrics(proposed, metricsCfg, serverID)
@@ -1541,11 +1547,13 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool) error
 	// Hosts with Managed DNS selected use that provider for ACME DNS-01. The
 	// same policies were included in validation above, so a missing Caddy DNS
 	// module is reported before any subtrees are modified.
+	// T-1013: also runs with no policies so the catch-all key type is added
+	// or removed; it writes nothing when the live automation is unchanged.
+	if err := pushAutomationPoliciesVia(s.caddyClient(), tlsAutomationPolicies, keyType); err != nil {
+		_ = models.LogActivity(s.DB, serverID, "system", "sync_apply_automation_failed", "", err.Error(), false)
+		return fmt.Errorf("apply TLS automation policies: %w", err)
+	}
 	if len(tlsAutomationPolicies) > 0 {
-		if err := pushAutomationPoliciesVia(s.caddyClient(), tlsAutomationPolicies); err != nil {
-			_ = models.LogActivity(s.DB, serverID, "system", "sync_apply_automation_failed", "", err.Error(), false)
-			return fmt.Errorf("apply TLS automation policies: %w", err)
-		}
 		log.Printf("caddy sync: pushed %d TLS automation polic(ies)", len(tlsAutomationPolicies))
 	}
 
