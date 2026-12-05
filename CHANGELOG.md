@@ -7,6 +7,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+## [2.69.4] - 2026-12-05 - Non-admin isolation fixes, per-client rate limits, local_address checked like Caddy
+
+Security release: CaddyUI only. `applegater/caddyui-caddy` is unchanged; keep v2.69.0.
+
+Every Security item below affects only installs that have **non-admin accounts** (user-role accounts or access-group members). An install where every account is an administrator is not exposed to them, but should still upgrade for the Fixed items. If a non-admin account on your install ever had a route or Advanced config containing `retry_match`, rotate the secrets in the Caddy container's environment (the DNS API token first).
+
 ### Security
 
 - **A non-admin account could read Caddy's environment and files through a `retry_match` expression, one bit per request (found in internal review).** `reverse_proxy` decides from its load-balancing `retry_match` whether to try an upstream again, and none of the checks that guard a route's `match` looked there. An expression such as `ph(req, 'env.NAME').startsWith('a')` has no `{…}`, so the placeholder check missed it too. With it, the account's own upstream could count the retries and learn one bit of any environment variable per request. The shipped compose file keeps the DNS API token in that environment. `ph(req, 'file./path')` did the same for any file Caddy can read. The expression could be saved in an Advanced route (form or API), or as `lb_retry_match` in a proxy host's Advanced config, which is merged into the host's own `reverse_proxy`. `retry_match` now gets every check a route's `match` gets. `ph()` of an `env.` or `file.` name, `file()` and the `file` matcher are refused, and so are host names Caddy refuses: one in a `retry_match` made Caddy refuse the whole HTTP configuration, which stopped every later config push to that server. Rows already stored with one are not deployed and are recorded in the Activity Log as `tenant_route_skipped`. CaddyUI now checks every field that holds request matchers in Caddy 2.11.9 and the plugins of its Caddy image from one list, so the checks cannot miss one again. Administrators are not restricted. [[T-1043]]
