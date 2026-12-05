@@ -340,3 +340,21 @@ func TestScrubGuardedTransportAlsoValues(t *testing.T) {
 		t.Error("subtree values still use caddyui_guarded")
 	}
 }
+
+// Review round 1 bug 2: the layer4 save preview (an applied /load of the live
+// config) does not carry a guarded transport back with the switch off.
+func TestGuardedSwitchOffScrubsLayer4Preview(t *testing.T) {
+	f := newGuardedFixture(t, true)
+	f.current = `{"apps":{"http":{"servers":{"other":{"listen":[":9443"],"routes":[{"handle":[{"handler":"reverse_proxy","transport":{"protocol":"caddyui_guarded"},"upstreams":[{"dial":"a:1"}]}]}]}}}}}`
+	if err := models.SetSetting(f.conn, guardedOffKey(f.sid), "1"); err != nil {
+		t.Fatal(err)
+	}
+	p := models.Layer4Proxy{Name: "ssh", Protocol: "tcp", ListenPort: 2222, UpstreamHost: "10.0.0.5", UpstreamPort: 22, Enabled: true}
+	_ = f.s.previewLayer4Validate(f.sid, &p)
+	if pushedMention(f, `"dial":"a:1"`) == 0 {
+		t.Fatal("the layer4 preview pushed nothing")
+	}
+	if n := pushedMention(f, "caddyui_guarded"); n != 0 {
+		t.Errorf("layer4 preview with the switch off names caddyui_guarded (%d)", n)
+	}
+}
