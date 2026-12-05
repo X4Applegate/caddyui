@@ -7,6 +7,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+## [2.69.1] - 2026-12-04 - Stricter check of non-admin expression matchers
+
+Patch release: CaddyUI only. `applegater/caddyui-caddy` is unchanged; keep v2.69.0.
+
+### Security
+
+- **Non-admin `expression` matchers are now checked on the parsed CEL tree instead of the raw text.** CaddyUI rewrites the expression the way Caddy does (`{name}` becomes `ph(req, "name")`), parses it with the same cel-go version Caddy uses, and allows only: Caddy's matcher shorthands (`host`, `path`, `header`, `query`, `method`, `remote_ip`, …) with literal values; `{placeholder}` / `ph(req, 'name')` comparisons; `&&`, `||`, `!`, comparisons and `in`; and `startsWith`, `endsWith`, `contains` and `matches` with a literal argument. Placeholder names are checked after escapes are decoded, so `\x7b`, `\u` and octal forms of `{env.…}` are refused. **Behaviour change (non-admin accounts only):** unknown functions, macros (`has`, `all`, `exists`, `map`), bytes literals, ternaries and `+` are now refused when the route is saved; a stored route that breaks these rules is not deployed. Administrators are not affected. [[T-1017]]
+
 ## [2.69.0] - 2026-12-04 - Guarded upstream transport, admin API on a unix socket, LAN/WAN analytics
 
 Minor release: the shipped `docker-compose.yml` default changes and there are new settings. Read the upgrade notes first.
