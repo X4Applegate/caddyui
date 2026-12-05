@@ -27,6 +27,14 @@
 # to catch is precisely a mismatch between what is checked and what is built.
 set -euo pipefail
 
+# Scrub git's repo-locating env (T-1076, T-1072 pattern). If this runs from a
+# git hook or with GIT_DIR exported, these would point every `git -C <sandbox>`
+# below at the CALLER's repository, so `config user.name t` and the sandbox
+# commits/tags would land in the real repo instead of the throwaway ones.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY \
+  GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_PREFIX GIT_IMPLICIT_WORK_TREE GIT_CONFIG \
+  GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_NAMESPACE GIT_QUARANTINE_PATH
+
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$here/.." && pwd)"
 wf="$repo/.github/workflows/release-docker.yml"
