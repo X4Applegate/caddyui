@@ -7,6 +7,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+### Security
+
+- **The save check of a new non-admin proxy host, redirect or Advanced route now builds it as that account's row.** Before a form save, CaddyUI loads the proposed configuration into Caddy to see whether Caddy accepts it. Caddy has no validate-only load, so that configuration is live until the save's own sync replaces it a moment later, or until CaddyUI restores the previous one when the save fails. A new row had no owner yet at that point, so it was loaded as an administrator's row would be: without the non-admin checks that apply at sync, and with its upstreams on the plain transport instead of the guarded one. It is now built as the account's row, the way the sync builds it. [[T-1079]]
+
+### Fixed
+
+- **A non-admin route that Caddy refuses no longer fails a server's syncs for up to 10 minutes.** Since 2.69.4, CaddyUI finds and leaves out the non-admin routes Caddy refuses, but it ran that check pass at most once per server every 10 minutes. A route saved in the meantime through a path that does not try it on Caddy first (the REST API, an enable toggle, a fleet copy) made every sync of that server fail until the next pass. Now, when Caddy refuses a sync, CaddyUI first checks only the non-admin rows that were added or changed since Caddy last accepted that server's configuration. The rows Caddy accepted then stay deployed during this check, so it has no 10-minute limit. The full pass, still limited to once every 10 minutes, runs only when this check cannot explain the refusal, for example after a Caddy upgrade. Also, a non-admin's Advanced route created or updated through the REST API is now tried on Caddy first, as the form does, and the API answers 400 when Caddy refuses it; an administrator's API save is not checked this way, as before. No stored rows are affected. [[T-1079]]
+
 ## [2.69.5] - 2026-12-05 - Caddy image rebuilt with the 2.69.4 dependency updates, code-scanning fixes
 
 Patch release. `applegater/caddyui-caddy` is rebuilt as v2.69.5 because `Dockerfile.caddy` changed. CaddyUI itself changes only by the code-scanning fixes under Fixed. This release closes no advisory that was open in the v2.69.0 Caddy image (see Security). To update a Caddy container, pull the image and recreate the container (`docker compose pull caddy && docker compose up -d --force-recreate caddy`, or Re-pull image and recreate in Portainer), then check that `docker compose exec caddy caddy build-info | grep -E 'otel/sdk/log|klauspost/compress'` shows v1.48.0 and v1.20.5 (in Portainer, run `caddy build-info` in the Caddy container's console).

@@ -3,6 +3,7 @@
 package server
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -2186,6 +2187,9 @@ func (s *Server) createProxyHost(w http.ResponseWriter, r *http.Request) {
 	}
 	// v2.42.1 (issue #74): refuse a host Caddy would not load instead of
 	// saving it and failing every later sync.
+	// T-1079: the preview builds the new host as the sync will, as its
+	// owner's (unguarded as an administrator's before; the preview is live).
+	p.OwnerID = sql.NullInt64{Int64: ownerID, Valid: ownerID != 0}
 	if errMsg := s.previewMessageFor(r, s.previewProxyHostValidate(s.currentServerID(r), p)); errMsg != "" {
 		s.renderProxyHostFormError(w, r, p, errMsg)
 		return

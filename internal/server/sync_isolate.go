@@ -232,9 +232,25 @@ func (s *Server) applySyncExclusions(iso *syncIsolation, proxies []models.ProxyH
 // refuses the config even without them): the caller keeps its error. When
 // ok, err is the result of the final sync with the refused rows left out
 // and skips lists them for the banner.
+//
+// T-1079: it first tries a pass over only the rows that changed since the
+// last config Caddy accepted for this server (new, edited or re-enabled
+// rows). The rows Caddy accepted then stay in every check, so this pass
+// takes nothing that was deployed out of the live config, and it is not
+// rate-limited: a tenant who saves a new row Caddy refuses, through any
+// path, no longer fails the server's syncs until the next full pass may
+// run. Only when that pass does not apply (no accepted rows known, nothing
+// changed, or Caddy refuses the accepted rows too) does the full pass run,
+// at most once per isolationInterval as before.
 func (s *Server) isolateRefusedRoutes(serverID int64, forceTLS, allowEmpty bool, first *syncIsolation) (skips []guardSkip, err error, ok bool) {
 	if first == nil || len(first.candidates) == 0 || s.syncHoldFor(serverID) != nil {
 		return nil, nil, false
+	}
+	if base, changed := s.splitByLastAccepted(serverID, first.candidates); len(base) > 0 && len(changed) > 0 {
+		log.Printf("caddy sync: server %d: config refused; checking its %d non-admin row(s) changed since the last accepted config", serverID, len(changed))
+		if skips, err, ok := s.isolatePass(serverID, forceTLS, allowEmpty, first, changed, base); ok {
+			return skips, err, true
+		}
 	}
 	s.isoMu.Lock()
 	if last, ok := s.lastIsolate[serverID]; ok && time.Since(last) < isolationInterval {
@@ -247,19 +263,27 @@ func (s *Server) isolateRefusedRoutes(serverID int64, forceTLS, allowEmpty bool,
 	}
 	s.lastIsolate[serverID] = time.Now()
 	s.isoMu.Unlock()
-	cands := first.candidates
+	log.Printf("caddy sync: server %d: config refused; checking its %d non-admin row(s) to find the refused ones", serverID, len(first.candidates))
+	return s.isolatePass(serverID, forceTLS, allowEmpty, first, first.candidates, nil)
+}
+
+// isolatePass finds the rows of cands Caddy refuses. base are candidates
+// kept in every check (T-1079: the rows Caddy accepted at the last sync;
+// nil for the full pass). Check 1 loads the admin rows plus base: if Caddy
+// refuses that, ok is false.
+func (s *Server) isolatePass(serverID int64, forceTLS, allowEmpty bool, first *syncIsolation, cands, base []isolationRow) (skips []guardSkip, err error, ok bool) {
 	run := func(exclude map[string]bool, trial bool) error {
 		for k := range first.exclude { // remembered refused rows stay out
 			exclude[k] = true
 		}
-		iso := &syncIsolation{trial: trial, exclude: exclude, recorded: true,
+		iso := &syncIsolation{trial: trial, exclude: exclude, recorded: true, candidates: first.candidates,
 			pre: first.pre, preJSON: first.preJSON, havePre: first.havePre, guard: first.guard}
 		s.lastGuardPlan.Store(nil)
 		return s.syncCaddyInner(serverID, forceTLS, allowEmpty, iso)
 	}
 	excludeAllBut := func(keep []isolationRow) map[string]bool {
-		ex := make(map[string]bool, len(cands))
-		for _, c := range cands {
+		ex := make(map[string]bool, len(first.candidates))
+		for _, c := range first.candidates {
 			ex[c.key] = true
 		}
 		for _, k := range keep {
@@ -268,14 +292,14 @@ func (s *Server) isolateRefusedRoutes(serverID int64, forceTLS, allowEmpty bool,
 		return ex
 	}
 
-	// Check 1: everything but the non-admin rows.
-	if terr := run(excludeAllBut(nil), true); terr != nil {
-		log.Printf("caddy sync: server %d: config refused even without its %d non-admin row(s); not isolating", serverID, len(cands))
+	// Check 1: everything but the rows to check.
+	if terr := run(excludeAllBut(base), true); terr != nil {
+		log.Printf("caddy sync: server %d: config refused even without %d non-admin row(s); not isolating them", serverID, len(cands))
 		return nil, nil, false
 	}
-	log.Printf("caddy sync: server %d: config refused; checking its %d non-admin row(s) to find the refused ones", serverID, len(cands))
 
-	var accepted, refused, conflicted, unchecked []isolationRow
+	accepted := slices.Clone(base)
+	var refused, conflicted, unchecked []isolationRow
 	pending := [][]isolationRow{cands}
 	loads := 0
 	stopChecking := func(g []isolationRow) {
@@ -299,8 +323,9 @@ func (s *Server) isolateRefusedRoutes(serverID int64, forceTLS, allowEmpty bool,
 		switch {
 		case terr == nil:
 			accepted = append(accepted, g...)
-		case errors.As(terr, &r) && len(g) == 1 && len(accepted) == 0:
-			// Checked against the admin base alone: Caddy refuses it.
+		case errors.As(terr, &r) && len(g) == 1 && len(accepted) == len(base):
+			// Checked against the admin base (and the rows kept in every
+			// check) alone: Caddy refuses it.
 			refused = append(refused, g[0])
 		case errors.As(terr, &r) && len(g) == 1:
 			// T-1044 item 1: refused with the rows accepted so far. Blame it
@@ -312,7 +337,7 @@ func (s *Server) isolateRefusedRoutes(serverID int64, forceTLS, allowEmpty bool,
 				continue
 			}
 			loads++
-			aerr := run(excludeAllBut(g), true)
+			aerr := run(excludeAllBut(append(slices.Clone(base), g...)), true)
 			switch {
 			case aerr == nil:
 				conflicted = append(conflicted, g[0])
@@ -338,10 +363,15 @@ func (s *Server) isolateRefusedRoutes(serverID int64, forceTLS, allowEmpty bool,
 	err = s.restoreAfterIsolation(serverID, first, run(exclude, false))
 	s.rememberRefused(serverID, append(slices.Clone(refused), conflicted...))
 	skips = first.memoSkips()
+	refusedDetail := caddy.GuardSkipCaddyRefused
+	if len(base) > 0 {
+		// The activity log (administrators only) says what was checked.
+		refusedDetail = "Caddy refused it together with the non-admin rows it accepted at the last sync, which stay deployed; it was left out"
+	}
 	for _, k := range refused {
 		skips = append(skips, guardSkip{OwnerID: k.ref.owner.Int64, What: k.ref.what, Why: caddy.GuardSkipCaddyRefused})
 		log.Printf("caddy sync: server %d: %s left out: Caddy refused it", serverID, k.key)
-		_ = models.LogActivity(s.DB, serverID, "system", "sync_route_refused", k.key, caddy.GuardSkipCaddyRefused, false)
+		_ = models.LogActivity(s.DB, serverID, "system", "sync_route_refused", k.key, refusedDetail, false)
 	}
 	// The banner reason is the same fixed sentence: it must not tell a
 	// tenant that another account's route exists. The activity log
@@ -358,6 +388,49 @@ func (s *Server) isolateRefusedRoutes(serverID int64, forceTLS, allowEmpty bool,
 		log.Printf("caddy sync: server %d: %d non-admin row(s) left out untested after %d checks", serverID, len(unchecked), loads)
 	}
 	return skips, err, true
+}
+
+// splitByLastAccepted (T-1079) splits the candidates into the rows Caddy
+// accepted, unchanged, at this server's last sync (base) and the rest.
+func (s *Server) splitByLastAccepted(serverID int64, cands []isolationRow) (base, changed []isolationRow) {
+	s.isoMu.Lock()
+	known := s.lastAccepted[serverID]
+	s.isoMu.Unlock()
+	if known == nil {
+		return nil, cands
+	}
+	for _, c := range cands {
+		if h, ok := known[c.key]; ok && h == c.hash {
+			base = append(base, c)
+		} else {
+			changed = append(changed, c)
+		}
+	}
+	return base, changed
+}
+
+// rememberAccepted (T-1079) records the non-admin rows a sync's /load just
+// deployed: Caddy accepted them. It replaces what was recorded before, so a
+// deleted, disabled or edited row is no longer counted. syncCaddyInner
+// calls it only for a sync's own load, not for an isolation check's. When
+// the users table could not be read there are no candidates, so nothing is
+// remembered and the next refusal goes to the full pass.
+func (s *Server) rememberAccepted(serverID int64, iso *syncIsolation) {
+	if iso == nil {
+		return
+	}
+	m := make(map[string]string, len(iso.candidates))
+	for _, c := range iso.candidates {
+		if !iso.exclude[c.key] {
+			m[c.key] = c.hash
+		}
+	}
+	s.isoMu.Lock()
+	defer s.isoMu.Unlock()
+	if s.lastAccepted == nil {
+		s.lastAccepted = map[int64]map[string]string{}
+	}
+	s.lastAccepted[serverID] = m
 }
 
 // restoreAfterIsolation: once a trial was accepted, Caddy runs that trial,
@@ -413,6 +486,7 @@ func (s *Server) forgetServerIsolation(serverID int64) {
 	s.isoMu.Lock()
 	delete(s.refusedMemo, serverID)
 	delete(s.lastIsolate, serverID)
+	delete(s.lastAccepted, serverID)
 	s.isoMu.Unlock()
 	r := &s.guardedRetry
 	r.mu.Lock()

@@ -133,7 +133,10 @@ type Server struct {
 	isoMu       sync.Mutex
 	refusedMemo map[int64]map[string]refusedMemoEntry
 	lastIsolate map[int64]time.Time
-	withheld    map[string]string
+	// T-1079: per server, the non-admin rows (key -> content hash) the last
+	// accepted sync deployed. Guarded by isoMu.
+	lastAccepted map[int64]map[string]string
+	withheld     map[string]string
 	// tenantSnippets is which administrator snippets non-admin accounts
 	// may import (tenant_snippet_sharing.go), loaded by New.
 	tenantSnippets tenantSnippetPolicy
@@ -3367,6 +3370,8 @@ func (s *Server) createRedirectionHost(w http.ResponseWriter, r *http.Request) {
 		s.renderRedirectionHostFormError(w, r, rh, errMsg)
 		return
 	}
+	// T-1079: previewed as its owner's, as the sync builds it.
+	rh.OwnerID = sql.NullInt64{Int64: rhOwnerID, Valid: rhOwnerID != 0}
 	if errMsg := s.previewMessageFor(r, s.previewRedirectValidate(s.currentServerID(r), rh)); errMsg != "" { // v2.42.1 (issue #74)
 		s.renderRedirectionHostFormError(w, r, rh, errMsg)
 		return
