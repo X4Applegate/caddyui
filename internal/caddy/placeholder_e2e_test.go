@@ -130,7 +130,22 @@ func TestTrailingSlashRemoveInCaddy(t *testing.T) {
 	p := models.ProxyHost{ID: 2, Domains: host, ForwardScheme: "http", ForwardHost: "127.0.0.1", ForwardPort: 9,
 		Enabled: true, TrailingSlashRedirect: "remove"}
 	listen, logOf := runScratchCaddy(t, bin, []any{BuildProxyRoute(p, nil)})
-	for uri, want := range map[string]string{"/a/": "/a", "/a/b/": "/a/b"} {
+	for uri, want := range map[string]string{"/a/": "/a", "/a/b/": "/a/b", "/a/?x=1&y=2": "/a?x=1&y=2"} {
+		res := scratchGet(t, listen, host, uri)
+		if res.StatusCode != 301 || res.Header.Get("Location") != want {
+			t.Fatalf("GET %s: %d Location %q, want 301 %q\n%s", uri, res.StatusCode, res.Header.Get("Location"), want, logOf())
+		}
+	}
+}
+
+// T-1096: trailing_slash_redirect "add" must keep "?" before the query.
+func TestTrailingSlashAddInCaddy(t *testing.T) {
+	bin := stockCaddy(t)
+	const host = "tsa.e2e.test"
+	p := models.ProxyHost{ID: 6, Domains: host, ForwardScheme: "http", ForwardHost: "127.0.0.1", ForwardPort: 9,
+		Enabled: true, TrailingSlashRedirect: "add"}
+	listen, logOf := runScratchCaddy(t, bin, []any{BuildProxyRoute(p, nil)})
+	for uri, want := range map[string]string{"/a": "/a/", "/a/b": "/a/b/", "/a?x=1&y=2": "/a/?x=1&y=2"} {
 		res := scratchGet(t, listen, host, uri)
 		if res.StatusCode != 301 || res.Header.Get("Location") != want {
 			t.Fatalf("GET %s: %d Location %q, want 301 %q\n%s", uri, res.StatusCode, res.Header.Get("Location"), want, logOf())

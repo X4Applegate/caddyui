@@ -15,8 +15,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ### Fixed
 - **"Add X-Request-Hostname" sent the literal text `{http.request.hostname}`** to the upstream instead of the host name. Broken since v2.10.0; it now sends the request's host (`{http.request.host}`).
-- **Trailing slash "Remove" redirected to the literal text `{http.regexp.capture.1}`** instead of the path without its trailing slash. Broken since v2.10.0; it now redirects `/a/b/` to `/a/b` (the query string is not kept, as before).
+- **Trailing slash "Remove" redirected to the literal text `{http.regexp.capture.1}`** instead of the path without its trailing slash. Broken since v2.10.0; it now redirects `/a/b/?x=1` to `/a/b?x=1`, keeping the query string.
 - **Redirection hosts with "Strip path prefix" redirected to a broken Location** (`{http.request.uri.path.suffix-after.…}{http.request.uri.search}` as literal text). Broken since v2.10.0. The prefix is now removed by a rewrite just before the redirect, whole path segments only (`/old` strips `/old/a` but not `/older`), and the query string is kept: `/old/a?x=1` → `https://new.example.com/a?x=1`.
+- **Trailing slash "Add" put the query string after a `/` with no `?`**: `/a?x=1` redirected to `/a/x=1`. It now redirects to `/a/?x=1`. [[T-1096]]
 - A new test checks every `{http.*}` placeholder CaddyUI emits against the placeholders Caddy v2.11.9 knows, so a misspelt placeholder fails the build instead of shipping.
 - **Release workflow: the Docker Hub overviews were published by build-only runs, and from the wrong ref.** The "Publish Docker Hub overviews" job in `release-docker.yml` ignored the push switch, so build-only dispatches from a branch (runs 47570833177 and 47571464475) published both Hub pages from that branch. It now runs only for a pushed stable release (`push=true` and `kind=stable`, so re-publishing an older tag or a pre-release leaves the pages alone), and it reads the docs from the released tag rather than the branch the run was started from. `scripts/test-release-overview-push-gate.sh` checks the exact condition in CI. [[T-1100]]
 

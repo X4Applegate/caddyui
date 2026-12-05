@@ -1342,7 +1342,7 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 						"handler":     "static_response",
 						"status_code": 301,
 						"headers": map[string]any{
-							"Location": []any{"{http.request.uri.path}/{http.request.uri.query}"},
+							"Location": []any{"{http.request.uri.path}/{http.request.uri.prefixed_query}"}, // T-1096: keep "?" before the query
 						},
 					}},
 					"terminal": true,
@@ -1364,7 +1364,7 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 						"handler":     "static_response",
 						"status_code": 301,
 						"headers": map[string]any{
-							"Location": []any{"{http.regexp.1}"}, // T-1090: unnamed path_regexp sets {http.regexp.1}
+							"Location": []any{"{http.regexp.1}{http.request.uri.prefixed_query}"}, // T-1090: unnamed path_regexp sets {http.regexp.1}; T-1096: keep the query
 						},
 					}},
 					"terminal": true,
