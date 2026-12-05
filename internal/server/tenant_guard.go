@@ -66,6 +66,12 @@ var forbiddenTenantHandlers = map[string]string{
 	// metrics serves the Prometheus metrics of the whole Caddy process:
 	// every site's request counts and every upstream's address.
 	"metrics": "serves the metrics of every site on the Caddy server",
+	// T-1091: intercept reads a response one of its handle_response
+	// entries matches into memory, whole, with no limit (Caddy v2.11.9
+	// intercept.go ServeHTTP), and a non-admin's own upstream chooses the
+	// response: one 700 MiB response got Caddy killed in a 1 GiB scope.
+	// reverse_proxy's own handle_response streams and stays allowed.
+	"intercept": "keeps whole responses in the Caddy server's memory with no size limit",
 }
 
 // obscureIPHostRe matches host spellings that some resolvers read as an IPv4
@@ -953,12 +959,6 @@ func (s *Server) sanitizeTenantRouteState(g *tenantGuard, owner sql.NullInt64, w
 	if neutraliseTenantTLSFiles(route) {
 		log.Printf("caddy sync: %s: upstream TLS file settings, not allowed for a non-admin owner, were left out", what)
 		altered = append(altered, "upstream TLS files")
-	}
-	// T-1091: a request or response buffer over a non-admin's limit (or
-	// -1, no limit) is deployed at the limit rather than held.
-	if clampTenantBuffers(route) {
-		log.Printf("caddy sync: %s: request or response buffering over the limit for a non-admin owner was deployed at %d bytes", what, tenantBufferMaxBytes)
-		altered = append(altered, "request or response buffer sizes over the limit")
 	}
 	if why := s.tenantRouteViolationG(g, route); why != "" {
 		// why is derived from the route, which carries header and API-key
