@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 
+	"golang.org/x/net/idna"
+
 	"github.com/X4Applegate/caddyui/internal/models"
 )
 
@@ -53,7 +55,10 @@ import (
 // sync time, ties are broken so that some row keeps every name: an
 // administrator's row always does; a proxy host or redirect keeps its names
 // against a non-admin's Advanced route; between two non-admins' Advanced
-// routes the older one keeps it. Wildcard coverage is enforced at sync time
+// routes the older one keeps it, and so it does between two non-admins'
+// proxy hosts or redirects (which models.DomainsConflict keeps apart at
+// save, but rows stored before it compared IDN spellings may share a name).
+// Wildcard coverage is enforced at sync time
 // only between non-admin accounts' rows; an administrator's wildcard keeps
 // its exact names, but existing names of non-admins under it stay served.
 
@@ -63,15 +68,56 @@ const (
 	claimRaw      = "Advanced route"
 )
 
-// claimHost is a host name as the claim rules compare it: lower-cased,
-// trimmed, without a trailing dot (Caddy matches host names without regard
-// to case or a trailing dot).
+// claimHost is a host name as the claim rules compare it:
+// models.ClaimHostname — lower-cased, trimmed, without a port or a trailing
+// dot, and a Unicode (IDN) name in its punycode form, because Caddy's host
+// matcher converts it with idna.ToASCII when the config loads:
+// "bücher.example" and "xn--bcher-kva.example" are the same site to Caddy,
+// so they are the same claim here too (T-0970 item 1). models.DomainsConflict
+// compares the same form.
 func claimHost(h string) string {
-	return models.NormalizeHostname(h) // also drops a port, as the route builders do
+	return models.ClaimHostname(h)
 }
 
-// tenantClaimHostProblem returns why h (claimHost form) may not be a
-// non-admin's host name, or "".
+// rawRouteServedHost is the name Caddy serves for a host matcher value of
+// an Advanced route, or "" when Caddy refuses the value. An Advanced
+// route is deployed as written, and Caddy converts the value with
+// idna.ToASCII as it is, then compares it with a request's host without
+// regard to case: "BÜCHER.example" serves "xn--bcher-2pa.example" (the
+// Punycode profile keeps the capital Ü), not the "xn--bcher-kva.example"
+// its lower-cased form converts to.
+func rawRouteServedHost(h string) string {
+	ascii, err := idna.ToASCII(strings.TrimSuffix(strings.TrimSpace(h), "."))
+	if err != nil {
+		return ""
+	}
+	return strings.ToLower(ascii)
+}
+
+// rawRouteClaimHosts is what a host matcher value of an Advanced route
+// claims: its claimHost form, and the name Caddy serves for it when that
+// differs.
+func rawRouteClaimHosts(h string) []string {
+	var out []string
+	c := claimHost(h)
+	if c != "" {
+		out = append(out, c)
+	}
+	if served := rawRouteServedHost(h); served != "" && served != c {
+		out = append(out, served)
+	}
+	return out
+}
+
+// tenantClaimHostProblem returns why h, a non-admin's host name as written
+// (without a trailing dot), may not be used, or "". Only ASCII letters,
+// digits and hyphens are allowed (tenantHostnameRe), and the name must be
+// one Caddy's host matcher accepts: idna.ToASCII refuses a punycode label
+// that does not decode ("xn--zz"), and Caddy then refuses the whole http
+// app, so no other row on the server would deploy either. The check runs
+// on the name as written and lower-cased (the route builders lower-case a
+// proxy host's or redirect's names; "XN--ZZ" passes ToASCII only because
+// its prefix is in capitals).
 func tenantClaimHostProblem(h string) string {
 	if !tenantHostnameRe.MatchString(h) {
 		return "is not a plain host name"
@@ -79,17 +125,122 @@ func tenantClaimHostProblem(h string) string {
 	if rest, ok := strings.CutPrefix(h, "*."); ok && !strings.Contains(rest, ".") {
 		return "is a wildcard over a whole top-level domain"
 	}
+	for _, form := range []string{h, strings.ToLower(h)} {
+		if _, err := idna.ToASCII(form); err != nil {
+			return "is not a valid internationalised (xn--) name"
+		}
+	}
+	return ""
+}
+
+// caddyHostKey is how Caddy's host matcher tells two of its values apart
+// when the config loads: lower(ToASCII(value)). Two values with one key in
+// one matcher make Caddy refuse the whole http app ("host at index 0 is
+// repeated at index 1").
+func caddyHostKey(h string) string {
+	if ascii, err := idna.ToASCII(h); err == nil {
+		return strings.ToLower(ascii)
+	}
+	return strings.ToLower(h)
+}
+
+// hostMatcherValuesProblem returns why Caddy would refuse a host matcher
+// with these values when the config loads, or "" (T-1043 round 3): a value
+// idna.ToASCII refuses, as written or lower-cased (Caddy converts the value
+// as written; the lower-cased form is also checked, as tenantClaimHostProblem
+// does, because CaddyUI lower-cases names in places — the Caddyfile export,
+// for one — and "XN--ZZ" passes only because of its capitals),
+// or two values Caddy counts as one (caddyHostKey). Caddy refuses either
+// for the whole http app, so no other row on the server would deploy.
+func hostMatcherValuesProblem(values []string) string {
+	seen := map[string]bool{}
+	for _, h := range values {
+		for _, form := range []string{h, strings.ToLower(h)} {
+			if _, err := idna.ToASCII(form); err != nil {
+				return fmt.Sprintf("the host %q is not a valid internationalised (xn--) name", h)
+			}
+		}
+		key := caddyHostKey(h)
+		if seen[key] {
+			return fmt.Sprintf("the host %q is listed twice in one host matcher (Caddy refuses a name written twice)", h)
+		}
+		seen[key] = true
+	}
+	return ""
+}
+
+// matcherSetsHostProblem checks the host matchers of a list of request
+// matcher sets (a route's "match", reverse_proxy's "retry_match", any
+// field of requestMatcherSetFields) and, recursively, of its "not"
+// matchers, with hostMatcherValuesProblem. tenantRouteViolationG calls it
+// for every such field at any depth (subroutes and their errors routes,
+// handle_response routes); host() in an expression is checked by the CEL
+// guard (celHostArgsProblem).
+func matcherSetsHostProblem(v any) string {
+	for _, set := range asAnySlice(v) {
+		m, ok := set.(map[string]any)
+		if !ok {
+			continue
+		}
+		if hv, ok := m["host"]; ok && hv != nil {
+			list, isList := hv.([]any)
+			if !isList {
+				return "a host matcher CaddyUI cannot read is admin-only"
+			}
+			values := make([]string, 0, len(list))
+			for _, x := range list {
+				h, isStr := x.(string)
+				if !isStr {
+					return "a host matcher CaddyUI cannot read is admin-only"
+				}
+				values = append(values, h)
+			}
+			if why := hostMatcherValuesProblem(values); why != "" {
+				return why
+			}
+		}
+		if why := matcherSetsHostProblem(m["not"]); why != "" {
+			return why
+		}
+	}
+	return ""
+}
+
+// domainListProblem returns why Caddy would refuse the host matcher a
+// non-admin's proxy host or redirect with these domains is deployed with,
+// or "": a name idna.ToASCII refuses, or one name written twice ("a.example"
+// and "A.example", or a punycode label in capitals and in lower case). The
+// route builders put every domain of a row, in its NormalizeHostname form,
+// in one host matcher, and Caddy refuses either case for the whole http
+// app, so no other row on the server would deploy either.
+func domainListProblem(domains []string) string {
+	seen := map[string]string{}
+	for _, d := range domains {
+		n := models.NormalizeHostname(d)
+		if n == "" {
+			continue
+		}
+		if _, err := idna.ToASCII(n); err != nil {
+			return fmt.Sprintf("the domain %q is not a valid internationalised (xn--) name", d)
+		}
+		key := caddyHostKey(n)
+		if first, ok := seen[key]; ok {
+			return fmt.Sprintf("the domain %q is the same name as %q", d, first)
+		}
+		seen[key] = d
+	}
 	return ""
 }
 
 // rawRouteMatchShape reads what an Advanced route's top-level routes match
-// on: the host names (claimHost form), whether some route or matcher set
-// matches without a host name (hostless), and the first host matcher value
-// a non-admin may not use (bad).
-func rawRouteMatchShape(jsonData string) (hosts []string, hostless bool, bad string) {
+// on: the host names (rawRouteClaimHosts), whether some route or matcher
+// set matches without a host name (hostless), the first host matcher value
+// a non-admin may not use (bad), and the first value that repeats another
+// value of its matcher as Caddy compares them (repeated).
+func rawRouteMatchShape(jsonData string) (hosts []string, hostless bool, bad, repeated string) {
 	var decoded any
 	if err := json.Unmarshal([]byte(jsonData), &decoded); err != nil {
-		return nil, false, "" // not deployed at all (rawRouteEntries)
+		return nil, false, "", "" // not deployed at all (rawRouteEntries)
 	}
 	var routes []any
 	switch t := decoded.(type) {
@@ -98,7 +249,7 @@ func rawRouteMatchShape(jsonData string) (hosts []string, hostless bool, bad str
 	case map[string]any:
 		routes = []any{t}
 	default:
-		return nil, false, ""
+		return nil, false, "", ""
 	}
 	for _, r := range routes {
 		route, ok := r.(map[string]any)
@@ -122,20 +273,25 @@ func rawRouteMatchShape(jsonData string) (hosts []string, hostless bool, bad str
 				hostless = true
 				continue
 			}
+			seen := map[string]bool{}
 			for _, n := range names {
 				str, ok := n.(string)
-				h := claimHost(str)
-				if !ok || tenantClaimHostProblem(strings.TrimSuffix(strings.ToLower(strings.TrimSpace(str)), ".")) != "" {
+				if !ok || tenantClaimHostProblem(strings.TrimSuffix(strings.TrimSpace(str), ".")) != "" {
 					if bad == "" {
 						bad = fmt.Sprint(n)
 					}
 					continue
 				}
-				hosts = append(hosts, h)
+				if key := caddyHostKey(str); seen[key] && repeated == "" {
+					repeated = str
+				} else {
+					seen[key] = true
+				}
+				hosts = append(hosts, rawRouteClaimHosts(str)...)
 			}
 		}
 	}
-	return hosts, hostless, bad
+	return hosts, hostless, bad, repeated
 }
 
 // hostClaim is one row's claim on the hosts and listeners of a server.
@@ -173,11 +329,9 @@ func serverHostClaims(proxies []models.ProxyHost, redirs []models.RedirectionHos
 	for _, rr := range raws {
 		c := hostClaim{kind: claimRaw, id: rr.ID, owner: rr.OwnerID, enabled: rr.Enabled, listen: rr.ListenAddrs()}
 		for _, h := range rawRouteHosts(rr) {
-			if h = claimHost(h); h != "" {
-				c.hosts = append(c.hosts, h)
-			}
+			c.hosts = append(c.hosts, rawRouteClaimHosts(h)...)
 		}
-		_, c.hostless, _ = rawRouteMatchShape(rr.JSONData)
+		_, c.hostless, _, _ = rawRouteMatchShape(rr.JSONData)
 		out = append(out, c)
 	}
 	return out
@@ -272,9 +426,12 @@ func (ix *claimIndex) hostConflict(self hostClaim, hosts []string, pol claimPoli
 // rawRouteClaimRules checks one non-admin Advanced route against the
 // other rows' claims. Returns a message, or "".
 func rawRouteClaimRules(rr models.RawRoute, ix *claimIndex, pol claimPolicy) string {
-	hosts, hostless, bad := rawRouteMatchShape(rr.JSONData)
+	hosts, hostless, bad, repeated := rawRouteMatchShape(rr.JSONData)
 	if bad != "" {
-		return fmt.Sprintf("the host matcher %q is not allowed — non-admin accounts may only match plain host names, with an optional leading \"*.\" over a domain of at least two labels", bad)
+		return fmt.Sprintf("the host matcher %q is not allowed — non-admin accounts may only match plain host names (ASCII letters, digits and hyphens, and only valid xn-- labels), with an optional leading \"*.\" over a domain of at least two labels", bad)
+	}
+	if repeated != "" {
+		return fmt.Sprintf("the host %q is listed twice in one host matcher (Caddy refuses a name written twice)", repeated)
 	}
 	self := hostClaim{kind: claimRaw, id: rr.ID, owner: rr.OwnerID}
 	listen := rr.ListenAddrs()
@@ -624,6 +781,12 @@ func (s *Server) heldNames(kind string, id int64) map[string]bool {
 	}
 	out := map[string]bool{}
 	for _, n := range names {
+		if kind == claimRaw {
+			for _, h := range rawRouteClaimHosts(n) {
+				out[h] = true
+			}
+			continue
+		}
 		out[claimHost(n)] = true
 	}
 	return out
@@ -782,53 +945,86 @@ func (s *Server) withoutForeignHostClaims(serverID int64, proxies []models.Proxy
 	held := map[string]string{}
 	var reserved map[int]bool
 
-	// A non-admin's proxy host or redirect keeps its names against other
-	// non-admins' rows; it gives way to an administrator's Advanced route
-	// (proxy hosts and redirects of different owners never share a name,
-	// models.DomainsConflict).
-	adminRaw := claimPolicy{
-		keeps:     func(c hostClaim) bool { return c.kind == claimRaw && !o.tenant(c.owner) },
-		wildcards: func(string, hostClaim) bool { return false },
+	// A non-admin's proxy host or redirect gives way to every row of an
+	// administrator and, between two accounts' proxy hosts or redirects, to
+	// the older one while that one is deployed (T-1043 round 3, N3: an
+	// older row held for another reason does not keep its names from
+	// anyone); it keeps its names against a non-admin's Advanced route.
+	// models.DomainsConflict keeps proxy hosts and redirects apart at save,
+	// but rows stored before it compared IDN spellings may name one site
+	// twice ("bücher.example" and "xn--bcher-kva.example"). The rows are
+	// judged oldest first (claimOlder), so an older row's outcome is known
+	// when a younger one is judged against it.
+	heldKey := func(c hostClaim) string {
+		if c.kind == claimRedirect {
+			return fmt.Sprintf("redirect:%d", c.id)
+		}
+		return fmt.Sprintf("proxy:%d", c.id)
+	}
+	rowPolicy := func(self hostClaim, owner sql.NullInt64) claimPolicy {
+		return claimPolicy{
+			foreign: o.foreignTo(owner),
+			keeps: func(c hostClaim) bool {
+				if !o.tenant(c.owner) {
+					return true
+				}
+				return c.kind != claimRaw && claimOlder(c, self) && held[heldKey(c)] == ""
+			},
+			wildcards: func(string, hostClaim) bool { return false },
+		}
+	}
+	type domainRow struct {
+		self    hostClaim
+		owner   sql.NullInt64
+		domains []string
+	}
+	var rows []domainRow
+	for _, p := range proxies {
+		if p.Enabled && o.tenant(p.OwnerID) {
+			rows = append(rows, domainRow{hostClaim{kind: claimProxy, id: p.ID}, p.OwnerID, p.DomainList()})
+		}
+	}
+	for _, rd := range redirs {
+		if rd.Enabled && o.tenant(rd.OwnerID) {
+			rows = append(rows, domainRow{hostClaim{kind: claimRedirect, id: rd.ID}, rd.OwnerID, rd.DomainList()})
+		}
+	}
+	slices.SortFunc(rows, func(a, b domainRow) int {
+		switch {
+		case claimOlder(a.self, b.self):
+			return -1
+		case claimOlder(b.self, a.self):
+			return 1
+		}
+		return 0
+	})
+	for _, r := range rows {
+		var hosts []string
+		for _, d := range r.domains {
+			hosts = append(hosts, claimHost(d))
+		}
+		why := wildcardOverTLD(hosts)
+		if why == "" {
+			why = domainListProblem(r.domains)
+		}
+		if why == "" {
+			why = ix.hostConflict(r.self, hosts, rowPolicy(r.self, r.owner))
+		}
+		if why != "" {
+			held[heldKey(r.self)] = why
+		}
 	}
 	keptProxies := make([]models.ProxyHost, 0, len(proxies))
 	for _, p := range proxies {
-		if p.Enabled && o.tenant(p.OwnerID) {
-			adminRaw.foreign = o.foreignTo(p.OwnerID)
-			self := hostClaim{kind: claimProxy, id: p.ID}
-			var hosts []string
-			for _, d := range p.DomainList() {
-				hosts = append(hosts, claimHost(d))
-			}
-			why := wildcardOverTLD(hosts)
-			if why == "" {
-				why = ix.hostConflict(self, hosts, adminRaw)
-			}
-			if why != "" {
-				held[fmt.Sprintf("proxy:%d", p.ID)] = why
-				continue
-			}
+		if held[fmt.Sprintf("proxy:%d", p.ID)] == "" {
+			keptProxies = append(keptProxies, p)
 		}
-		keptProxies = append(keptProxies, p)
 	}
 	keptRedirs := make([]models.RedirectionHost, 0, len(redirs))
 	for _, rd := range redirs {
-		if rd.Enabled && o.tenant(rd.OwnerID) {
-			adminRaw.foreign = o.foreignTo(rd.OwnerID)
-			self := hostClaim{kind: claimRedirect, id: rd.ID}
-			var hosts []string
-			for _, d := range rd.DomainList() {
-				hosts = append(hosts, claimHost(d))
-			}
-			why := wildcardOverTLD(hosts)
-			if why == "" {
-				why = ix.hostConflict(self, hosts, adminRaw)
-			}
-			if why != "" {
-				held[fmt.Sprintf("redirect:%d", rd.ID)] = why
-				continue
-			}
+		if held[fmt.Sprintf("redirect:%d", rd.ID)] == "" {
+			keptRedirs = append(keptRedirs, rd)
 		}
-		keptRedirs = append(keptRedirs, rd)
 	}
 	keptRaws := make([]models.RawRoute, 0, len(raws))
 	ownerPorts := map[int64]int{}
@@ -868,6 +1064,18 @@ func (s *Server) withoutForeignHostClaims(serverID int64, proxies []models.Proxy
 		s.recordHeldHostClaims(serverID, held)
 	}
 	return keptProxies, keptRedirs, keptRaws
+}
+
+// claimOlder reports whether the proxy host or redirect c is older than
+// self, which keeps a name both use at sync. Proxy hosts and redirects
+// are numbered apart, so between a proxy host and a redirect with one id
+// the proxy host counts as older; the order is total, so exactly one of
+// two rows keeps the name.
+func claimOlder(c, self hostClaim) bool {
+	if c.id != self.id {
+		return c.id < self.id
+	}
+	return c.kind == claimProxy && self.kind == claimRedirect
 }
 
 // recordHeldHostClaims logs each row of serverID left out for its host

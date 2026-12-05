@@ -16,8 +16,9 @@ const tenantFileMatcherReason = "the \"file\" matcher, and file() or ph() in an 
 
 const tenantTLSFileReason = "upstream TLS files (CA bundle, client certificate) are read from the Caddy server and are admin-only"
 
-// matcherSetsFileProblem checks the value of a route's "match" (a list of
-// matcher sets) and, recursively, of "not" matchers.
+// matcherSetsFileProblem checks a list of request matcher sets — a route's
+// "match", reverse_proxy's "retry_match", any field of
+// requestMatcherSetFields — and, recursively, its "not" matchers.
 func matcherSetsFileProblem(v any) string {
 	for _, set := range asAnySlice(v) {
 		m, ok := set.(map[string]any)

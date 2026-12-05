@@ -166,6 +166,9 @@ func celBoolProblem(e ast.Expr) string {
 					return why
 				}
 			}
+			if fn == "host" {
+				return celHostArgsProblem(c.Args())
+			}
 			return ""
 		case c.IsMemberFunction() && celValueMethods[fn]:
 			// a bare value method is not a condition (size() is an int,
@@ -293,6 +296,29 @@ func celLiteralProblem(e ast.Expr) string {
 		return celCallReason(e.AsCall().FunctionName())
 	}
 	return "a matcher's values in a non-admin expression must be written out in full"
+}
+
+// celHostArgsProblem checks the arguments of host() as Caddy's macro reads
+// them (T-1043 round 3): one or more string literals, which become one
+// host matcher, so each must be a name Caddy converts and none may repeat
+// another (hostMatcherValuesProblem). Caddy refuses anything else when it
+// compiles the expression, for the whole http app.
+func celHostArgsProblem(args []ast.Expr) string {
+	if len(args) == 0 {
+		return "host() in an expression needs at least one host name"
+	}
+	values := make([]string, 0, len(args))
+	for _, a := range args {
+		if a.Kind() != ast.LiteralKind {
+			return "host() in an expression takes host names written out as strings, not a list or map"
+		}
+		s, ok := a.AsLiteral().(types.String)
+		if !ok {
+			return "host() in an expression takes host names written out as strings"
+		}
+		values = append(values, string(s))
+	}
+	return hostMatcherValuesProblem(values)
 }
 
 func celCallReason(fn string) string {

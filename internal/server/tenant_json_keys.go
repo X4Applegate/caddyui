@@ -172,10 +172,25 @@ func (c tenantKeyCheck) headerMap(v any) { c.dataMap(v, c.strict) }
 
 // route is a caddyhttp.Route.
 func (c tenantKeyCheck) route(v any) {
-	c.object(v, map[string]func(any){
-		"match":  c.matcherSets,
+	c.object(v, c.matcherSetFields(inRoute, map[string]func(any){
 		"handle": func(h any) { c.each(h, c.handler) },
-	})
+	}))
+}
+
+// matcherSetFields adds the fields that hold request matcher sets in an
+// object of kind in (requestMatcherSetFields, the list the route guard's
+// checks read too) to sub, and returns it. Matcher sets are read through
+// here only, so the two cannot drift apart.
+func (c tenantKeyCheck) matcherSetFields(in string, sub map[string]func(any)) map[string]func(any) {
+	if sub == nil {
+		sub = map[string]func(any){}
+	}
+	for _, f := range requestMatcherSetFields {
+		if f.in == in {
+			sub[f.key] = c.matcherSets
+		}
+	}
+	return sub
 }
 
 func (c tenantKeyCheck) routes(v any) { c.each(v, c.route) }
@@ -187,14 +202,13 @@ func (c tenantKeyCheck) matcherSets(v any) { c.each(v, c.matcherSet) }
 // module names, which Caddy looks up exactly — held to the rule like field
 // names (every matcher name is lower case).
 func (c tenantKeyCheck) matcherSet(v any) {
-	c.object(v, map[string]func(any){
+	c.object(v, c.matcherSetFields(inMatcherSet, map[string]func(any){
 		"header":        c.headerMap, // MatchHeader (http.Header)
 		"header_regexp": c.headerMap, // MatchHeaderRE (map[string]*MatchRegexp)
 		"query":         c.headerMap, // MatchQuery (url.Values)
 		"vars":          c.headerMap, // VarsMatcher (map[string][]string)
 		"vars_regexp":   c.headerMap, // MatchVarsRE (map[string]*MatchRegexp)
-		"not":           c.matcherSets,
-	})
+	}))
 }
 
 // handler is one http.handlers module, named by its "handler" key.
@@ -221,7 +235,7 @@ func (c tenantKeyCheck) handler(v any) {
 				c.object(x, map[string]func(any){"active": func(a any) { c.object(a, map[string]func(any){"headers": c.headerMap}) }})
 			},
 			"handle_response": func(x any) { c.each(x, c.responseHandler) },
-			"load_balancing":  func(x any) { c.object(x, map[string]func(any){"retry_match": c.matcherSets}) },
+			"load_balancing":  func(x any) { c.object(x, c.matcherSetFields(inLoadBalancing, nil)) },
 			"transport":       c.transport,
 		}
 	case "static_response":
@@ -242,7 +256,7 @@ func (c tenantKeyCheck) handler(v any) {
 	case "rate_limit":
 		// rate_limits is a map of zone names to RateLimit.
 		sub = map[string]func(any){"rate_limits": func(x any) {
-			c.dataMap(x, func(z any) { c.object(z, map[string]func(any){"match": c.matcherSets}) })
+			c.dataMap(x, func(z any) { c.object(z, c.matcherSetFields(inRateLimitZone, nil)) })
 		}}
 	case "map":
 		sub = map[string]func(any){
@@ -272,7 +286,10 @@ func (c tenantKeyCheck) respHeaderOps(v any) {
 	})
 }
 
-// responseMatcher is a caddyhttp.ResponseMatcher.
+// responseMatcher is a caddyhttp.ResponseMatcher: status codes and
+// response headers, not request matcher sets (tenant_matcher_sets.go).
+// encode's "match", a response header operation's "require" and a
+// handle_response entry's "match" are this type.
 func (c tenantKeyCheck) responseMatcher(v any) {
 	c.object(v, map[string]func(any){"headers": c.headerMap})
 }
