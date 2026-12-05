@@ -1430,8 +1430,11 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool, iso *
 	s.planTenantRateBudget(tg, proxies, raws)
 	s.startFollowUpGuard(serverID, tg)
 	// Rows deployed unverified get one follow-up sync (round 6).
+	// T-1084: nor is a run whose config Caddy did not load (the first run
+	// of an isolation pass): it deployed nothing; the final run schedules
+	// the follow-up for what it deploys.
 	defer func() {
-		if !iso.isTrial() { // T-1032: a trial load is not the sync
+		if !iso.isTrial() && !iso.loadFailed() { // T-1032: a trial load is not the sync
 			s.scheduleTenantFollowUp(serverID, tg)
 		}
 	}()
@@ -1531,6 +1534,9 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool, iso *
 	// nothing (T-0965: it used to be called Validate, but Caddy ignores
 	// validate_only). The subtree writes below then repeat the same values.
 	if err := s.caddyClient().LoadConfig(proposed); err != nil {
+		if iso != nil {
+			iso.notLoaded = true // T-1084
+		}
 		if !iso.isTrial() {
 			_ = models.LogActivity(s.DB, serverID, "system", "sync_validation_failed", "", err.Error(), false)
 		}
