@@ -16,8 +16,9 @@ const tenantFileMatcherReason = "the \"file\" matcher, and file() or ph() in an 
 
 const tenantTLSFileReason = "upstream TLS files (CA bundle, client certificate) are read from the Caddy server and are admin-only"
 
-// matcherSetsFileProblem checks the value of a route's "match" (a list of
-// matcher sets) and, recursively, of "not" matchers.
+// matcherSetsFileProblem checks a list of request matcher sets — a route's
+// "match", reverse_proxy's "retry_match", any field of
+// requestMatcherSetFields — and, recursively, its "not" matchers.
 func matcherSetsFileProblem(v any) string {
 	for _, set := range asAnySlice(v) {
 		m, ok := set.(map[string]any)
@@ -53,6 +54,27 @@ func matcherSetsFileProblem(v any) string {
 		}
 	}
 	return ""
+}
+
+// anyExpressionProblem is the CEL check of the value of a field named
+// "expression" at any depth of a non-admin's route (T-1088, defence in
+// depth; tenantKeyCheck.expression calls it for field names only, not for
+// the keys of data maps): a string, or an object whose "expr" is a string,
+// as Caddy's expression matcher takes it. Any other value is left alone
+// here; in a matcher set matcherSetsFileProblem refuses a value it cannot
+// read.
+func anyExpressionProblem(v any) string {
+	var expr string
+	switch t := v.(type) {
+	case string:
+		expr = t
+	case map[string]any:
+		expr, _ = t["expr"].(string)
+	}
+	if strings.TrimSpace(expr) == "" {
+		return ""
+	}
+	return celTenantProblem(expr)
 }
 
 // tlsFileKeys are the transport TLS settings that name a file on the Caddy

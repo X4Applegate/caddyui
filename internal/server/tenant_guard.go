@@ -152,13 +152,26 @@ func (s *Server) tenantRouteViolationG(g *tenantGuard, route any) string {
 		}
 		switch t := v.(type) {
 		case map[string]any:
-			// T-1010: the file matcher and CEL file() are admin-only.
-			if m, ok := t["match"]; ok {
-				if why := matcherSetsFileProblem(m); why != "" {
-					reason = why
-					return
+			// Every field that holds request matcher sets, not only a
+			// route's "match" (T-1043 round 4: reverse_proxy's
+			// retry_match, a rate_limit zone's match, a "not" matcher;
+			// tenant_matcher_sets.go): the file matcher and CEL file()
+			// and ph() (T-1010), and a host name Caddy refuses when the
+			// config loads (T-1043 round 3), at any depth. A response
+			// matcher also has the key "match"; it is an object, not a
+			// list of matcher sets, and passes.
+			for _, k := range requestMatcherSetKeys {
+				if m, ok := t[k]; ok {
+					if why := requestMatcherSetsProblem(m); why != "" {
+						reason = why
+						return
+					}
 				}
 			}
+			// T-1088 (defence in depth): an "expression" anywhere else in
+			// the route gets the CEL check too, except where Caddy reads
+			// the key as data; tenantJSONKeyProblem, above, does that
+			// (tenantKeyCheck knows which objects are data maps).
 			if h, _ := t["handler"].(string); h != "" {
 				if why, ok := forbiddenTenantHandlers[h]; ok {
 					reason = fmt.Sprintf("the %q handler %s and is admin-only", h, why)
@@ -178,6 +191,22 @@ func (s *Server) tenantRouteViolationG(g *tenantGuard, route any) string {
 				}
 				if h == "reverse_proxy" {
 					reason = reverseProxyViolation(t, g)
+					if reason != "" {
+						return
+					}
+				}
+				// T-1088: zones, storage and the settings that stop
+				// the server (tenant_rate_limit_guard.go).
+				if h == "rate_limit" {
+					reason = rateLimitTenantProblem(t)
+					if reason != "" {
+						return
+					}
+				}
+				// T-1088 round 2: the variable client_ip, which a zone
+				// may be keyed on.
+				if h == "vars" {
+					reason = tenantVarsProblem(t)
 					if reason != "" {
 						return
 					}
@@ -219,6 +248,15 @@ func (s *Server) tenantRouteViolationG(g *tenantGuard, route any) string {
 		}
 	}
 	walk(route)
+	// T-1088 round 3: how many zones the route has, and how much they
+	// hold together.
+	if reason == "" {
+		prefix := ""
+		if g != nil && g.owner != 0 {
+			prefix = tenantRateLimitZonePrefix(g.owner)
+		}
+		reason = rateLimitRouteProblem(route, prefix)
+	}
 	return reason
 }
 
@@ -846,6 +884,13 @@ type tenantRowRef struct {
 // real sync (g.notes) the outcome is noted in the Activity Log when it
 // changes (noteTenantRouteState); a preview notes nothing.
 func (s *Server) sanitizeTenantRoute(g *tenantGuard, ref tenantRowRef, route any) (any, bool) {
+	// T-1088 round 3: a row held for its account's rate-limit budget.
+	if g.rateBudgetHeld(ref) {
+		if g.notes {
+			s.noteTenantRouteState(ref, tenantStateRateBudget)
+		}
+		return nil, false
+	}
 	out, ok, state, judged := s.sanitizeTenantRouteState(g, ref.owner, ref.what, route)
 	if judged && g.notes {
 		s.noteTenantRouteState(ref, state)
@@ -856,6 +901,11 @@ func (s *Server) sanitizeTenantRoute(g *tenantGuard, ref tenantRowRef, route any
 // tenantStateSkipped is the noteTenantRouteState state of a row that is not
 // deployed (or, for an Advanced route, not all of its routes are).
 const tenantStateSkipped = "skipped"
+
+// tenantStateRateBudget is the noteTenantRouteState state of a row held for
+// its account's rate-limit budget (planTenantRateBudget, T-1088): not
+// deployed, with that reason, which saving the row would not show.
+const tenantStateRateBudget = "skipped: rate-limit budget"
 
 // sanitizeTenantRouteState is sanitizeTenantRoute without the note: state is
 // "" (deployed as stored), tenantStateSkipped, or what was left out;
@@ -907,6 +957,10 @@ func (s *Server) sanitizeTenantRouteState(g *tenantGuard, owner sql.NullInt64, w
 		log.Printf("caddy sync: %s: route skipped, not allowed for a non-admin owner", what)
 		return nil, false, tenantStateSkipped, true
 	}
+	// T-1088: the route's rate-limit zones go out in the owner's own
+	// namespace, so no other account's zone and no per-host zone of
+	// CaddyUI's can be named (tenant_rate_limit_guard.go).
+	namespaceTenantRateLimitZones(route, tenantRateLimitZonePrefix(owner.Int64))
 	// T-0976: when the sync's target Caddy has the guarded transport module,
 	// every upstream dial of this route is checked against the deny set.
 	route, ok = s.applyGuardedTransport(owner, what, route)
@@ -957,6 +1011,9 @@ func (s *Server) noteTenantRouteState(ref tenantRowRef, state string) {
 	case state == tenantStateSkipped:
 		_ = models.LogActivity(s.DB, sid, "system", "tenant_route_skipped", target,
 			ref.what+": not deployed, it breaks a rule for non-admin accounts (saving it shows which)", false)
+	case state == tenantStateRateBudget:
+		_ = models.LogActivity(s.DB, sid, "system", "tenant_route_skipped", target,
+			ref.what+": not deployed: with it, the rate limits of this account's rows on this server would together allow more than "+formatThousands(tenantRateLimitAccountEvents)+" requests per window, the limit for a non-admin account (its newest rows are left out first). Lower or remove rate limits to deploy it again.", false)
 	case state != "":
 		_ = models.LogActivity(s.DB, sid, "system", "tenant_route_altered", target,
 			ref.what+": deployed without settings non-admin accounts may not use ("+state+"; saving it shows which)", false)
@@ -1990,6 +2047,12 @@ func (s *Server) validateRedirectionForUser(cu *models.User, rh *models.Redirect
 			return fmt.Sprintf("Domain %q is not a plain hostname — ports, schemes, paths and special characters are not allowed for non-admin accounts.", d)
 		}
 	}
+	// T-1043: a name Caddy's host matcher refuses (an xn-- label that does
+	// not decode, or one name written twice) makes Caddy refuse every
+	// row on the server.
+	if why := domainListProblem(rh.DomainList()); why != "" {
+		return "Not allowed for a non-admin account: " + why + "."
+	}
 	return s.validateTenantRouteG(s.newSaveGuard(userID(cu)), caddy.BuildRedirectRoute(*rh))
 }
 
@@ -2056,8 +2119,10 @@ func (s *Server) certificateRefusal(cu *models.User, certID int64) string {
 // placeholder. CaddyUI's own probes (health monitor, app monitor, post-sync
 // expectations, certificate probe) build their URLs from the first domain, so
 // "10.8.0.2:2019" as a domain turned the probes into requests to an arbitrary
-// internal address.
-var tenantHostnameRe = regexp.MustCompile(`(?i)^(?:\*\.)?(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
+// internal address. The classes are spelled out in ASCII: with (?i), Go's
+// case folding also matched U+212A (Kelvin sign, folds to "k") and U+017F
+// (long s, folds to "s"), which Caddy serves as xn-- names (T-1043).
+var tenantHostnameRe = regexp.MustCompile(`^(?:\*\.)?(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)*[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$`)
 
 // tenantMonitorPathRe limits a custom health-check path to URL path characters.
 var tenantMonitorPathRe = regexp.MustCompile(`^/[A-Za-z0-9._~!$&'()*+,;=:@%/?-]*$`)
@@ -2071,6 +2136,10 @@ func (s *Server) tenantProbeViolation(p *models.ProxyHost) string {
 // tenantProbeViolationG is tenantProbeViolation within one save's guard.
 // CaddyUI's probes connect to a domain on ports 443 and 80.
 func (s *Server) tenantProbeViolationG(g *tenantGuard, p *models.ProxyHost) string {
+	// T-1043: see validateRedirectionForUser.
+	if why := domainListProblem(p.DomainList()); why != "" {
+		return "Not allowed for a non-admin account: " + why + "."
+	}
 	for _, d := range p.DomainList() {
 		if !tenantHostnameRe.MatchString(d) {
 			return fmt.Sprintf("Domain %q is not a plain hostname — ports, paths and special characters are not allowed for non-admin accounts.", d)

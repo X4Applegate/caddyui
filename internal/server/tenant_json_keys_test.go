@@ -181,7 +181,7 @@ func TestTenantJSONKeyProblemShapes(t *testing.T) {
 		"encode":                   `{"handle":[{"handler":"encode","encodings":{"gzip":{},"zstd":{}},"prefer":["zstd"],"match":{"headers":{"Content-Type":["text/*"]}}}]}`,
 		"push":                     `{"handle":[{"handler":"push","resources":[{"method":"GET","target":"/a.css"}],"headers":{"set":{"X-Push":["1"]}}}]}`,
 		"tracing":                  `{"handle":[{"handler":"tracing","span":"s","span_attributes":{"Service.Name":"x"}}]}`,
-		"rate_limit":               `{"handle":[{"handler":"rate_limit","rate_limits":{"Zone_A":{"key":"{http.request.client_ip}","window":"1m","max_events":10,"match":[{"header":{"X-Api":["1"]}}]}}}]}`,
+		"rate_limit":               `{"handle":[{"handler":"rate_limit","rate_limits":{"Zone_A":{"key":"{http.vars.client_ip}","window":"1m","max_events":10,"match":[{"header":{"X-Api":["1"]}}]}}}]}`,
 		"map":                      `{"handle":[{"handler":"map","source":"{http.request.host}","destinations":["{my}"],"mappings":[{"input":"a","outputs":[{"Any":"x"}]}],"defaults":["d"]}]}`,
 		"subroute errors":          `{"handle":[{"handler":"subroute","routes":[{"match":[{"header":{"X-A":["1"]}}],"handle":[{"handler":"static_response","headers":{"X-B":["2"]}}]}],"errors":{"routes":[{"handle":[{"handler":"static_response","headers":{"X-C":["3"]}}]}]}}]}`,
 		"intercept":                `{"handle":[{"handler":"intercept","handle_response":[{"match":{"status_code":[404],"headers":{"X-A":["1"]}},"routes":[{"handle":[{"handler":"static_response","body":"nf"}]}]}]}]}`,

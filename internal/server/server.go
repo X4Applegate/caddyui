@@ -74,6 +74,9 @@ type Server struct {
 	// lastGuardPlan is the plan of the sync that ran last, read by
 	// syncCaddyOpts to record the routes it left out (syncWarning).
 	lastGuardPlan atomic.Pointer[guardedPlan]
+	// guardedRetry queues the re-syncs after routes were held back on an
+	// unanswered module probe (T-1033, guarded_retry.go).
+	guardedRetry guardedRetries
 	// rawMigMu guards rawMig, the state of the one-time migration of
 	// non-admin Advanced routes (tenant_raw_migration.go, issue #184).
 	rawMigMu sync.Mutex
@@ -125,7 +128,12 @@ type Server struct {
 	// withheld is the administrator's snippets last logged as withheld
 	// from non-admins, with why (logWithheldSnippets).
 	withheldMu sync.Mutex
-	withheld   map[string]string
+	// T-1032: per server, rows Caddy refused (key -> content hash) and the
+	// time of the last isolation pass. Guarded by isoMu.
+	isoMu       sync.Mutex
+	refusedMemo map[int64]map[string]refusedMemoEntry
+	lastIsolate map[int64]time.Time
+	withheld    map[string]string
 	// tenantSnippets is which administrator snippets non-admin accounts
 	// may import (tenant_snippet_sharing.go), loaded by New.
 	tenantSnippets tenantSnippetPolicy
@@ -5306,12 +5314,22 @@ func (s *Server) activityVisibleTo(u *models.User, entries []models.Activity) []
 	}
 	out := entries[:0:0]
 	for _, a := range entries {
+		// T-1044 item 5: CaddyUI's own entries (actor "system": sync
+		// results with Caddy's text, which can name other accounts' rows)
+		// are never an account's own, whatever its email is.
+		if strings.EqualFold(a.Actor, activitySystemActor) {
+			continue
+		}
 		if strings.EqualFold(a.Actor, u.Email) {
 			out = append(out, a)
 		}
 	}
 	return out
 }
+
+// activitySystemActor is the actor of the activity entries CaddyUI writes
+// itself (syncs, probes).
+const activitySystemActor = "system"
 
 func (s *Server) listActivityLog(w http.ResponseWriter, r *http.Request) {
 	search := strings.TrimSpace(r.URL.Query().Get("search"))
@@ -5504,6 +5522,9 @@ func (s *Server) buildMergedRoutesG(g *tenantGuard, proxies []models.ProxyHost, 
 				}
 			}
 		}
+		// T-1088 round 2: a non-admin's per-host rate limit is deployed
+		// within the limit of a non-admin's zone, not held.
+		p = s.proxyForBuild(p)
 		var advanced []any
 		var advancedOverrides map[string]any
 		if strings.TrimSpace(p.AdvancedConfig) != "" {
@@ -5518,7 +5539,7 @@ func (s *Server) buildMergedRoutesG(g *tenantGuard, proxies []models.ProxyHost, 
 			// timeout), the host keeps the output the same config last
 			// adapted to in this process, if there is one; else it, too,
 			// answers 503 until the config adapts.
-			h, overrides, why, transient := s.syncAdaptProxyAdvanced(p)
+			h, overrides, why, transient := g.syncAdaptProxyAdvanced(s, p)
 			if why != "" && transient {
 				h, overrides, ok := s.advancedGoodFor(p)
 				if ok {
@@ -5815,6 +5836,11 @@ func (s *Server) tenantSafeRawEntries(g *tenantGuard, rr models.RawRoute) []any 
 	// rules count imports at their expanded size, so an over-budget row is
 	// not deployed either.
 	ref := tenantRowRef{models.FleetResourceRawRoute, rr.ID, "advanced route " + rr.Label, rr.OwnerID}
+	// T-1088 round 3: held for its account's rate-limit budget.
+	if g.rateBudgetHeld(ref) {
+		s.noteTenantRouteStateIf(g, ref, tenantStateRateBudget)
+		return nil
+	}
 	if strings.TrimSpace(rr.CaddyfileSrc) != "" && s.tenantOwnTextViolation(rr.CaddyfileSrc) != "" {
 		log.Printf("caddy sync: advanced route id=%d skipped, its Caddyfile is not allowed for a non-admin owner", rr.ID)
 		s.noteTenantRouteStateIf(g, ref, tenantStateSkipped)

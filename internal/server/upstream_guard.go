@@ -62,6 +62,11 @@ func ipBlockedForNonAdmin(ip net.IP) bool {
 		ip.IsLinkLocalMulticast() {
 		return true
 	}
+	// T-1021 item 2: all of 0.0.0.0/8 ("this network"), as the dial-time
+	// module denies it: Linux connects 0.x.y.z to the local host.
+	if v4 := ip.To4(); v4 != nil && v4[0] == 0 {
+		return true
+	}
 	// T-0976: an IPv6 form that carries a blocked IPv4 address (NAT64,
 	// 6to4, IPv4-compatible) is blocked too, as in the dial-time module.
 	for _, v4 := range embeddedIPv4s(ip) {
@@ -192,6 +197,11 @@ func adminHostFromURL(adminURL string) string {
 func (s *Server) validateProxyUpstreamsForUser(cu *models.User, p *models.ProxyHost) string {
 	if cu != nil && cu.Role == models.RoleAdmin {
 		return ""
+	}
+	// T-1088 round 2: the per-host rate limit's size, with its own message
+	// (the route check below would refuse it as a zone).
+	if msg := tenantPerHostRateLimitProblem(p); msg != "" {
+		return msg
 	}
 	if msg := s.certificateRefusal(cu, p.CertificateID); msg != "" { // v2.57.1
 		return msg

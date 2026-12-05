@@ -457,6 +457,7 @@ func (s *Server) validateProposedConfig(serverID int64, proxies []models.ProxyHo
 		// One guard for the preview; a preview notes nothing in the Activity Log
 		// (T-1004 review round 3).
 		tg := s.newTenantGuard(false)
+		s.planTenantRateBudget(tg, proxies, raws) // T-1088 round 3, as a sync
 		previewRoutes := append(s.buildMergedRoutesG(tg, proxies, redirs, httpsRawRoutes(raws)), buildManagedCertificateRoutes(certs, s.fallbackRoute()["handle"].([]any))...)
 		previewRoutes = sortRoutesBySpecificity(previewRoutes) // v2.61.3 (issue #129): wildcard certificate routes after exact hosts
 		previewRoutes = s.withFallbackRoute(previewRoutes)     // v2.59.4 (issue #123)
@@ -511,7 +512,7 @@ func (s *Server) validateProposedConfig(serverID int64, proxies []models.ProxyHo
 	if errors.As(err, &missing) {
 		// CaddyUI's probe confirmed the module is gone: as a sync, retry
 		// once on the plain transport.
-		s.guardedModuleRejected(serverID, missing.cl)
+		s.guardedModuleRejected(serverID, missing.cl, "save preview")
 		err = attempt()
 	}
 	if err != nil {
@@ -1255,7 +1256,8 @@ func (s *Server) syncCaddyOpts(serverID int64, forceTLS, allowEmpty bool) error 
 	s.syncMu.Lock()
 	defer s.syncMu.Unlock()
 	s.lastGuardPlan.Store(nil)
-	err := s.syncCaddyInner(serverID, forceTLS, allowEmpty)
+	iso := &syncIsolation{serverID: serverID}
+	err := s.syncCaddyInner(serverID, forceTLS, allowEmpty, iso)
 	// T-0976 review note 1: Caddy refused the guarded transport this sync
 	// emitted on the strength of a cached probe, and a fresh probe confirmed
 	// the host went back to a stock Caddy (guardedLoadError). Retry once on
@@ -1263,17 +1265,35 @@ func (s *Server) syncCaddyOpts(serverID int64, forceTLS, allowEmpty bool) error 
 	// undeployable until the cache expires.
 	var missing *guardedModuleMissingError
 	if errors.As(err, &missing) {
-		s.guardedModuleRejected(serverID, missing.cl)
+		s.guardedModuleRejected(serverID, missing.cl, "sync")
 		s.lastGuardPlan.Store(nil)
-		err = s.syncCaddyInner(serverID, forceTLS, allowEmpty)
+		iso = &syncIsolation{serverID: serverID}
+		err = s.syncCaddyInner(serverID, forceTLS, allowEmpty, iso)
+	}
+	// T-1032: Caddy refused the config; when the refusal comes from
+	// non-admin rows, leave those out and deploy the rest.
+	var isolated []guardSkip
+	var refused *syncLoadRefusedError
+	if errors.As(err, &refused) {
+		if skips, ierr, ok := s.isolateRefusedRoutes(serverID, forceTLS, allowEmpty, iso); ok {
+			isolated, err = skips, ierr
+		}
 	}
 	if err == nil {
 		s.clearSyncError(serverID)
 		// T-0976 review note 2: non-admin routes this sync left out
 		// because their dials cannot be checked are shown, not only logged.
-		s.recordSyncWarning(serverID, s.lastGuardPlan.Load().skips())
+		if len(isolated) == 0 {
+			isolated = iso.memoSkips() // T-1032: rows left out as already refused
+		}
+		skipped := s.lastGuardPlan.Load().skips()
+		s.recordSyncWarning(serverID, append(skipped, isolated...))
+		// T-1033: routes held back on an unanswered module probe are
+		// synced again on their own, after a delay.
+		s.noteGuardedSyncResult(serverID, nil, skipped)
 		return nil
 	}
+	s.noteGuardedSyncResult(serverID, err, nil)
 	if s.syncHoldFor(serverID) == nil { // a post-apply hold has its own banner
 		name := ""
 		if srv, lookupErr := models.GetCaddyServer(s.DB, serverID); lookupErr == nil && srv != nil {
@@ -1284,7 +1304,7 @@ func (s *Server) syncCaddyOpts(serverID int64, forceTLS, allowEmpty bool) error 
 	return err
 }
 
-func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool) error {
+func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool, iso *syncIsolation) error {
 	// Load the target server so we can use its AdminURL for the Caddy client.
 	srv, err := models.GetCaddyServer(s.DB, serverID)
 	if err != nil {
@@ -1366,6 +1386,9 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool) error
 	// the empty-config guard above, so a server whose only rows are held
 	// is still synced and the held routes leave the live config).
 	proxies, redirs, raws = s.withoutForeignHostClaims(serverID, proxies, redirs, raws)
+	// T-1032: note the non-admin rows a refused /load may be traced to, and
+	// leave out the ones an isolation pass excludes.
+	proxies, redirs, raws = s.applySyncIsolation(iso, proxies, redirs, raws)
 
 	// v2.12.14: prepend the global strip-response-headers list to each
 	// proxy host's per-host list so the eventual BuildProxyRoute emits a
@@ -1396,10 +1419,18 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool) error
 	crowdSecCfg := loadCrowdSecConfig(s.DB)
 	// One guard for the whole sync: one lookup per host name, one budget,
 	// and the Activity Log notes of non-admin rows (T-1004).
-	tg := s.newTenantGuard(true)
+	// T-1044 item 3: an isolation pass's trials and final run reuse the
+	// first run's guard, so their lookups are not repeated.
+	tg := iso.guardFor(s)
+	// T-1088 round 3: the account rate-limit budget, over every row.
+	s.planTenantRateBudget(tg, proxies, raws)
 	s.startFollowUpGuard(serverID, tg)
 	// Rows deployed unverified get one follow-up sync (round 6).
-	defer s.scheduleTenantFollowUp(serverID, tg)
+	defer func() {
+		if !iso.isTrial() { // T-1032: a trial load is not the sync
+			s.scheduleTenantFollowUp(serverID, tg)
+		}
+	}()
 	routes := append(s.buildMergedRoutesG(tg, proxies, redirs, httpsRawRoutes(raws)), buildManagedCertificateRoutes(certs, s.fallbackRoute()["handle"].([]any))...)
 	routes = sortRoutesBySpecificity(routes) // v2.61.3 (issue #129): wildcard certificate routes after exact hosts
 	routes = s.withFallbackRoute(routes)     // v2.59.4 (issue #123)
@@ -1453,6 +1484,9 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool) error
 		_ = models.LogActivity(s.DB, serverID, "system", "sync_fetch_failed", "", err.Error(), false)
 		return fmt.Errorf("fetch current config: %w", err)
 	}
+	// T-1032: the snapshot and the post-apply rollback use the config as it
+	// was before any isolation trial of this sync replaced it.
+	snapCurrent, snapCurrentJSON := iso.before(current, currentJSON)
 
 	proposed, err := deepCopyMap(current)
 	if err != nil {
@@ -1493,18 +1527,31 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool) error
 	// nothing (T-0965: it used to be called Validate, but Caddy ignores
 	// validate_only). The subtree writes below then repeat the same values.
 	if err := s.caddyClient().LoadConfig(proposed); err != nil {
-		_ = models.LogActivity(s.DB, serverID, "system", "sync_validation_failed", "", err.Error(), false)
+		if !iso.isTrial() {
+			_ = models.LogActivity(s.DB, serverID, "system", "sync_validation_failed", "", err.Error(), false)
+		}
 		// T-0976: a refusal of the guarded transport is retried once on
 		// the plain one by syncCaddyOpts.
-		return s.guardedLoadError(s.caddyClient(), err, fmt.Errorf("caddy rejected proposed config: %s", friendlyCaddyError(err.Error())))
+		lerr := s.guardedLoadError(s.caddyClient(), err, fmt.Errorf("caddy rejected proposed config: %s", friendlyCaddyError(err.Error())))
+		var missing *guardedModuleMissingError
+		// T-1032: Caddy answered and refused the config itself. A refusal
+		// that names the guarded transport module is the module's problem
+		// (guardedLoadError's hint), not a tenant row's, and is not isolated.
+		if errors.As(lerr, &missing) || !caddy.IsLoadRefusal(err) || caddy.IsGuardedTransportMissingError(err.Error()) {
+			return lerr
+		}
+		return &syncLoadRefusedError{err: lerr}
+	}
+	if iso.isTrial() {
+		return nil // T-1032: the trial only asks whether Caddy accepts it
 	}
 	s.recordCertificateKeyTypeWritten(serverID, keyTypeOwned)
 
 	// Snapshot current state so we can roll back if anything goes wrong later.
-	if s.autoSnapshotsEnabled() && currentJSON != "" && currentJSON != "null" {
+	if s.autoSnapshotsEnabled() && snapCurrentJSON != "" && snapCurrentJSON != "null" {
 		note := fmt.Sprintf("auto: before sync — %d proxies, %d redirects, %d passthrough, %d certs",
 			len(proxies), len(redirs), len(raws), len(certs))
-		if _, err := models.CreateSnapshot(s.DB, serverID, models.SnapshotSourceAuto, note, currentJSON); err != nil {
+		if _, err := models.CreateSnapshot(s.DB, serverID, models.SnapshotSourceAuto, note, snapCurrentJSON); err != nil {
 			log.Printf("snapshot failed (non-fatal): %v", err)
 		}
 		_ = models.PruneAutoSnapshots(s.DB, serverID, 20)
@@ -1630,7 +1677,7 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool) error
 	log.Printf("caddy synced server %d (%s): %s", serverID, srv.Name, detail)
 	// v2.38.0: post-apply expectations. `current` is the live config fetched
 	// before the apply; on failure it is loaded straight back.
-	if err := s.verifyAppliedConfig(serverID, srv.Name, s.caddyClient(), current); err != nil {
+	if err := s.verifyAppliedConfig(serverID, srv.Name, s.caddyClient(), snapCurrent); err != nil {
 		return err
 	}
 	return nil
@@ -1719,7 +1766,10 @@ func (s *Server) validateProxyAdvanced(caddyCl *caddy.Client, p *models.ProxyHos
 		// And the host's own reverse_proxy with the settings the text merges
 		// into it (MergeReverseProxyOverrides: health checks, transport,
 		// headers), as the sync builds it.
-		merged := caddy.BuildProxyRoute(*p, handlers)
+		// (The per-host rate limit's size is refused with its own message
+		// by validateProxyUpstreamsForUser; here it is built as the sync
+		// would deploy it.)
+		merged := caddy.BuildProxyRoute(clampTenantPerHostRateLimit(*p), handlers)
 		caddy.MergeReverseProxyOverrides(merged, overrides)
 		if msg := s.validateTenantRoute(merged); msg != "" {
 			return msg
@@ -2109,7 +2159,7 @@ func (s *Server) proxyAdvancedExportVeto(caddyCl *caddy.Client, p models.ProxyHo
 	// which the live route neutralises or skips. The export must be no
 	// weaker, so such a host fails closed. The reason stays generic: it is
 	// written into the export, and the route carries header values.
-	if s.tenantRouteViolation(caddy.BuildProxyRoute(p, nil)) != "" {
+	if s.tenantRouteViolation(caddy.BuildProxyRoute(s.proxyForBuild(p), nil)) != "" {
 		return "its settings are not allowed for a non-admin owner"
 	}
 	if strings.TrimSpace(p.AdvancedConfig) == "" {

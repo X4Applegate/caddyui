@@ -114,13 +114,26 @@ func (s *Server) listCertificates(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	lifecycleStates, _ := models.ListCertificateLifecycle(s.DB, sid)
+	peers := s.groupPeerIDs(r)
 	// Usage must be calculated against the complete environment, not only
 	// resources visible to the current user. Otherwise a global certificate
-	// used by another tenant could be incorrectly labeled as unused.
+	// used by another tenant could be incorrectly labeled as unused. These
+	// lists feed only the per-certificate used/unused flag and the unused
+	// count; nothing from them is shown by name.
 	allHosts, _ := models.ListProxyHosts(s.DB, sid, 0, true, nil)
 	allRedirs, _ := models.ListRedirectionHosts(s.DB, sid, 0, true, nil)
 	allRoutes, _ := models.ListRawRoutes(s.DB, sid, 0, true, nil)
 	referencedCerts := referencedCertificateIDs(allHosts, allRedirs, allRoutes)
+	// T-1039: the auto-managed list names domains, so it is built from the
+	// rows the viewer can see, scoped as on the Proxy Hosts page (own rows
+	// plus group peers'). It used the lists above, so every account saw
+	// every tenant's auto-managed domains. A list error shows nothing.
+	visHosts, visRedirs, visRoutes := allHosts, allRedirs, allRoutes
+	if !isAdmin {
+		visHosts, _ = models.ListProxyHosts(s.DB, sid, viewerID, false, peers)
+		visRedirs, _ = models.ListRedirectionHosts(s.DB, sid, viewerID, false, peers)
+		visRoutes, _ = models.ListRawRoutes(s.DB, sid, viewerID, false, peers)
+	}
 	usageFilter := ""
 	if r.URL.Query().Get("usage") == "unused" {
 		usageFilter = "unused"
@@ -129,7 +142,7 @@ func (s *Server) listCertificates(w http.ResponseWriter, r *http.Request) {
 	// Precompute the group-peer set once so the per-row edit predicate does
 	// not issue a DB query per certificate.
 	peerSet := map[int64]bool{}
-	for _, id := range s.groupPeerIDs(r) {
+	for _, id := range peers {
 		peerSet[id] = true
 	}
 	views := make([]certView, 0, len(certs))
@@ -183,7 +196,7 @@ func (s *Server) listCertificates(w http.ResponseWriter, r *http.Request) {
 		if isCustomCertificate(c) {
 			view.P256CAs = s.customCertificateP256CAs(c, readRoots) // T-1013
 		} else if c.Source == models.CertSourceManaged {
-			view.P256CAs = managedChainP256(chainProbes, managedCertificateProbeName(c)) // T-1022
+			view.P256CAs, view.P256CheckedAt = managedCertificateChainP256(chainProbes, c) // T-1022, T-1028
 		}
 		if exp != nil {
 			view.ExpiresAt = exp
@@ -196,12 +209,13 @@ func (s *Server) listCertificates(w http.ResponseWriter, r *http.Request) {
 	unusedDismissed := unusedCount > 0 &&
 		mustGetSetting(s.DB, unusedCertificateDismissalKey(sid)) == unusedCertificateFingerprint(certs, referencedCerts)
 
-	// Collect domains auto-managed by Caddy (ssl_enabled, no custom cert).
-	// Use admin view to see all hosts regardless of owner. v2.36.2 (issue
-	// #65): Advanced routes are included — see collectAutoManagedDomains.
-	autoDomains := collectAutoManagedDomains(certs, lifecycleStates, allHosts, allRedirs, allRoutes)
+	// Collect domains auto-managed by Caddy (ssl_enabled, no custom cert)
+	// among the rows the viewer can see (T-1039). v2.36.2 (issue #65):
+	// Advanced routes are included — see collectAutoManagedDomains.
+	autoDomains := collectAutoManagedDomains(certs, lifecycleStates, visHosts, visRedirs, visRoutes)
 	for i := range autoDomains {
-		autoDomains[i].P256CAs = managedChainP256(chainProbes, autoDomains[i].Domain) // T-1022
+		autoDomains[i].P256CAs = managedChainP256(chainProbes, autoDomains[i].Domain)            // T-1022
+		autoDomains[i].P256CheckedAt = managedChainCheckedAt(chainProbes, autoDomains[i].Domain) // T-1028
 	}
 
 	pbAPIKey, _ := models.GetSetting(s.DB, settingPBAPIKey)
