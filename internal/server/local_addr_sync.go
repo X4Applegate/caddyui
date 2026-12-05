@@ -237,12 +237,16 @@ func lookupLocalAddrNames(names []caddy.LocalAddrName) map[caddy.LocalAddrName]e
 }
 
 // lookupLocalAddrQueue is lookupLocalAddrNames where owner[i], when not 0,
-// is the non-admin owner names[i] is looked up for (T-1087). No owner has
-// more than its share of the workers (localAddrWorkers over the number of
-// owners in the queue, at least one) looking up its names at once: a
-// worker takes the first name, in queue order, whose owner is under its
-// share, so one owner's names that never answer hold its share and no
-// more. A name with owner 0 (an administrator's) has no share.
+// is the non-admin owner names[i] is looked up for (T-1087). An owner's
+// share of the workers is localAddrWorkers over the number of owners in
+// the queue (at least one). A worker takes the first name, in queue order,
+// whose owner has fewer than its share looking up its names; only when
+// every name left is an owner's at its share does it take the first of
+// those (round 2): a worker is never left idle while names wait, so an
+// owner with many slow names still gets every worker the others do not
+// need, and owners under their share are always served first. One owner's
+// names that never answer thus hold its share, plus workers no other owner
+// is waiting for. A name with owner 0 (an administrator's) has no share.
 func lookupLocalAddrQueue(names []caddy.LocalAddrName, owner []int64) map[caddy.LocalAddrName]error {
 	out := make(map[caddy.LocalAddrName]error, len(names))
 	if len(names) == 0 {
@@ -271,9 +275,8 @@ func lookupLocalAddrQueue(names []caddy.LocalAddrName, owner []int64) map[caddy.
 	first := 0 // names before it are all taken
 	busy := map[int64]int{}
 	stopped := false
-	// next takes the next name a worker may look up, or -1: none is left,
-	// or every one left is an owner's at its share (the worker then stops;
-	// the owner's own workers go on with its names).
+	// next takes the next name a worker may look up, or -1 when none is
+	// left (or the deadline has passed).
 	next := func() int {
 		mu.Lock()
 		defer mu.Unlock()
@@ -283,21 +286,29 @@ func lookupLocalAddrQueue(names []caddy.LocalAddrName, owner []int64) map[caddy.
 		for first < len(names) && taken[first] {
 			first++
 		}
+		pick := -1
 		for i := first; i < len(names); i++ {
 			if taken[i] {
 				continue
 			}
-			o := ownerOf(i)
-			if o != 0 && busy[o] >= share {
-				continue
+			if o := ownerOf(i); o == 0 || busy[o] < share {
+				pick = i
+				break
 			}
-			taken[i] = true
-			if o != 0 {
-				busy[o]++
-			}
-			return i
 		}
-		return -1
+		if pick < 0 && first < len(names) {
+			// Every name left is an owner's at its share: rather than
+			// stop, take the first of them (round 2).
+			pick = first
+		}
+		if pick < 0 {
+			return -1
+		}
+		taken[pick] = true
+		if o := ownerOf(pick); o != 0 {
+			busy[o]++
+		}
+		return pick
 	}
 	lookup := localAddrLookup // a worker past the deadline keeps this one
 	var wg sync.WaitGroup

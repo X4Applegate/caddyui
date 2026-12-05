@@ -151,3 +151,52 @@ func TestLocalAddrSharedNameIsTheAdministrators(t *testing.T) {
 		t.Fatalf("owner's names under its limit not deployed: %s", out)
 	}
 }
+
+// T-1087 round 2 (review repro): an owner's share does not leave workers
+// idle. One owner with 8 names that take 600 ms each, beside one owner
+// with one fast name, under a 1 s budget: every name resolves in time, as
+// before T-1087 (a fixed share of 4 workers left 4 of them timing out).
+// With 7 single-name owners beside it, the share is 1, and still every
+// name is looked up in time.
+func TestLocalAddrShareLeavesNoWorkerIdle(t *testing.T) {
+	for _, others := range []int{1, 7} {
+		t.Run(fmt.Sprintf("%d-others", others), func(t *testing.T) {
+			e := newSecEnv(t)
+			oldL, oldB := localAddrLookup, localAddrBudget
+			t.Cleanup(func() { localAddrLookup, localAddrBudget = oldL, oldB })
+			localAddrBudget = time.Second
+			localAddrLookup = func(n caddy.LocalAddrName) error {
+				if strings.HasPrefix(n.Host, "slow") {
+					time.Sleep(600 * time.Millisecond)
+				} else {
+					time.Sleep(20 * time.Millisecond)
+				}
+				return nil
+			}
+			var ps []models.ProxyHost
+			id := int64(0)
+			add := func(owner sql.NullInt64, name string) {
+				id++
+				ps = append(ps, models.ProxyHost{ID: id, OwnerID: owner, Domains: fmt.Sprintf("h%d.example.test", id), ForwardScheme: "http", ForwardHost: "10.0.0.5", ForwardPort: 80, Enabled: true, UpstreamLocalAddr: name})
+			}
+			a := laTenant(t, e, "a")
+			for i := 0; i < localAddrOwnerNames; i++ {
+				add(a, fmt.Sprintf("slow%d.src.test", i))
+			}
+			for k := 0; k < others; k++ {
+				add(laTenant(t, e, fmt.Sprintf("o%d", k)), fmt.Sprintf("fast%d.src.test", k))
+			}
+			out := deployedJSON(e.s.buildMergedRoutesG(e.s.newTenantGuard(false), ps, nil, nil))
+			for i := 0; i < localAddrOwnerNames; i++ {
+				if n := fmt.Sprintf(`"local_address":"slow%d.src.test"`, i); !strings.Contains(out, n) {
+					t.Fatalf("%s timed out: workers left idle", n)
+				}
+			}
+			for k := 0; k < others; k++ {
+				if n := fmt.Sprintf(`"local_address":"fast%d.src.test"`, k); !strings.Contains(out, n) {
+					t.Fatalf("%s timed out", n)
+				}
+			}
+		})
+	}
+}
