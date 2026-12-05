@@ -113,6 +113,10 @@ type Server struct {
 	// (T-1004, noteTenantRouteState).
 	tenantNoteMu     sync.Mutex
 	tenantRouteNotes map[string]string
+	// localAddrDropped is the proxy hosts deployed without their Upstream
+	// Local Address at the last sync (T-1018, local_addr_sync.go).
+	localAddrMu      sync.Mutex
+	localAddrDropped map[int64]bool
 	// advGood is the last Advanced config output, per proxy host, that
 	// applied at sync, with the text it came from: kept while Caddy cannot
 	// be reached (issue #184 round 12).
@@ -5471,10 +5475,12 @@ func (s *Server) buildMergedRoutesG(g *tenantGuard, proxies []models.ProxyHost, 
 	// then all non-admin names are looked up at once, then each route is
 	// judged, in order.
 	var built []tenantBuiltRoute
+	localAddrs := s.newLocalAddrSync(g != nil && g.notes)
 	for _, p := range proxies {
 		if !p.Enabled || len(p.DomainList()) == 0 {
 			continue
 		}
+		localAddrs.apply(&p) // T-1018
 		// Prepend basicauth authentication handler if enabled.
 		var preHandlers []any
 		if p.BasicAuthEnabled {

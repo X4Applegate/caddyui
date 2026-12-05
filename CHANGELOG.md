@@ -7,6 +7,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+### Fixed
+- **Upstream Local Address with a host name no longer breaks the whole server config.** Caddy looks the name up when it loads the config and refuses all of it if the lookup fails. CaddyUI now looks the name up again at each sync (once per name, 2 s timeout, on the CaddyUI host). If it does not resolve, that proxy host is deployed without the setting, so its upstream connections use the default source address, and the Activity Log gets one `local_address_skipped` entry. When the name resolves again the setting is deployed and a `local_address_restored` entry is written. IP addresses are not affected.
+
 ## [2.69.2] - 2026-12-04 - P-256 CA warning for ACME and auto-managed hosts
 
 Patch release: CaddyUI only. `applegater/caddyui-caddy` is unchanged; keep v2.69.0.
