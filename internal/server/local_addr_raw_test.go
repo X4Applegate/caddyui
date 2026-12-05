@@ -363,4 +363,24 @@ func TestRawRouteLocalAddrNotedOnlyForDeployedEntries(t *testing.T) {
 	if kept {
 		t.Fatal("state recorded for a route not deployed")
 	}
+
+	// A route deployed without its value, then refused whole for a while,
+	// keeps its state: deployed again with the name still not resolving,
+	// it gets no second skipped entry (as T-1085 for a proxy host).
+	ok := rawProxy("flip.example.test", `{"protocol":"http","local_address":"nx-flip.test"}`)
+	flip := f.raw(f.tenant, "flip", ok, nil)
+	f.buildRaw(nil, flip)
+	flip.JSONData = refusedEntry("flip.example.test", "nx-flip.test")
+	f.buildRaw(nil, flip)
+	flip.JSONData = ok
+	f.buildRaw(nil, flip)
+	n := 0
+	for _, d := range f.notes("local_address_skipped") {
+		if strings.Contains(d, "advanced route flip:") {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("skipped notes for a route refused for a while = %d, want 1", n)
+	}
 }
