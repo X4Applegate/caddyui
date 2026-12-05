@@ -158,6 +158,12 @@ func (s *Server) tenantRouteViolationG(g *tenantGuard, route any) string {
 					reason = why
 					return
 				}
+				// T-1043 round 3: a host name Caddy refuses when the
+				// config loads, in any route at any depth.
+				if why := matcherSetsHostProblem(m); why != "" {
+					reason = why
+					return
+				}
 			}
 			if h, _ := t["handler"].(string); h != "" {
 				if why, ok := forbiddenTenantHandlers[h]; ok {
