@@ -7,6 +7,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+### Changed
+
+- **P-256 CA check on ACME and auto-managed hosts: follow-ups.** Every name on a multi-name ACME certificate is now checked and judged on its own, and the badge shows when the chain was last checked ("checked … ago"). Refresh status within 5 minutes of the last check connects only to hosts and certificates added since then, instead of skipping them. A certificate name that is never checked (a placeholder, a port or a path) is no longer flagged. Stored results for a server that was deleted or is no longer managed are removed, and a database error while listing one server's certificates no longer stops the check on the other servers. [[T-1028]]
+
+### Fixed
+
+- **The Certificates page now lists only the viewer's own auto-managed domains for non-admin accounts**, plus those of accounts sharing a group with them, as on the Proxy Hosts page. The P-256 badge and "checked … ago" time follow the same list. Administrators still see every domain, and whether a certificate is in use is still worked out across all accounts. [[T-1039]]
+
 ## [2.69.3] - 2026-12-05 - Upstream Local Address host names checked at every sync
 
 Patch release: CaddyUI only. `applegater/caddyui-caddy` is unchanged; keep v2.69.0.

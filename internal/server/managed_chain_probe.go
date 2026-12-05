@@ -46,6 +46,23 @@ func normalizeProbeName(name string) string {
 	return strings.TrimSuffix(strings.ToLower(strings.TrimSpace(name)), ".")
 }
 
+// managedChainProbeKeyName maps a configured name to the name it is dialled
+// and stored under: normalized, with a wildcard turned into a synthetic
+// child name. ok is false for a name that is never dialled: empty, or with
+// a space, '/', ':', '{' or '}' (a placeholder, port or path is not a host
+// name). T-1039: every lookup uses this, so a name that is never dialled
+// is never flagged either.
+func managedChainProbeKeyName(name string) (string, bool) {
+	n := normalizeProbeName(name)
+	if strings.HasPrefix(n, "*.") {
+		n = "caddyui-probe." + strings.TrimPrefix(n, "*.")
+	}
+	if n == "" || strings.ContainsAny(n, " /:{}") {
+		return "", false
+	}
+	return n, true
+}
+
 // managedChainProbeNames lists the names to dial on one server: the probe
 // name of every ACME-managed certificate, then every auto-managed domain
 // (wildcard hosts become a synthetic child name, as for managed certs).
@@ -53,11 +70,8 @@ func managedChainProbeNames(certs []models.Certificate, hosts []models.ProxyHost
 	seen := map[string]bool{}
 	var out []string
 	add := func(n string) {
-		n = normalizeProbeName(n)
-		if strings.HasPrefix(n, "*.") {
-			n = "caddyui-probe." + strings.TrimPrefix(n, "*.")
-		}
-		if n == "" || seen[n] || strings.ContainsAny(n, " /:{}") {
+		n, ok := managedChainProbeKeyName(n)
+		if !ok || seen[n] {
 			return
 		}
 		seen[n] = true
@@ -171,16 +185,14 @@ func (s *Server) managedChainProbesFor(serverID int64) map[string]managedChainRe
 
 // managedCertificateProbeNames lists every name to dial for an ACME-managed
 // certificate (T-1028, review r1 finding 3): wildcards become a synthetic
-// child name, as managedCertificateProbeName does.
+// child name, as managedCertificateProbeName does, and names that are never
+// dialled are left out (T-1039).
 func managedCertificateProbeNames(c models.Certificate) []string {
 	seen := map[string]bool{}
 	var out []string
 	for _, d := range c.DomainList() {
-		d = normalizeProbeName(d)
-		if strings.HasPrefix(d, "*.") {
-			d = "caddyui-probe." + strings.TrimPrefix(d, "*.")
-		}
-		if d != "" && !seen[d] {
+		d, ok := managedChainProbeKeyName(d)
+		if ok && !seen[d] {
 			seen[d] = true
 			out = append(out, d)
 		}
@@ -215,33 +227,50 @@ func managedCertificateChainP256(probes map[string]managedChainResult, c models.
 
 // managedChainCheckedAt is when name was last probed (zero if never).
 func managedChainCheckedAt(probes map[string]managedChainResult, name string) time.Time {
-	name = normalizeProbeName(name)
-	if strings.HasPrefix(name, "*.") {
-		name = "caddyui-probe." + strings.TrimPrefix(name, "*.")
+	n, ok := managedChainProbeKeyName(name)
+	if !ok {
+		return time.Time{}
 	}
-	return probes[name].CheckedAt
+	return probes[n].CheckedAt
 }
 
-// managedChainProbeStale reports whether a current name has no stored
-// result, so a Refresh inside managedChainMinGap still probes a host or
-// certificate added since the last pass (T-1028, review r2 finding 2).
-func managedChainProbeStale(stored map[string]managedChainResult, names []string) bool {
+// managedChainProbeMissing lists the current names with no stored result,
+// so a Refresh inside managedChainMinGap still probes a host or certificate
+// added since the last pass (T-1028, review r2 finding 2), and only those
+// (T-1039: adding one name used to re-dial every name on the server).
+func managedChainProbeMissing(stored map[string]managedChainResult, names []string) []string {
+	var out []string
 	for _, n := range names {
 		if _, ok := stored[n]; !ok {
-			return true
+			out = append(out, n)
 		}
 	}
-	return false
+	return out
+}
+
+// mergeManagedChainProbes is the map a partial pass stores: the fresh
+// result for each name dialled, the stored one for every other current
+// name; names no longer configured drop out (T-1039).
+func mergeManagedChainProbes(stored, fresh map[string]managedChainResult, names []string) map[string]managedChainResult {
+	out := make(map[string]managedChainResult, len(names))
+	for _, n := range names {
+		if r, ok := fresh[n]; ok {
+			out[n] = r
+		} else if r, ok := stored[n]; ok {
+			out[n] = r
+		}
+	}
+	return out
 }
 
 // managedChainP256 looks up the stored P-256 CAs for a managed certificate
 // or auto-managed domain.
 func managedChainP256(probes map[string]managedChainResult, name string) []string {
-	name = normalizeProbeName(name)
-	if strings.HasPrefix(name, "*.") {
-		name = "caddyui-probe." + strings.TrimPrefix(name, "*.")
+	n, ok := managedChainProbeKeyName(name)
+	if !ok {
+		return nil
 	}
-	return probes[name].P256CAs
+	return probes[n].P256CAs
 }
 
 // managedP256CAHosts lists the visible ACME-managed certificate domains and
@@ -264,9 +293,9 @@ func managedP256CAHosts(probes map[string]managedChainResult, certs []models.Cer
 			continue
 		}
 		for _, d := range c.DomainList() {
-			n := normalizeProbeName(d)
-			if strings.HasPrefix(n, "*.") {
-				n = "caddyui-probe." + strings.TrimPrefix(n, "*.")
+			n, ok := managedChainProbeKeyName(d)
+			if !ok {
+				continue // never dialled, so never flagged (T-1039)
 			}
 			if r, ok := probes[n]; ok && r.Error == "" && len(r.P256CAs) == 0 {
 				continue
