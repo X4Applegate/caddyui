@@ -1418,7 +1418,9 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool, iso *
 	crowdSecCfg := loadCrowdSecConfig(s.DB)
 	// One guard for the whole sync: one lookup per host name, one budget,
 	// and the Activity Log notes of non-admin rows (T-1004).
-	tg := s.newTenantGuard(true)
+	// T-1044 item 3: an isolation pass's trials and final run reuse the
+	// first run's guard, so their lookups are not repeated.
+	tg := iso.guardFor(s)
 	s.startFollowUpGuard(serverID, tg)
 	// Rows deployed unverified get one follow-up sync (round 6).
 	defer func() {

@@ -520,11 +520,29 @@ func (s *Server) newOwnerTenancy() *ownerTenancy {
 	return &ownerTenancy{s: s, shares: map[[2]int64]bool{}}
 }
 
+// usersKnown reports whether the users table was read in full. When it
+// was not, tenant() falls back to one lookup per owner, which answers
+// "tenant" for an owner it cannot read (T-1044 item 2).
+func (o *ownerTenancy) usersKnown() bool {
+	o.load()
+	return o.known != nil
+}
+
 // tenant is isTenantOwner, answered from one read of the users table.
 func (o *ownerTenancy) tenant(owner sql.NullInt64) bool {
 	if !owner.Valid {
 		return false
 	}
+	o.load()
+	if o.known == nil {
+		return o.s.isTenantOwner(owner)
+	}
+	// A user that no longer exists is a tenant (isTenantOwner).
+	return !o.admins[owner.Int64]
+}
+
+// load reads the users table once.
+func (o *ownerTenancy) load() {
 	if !o.loaded {
 		o.loaded = true
 		o.admins, o.known = map[int64]bool{}, map[int64]bool{}
@@ -548,11 +566,6 @@ func (o *ownerTenancy) tenant(owner sql.NullInt64) bool {
 			}
 		}
 	}
-	if o.known == nil {
-		return o.s.isTenantOwner(owner)
-	}
-	// A user that no longer exists is a tenant (isTenantOwner).
-	return !o.admins[owner.Int64]
 }
 
 // foreignTo is the sync-time foreign rule for rows of owner (a non-admin).

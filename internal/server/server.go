@@ -130,7 +130,7 @@ type Server struct {
 	// T-1032: per server, rows Caddy refused (key -> content hash) and the
 	// time of the last isolation pass. Guarded by isoMu.
 	isoMu       sync.Mutex
-	refusedMemo map[int64]map[string]string
+	refusedMemo map[int64]map[string]refusedMemoEntry
 	lastIsolate map[int64]time.Time
 	withheld    map[string]string
 	// tenantSnippets is which administrator snippets non-admin accounts
@@ -5313,12 +5313,22 @@ func (s *Server) activityVisibleTo(u *models.User, entries []models.Activity) []
 	}
 	out := entries[:0:0]
 	for _, a := range entries {
+		// T-1044 item 5: CaddyUI's own entries (actor "system": sync
+		// results with Caddy's text, which can name other accounts' rows)
+		// are never an account's own, whatever its email is.
+		if strings.EqualFold(a.Actor, activitySystemActor) {
+			continue
+		}
 		if strings.EqualFold(a.Actor, u.Email) {
 			out = append(out, a)
 		}
 	}
 	return out
 }
+
+// activitySystemActor is the actor of the activity entries CaddyUI writes
+// itself (syncs, probes).
+const activitySystemActor = "system"
 
 func (s *Server) listActivityLog(w http.ResponseWriter, r *http.Request) {
 	search := strings.TrimSpace(r.URL.Query().Get("search"))
