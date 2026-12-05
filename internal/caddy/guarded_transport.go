@@ -62,7 +62,7 @@ const (
 	// GuardSkipProbeUnknown: CaddyUI could not ask this Caddy whether it has
 	// the guarded transport module and has no earlier answer, so the route is
 	// held back rather than sent on the plain transport (T-1021).
-	GuardSkipProbeUnknown = "CaddyUI could not confirm that this Caddy can check its upstream connections; it is deployed on the next sync that can"
+	GuardSkipProbeUnknown = "CaddyUI could not confirm that this Caddy can check its upstream connections; sync the server again to deploy it"
 	// GuardSkipGeneric replaces, when shown, any stored reason that is not
 	// one of the above (a record written by an earlier build).
 	GuardSkipGeneric = "its upstream connections cannot be checked for DNS rebinding"
