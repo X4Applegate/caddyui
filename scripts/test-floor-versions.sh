@@ -303,7 +303,9 @@ echo "=== 17. against the REAL Dockerfile and the REAL measured graph ==="
 # and go-jose to v4.1.9, and T-0905 put T-0840's otel/sdk/log and x/crypto
 # floors under `security` directives (they had been hand-rolled greps), and
 # T-0973 added four more `security` floors (libinjection-go and three
-# go-openapi modules, all CVE-less GitHub-only advisories). Because a floor whose module has no
+# go-openapi modules, all CVE-less GitHub-only advisories), and T-1094
+# repinned otel/sdk/log to v1.48.0 (our own guardedtransport module requires
+# it since T-1035, so the published binary links it). Because a floor whose module has no
 # row in the graph is a hard error rather than a pass — correctly, that is the
 # fail-open shape assert-floor-versions.sh exists to remove — each drift
 # surfaced as failures here rather than as a silent miscount. Keeping this case
@@ -322,7 +324,7 @@ github.com/go-chi/chi/v5	v5.5.0
 github.com/go-jose/go-jose/v4	v4.1.9
 github.com/aws/aws-sdk-go-v2/service/route53	v1.59.4
 github.com/caddy-dns/route53	v1.6.2
-go.opentelemetry.io/otel/sdk/log	v1.47.0
+go.opentelemetry.io/otel/sdk/log	v1.48.0
 golang.org/x/crypto	v0.59.0
 github.com/corazawaf/libinjection-go	v0.3.7
 github.com/go-openapi/jsonpointer	v1.0.3
@@ -371,7 +373,7 @@ mk_g17 "$WORK/G17b1" v0.22.0 v0.59.0
 run "$REPO/Dockerfile.caddy" "$WORK/G17b1"
 check "17b sdk/log at Caddy's v0.22.0 -> rc=1"       "1" "$(rc)"
 check "17b names sdk/log as [VIOLATED]"              "1" "$(out | grep '\[VIOLATED\]' | grep -c 'otel/sdk/log')"
-mk_g17 "$WORK/G17b2" v1.47.0 v0.58.0
+mk_g17 "$WORK/G17b2" v1.48.0 v0.58.0
 run "$REPO/Dockerfile.caddy" "$WORK/G17b2"
 check "17b x/crypto one minor below -> rc=1"         "1" "$(rc)"
 check "17b names x/crypto/chacha20 as [VIOLATED]"    "1" "$(out | grep '\[VIOLATED\]' | grep -c 'x/crypto/chacha20')"
@@ -381,6 +383,13 @@ check "17b three-digit minors are not a violation"   "0" "$(rc)"
 check "17b ...and read as two divergences"           "2" "$(out | grep -c '\[DIVERGED\]')"
 run "$REPO/Dockerfile.caddy" "$WORK/G17b3" --strict
 check "17b ...which --strict (publish) refuses"      "1" "$(rc)"
+# T-1094 raised the sdk/log pin v1.47.0 -> v1.48.0. The old pin is now BELOW
+# it, so a build that lost guardedtransport's otel requirement and fell back
+# to v1.47.0 must stop rather than pass on the previous pin.
+mk_g17 "$WORK/G17b4" v1.47.0 v0.59.0
+run "$REPO/Dockerfile.caddy" "$WORK/G17b4"
+check "17b sdk/log at the pre-T-1094 pin v1.47.0 -> rc=1" "1" "$(rc)"
+check "17b ...named as [VIOLATED]"                   "1" "$(out | grep '\[VIOLATED\]' | grep -c 'otel/sdk/log')"
 
 echo
 echo "=== 17c. T-0973's four floors hold against the PRE-FIX graph (GitHub-only advisories) ==="
@@ -399,7 +408,7 @@ github.com/go-chi/chi/v5	v5.5.0
 github.com/go-jose/go-jose/v4	v4.1.9
 github.com/aws/aws-sdk-go-v2/service/route53	v1.59.4
 github.com/caddy-dns/route53	v1.6.2
-go.opentelemetry.io/otel/sdk/log	v1.47.0
+go.opentelemetry.io/otel/sdk/log	v1.48.0
 golang.org/x/crypto	v0.59.0
 github.com/corazawaf/libinjection-go	$2
 github.com/go-openapi/jsonpointer	$3
