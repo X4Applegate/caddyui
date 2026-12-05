@@ -3,12 +3,17 @@
 package server
 
 import (
+	"database/sql"
+	"encoding/json"
 	"fmt"
+	"log"
 	"math"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/X4Applegate/caddyui/internal/caddy"
 	"github.com/X4Applegate/caddyui/internal/models"
 )
 
@@ -52,15 +57,29 @@ import (
 // and a non-admin's zone bounds each factor it can:
 //
 //   - the key is static text and the placeholders of
-//     tenantRateLimitKeyPlaceholders only: one bucket per client address
-//     or per Host. Any other placeholder can be as large as the request
-//     makes it (a body, a header, the URI): a key of {http.request.body}
-//     kept a 20 MB body per POST for the window, about 1 GB after 30;
+//     tenantRateLimitKeyPlaceholders only: one bucket per client address.
+//     Any other placeholder is the client's to choose for each request
+//     (a body, a header, the URI, the Host): a key of {http.request.body}
+//     kept a 20 MB body per POST for the window, about 1 GB after 30, and
+//     one of {http.request.host} a new bucket for every spelling of the
+//     host name in upper and lower case (T-1088 round 3);
 //   - nothing in a non-admin's route may set the variable client_ip
 //     (tenantVarsProblem), or {http.vars.client_ip} would be whatever it
 //     was set to;
 //   - max_events at most tenantRateLimitMaxEvents (240 KB of heap per key);
-//   - window at most tenantRateLimitMaxWindow.
+//   - window at most tenantRateLimitMaxWindow;
+//   - (round 3) at most tenantRateLimitRouteZones zones in one route, which
+//     together allow at most tenantRateLimitRouteEvents requests
+//     (rateLimitRouteProblem): one request fills a bucket in every zone of
+//     its route that it matches, so a route with 20,000 zones and no key
+//     took 4.7 GB of heap with its first request;
+//   - (round 3) at most tenantRateLimitAccountEvents requests per window
+//     over all of an account's zones on one server, its per-host rate
+//     limits included (planTenantRateBudget): an account's newest rows are
+//     held until its rows fit.
+//
+// A per-client key is still bounded per client address only: a client
+// with many addresses (IPv6) makes a bucket per address.
 //
 // A non-admin's per-host rate limit (the proxy host form) has the same
 // max_events limit: the form refuses more (tenantPerHostRateLimitProblem),
@@ -91,17 +110,36 @@ const tenantRateLimitMaxWindow = 24 * time.Hour
 //     request (caddyhttp/server.go determineTrustedProxy), a parsed IP
 //     address written back by netip.Addr.String, so at most 45 bytes —
 //     as long as nothing in the route sets the variable (tenantVarsProblem);
-//   - {http.request.remote.host}: the connection's address (or the unix
-//     socket's), which no handler changes;
-//   - {http.request.host}: the request's Host, at most what the server's
-//     header limit lets through (16 KB by default: caddyhttp/app.go), and
-//     which a non-admin may only set to an upstream address or the
-//     request's own Host (scanRequestHostOps).
+//   - {http.request.remote.host}: the host part of the connection's
+//     remote address (caddyhttp/replacer.go: net.SplitHostPort of
+//     req.RemoteAddr, which net/http sets from the TCP peer, or the unix
+//     socket's path), which no handler changes.
+//
+// Not {http.request.host} (round 3): the host matcher compares names in
+// any case, but the placeholder keeps the client's spelling, so a client
+// made a new bucket with every request (2^60 spellings of a 60-letter
+// label; 5,000 requests from one address took 1.2 GB of heap). Fixed text
+// gives a bucket per route already.
 var tenantRateLimitKeyPlaceholders = []string{
 	"{http.vars.client_ip}",
 	"{http.request.remote.host}",
-	"{http.request.host}",
 }
+
+// tenantRateLimitRouteZones is the most zones one non-admin route may have,
+// counted by name (zones of one name share their buckets) in every
+// rate_limit handler of the route at any depth.
+const tenantRateLimitRouteZones = 8
+
+// tenantRateLimitRouteEvents is the most the zones of one non-admin route
+// may allow together (the sum of max_events over its zone names, each name
+// counted at its largest max_events): one request fills at most that many
+// timestamps (240 KB) across its route's zones.
+const tenantRateLimitRouteEvents = 10000
+
+// tenantRateLimitAccountEvents is the most all of one non-admin account's
+// zones on one server may allow together, counted the same way, its
+// per-host rate limits included (planTenantRateBudget).
+const tenantRateLimitAccountEvents = 100000
 
 // rateLimitKeyProblem returns why a non-admin may not key a zone on key, or
 // "": static text and tenantRateLimitKeyPlaceholders, nothing else. Once
@@ -114,7 +152,69 @@ func rateLimitKeyProblem(key string) string {
 		rest = strings.ReplaceAll(rest, ph, "")
 	}
 	if strings.ContainsAny(rest, "{}\\") {
-		return "a rate_limit zone \"key\" may hold only fixed text and the placeholders " + strings.Join(tenantRateLimitKeyPlaceholders, ", ") + " (others can make one entry per request as large as the request)"
+		return "a rate_limit zone \"key\" may hold only fixed text and the placeholders " + strings.Join(tenantRateLimitKeyPlaceholders, ", ") + " (any other lets a client make a new entry with each request)"
+	}
+	return ""
+}
+
+// rateLimitZoneCosts adds the zones of every rate_limit handler in v (a
+// jsonRoundTrip value), at any depth, to costs: each name, with prefix put
+// before it as namespaceTenantRateLimitZones does (when prefix is not ""),
+// at the largest max_events any of its handlers gives it.
+func rateLimitZoneCosts(v any, prefix string, costs map[string]int) {
+	switch t := v.(type) {
+	case map[string]any:
+		if h, _ := t["handler"].(string); h == "rate_limit" {
+			if zones, ok := t["rate_limits"].(map[string]any); ok {
+				for name, z := range zones {
+					if prefix != "" && !strings.HasPrefix(name, prefix) {
+						name = prefix + name
+					}
+					n := 0
+					if zm, ok := z.(map[string]any); ok {
+						if f, ok := zm["max_events"].(float64); ok && f > 0 && f < math.MaxInt32 {
+							n = int(f)
+						}
+					}
+					if c, seen := costs[name]; !seen || n > c {
+						costs[name] = n
+					}
+				}
+			}
+		}
+		for _, child := range t {
+			rateLimitZoneCosts(child, prefix, costs)
+		}
+	case []any:
+		for _, child := range t {
+			rateLimitZoneCosts(child, prefix, costs)
+		}
+	}
+}
+
+// zoneCostSum is the sum of costs.
+func zoneCostSum(costs map[string]int) int {
+	n := 0
+	for _, c := range costs {
+		n += c
+	}
+	return n
+}
+
+// rateLimitRouteProblem returns why a non-admin's route (a jsonRoundTrip
+// value) has too many rate-limit zones or zones that allow too much
+// together, or "". prefix is the owner's zone prefix when it is known, so
+// names are counted as they are deployed; without it each name is counted
+// as written, which can only count more.
+func rateLimitRouteProblem(route any, prefix string) string {
+	costs := map[string]int{}
+	rateLimitZoneCosts(route, prefix, costs)
+	if len(costs) > tenantRateLimitRouteZones {
+		return fmt.Sprintf("a non-admin route may have at most %d rate_limit zones (this one has %d)", tenantRateLimitRouteZones, len(costs))
+	}
+	if sum := zoneCostSum(costs); sum > tenantRateLimitRouteEvents {
+		return fmt.Sprintf("the rate_limit zones of a non-admin route may together allow at most %s requests per window (max_events added up over its zones; these allow %s)",
+			formatThousands(tenantRateLimitRouteEvents), formatThousands(sum))
 	}
 	return ""
 }
@@ -343,4 +443,199 @@ func caddyParseDuration(s string) (time.Duration, error) {
 		inNumber = (ch >= '0' && ch <= '9') || ch == '.' || ch == '-' || ch == '+'
 	}
 	return time.ParseDuration(s)
+}
+
+// planTenantRateBudget decides, once per sync or preview (g), which rows of
+// non-admin accounts are held for the account rate-limit budget: per
+// account, the zones of all its rows on the server, counted by deployed
+// name at their largest max_events, may allow at most
+// tenantRateLimitAccountEvents requests per window together. Zones are
+// read from each row as it is deployed: a proxy host's route as built
+// (its per-host rate limit after clampTenantPerHostRateLimit, and its
+// Advanced config's handlers, as adapted for this sync), an Advanced
+// route's entries. When an account is over, its newest rows that have zones
+// are held, one at a time, until the rest fit: the newest row whose zones
+// add to the total (a row that only names zones older rows already have,
+// at no larger max_events, adds nothing and is not held); rows without
+// zones are never held. Every enabled row counts, also one held for another reason, so the
+// budget can only count more than is deployed. Held rows are not deployed
+// by any route builder (sanitizeTenantRoute, tenantSafeRawEntries) and are
+// recorded as tenant_route_skipped with this reason.
+func (s *Server) planTenantRateBudget(g *tenantGuard, proxies []models.ProxyHost, raws []models.RawRoute) {
+	if g == nil {
+		return
+	}
+	g.rbOnce.Do(func() {
+		type row struct {
+			key     string
+			created time.Time
+			rank    int
+			id      int64
+			costs   map[string]int
+		}
+		byOwner := map[int64][]row{}
+		for _, p := range proxies {
+			if !p.Enabled || len(p.DomainList()) == 0 || !s.isTenantOwner(p.OwnerID) {
+				continue
+			}
+			var adv []any
+			var overrides map[string]any
+			if strings.TrimSpace(p.AdvancedConfig) != "" {
+				h, ov, why, transient := g.syncAdaptProxyAdvanced(s, p)
+				switch {
+				case why == "":
+					adv, overrides = h, ov
+				case transient:
+					if gh, gov, ok := s.advancedGoodFor(p); ok {
+						adv, overrides = gh, gov
+					} else {
+						continue // answers 503: no zones
+					}
+				default:
+					continue // answers 503: no zones
+				}
+			}
+			route := caddy.BuildProxyRoute(s.proxyForBuild(p), adv)
+			caddy.MergeReverseProxyOverrides(route, overrides)
+			v, err := jsonRoundTrip(route)
+			if err != nil {
+				continue
+			}
+			costs := map[string]int{}
+			rateLimitZoneCosts(v, tenantRateLimitZonePrefix(p.OwnerID.Int64), costs)
+			if len(costs) > 0 {
+				byOwner[p.OwnerID.Int64] = append(byOwner[p.OwnerID.Int64], row{models.FleetResourceProxy + ":" + strconv.FormatInt(p.ID, 10), p.CreatedAt, 0, p.ID, costs})
+			}
+		}
+		for _, rr := range raws {
+			if !rr.Enabled || !s.isTenantOwner(rr.OwnerID) {
+				continue
+			}
+			v, err := jsonRoundTrip(rawRouteEntries(rr))
+			if err != nil {
+				continue
+			}
+			costs := map[string]int{}
+			rateLimitZoneCosts(v, tenantRateLimitZonePrefix(rr.OwnerID.Int64), costs)
+			if len(costs) > 0 {
+				byOwner[rr.OwnerID.Int64] = append(byOwner[rr.OwnerID.Int64], row{models.FleetResourceRawRoute + ":" + strconv.FormatInt(rr.ID, 10), rr.CreatedAt, 1, rr.ID, costs})
+			}
+		}
+		held := map[string]bool{}
+		for owner, rows := range byOwner {
+			// Oldest first: created, then proxy hosts before Advanced
+			// routes, then id.
+			sort.Slice(rows, func(i, j int) bool {
+				a, b := rows[i], rows[j]
+				if !a.created.Equal(b.created) {
+					return a.created.Before(b.created)
+				}
+				if a.rank != b.rank {
+					return a.rank < b.rank
+				}
+				return a.id < b.id
+			})
+			out := make([]bool, len(rows))
+			total := func() int {
+				all := map[string]int{}
+				for i, r := range rows {
+					if !out[i] {
+						for name, c := range r.costs {
+							all[name] = max(all[name], c)
+						}
+					}
+				}
+				return zoneCostSum(all)
+			}
+			// lowers: holding row i lowers the total (a zone of its own,
+			// or a larger max_events than the other rows give a shared
+			// name). A row that adds nothing is not held for the budget.
+			lowers := func(i int) bool {
+				for name, c := range rows[i].costs {
+					other := 0
+					for j, r := range rows {
+						if j != i && !out[j] {
+							other = max(other, r.costs[name])
+						}
+					}
+					if c > other {
+						return true
+					}
+				}
+				return false
+			}
+			for total() > tenantRateLimitAccountEvents {
+				pick := -1
+				for i := len(rows) - 1; i >= 0 && pick < 0; i-- {
+					if !out[i] && lowers(i) {
+						pick = i
+					}
+				}
+				for i := len(rows) - 1; i >= 0 && pick < 0; i-- {
+					if !out[i] { // only rows sharing names are left
+						pick = i
+					}
+				}
+				if pick < 0 {
+					break
+				}
+				out[pick] = true
+				held[rows[pick].key] = true
+				log.Printf("caddy sync: %s of owner %d held: the account's rate limits on this server would allow more than %d requests per window together", rows[pick].key, owner, tenantRateLimitAccountEvents)
+			}
+		}
+		g.rb = held
+	})
+}
+
+// rateBudgetHeld reports whether planTenantRateBudget held the row ref.
+func (g *tenantGuard) rateBudgetHeld(ref tenantRowRef) bool {
+	if g == nil || g.guardShared == nil {
+		return false
+	}
+	return g.rb[ref.kind+":"+strconv.FormatInt(ref.id, 10)]
+}
+
+// advMemo is a proxy host's Advanced config as adapted once in a sync or
+// preview, as JSON so each reader gets its own copy.
+type advMemo struct {
+	text      string
+	owner     sql.NullInt64
+	handlers  []byte
+	overrides []byte
+	why       string
+	transient bool
+}
+
+// syncAdaptProxyAdvanced is s.syncAdaptProxyAdvanced, asked once per proxy
+// host and Advanced text in this guard's sync or preview: the rate-limit
+// budget and the route builders (the HTTPS and the :80 one) read the same
+// answer.
+func (g *tenantGuard) syncAdaptProxyAdvanced(s *Server, p models.ProxyHost) (handlers []any, overrides map[string]any, why string, transient bool) {
+	if g == nil || g.guardShared == nil {
+		return s.syncAdaptProxyAdvanced(p)
+	}
+	g.advMu.Lock()
+	m, ok := g.adv[p.ID]
+	g.advMu.Unlock()
+	if !ok || m.text != p.AdvancedConfig || m.owner != p.OwnerID {
+		h, ov, w, tr := s.syncAdaptProxyAdvanced(p)
+		m = advMemo{text: p.AdvancedConfig, owner: p.OwnerID, why: w, transient: tr}
+		var err1, err2 error
+		m.handlers, err1 = json.Marshal(h)
+		m.overrides, err2 = json.Marshal(ov)
+		if err1 != nil || err2 != nil {
+			return h, ov, w, tr
+		}
+		g.advMu.Lock()
+		if g.adv == nil {
+			g.adv = map[int64]advMemo{}
+		}
+		g.adv[p.ID] = m
+		g.advMu.Unlock()
+	}
+	if json.Unmarshal(m.handlers, &handlers) != nil || json.Unmarshal(m.overrides, &overrides) != nil {
+		return s.syncAdaptProxyAdvanced(p)
+	}
+	return handlers, overrides, m.why, m.transient
 }

@@ -248,6 +248,15 @@ func (s *Server) tenantRouteViolationG(g *tenantGuard, route any) string {
 		}
 	}
 	walk(route)
+	// T-1088 round 3: how many zones the route has, and how much they
+	// hold together.
+	if reason == "" {
+		prefix := ""
+		if g != nil && g.owner != 0 {
+			prefix = tenantRateLimitZonePrefix(g.owner)
+		}
+		reason = rateLimitRouteProblem(route, prefix)
+	}
 	return reason
 }
 
@@ -875,6 +884,13 @@ type tenantRowRef struct {
 // real sync (g.notes) the outcome is noted in the Activity Log when it
 // changes (noteTenantRouteState); a preview notes nothing.
 func (s *Server) sanitizeTenantRoute(g *tenantGuard, ref tenantRowRef, route any) (any, bool) {
+	// T-1088 round 3: a row held for its account's rate-limit budget.
+	if g.rateBudgetHeld(ref) {
+		if g.notes {
+			s.noteTenantRouteState(ref, tenantStateRateBudget)
+		}
+		return nil, false
+	}
 	out, ok, state, judged := s.sanitizeTenantRouteState(g, ref.owner, ref.what, route)
 	if judged && g.notes {
 		s.noteTenantRouteState(ref, state)
@@ -885,6 +901,11 @@ func (s *Server) sanitizeTenantRoute(g *tenantGuard, ref tenantRowRef, route any
 // tenantStateSkipped is the noteTenantRouteState state of a row that is not
 // deployed (or, for an Advanced route, not all of its routes are).
 const tenantStateSkipped = "skipped"
+
+// tenantStateRateBudget is the noteTenantRouteState state of a row held for
+// its account's rate-limit budget (planTenantRateBudget, T-1088): not
+// deployed, with that reason, which saving the row would not show.
+const tenantStateRateBudget = "skipped: rate-limit budget"
 
 // sanitizeTenantRouteState is sanitizeTenantRoute without the note: state is
 // "" (deployed as stored), tenantStateSkipped, or what was left out;
@@ -990,6 +1011,9 @@ func (s *Server) noteTenantRouteState(ref tenantRowRef, state string) {
 	case state == tenantStateSkipped:
 		_ = models.LogActivity(s.DB, sid, "system", "tenant_route_skipped", target,
 			ref.what+": not deployed, it breaks a rule for non-admin accounts (saving it shows which)", false)
+	case state == tenantStateRateBudget:
+		_ = models.LogActivity(s.DB, sid, "system", "tenant_route_skipped", target,
+			ref.what+": not deployed: with it, the rate limits of this account's rows on this server would together allow more than "+formatThousands(tenantRateLimitAccountEvents)+" requests per window, the limit for a non-admin account (its newest rows are left out first). Lower or remove rate limits to deploy it again.", false)
 	case state != "":
 		_ = models.LogActivity(s.DB, sid, "system", "tenant_route_altered", target,
 			ref.what+": deployed without settings non-admin accounts may not use ("+state+"; saving it shows which)", false)

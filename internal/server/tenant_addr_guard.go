@@ -157,6 +157,14 @@ type guardShared struct {
 	// la is the sync's Upstream Local Address lookups (T-1018).
 	laOnce sync.Once
 	la     *localAddrSync
+	// rb is the rows held for the account rate-limit budget, kind:id
+	// (planTenantRateBudget, T-1088).
+	rbOnce sync.Once
+	rb     map[string]bool
+	// adv is each proxy host's Advanced config as adapted in this sync or
+	// preview, so the budget and the route builders read one answer.
+	advMu sync.Mutex
+	adv   map[int64]advMemo
 }
 
 // guardLookup is a guard's lookup of one name: the shared lookup and when

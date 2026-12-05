@@ -457,6 +457,7 @@ func (s *Server) validateProposedConfig(serverID int64, proxies []models.ProxyHo
 		// One guard for the preview; a preview notes nothing in the Activity Log
 		// (T-1004 review round 3).
 		tg := s.newTenantGuard(false)
+		s.planTenantRateBudget(tg, proxies, raws) // T-1088 round 3, as a sync
 		previewRoutes := append(s.buildMergedRoutesG(tg, proxies, redirs, httpsRawRoutes(raws)), buildManagedCertificateRoutes(certs, s.fallbackRoute()["handle"].([]any))...)
 		previewRoutes = sortRoutesBySpecificity(previewRoutes) // v2.61.3 (issue #129): wildcard certificate routes after exact hosts
 		previewRoutes = s.withFallbackRoute(previewRoutes)     // v2.59.4 (issue #123)
@@ -1421,6 +1422,8 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool, iso *
 	// T-1044 item 3: an isolation pass's trials and final run reuse the
 	// first run's guard, so their lookups are not repeated.
 	tg := iso.guardFor(s)
+	// T-1088 round 3: the account rate-limit budget, over every row.
+	s.planTenantRateBudget(tg, proxies, raws)
 	s.startFollowUpGuard(serverID, tg)
 	// Rows deployed unverified get one follow-up sync (round 6).
 	defer func() {
