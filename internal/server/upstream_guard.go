@@ -198,6 +198,11 @@ func (s *Server) validateProxyUpstreamsForUser(cu *models.User, p *models.ProxyH
 	if cu != nil && cu.Role == models.RoleAdmin {
 		return ""
 	}
+	// T-1088 round 2: the per-host rate limit's size, with its own message
+	// (the route check below would refuse it as a zone).
+	if msg := tenantPerHostRateLimitProblem(p); msg != "" {
+		return msg
+	}
 	if msg := s.certificateRefusal(cu, p.CertificateID); msg != "" { // v2.57.1
 		return msg
 	}

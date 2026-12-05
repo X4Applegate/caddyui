@@ -1062,6 +1062,10 @@ func (s *Server) apiPreviewProxyHost(w http.ResponseWriter, r *http.Request) {
 	}
 	previewProxy.ForwardProxyURL = redactPreviewURL(previewProxy.ForwardProxyURL)
 	previewProxy.ForwardAuthURL = redactPreviewURL(previewProxy.ForwardAuthURL)
+	if s.DB != nil && !isAdminUser(s.currentUser(r)) {
+		// T-1088 round 2: as a non-admin's host is deployed.
+		previewProxy = clampTenantPerHostRateLimit(previewProxy)
+	}
 	route := caddy.BuildProxyRoute(previewProxy, previewHandlers)
 	caddy.MergeReverseProxyOverrides(route, previewOverrides)
 	route = redactProxyRoutePreview(route).(map[string]any)

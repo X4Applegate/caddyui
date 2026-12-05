@@ -168,15 +168,10 @@ func (s *Server) tenantRouteViolationG(g *tenantGuard, route any) string {
 					}
 				}
 			}
-			// T-1088 (defence in depth): an "expression" anywhere in the
-			// route gets the CEL check, not only in a matcher set of one
-			// of those fields, so a field the list misses (a plugin's,
-			// a later Caddy's) still cannot read the server with ph()
-			// or file().
-			if why := anyExpressionProblem(t["expression"]); why != "" {
-				reason = why
-				return
-			}
+			// T-1088 (defence in depth): an "expression" anywhere else in
+			// the route gets the CEL check too, except where Caddy reads
+			// the key as data; tenantJSONKeyProblem, above, does that
+			// (tenantKeyCheck knows which objects are data maps).
 			if h, _ := t["handler"].(string); h != "" {
 				if why, ok := forbiddenTenantHandlers[h]; ok {
 					reason = fmt.Sprintf("the %q handler %s and is admin-only", h, why)
@@ -204,6 +199,14 @@ func (s *Server) tenantRouteViolationG(g *tenantGuard, route any) string {
 				// the server (tenant_rate_limit_guard.go).
 				if h == "rate_limit" {
 					reason = rateLimitTenantProblem(t)
+					if reason != "" {
+						return
+					}
+				}
+				// T-1088 round 2: the variable client_ip, which a zone
+				// may be keyed on.
+				if h == "vars" {
+					reason = tenantVarsProblem(t)
 					if reason != "" {
 						return
 					}

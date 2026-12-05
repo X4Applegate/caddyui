@@ -56,13 +56,13 @@ func matcherSetsFileProblem(v any) string {
 	return ""
 }
 
-// anyExpressionProblem is the CEL check of an "expression" value found at
-// any depth of a non-admin's route (T-1088, defence in depth): a string, or
-// an object whose "expr" is a string, as Caddy's expression matcher takes
-// it. Any other value is left alone here: an "expression" key outside a
-// matcher set can be data (a header or query parameter of that name, whose
-// value is a list), and in a matcher set matcherSetsFileProblem refuses a
-// value it cannot read.
+// anyExpressionProblem is the CEL check of the value of a field named
+// "expression" at any depth of a non-admin's route (T-1088, defence in
+// depth; tenantKeyCheck.expression calls it for field names only, not for
+// the keys of data maps): a string, or an object whose "expr" is a string,
+// as Caddy's expression matcher takes it. Any other value is left alone
+// here; in a matcher set matcherSetsFileProblem refuses a value it cannot
+// read.
 func anyExpressionProblem(v any) string {
 	var expr string
 	switch t := v.(type) {
