@@ -877,7 +877,7 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 			transport["write_buffer_size"] = p.UpstreamWriteBufferSizeKB * 1024
 		}
 		// v2.9.94: upstream_local_addr — bind this local IP for upstream connections.
-		if localAddrOK(p.UpstreamLocalAddr) { // T-1010
+		if LocalAddrOK(p.UpstreamLocalAddr) { // T-1010
 			transport["local_address"] = p.UpstreamLocalAddr
 		}
 		reverseProxy["transport"] = transport
