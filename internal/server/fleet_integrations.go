@@ -605,6 +605,7 @@ func applyClientIPSettings(cfg map[string]any, db *sql.DB) {
 		}
 	}
 
+	strict := len(ranges) > 0 && clientIPHeadersReadXFF(headers)
 	for _, name := range []string{"srv0", "caddyui_http"} {
 		srv, ok := servers[name].(map[string]any)
 		if !ok {
@@ -620,7 +621,43 @@ func applyClientIPSettings(cfg map[string]any, db *sql.DB) {
 		} else {
 			delete(srv, "client_ip_headers")
 		}
+		if strict {
+			srv["trusted_proxies_strict"] = 1
+		} else {
+			delete(srv, "trusted_proxies_strict")
+		}
 	}
+}
+
+// clientIPHeadersReadXFF reports whether Caddy reads X-Forwarded-For for
+// the client IP with these client IP headers (canonical names): when it is
+// one of them, or when there are none (Caddy's default is X-Forwarded-For).
+//
+// T-1093: without trusted_proxies_strict, Caddy v2.11.9 takes the LEFTMOST
+// address of X-Forwarded-For (caddyhttp/server.go trustedRealClientIP),
+// which is the one the client wrote: a proxy appends the address it saw to
+// whatever the client sent. So {http.vars.client_ip} — the key of the
+// per-host rate limit, the address the client_ip matcher of IP allow and
+// block lists checks, and the client IP in access logs — was the client's
+// to choose. With trusted_proxies_strict, Caddy reads each header from the
+// right and takes the first address that is not a trusted proxy
+// (strictUntrustedClientIp): the one the nearest trusted proxy appended.
+// The headers are still read in their order, one at a time: with
+// "CF-Connecting-IP, X-Forwarded-For", a request that has CF-Connecting-IP
+// gets its address, as before. A single-address header such as
+// CF-Connecting-IP or X-Real-IP is unchanged by strict mode unless its
+// address is itself a trusted proxy, so strict mode is set only when
+// X-Forwarded-For is read.
+func clientIPHeadersReadXFF(headers []any) bool {
+	if len(headers) == 0 {
+		return true
+	}
+	for _, h := range headers {
+		if h == "X-Forwarded-For" {
+			return true
+		}
+	}
+	return false
 }
 
 func applyFleetAccessLog(cfg map[string]any, access fleetAccessLogConfig, analyticsEnabled bool, serverID int64) {
