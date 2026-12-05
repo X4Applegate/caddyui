@@ -70,30 +70,35 @@ func TestAnalyticsNetFilterKeepsTenantScope(t *testing.T) {
 }
 
 // T-1024: with LAN or WAN picked, totals come from raw events, so a window
-// longer than raw-event retention gets a hint next to the toggle.
+// longer than raw-event retention gets a hint next to the toggle. Only the
+// all-servers view reads the rollup for All; a server-scoped view reads raw
+// events for All too, so it gets no hint.
 func TestAnalyticsNetFilterRetentionHint(t *testing.T) {
 	f := newScopeFixture(t)
 	s := &Server{DB: f.db}
 	cases := []struct {
 		retention string
+		serverID  int64
 		net       string
 		window    time.Duration
 		want      int
 	}{
-		{"", "lan", 30 * 24 * time.Hour, 0},  // default 30 d: 30 d window fits
-		{"7", "", 30 * 24 * time.Hour, 0},    // All uses the rollup
-		{"7", "lan", 7 * 24 * time.Hour, 0},  // equal fits
-		{"7", "wan", 30 * 24 * time.Hour, 7}, // longer: hint
-		{"3", "lan", 7 * 24 * time.Hour, 3},  // overview (7 d)
-		{"0", "lan", 30 * 24 * time.Hour, 0}, // keep forever
+		{"", 0, "lan", 30 * 24 * time.Hour, 0},  // default 30 d: 30 d window fits
+		{"7", 0, "", 30 * 24 * time.Hour, 0},    // All uses the rollup
+		{"7", 0, "lan", 7 * 24 * time.Hour, 0},  // equal fits
+		{"7", 0, "wan", 30 * 24 * time.Hour, 7}, // longer: hint
+		{"3", 0, "lan", 7 * 24 * time.Hour, 3},  // overview (7 d)
+		{"0", 0, "lan", 30 * 24 * time.Hour, 0}, // keep forever
+		{"7", 1, "wan", 30 * 24 * time.Hour, 0}, // one server: All is raw too
+		{"3", 2, "lan", 7 * 24 * time.Hour, 0},  // one server: All is raw too
 	}
 	for _, c := range cases {
 		if err := models.SetSetting(f.db, settingAnalyticsRetentionDays, c.retention); err != nil {
 			t.Fatal(err)
 		}
-		got := netRetentionHintDays(s, netclass.ParseFilter(c.net), c.window)
+		got := netRetentionHintDays(s, c.serverID, netclass.ParseFilter(c.net), c.window)
 		if got != c.want {
-			t.Errorf("retention %q net %q window %s: got %d, want %d", c.retention, c.net, c.window, got, c.want)
+			t.Errorf("retention %q server %d net %q window %s: got %d, want %d", c.retention, c.serverID, c.net, c.window, got, c.want)
 		}
 	}
 
@@ -106,6 +111,8 @@ func TestAnalyticsNetFilterRetentionHint(t *testing.T) {
 	}{
 		{"/analytics?server=all&net=lan", true},
 		{"/analytics?server=all&net=all", false},
+		{"/analytics?net=lan", false},          // bare page defaults to server 1
+		{"/analytics?server=1&net=lan", false}, // one server: All is raw too
 		{"/analytics/requests?window=24h&server=all&net=lan", false},
 	} {
 		body := f.get(t, f.admin, c.path)
@@ -134,5 +141,10 @@ func TestAnalyticsNetFilterRetentionHint(t *testing.T) {
 	}
 	if body := hostPage("window=1d&server=all&net=wan"); strings.Contains(body, `id="net-retention-hint"`) {
 		t.Errorf("host page 1d WAN: hint shown")
+	}
+	for _, q := range []string{"window=30d&net=wan", "window=30d&server=1&net=wan"} {
+		if body := hostPage(q); strings.Contains(body, `id="net-retention-hint"`) {
+			t.Errorf("host page %s (one server): hint shown", q)
+		}
 	}
 }
