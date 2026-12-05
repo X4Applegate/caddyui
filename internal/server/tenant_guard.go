@@ -70,7 +70,10 @@ func containsDangerousPlaceholder(s string) bool { return dangerousPlaceholderRe
 // not expand is refused too, which costs nothing.
 var bodyPlaceholderRe = regexp.MustCompile(`(?i)\{\s*http\.(?:request|response)\.body`)
 
-const tenantBodyPlaceholderReason = "the {http.request.body} and {http.response.body} placeholders copy a whole request or response body into the Caddy server's memory and are admin-only"
+// tenantBodyPlaceholderReason names log_append's response-body value
+// without braces: it is not a placeholder Caddy's replacer knows (T-1090's
+// placeholder test scans string literals).
+const tenantBodyPlaceholderReason = "the {http.request.body} and {http.request.body_base64} placeholders, and log_append's http.response.body values, copy a whole request or response body into the Caddy server's memory and are admin-only"
 
 func containsBodyPlaceholder(s string) bool { return bodyPlaceholderRe.MatchString(s) }
 
