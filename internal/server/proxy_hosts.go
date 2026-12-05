@@ -571,6 +571,7 @@ func (s *Server) bulkDeleteProxyHosts(w http.ResponseWriter, r *http.Request) {
 			log.Printf("bulk-delete proxy host %d: %v", id, err)
 			continue
 		}
+		s.forgetLocalAddr(id) // T-1018
 		deleted++
 		notes = append(notes, note)
 		_ = models.LogActivity(s.DB, sid, cu.Email, "proxy_host_delete", "id", strconv.FormatInt(id, 10), true)
@@ -2493,6 +2494,7 @@ func (s *Server) deleteProxyHost(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	s.forgetLocalAddr(id) // T-1018
 	_ = models.LogActivity(s.DB, s.currentServerID(r), s.currentUserEmail(r), "proxy_delete", fmt.Sprintf("proxy:%d", id), "", true)
 	forceTLS := old != nil && old.CertificateID != 0
 	s.trySyncCaddyAfterDelete(s.currentServerID(r), forceTLS)

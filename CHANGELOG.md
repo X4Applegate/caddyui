@@ -7,6 +7,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+### Fixed
+- **Upstream Local Address with a host name no longer breaks the whole server config.** Caddy looks the name up when it loads the config and refuses all of it if the lookup fails. CaddyUI now looks the name up again at each sync, on the CaddyUI host: once per name, all names in parallel, 2 s per lookup and 4 s for the whole batch, administrators' names first and at most 8 names per non-admin owner per sync (a name over that limit or past the deadline counts as not resolving). If it does not resolve, that proxy host is deployed without the setting, so its upstream connections use the default source address, and the Activity Log gets one `local_address_skipped` entry. When the name resolves again the setting is deployed and a `local_address_restored` entry is written. IP addresses are not affected. A `restored` entry is written only when the name resolves again, not when the field is edited or the host disabled. Known limits: with more than about 30 slow or unresolvable names in one sync, later names can miss the 4 s deadline and are left out for that sync; a `local_address` set through a host's Advanced config is not checked, and a name that resolves on the CaddyUI host but not on a remote Caddy server is not caught.
+
 ## [2.69.2] - 2026-12-04 - P-256 CA warning for ACME and auto-managed hosts
 
 Patch release: CaddyUI only. `applegater/caddyui-caddy` is unchanged; keep v2.69.0.

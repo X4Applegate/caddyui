@@ -316,3 +316,21 @@ func JoinRouteValueProblems(pr []RouteValueProblem) (labels, values string) {
 	}
 	return strings.Join(l, ", "), strings.Join(v, `", "`)
 }
+
+// LocalAddrHostName returns the DNS name in an Upstream Local Address that
+// Caddy will look up when it loads the config, or "" when the value holds an
+// IP literal or is not a shape the route builder emits (T-1018).
+func LocalAddrHostName(s string) string {
+	host, ok := localAddrParts(s)
+	if !ok {
+		return ""
+	}
+	return host
+}
+
+// ResolveLocalAddrHost looks up a local-address host name the way the save
+// check does (2 s timeout, on the CaddyUI host) (T-1018).
+func ResolveLocalAddrHost(host string) error {
+	_, err := lookupHost(host)
+	return err
+}
