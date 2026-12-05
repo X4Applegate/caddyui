@@ -1990,6 +1990,12 @@ func (s *Server) validateRedirectionForUser(cu *models.User, rh *models.Redirect
 			return fmt.Sprintf("Domain %q is not a plain hostname — ports, schemes, paths and special characters are not allowed for non-admin accounts.", d)
 		}
 	}
+	// T-1043: a name Caddy's host matcher refuses (an xn-- label that does
+	// not decode, or one name written twice) makes Caddy refuse every
+	// row on the server.
+	if why := domainListProblem(rh.DomainList()); why != "" {
+		return "Not allowed for a non-admin account: " + why + "."
+	}
 	return s.validateTenantRouteG(s.newSaveGuard(userID(cu)), caddy.BuildRedirectRoute(*rh))
 }
 
@@ -2056,8 +2062,10 @@ func (s *Server) certificateRefusal(cu *models.User, certID int64) string {
 // placeholder. CaddyUI's own probes (health monitor, app monitor, post-sync
 // expectations, certificate probe) build their URLs from the first domain, so
 // "10.8.0.2:2019" as a domain turned the probes into requests to an arbitrary
-// internal address.
-var tenantHostnameRe = regexp.MustCompile(`(?i)^(?:\*\.)?(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
+// internal address. The classes are spelled out in ASCII: with (?i), Go's
+// case folding also matched U+212A (Kelvin sign, folds to "k") and U+017F
+// (long s, folds to "s"), which Caddy serves as xn-- names (T-1043).
+var tenantHostnameRe = regexp.MustCompile(`^(?:\*\.)?(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)*[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$`)
 
 // tenantMonitorPathRe limits a custom health-check path to URL path characters.
 var tenantMonitorPathRe = regexp.MustCompile(`^/[A-Za-z0-9._~!$&'()*+,;=:@%/?-]*$`)
@@ -2071,6 +2079,10 @@ func (s *Server) tenantProbeViolation(p *models.ProxyHost) string {
 // tenantProbeViolationG is tenantProbeViolation within one save's guard.
 // CaddyUI's probes connect to a domain on ports 443 and 80.
 func (s *Server) tenantProbeViolationG(g *tenantGuard, p *models.ProxyHost) string {
+	// T-1043: see validateRedirectionForUser.
+	if why := domainListProblem(p.DomainList()); why != "" {
+		return "Not allowed for a non-admin account: " + why + "."
+	}
 	for _, d := range p.DomainList() {
 		if !tenantHostnameRe.MatchString(d) {
 			return fmt.Sprintf("Domain %q is not a plain hostname — ports, paths and special characters are not allowed for non-admin accounts.", d)

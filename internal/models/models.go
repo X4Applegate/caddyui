@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"golang.org/x/net/idna"
 )
 
 // BasicAuthUser is a single HTTP basic-auth credential stored per proxy host.
@@ -979,6 +981,26 @@ func NormalizeHostname(value string) string {
 		value = strings.TrimSuffix(value, "]")
 	}
 	return strings.TrimSuffix(strings.ToLower(strings.TrimSpace(value)), ".")
+}
+
+// ClaimHostname is the name a proxy host's or redirect's domain is served
+// as: NormalizeHostname (the form the route builders put in the host
+// matcher), converted the way Caddy's host matcher converts it when the
+// config loads (idna.ToASCII, the lenient Punycode profile, as in Caddy
+// v2.11.9), and lower-cased the way Caddy compares it with a request's
+// host. So "Bücher.Example." and "xn--bcher-kva.example" are one name.
+// The last ToLower changes nothing for NormalizeHostname's already
+// lower-cased input (ToASCII keeps the case of ASCII letters and encodes
+// the rest in lower case); it is kept so the result is Caddy's comparison
+// key, lower(ToASCII(x)), whatever NormalizeHostname returns. A name
+// ToASCII refuses ("xn--zz.example") keeps its NormalizeHostname form;
+// Caddy refuses such a name when the config loads.
+func ClaimHostname(value string) string {
+	value = NormalizeHostname(value)
+	if ascii, err := idna.ToASCII(value); err == nil {
+		return strings.ToLower(ascii)
+	}
+	return value
 }
 
 func NormalizeHostnames(values []string) []string {
@@ -4397,7 +4419,10 @@ func SetSetting(db *sql.DB, key, value string) error {
 // redirects share no ID space (separate tables), so a single excludeID would
 // be ambiguous, hence the split.
 //
-// Matching is case-insensitive and trim-tolerant. Admin view is forced
+// Names are compared in their ClaimHostname form, as Caddy serves them:
+// case, a trailing dot and a port are ignored, and a Unicode name equals
+// its punycode spelling ("bücher.example" is "xn--bcher-kva.example").
+// Admin view is forced
 // (isAdmin=true) so the check is global across all owners — a hostname claimed
 // by user A's proxy still conflicts with user B trying to create the same
 // proxy, since Caddy resolves routes by hostname not by owner.
@@ -4420,7 +4445,7 @@ func DomainsConflict(db *sql.DB, serverID int64, domains []string, excludeProxyI
 			continue
 		}
 		for _, d := range h.DomainList() {
-			existing[strings.TrimSuffix(strings.ToLower(strings.TrimSpace(d)), ".")] = struct{}{}
+			existing[ClaimHostname(d)] = struct{}{}
 		}
 	}
 	for _, r := range redirs {
@@ -4428,11 +4453,11 @@ func DomainsConflict(db *sql.DB, serverID int64, domains []string, excludeProxyI
 			continue
 		}
 		for _, d := range r.DomainList() {
-			existing[strings.TrimSuffix(strings.ToLower(strings.TrimSpace(d)), ".")] = struct{}{}
+			existing[ClaimHostname(d)] = struct{}{}
 		}
 	}
 	for _, d := range domains {
-		key := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(d)), ".")
+		key := ClaimHostname(d)
 		if key == "" {
 			continue
 		}

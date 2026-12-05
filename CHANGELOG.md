@@ -9,11 +9,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ### Security
 
-- Host-name ownership checks now compare internationalised (Unicode) names in their punycode form, as Caddy does. `bücher.example` and `xn--bcher-kva.example` count as the same name, so one account cannot take a site that another account already uses by writing it the other way.
+- **Host-name checks now compare internationalised (Unicode) names in their punycode form, as Caddy does.** `bücher.example` and `xn--bcher-kva.example` count as the same name, so one account cannot take a site that another account already uses by writing it the other way. This applies to the ownership checks for non-admin accounts and to the "domain already in use" check for proxy hosts and redirects, for every account. **Upgrade note:** rows stored before this release can still use the two spellings of one name. At each sync, a non-admin's proxy host or redirect that uses the other spelling of another account's proxy host or redirect is now held: it is not deployed and stays in the database unchanged, and the Activity Log records it as `host_claim_held`, like other held rows. An administrator's row always keeps the name. Between two non-admin accounts, the older row keeps it. An Advanced route claims the name Caddy actually serves for each host value as written (`BÜCHER.example` is served as `xn--bcher-2pa.example`) as well as its lower-cased form.
+- **A non-admin account can no longer stop every config push with a malformed internationalised name.** Caddy refuses the whole HTTP configuration when a host name has an `xn--` label that does not decode (`xn--zz.example.com`, `xn---abc.example`), or when one host matcher lists the same name twice (`a.example` and `A.example`). Such names are now refused when a non-admin account saves a proxy host, redirect or Advanced route. Rows already stored with one are held at sync and recorded as `host_claim_held`. Non-admin host names must also be plain ASCII now. Before, the name check also accepted `ſ` (U+017F) and the Kelvin sign `K` (U+212A) in place of `s` and `k`, and Caddy serves those names as different `xn--` names.
+
+### Fixed
+
+- The "domain already in use" check for proxy hosts and redirects now ignores a port. `example.com:8443` and `example.com` are one site, because the route sent to Caddy drops the port. The 2.68.18 notes said this check ignored a port, but only the non-admin ownership check did.
 
 ### Notes
 
-- Fleet copies whose source host was deleted before the upgrade to 2.68.x stay owned by the administrator. They are not visible to tenants. If one belongs to a tenant, an administrator can reassign it under the host's owner setting.
+- Fleet copies whose source host was deleted before the upgrade to 2.68.18 stay owned by the administrator. They are not visible to tenants. If one belongs to a tenant, an administrator can reassign it under the host's owner setting.
 
 ## [2.69.3] - 2026-12-05 - Upstream Local Address host names checked at every sync
 
