@@ -543,17 +543,19 @@ func (l *localAddrSync) prefetchRaws(raws []models.RawRoute) {
 
 // checkRawEntries leaves out of an Advanced route's entries (the route
 // objects rawRouteEntries returns) each local_address Caddy would refuse
-// (T-1081), each on its own, and notes the route's outcome. An entry that
-// loses a value is replaced by a copy (caddy.WithoutLocalAddrs); entries
-// is not changed.
-func (l *localAddrSync) checkRawEntries(rr *models.RawRoute, entries []any) []any {
-	var o localAddrOutcome
+// (T-1081), each on its own, and returns each entry's outcome (outs[i]).
+// An entry that loses a value is replaced by a copy
+// (caddy.WithoutLocalAddrs); entries is not changed. Nothing is noted
+// here: the caller notes the entries it deploys (noteRawEntries).
+func (l *localAddrSync) checkRawEntries(rr *models.RawRoute, entries []any) (out []any, outs []localAddrOutcome) {
 	out, copied := entries, false
+	outs = make([]localAddrOutcome, len(entries))
 	for i, e := range entries {
 		route, ok := e.(map[string]any)
 		if !ok {
 			continue
 		}
+		o := &outs[i]
 		refs := caddy.LocalAddrRefs(route)
 		drop := make([]bool, len(refs))
 		dropAny := false
@@ -580,7 +582,38 @@ func (l *localAddrSync) checkRawEntries(rr *models.RawRoute, entries []any) []an
 			out[i] = caddy.WithoutLocalAddrs(route, drop)
 		}
 	}
-	l.noteRaw(rr, o)
+	return out, outs
+}
+
+// noteRawEntries notes an Advanced route's local-address outcome from the
+// entries that are deployed (deployed[i]; round 2): a value in an entry
+// the tenant rules then refuse is not deployed either way, so it is not
+// noted. With no entry deployed, nothing is noted and the route keeps its
+// state, as a host answering 503 does (T-1085).
+func (l *localAddrSync) noteRawEntries(rr *models.RawRoute, outs []localAddrOutcome, deployed []bool) {
+	var o localAddrOutcome
+	some := false
+	for i := range outs {
+		if i < len(deployed) && deployed[i] {
+			some = true
+			o.dropped = append(o.dropped, outs[i].dropped...)
+			o.deployed = append(o.deployed, outs[i].deployed...)
+		}
+	}
+	if some {
+		l.noteRaw(rr, o)
+	}
+}
+
+// checkAdminRawEntries is checkRawEntries for an administrator's route,
+// whose entries are all deployed, noted.
+func (l *localAddrSync) checkAdminRawEntries(rr *models.RawRoute, entries []any) []any {
+	out, outs := l.checkRawEntries(rr, entries)
+	all := make([]bool, len(outs))
+	for i := range all {
+		all[i] = true
+	}
+	l.noteRawEntries(rr, outs, all)
 	return out
 }
 

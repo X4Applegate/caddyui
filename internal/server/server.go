@@ -5827,10 +5827,11 @@ func applyPlainHTTPServer(cfg map[string]any, routes []any) {
 // tenant_guard.go applied to each entry (v2.57.1).
 //
 // T-1081: each local_address Caddy would refuse is left out of the entries
-// first (localAddrSync.checkRawEntries), for every owner.
+// first (localAddrSync.checkRawEntries), for every owner, and the route's
+// outcome is noted from the entries that are deployed.
 func (s *Server) tenantSafeRawEntries(g *tenantGuard, rr models.RawRoute) []any {
 	if !s.isTenantOwner(rr.OwnerID) {
-		return s.localAddrsFor(g).checkRawEntries(&rr, rawRouteEntries(rr))
+		return s.localAddrsFor(g).checkAdminRawEntries(&rr, rawRouteEntries(rr))
 	}
 	// Issue #184 round 8: a route whose Caddyfile breaks the tenant text
 	// rules is not deployed. Its stored JSON was adapted from that text, so
@@ -5871,11 +5872,13 @@ func (s *Server) tenantSafeRawEntries(g *tenantGuard, rr models.RawRoute) []any 
 		s.noteTenantRouteStateIf(g, ref, tenantStateSkipped)
 		return nil
 	}
-	entries = s.localAddrsFor(g).checkRawEntries(&rr, entries)
+	localAddrs := s.localAddrsFor(g)
+	entries, laOuts := localAddrs.checkRawEntries(&rr, entries)
 	out := make([]any, 0, len(entries))
+	deployed := make([]bool, len(entries))
 	// One note for the row, whatever happened to each of its routes.
 	state, skipped := []string{}, false
-	for _, e := range entries {
+	for i, e := range entries {
 		safe, ok, st, _ := s.sanitizeTenantRouteState(g, rr.OwnerID, ref.what, e)
 		switch {
 		case !ok:
@@ -5885,8 +5888,11 @@ func (s *Server) tenantSafeRawEntries(g *tenantGuard, rr models.RawRoute) []any 
 		}
 		if ok {
 			out = append(out, safe)
+			deployed[i] = true
 		}
 	}
+	// Round 2: local_address notes only for the entries deployed.
+	localAddrs.noteRawEntries(&rr, laOuts, deployed)
 	if skipped {
 		s.noteTenantRouteStateIf(g, ref, tenantStateSkipped)
 	} else {

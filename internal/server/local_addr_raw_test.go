@@ -334,3 +334,33 @@ func TestRawRouteLocalAddrRefusedAtSave(t *testing.T) {
 		t.Fatalf("admin with %d names refused: %q", len(many), msg)
 	}
 }
+
+// Round 2: an Advanced route's local_address is noted only for the parts
+// of the route that are deployed. A part the non-admin rules refuse is
+// recorded as tenant_route_skipped only, and a route none of whose parts
+// is deployed keeps its local-address state.
+func TestRawRouteLocalAddrNotedOnlyForDeployedEntries(t *testing.T) {
+	f := newLAAdv(t)
+	refusedEntry := func(host, name string) string {
+		return `{"match":[{"host":["` + host + `"]}],"handle":[{"handler":"file_server"},{"handler":"reverse_proxy","upstreams":[{"dial":"10.0.0.7:80"}],"transport":{"protocol":"http","local_address":"` + name + `"}}],"terminal":true}`
+	}
+	refused := f.raw(f.tenant, "refused", refusedEntry("r.example.test", "nx-refused.test"), nil)
+	partial := f.raw(f.tenant, "partial", "["+refusedEntry("p1.example.test", "nx-p1.test")+","+rawProxy("p2.example.test", `{"protocol":"http","local_address":"nx-p2.test"}`)+"]", nil)
+	out := f.buildRaw(nil, refused, partial)
+	if strings.Contains(out, "r.example.test") || strings.Contains(out, "p1.example.test") || !strings.Contains(out, `"p2.example.test"`) {
+		t.Fatalf("fixture: refused parts deployed or the good part not: %s", out)
+	}
+	want := []string{`advanced route partial: deployed without local_address "nx-p2.test", the host name does not resolve; its upstream connections use the default source address`}
+	if got := f.notes("local_address_skipped"); strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("skipped notes:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if n := len(f.notes("tenant_route_skipped")); n != 2 {
+		t.Fatalf("tenant_route_skipped notes = %d, want 2", n)
+	}
+	f.s.localAddrMu.Lock()
+	_, kept := f.s.localAddrRawDropped[refused.ID]
+	f.s.localAddrMu.Unlock()
+	if kept {
+		t.Fatal("state recorded for a route not deployed")
+	}
+}
