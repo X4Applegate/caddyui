@@ -316,8 +316,13 @@ func TestGuardedDenyCIDRsIncludeAdminEndpoints(t *testing.T) {
 	if _, err := models.CreateCaddyServer(f.conn, &models.CaddyServer{Name: "Mapped", AdminURL: "http://[::ffff:10.8.0.4]:2019", Type: models.CaddyServerTypeManaged}); err != nil {
 		t.Fatal(err)
 	}
+	// T-1004 reconcile: a public admin address (in the deny set for its
+	// admin port only) is denied at dial time too.
+	if _, err := models.CreateCaddyServer(f.conn, &models.CaddyServer{Name: "Public", AdminURL: "http://203.0.113.9:2019", Type: models.CaddyServerTypeManaged}); err != nil {
+		t.Fatal(err)
+	}
 	got := strings.Join(f.s.guardedDenyCIDRs(), ",")
-	for _, want := range []string{"10.8.0.3", "10.8.0.4", "127.0.0.1"} { // the fake's own admin URL is 127.0.0.1
+	for _, want := range []string{"10.8.0.3", "10.8.0.4", "127.0.0.1", "203.0.113.9"} { // the fake's own admin URL is 127.0.0.1
 		if !strings.Contains(got, want) {
 			t.Errorf("deny_cidrs %q lacks %s", got, want)
 		}
@@ -396,10 +401,13 @@ func TestSyncFallsBackWhenTheGuardedModuleDisappears(t *testing.T) {
 	}
 }
 
-// The /load refusal wins over a probe that still says "present" (an /adapt
-// answered by something other than the Caddy that loads, for example): the
-// retry must use the plain transport, or it fails the same way.
-func TestSyncFallbackTrustsTheRefusedLoadOverTheProbe(t *testing.T) {
+// T-0976 review round 2 (F1): the probe decides, not the /load error. A
+// load refused with text naming the module while CaddyUI's own probe still
+// says "present" is the route's text echoed back (or another failure):
+// the original error stands — no pin to "absent", no plain-transport
+// retry. (Replaces TestSyncFallbackTrustsTheRefusedLoadOverTheProbe, which
+// asserted the opposite.)
+func TestSyncFallbackNeedsTheProbeToConfirmTheModuleIsGone(t *testing.T) {
 	f := newGuardedFixture(t, true)
 	p := f.host(f.tenantID, "tenant.example.test", nil)
 	if _, err := models.CreateProxyHost(f.conn, f.sid, f.tenantID, &p); err != nil {
@@ -408,17 +416,71 @@ func TestSyncFallbackTrustsTheRefusedLoadOverTheProbe(t *testing.T) {
 	f.mu.Lock()
 	f.rejectGuardedLoad = true // module probe keeps answering "present"
 	f.mu.Unlock()
-	if err := f.s.syncCaddy(f.sid, false); err != nil {
-		t.Fatalf("sync failed although the plain-transport retry would load: %v", err)
+	if err := f.s.syncCaddy(f.sid, false); err == nil {
+		t.Fatal("sync succeeded: the refused load was retried on the plain transport although the probe says the module is there")
 	}
 	f.mu.Lock()
-	rejects := f.loadRejects
+	rejects, pushed := f.loadRejects, append([]string(nil), f.pushed...)
 	f.mu.Unlock()
 	if rejects != 1 {
-		t.Errorf("Caddy refused %d loads, want 1", rejects)
+		t.Errorf("Caddy refused %d loads, want 1 (no retry)", rejects)
 	}
-	if present, known := guardedTransportCached(f.s.caddyClient().AdminURL); present || !known {
-		t.Errorf("cache present=%v known=%v after the refusal, want absent", present, known)
+	for _, b := range pushed {
+		if strings.Contains(b, "tenant.example.test") && !strings.Contains(b, `"caddyui_guarded"`) {
+			t.Error("a tenant route was pushed on the plain transport")
+		}
+	}
+	if present, known := guardedTransportCached(f.s.caddyClient().AdminURL); !present || !known {
+		t.Errorf("cache present=%v known=%v after a refusal the probe contradicts, want present", present, known)
+	}
+}
+
+// When Caddy cannot be asked, or the probe says present, there is no
+// fallback and no pin (fail closed).
+func TestSyncFallbackOnlyWhenTheProbeSaysAbsent(t *testing.T) {
+	s := &Server{}
+	cl := caddy.New("http://127.0.0.1:1", "", "")
+	plan := &guardedPlan{s: s, cl: cl}
+	plan.emitted.Store(true)
+	s.guardPlan.Store(plan)
+	orig := guardedTransportProbe
+	t.Cleanup(func() { guardedTransportProbe = orig })
+	t.Cleanup(func() { guardedProbeMu.Lock(); delete(guardedProbeCache, cl.AdminURL); guardedProbeMu.Unlock() })
+	missing := errors.New(stockCaddyUnknownTransport)
+	for _, c := range []struct {
+		present, known, want bool
+	}{{false, false, false}, {true, true, false}, {false, true, true}} {
+		guardedTransportProbe = func(*caddy.Client) (bool, bool) { return c.present, c.known }
+		guardedProbeMu.Lock()
+		delete(guardedProbeCache, cl.AdminURL)
+		guardedProbeMu.Unlock()
+		_, got := s.guardedLoadError(cl, missing, missing).(*guardedModuleMissingError)
+		if got != c.want {
+			t.Errorf("probe present=%v known=%v: fallback=%v, want %v", c.present, c.known, got, c.want)
+		}
+		p, k := guardedTransportCached(cl.AdminURL)
+		if c.want && (p || !k) {
+			t.Errorf("confirmed absent, but the cache says present=%v known=%v", p, k)
+		}
+		if !c.want && k {
+			t.Errorf("probe present=%v known=%v: the cache was pinned (present=%v)", c.present, c.known, p)
+		}
+	}
+}
+
+// The text pre-filter matches the exact module id only.
+func TestGuardedModuleMissingTextIsTheExactModuleID(t *testing.T) {
+	for msg, want := range map[string]bool{
+		stockCaddyUnknownTransport: true,
+		`{"error":"getting module named 'http.reverse_proxy.transport.caddyui_guarded': module not registered: http.reverse_proxy.transport.caddyui_guarded"}`: true,
+		`unknown module: http.reverse_proxy.transport.caddyui_guarded_x`:                                                                                       false,
+		`unknown module: http.reverse_proxy.transport.caddyui_guarded.x`:                                                                                       false,
+		`unknown module: http.handlers.caddyui_guarded`:                                                                                                        false,
+		`compiling matcher regexp unknown module caddyui_guarded(: error parsing regexp`:                                                                       false,
+	} {
+		if got := caddy.IsGuardedTransportMissingError(msg); got != want {
+			t.Errorf("IsGuardedTransportMissingError(%q) = %v, want %v", msg, got, want)
+		}
 	}
 }
 
@@ -437,6 +499,10 @@ func TestSyncDoesNotRetryOtherLoadErrors(t *testing.T) {
 		t.Error("blamed on the module although no route was put on the guarded transport")
 	}
 	plan.emitted.Store(true)
+	orig := guardedTransportProbe
+	t.Cleanup(func() { guardedTransportProbe = orig })
+	t.Cleanup(func() { guardedProbeMu.Lock(); delete(guardedProbeCache, cl.AdminURL); guardedProbeMu.Unlock() })
+	guardedTransportProbe = func(*caddy.Client) (bool, bool) { return false, true }
 	if _, ok := s.guardedLoadError(cl, missing, missing).(*guardedModuleMissingError); !ok {
 		t.Error("the module refusal was not recognised")
 	}

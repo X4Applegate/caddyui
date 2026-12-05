@@ -82,10 +82,15 @@ var extraBlockedIPs = []net.IP{
 }
 
 func extraBlockedIP(ip net.IP) bool {
-	v4 := embeddedIPv4(ip) // T-0976: NAT64 / 6to4 / IPv4-compatible forms
+	v4s := embeddedIPv4s(ip) // T-0976: NAT64 / SIIT / 6to4 / IPv4-compatible forms
 	for _, b := range extraBlockedIPs {
-		if b.Equal(ip) || (v4 != nil && b.Equal(v4)) {
+		if b.Equal(ip) {
 			return true
+		}
+		for _, v4 := range v4s {
+			if b.Equal(v4) {
+				return true
+			}
 		}
 	}
 	return false

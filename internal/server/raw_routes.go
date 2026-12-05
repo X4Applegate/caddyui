@@ -433,58 +433,80 @@ func (s *Server) validateProposedConfig(serverID int64, proxies []models.ProxyHo
 	proxies, redirs, raws = s.withoutForeignHostClaims(0, proxies, redirs, raws) // as syncCaddyInner
 	s.syncMu.Lock()
 	defer s.syncMu.Unlock()
-	current, _, err := caddyCl.FetchConfig()
-	if err != nil {
-		return ""
-	}
-	proposed, err := deepCopyMap(current)
-	if err != nil {
-		return ""
-	}
-	// One guard for the preview; a preview notes nothing in the Activity Log
-	// (T-1004 review round 3).
-	tg := s.newTenantGuard(false)
-	previewRoutes := append(s.buildMergedRoutesG(tg, proxies, redirs, httpsRawRoutes(raws)), buildManagedCertificateRoutes(certs, s.fallbackRoute()["handle"].([]any))...)
-	previewRoutes = sortRoutesBySpecificity(previewRoutes) // v2.61.3 (issue #129): wildcard certificate routes after exact hosts
-	previewRoutes = s.withFallbackRoute(previewRoutes)     // v2.59.4 (issue #123)
-	httpRoutes := s.buildHTTPRoutesG(tg, proxies, redirs, raws)
-	crowdSecCfg := loadCrowdSecConfig(s.DB) // as syncCaddyInner (T-0966)
-	previewRoutes = protectRoutesWithCrowdSec(previewRoutes, crowdSecCfg, serverID)
-	httpRoutes = protectRoutesWithCrowdSec(httpRoutes, crowdSecCfg, serverID)
-	// issue #100: mirror the global blocklist prepend so preview validation
-	// matches what sync would push.
-	if gb := caddy.BuildGlobalBlocklistRoute(mustGetSetting(s.DB, settingGlobalIPBlocklist)); gb != nil {
-		previewRoutes = append([]any{gb}, previewRoutes...)
-		if len(httpRoutes) > 0 {
-			httpRoutes = append([]any{gb}, httpRoutes...)
+	// T-0976 review round 2 (F2): this preview's /load is applied (T-0965),
+	// so it must put non-admin routes on the guarded transport exactly as a
+	// sync does, or every save would briefly run them unguarded. The plan is
+	// armed under syncMu, like a sync's, and is not published as
+	// lastGuardPlan: what a preview leaves out is not a sync warning.
+	attempt := func() error {
+		plan := &guardedPlan{s: s, cl: caddyCl}
+		s.guardPlan.Store(plan)
+		defer s.guardPlan.Store(nil)
+		current, _, err := caddyCl.FetchConfig()
+		if err != nil {
+			return nil
 		}
-	}
-	applyRoutes(proposed, previewRoutes)
-	applyPlainHTTPServer(proposed, httpRoutes)
-	rawListenServers := s.buildRawListenServersG(tg, raws)
-	for name, srv := range rawListenServers {
-		if routes, ok := srv["routes"].([]any); ok {
-			srv["routes"] = protectRoutesWithCrowdSec(routes, crowdSecCfg, serverID)
+		proposed, err := deepCopyMap(current)
+		if err != nil {
+			return nil
 		}
-		rawListenServers[name] = srv
+		// One guard for the preview; a preview notes nothing in the Activity Log
+		// (T-1004 review round 3).
+		tg := s.newTenantGuard(false)
+		previewRoutes := append(s.buildMergedRoutesG(tg, proxies, redirs, httpsRawRoutes(raws)), buildManagedCertificateRoutes(certs, s.fallbackRoute()["handle"].([]any))...)
+		previewRoutes = sortRoutesBySpecificity(previewRoutes) // v2.61.3 (issue #129): wildcard certificate routes after exact hosts
+		previewRoutes = s.withFallbackRoute(previewRoutes)     // v2.59.4 (issue #123)
+		httpRoutes := s.buildHTTPRoutesG(tg, proxies, redirs, raws)
+		crowdSecCfg := loadCrowdSecConfig(s.DB) // as syncCaddyInner (T-0966)
+		previewRoutes = protectRoutesWithCrowdSec(previewRoutes, crowdSecCfg, serverID)
+		httpRoutes = protectRoutesWithCrowdSec(httpRoutes, crowdSecCfg, serverID)
+		// issue #100: mirror the global blocklist prepend so preview validation
+		// matches what sync would push.
+		if gb := caddy.BuildGlobalBlocklistRoute(mustGetSetting(s.DB, settingGlobalIPBlocklist)); gb != nil {
+			previewRoutes = append([]any{gb}, previewRoutes...)
+			if len(httpRoutes) > 0 {
+				httpRoutes = append([]any{gb}, httpRoutes...)
+			}
+		}
+		applyRoutes(proposed, previewRoutes)
+		applyPlainHTTPServer(proposed, httpRoutes)
+		rawListenServers := s.buildRawListenServersG(tg, raws)
+		for name, srv := range rawListenServers {
+			if routes, ok := srv["routes"].([]any); ok {
+				srv["routes"] = protectRoutesWithCrowdSec(routes, crowdSecCfg, serverID)
+			}
+			rawListenServers[name] = srv
+		}
+		applyRawListenServers(proposed, rawListenServers) // v2.36.1 (issue #64)
+		loadPEM, loadFiles := buildCertLoaders(certs)
+		applyCertLoaders(proposed, loadPEM, loadFiles)
+		applySkipCertificates(proposed, buildSkipCertificates(proxies, redirs, httpsRawRoutes(raws), certs))
+		removeUnsupportedSkipRedirects(proposed)
+		applyDisableAutomaticHTTPSRedirects(proposed, len(httpRoutes) > 0)
+		applySkipAccessLogs(proposed, buildSkipAccessLogs(proxies))
+		previewPolicies := s.buildDNSAutomationPolicies(proxies, redirs, httpsRawRoutes(raws), certs)
+		previewPolicies = append(previewPolicies, buildInternalTLSAutomationPolicies(proxies)...) // v2.46.0
+		applyAutomationPolicies(proposed, previewPolicies)
+		// Mirror syncCaddy: preview-validation must match the config we'd push
+		// for real, otherwise a raw_route edit could validate clean here but
+		// fail with errors.routes rejection at sync time.
+		applyErrorPages(proposed)
+		// Applies the config when Caddy accepts it (T-0965).
+		if err := caddyCl.LoadConfig(proposed); err != nil {
+			return s.guardedLoadError(caddyCl, err, errors.New("Caddy rejected the proposed config: "+friendlyCaddyError(err.Error())))
+		}
+		return nil
 	}
-	applyRawListenServers(proposed, rawListenServers) // v2.36.1 (issue #64)
-	loadPEM, loadFiles := buildCertLoaders(certs)
-	applyCertLoaders(proposed, loadPEM, loadFiles)
-	applySkipCertificates(proposed, buildSkipCertificates(proxies, redirs, httpsRawRoutes(raws), certs))
-	removeUnsupportedSkipRedirects(proposed)
-	applyDisableAutomaticHTTPSRedirects(proposed, len(httpRoutes) > 0)
-	applySkipAccessLogs(proposed, buildSkipAccessLogs(proxies))
-	previewPolicies := s.buildDNSAutomationPolicies(proxies, redirs, httpsRawRoutes(raws), certs)
-	previewPolicies = append(previewPolicies, buildInternalTLSAutomationPolicies(proxies)...) // v2.46.0
-	applyAutomationPolicies(proposed, previewPolicies)
-	// Mirror syncCaddy: preview-validation must match the config we'd push
-	// for real, otherwise a raw_route edit could validate clean here but
-	// fail with errors.routes rejection at sync time.
-	applyErrorPages(proposed)
-	// Applies the config when Caddy accepts it (T-0965).
-	if err := caddyCl.LoadConfig(proposed); err != nil {
-		return "Caddy rejected the proposed config: " + friendlyCaddyError(err.Error())
+	err := attempt()
+	var missing *guardedModuleMissingError
+	if errors.As(err, &missing) {
+		// CaddyUI's probe confirmed the module is gone: as a sync, retry
+		// once on the plain transport.
+		s.guardedModuleRejected(serverID, missing.cl)
+		err = attempt()
+	}
+	if err != nil {
+		return err.Error()
 	}
 	return ""
 }
@@ -1218,9 +1240,9 @@ func (s *Server) syncCaddyOpts(serverID int64, forceTLS, allowEmpty bool) error 
 	s.lastGuardPlan.Store(nil)
 	err := s.syncCaddyInner(serverID, forceTLS, allowEmpty)
 	// T-0976 review note 1: Caddy refused the guarded transport this sync
-	// emitted on the strength of a cached probe — the host went back to a
-	// stock Caddy. Forget that answer, probe again, and retry once on the
-	// plain transport, rather than leave every route on the server
+	// emitted on the strength of a cached probe, and a fresh probe confirmed
+	// the host went back to a stock Caddy (guardedLoadError). Retry once on
+	// the plain transport, rather than leave every route on the server
 	// undeployable until the cache expires.
 	var missing *guardedModuleMissingError
 	if errors.As(err, &missing) {

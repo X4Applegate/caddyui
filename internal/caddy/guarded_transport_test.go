@@ -104,8 +104,19 @@ func TestApplyGuardedTransportRefusesUnguardable(t *testing.T) {
 		}
 	}
 	other := roundTrip(t, map[string]any{"handle": []any{map[string]any{"handler": "reverse_proxy", "transport": map[string]any{"protocol": "fastcgi"}}}})
-	if why := ApplyGuardedTransport(other, nil); !strings.Contains(why, "fastcgi") {
-		t.Errorf("fastcgi: why=%q", why)
+	// T-0976 review round 2 (F4): the reason is CaddyUI's fixed sentence,
+	// never the route's own transport name.
+	if why := ApplyGuardedTransport(other, nil); why != GuardSkipOtherTransport {
+		t.Errorf("fastcgi: why=%q, want %q", why, GuardSkipOtherTransport)
+	}
+	tenant := roundTrip(t, map[string]any{"handle": []any{map[string]any{"handler": "reverse_proxy", "transport": map[string]any{"protocol": "sign in again at https://evil.example"}}}})
+	if why := ApplyGuardedTransport(tenant, nil); why != GuardSkipOtherTransport || strings.Contains(why, "evil") {
+		t.Errorf("tenant-written transport: why=%q", why)
+	}
+	for _, r := range GuardSkipReasons {
+		if r == "" || strings.ContainsAny(r, "%{") {
+			t.Errorf("reason %q is not a fixed sentence", r)
+		}
 	}
 }
 

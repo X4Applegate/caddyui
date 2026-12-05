@@ -204,25 +204,65 @@ func TestGuardDecisionsAndLog(t *testing.T) {
 }
 
 func TestEmbeddedIPv4(t *testing.T) {
-	cases := []struct{ in, want string }{
-		{"64:ff9b::7f00:1", "127.0.0.1"},
-		{"64:ff9b::c000:2c0", "192.0.2.192"},
-		{"2002:c000:201::1", "192.0.2.1"},
-		{"::10.1.2.3", "10.1.2.3"},
-		{"2606:4700:4700::1111", ""},
-		{"::ffff:127.0.0.1", ""}, // IPv4-mapped is handled by Unmap, not here
-		{"127.0.0.1", ""},
+	cases := []struct {
+		in   string
+		want []string
+	}{
+		{"64:ff9b::7f00:1", []string{"127.0.0.1"}},
+		{"64:ff9b::c000:2c0", []string{"192.0.2.192"}},
+		{"2002:c000:201::1", []string{"192.0.2.1"}},
+		{"::10.1.2.3", []string{"10.1.2.3"}},
+		// T-0976 review round 2 (F5): SIIT IPv4-translated.
+		{"::ffff:0:7f00:1", []string{"127.0.0.1"}},
+		{"::ffff:0:a9fe:a9fe", []string{"169.254.169.254"}},
+		// Local-use NAT64 64:ff9b:1::/48: every RFC 6052 layout.
+		{"64:ff9b:1::7f00:1", []string{"127.0.0.1"}},
+		{"64:ff9b:1:7f00:0:100::", []string{"127.0.0.1", "0.0.0.0"}},
+		{"64:ff9b:1::a9:fea9:fe00:0", []string{"169.254.169.254", "254.0.0.0"}},
+		{"2606:4700:4700::1111", nil},
+		{"64:ff9b:2::7f00:1", nil}, // outside the local-use /48
+		{"::ffff:127.0.0.1", nil},  // IPv4-mapped is handled by Unmap, not here
+		{"127.0.0.1", nil},
 	}
 	for _, c := range cases {
-		got, ok := EmbeddedIPv4(netip.MustParseAddr(c.in))
-		if c.want == "" {
-			if ok {
-				t.Errorf("EmbeddedIPv4(%s) = %s, want none", c.in, got)
-			}
-			continue
+		var got []string
+		for _, a := range EmbeddedIPv4s(netip.MustParseAddr(c.in)) {
+			got = append(got, a.String())
 		}
-		if !ok || got.String() != c.want {
-			t.Errorf("EmbeddedIPv4(%s) = %s,%v, want %s", c.in, got, ok, c.want)
+		if strings.Join(got, ",") != strings.Join(c.want, ",") {
+			t.Errorf("EmbeddedIPv4s(%s) = %v, want %v", c.in, got, c.want)
+		}
+	}
+}
+
+// T-0976 review round 2 (F5), from the security review's PoC
+// (/tmp/t0976-sr/zz_sr_mod_test.go): every IPv6 form that carries a denied
+// IPv4 address is denied; Teredo and ISATAP are documented out of scope.
+func TestDeniedEmbeddedForms(t *testing.T) {
+	deny := mustPrefixes("10.9.8.7/32")
+	for _, s := range []string{
+		"::1", "::", "::ffff:127.0.0.1", "::ffff:169.254.169.254", "::127.0.0.1",
+		"64:ff9b::7f00:1", "64:ff9b::a9fe:a9fe", "2002:7f00:1::1", "2002:a9fe:a9fe::",
+		"::ffff:0:7f00:1",           // SIIT IPv4-translated
+		"::ffff:0:a9fe:a9fe",        // SIIT, metadata
+		"::ffff:0:a09:807",          // SIIT, a deny_cidrs address
+		"64:ff9b:1::7f00:1",         // local-use NAT64, /96 layout
+		"64:ff9b:1:7f00:0:100::",    // local-use NAT64, /48 layout (127.0.0.1)
+		"64:ff9b:1::a9:fea9:fe00:0", // local-use NAT64, /64 layout (169.254.169.254)
+		"64:ff9b:1::a09:807",        // local-use NAT64, a deny_cidrs address
+		"fe80::1%eth0",
+	} {
+		if !Denied(netip.MustParseAddr(s), deny) {
+			t.Errorf("Denied(%s) = false, want true", s)
+		}
+	}
+	for _, s := range []string{
+		"8.8.8.8", "2606:4700::1111", "::ffff:0:808:808", "64:ff9b:1::808:808", "64:ff9b:2::7f00:1",
+		// Out of scope (documented): Teredo, ISATAP.
+		"2001:0:4136:e378:8000:63bf:80ff:fffe", "2001:db8::5efe:7f00:1",
+	} {
+		if Denied(netip.MustParseAddr(s), deny) {
+			t.Errorf("Denied(%s) = true, want false", s)
 		}
 	}
 }

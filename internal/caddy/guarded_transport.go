@@ -3,7 +3,7 @@
 package caddy
 
 import (
-	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -37,12 +37,35 @@ func (c *Client) HasGuardedTransportModule() (present, known bool) {
 	return false, false
 }
 
-// IsGuardedTransportMissingError reports whether an adapt error says the
-// guarded transport module is not registered in that Caddy.
+// guardedModuleMissingRe matches Caddy's own words for an unregistered
+// module, naming exactly the guarded transport's full module id (not a
+// longer id that starts with it).
+var guardedModuleMissingRe = regexp.MustCompile(`(?:unknown module|module not registered): http\.reverse_proxy\.transport\.caddyui_guarded(?:[^A-Za-z0-9_.]|$)`)
+
+// IsGuardedTransportMissingError reports whether an adapt or load error says
+// the guarded transport module is not registered in that Caddy. Caddy copies
+// route text into its errors, so for a /load this is only a hint: the module
+// probe decides (server.guardedLoadError).
 func IsGuardedTransportMissingError(msg string) bool {
-	return strings.Contains(msg, "caddyui_guarded") &&
-		(strings.Contains(msg, "module not registered") || strings.Contains(msg, "unknown module"))
+	return guardedModuleMissingRe.MatchString(msg)
 }
+
+// The reasons ApplyGuardedTransport returns: CaddyUI's own fixed sentences,
+// so they can be shown to the route's owner and to administrators as they
+// are (GuardSkipReasons). None carries any of the route's text.
+const (
+	GuardSkipUnreadableTransport = "its upstream transport cannot be read"
+	GuardSkipOtherTransport      = "an upstream transport other than http cannot be checked for DNS rebinding"
+	GuardSkipProxyProtocol       = "PROXY protocol to the upstream cannot be checked for DNS rebinding"
+	GuardSkipPlaceholderSNI      = "a placeholder upstream TLS server name cannot be checked for DNS rebinding"
+	GuardSkipHTTP3               = "HTTP/3 to the upstream cannot be checked for DNS rebinding"
+	// GuardSkipGeneric replaces, when shown, any stored reason that is not
+	// one of the above (a record written by an earlier build).
+	GuardSkipGeneric = "its upstream connections cannot be checked for DNS rebinding"
+)
+
+// GuardSkipReasons is every reason ApplyGuardedTransport can return.
+var GuardSkipReasons = []string{GuardSkipUnreadableTransport, GuardSkipOtherTransport, GuardSkipProxyProtocol, GuardSkipPlaceholderSNI, GuardSkipHTTP3}
 
 // ApplyGuardedTransport rewrites every reverse_proxy handler in route — at
 // any depth: subroutes, handle_response routes — to the guarded transport,
@@ -71,26 +94,28 @@ func guardReverseProxy(h map[string]any, denyCIDRs []string) string {
 	tr, _ := h["transport"].(map[string]any)
 	if tr == nil {
 		if _, present := h["transport"]; present && h["transport"] != nil {
-			return "its upstream transport cannot be read"
+			return GuardSkipUnreadableTransport
 		}
 		tr = map[string]any{"protocol": "http"}
 	}
 	proto, _ := tr["protocol"].(string)
 	if proto != "http" && proto != GuardedTransportProtocol {
-		return fmt.Sprintf("the %q upstream transport cannot be checked for DNS rebinding", proto)
+		// T-0976 review round 2 (F4): never the route's own text (proto
+		// is tenant-written and the reason is shown in a banner).
+		return GuardSkipOtherTransport
 	}
 	if pp, _ := tr["proxy_protocol"].(string); pp != "" {
-		return "PROXY protocol to the upstream cannot be checked for DNS rebinding"
+		return GuardSkipProxyProtocol
 	}
 	if tlsCfg, ok := tr["tls"].(map[string]any); ok {
 		if sn, _ := tlsCfg["server_name"].(string); strings.Contains(sn, "{") {
-			return "a placeholder upstream TLS server name cannot be checked for DNS rebinding"
+			return GuardSkipPlaceholderSNI
 		}
 	}
 	if vs, ok := tr["versions"].([]any); ok {
 		for _, v := range vs {
 			if s, _ := v.(string); s == "3" {
-				return "HTTP/3 to the upstream cannot be checked for DNS rebinding"
+				return GuardSkipHTTP3
 			}
 		}
 	}

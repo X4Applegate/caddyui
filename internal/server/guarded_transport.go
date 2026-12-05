@@ -33,9 +33,11 @@ import (
 //   - The probe answer is cached, so a Caddy that loses the module (the host
 //     goes back to stock Caddy) would be sent the guarded transport until the
 //     cache expired, and Caddy rejects the whole config for it: every route on
-//     that server would stop deploying. A /load refused for that reason forgets
-//     the cached answer, asks again and retries the sync once on the plain
-//     transport (syncCaddyOpts, guardedModuleRejected).
+//     that server would stop deploying. A /load refused naming the module
+//     makes CaddyUI probe again; only when the probe says the module is gone
+//     is "absent" pinned and the sync retried once on the plain transport
+//     (guardedLoadError, syncCaddyOpts). The error text alone never decides:
+//     Caddy copies route text into it (review round 2, F1).
 //   - A non-admin route that is not deployed because its dials cannot be
 //     checked is shown, on every page, to its owner and to administrators
 //     until a sync deploys it (syncWarning), not only logged.
@@ -186,36 +188,42 @@ type guardedModuleMissingError struct {
 func (e *guardedModuleMissingError) Error() string { return e.err.Error() }
 func (e *guardedModuleMissingError) Unwrap() error { return e.err }
 
-// guardedLoadError classifies a /load error of the running sync: a
-// guardedModuleMissingError when this sync put routes on the guarded
-// transport and Caddy says it has no such module, else wrapped unchanged.
+// guardedLoadError classifies a /load error of the running sync (or save
+// preview): a guardedModuleMissingError when this load put routes on the
+// guarded transport and CaddyUI's own probe, asked again now, says that
+// Caddy has no such module; else wrapped unchanged.
+//
+// T-0976 review round 2 (F1): Caddy copies route text into its /load error
+// (a path_regexp, a JSON handler name), so the error text cannot decide
+// this — a non-admin could write "unknown module caddyui_guarded" into a
+// route, have the load refused and so make the sync pin "absent" and put
+// every non-admin route on the server on the plain transport. The text is
+// only a pre-filter (the exact module id); the fresh probe, whose request
+// carries no route text, decides. When it says the module is present, or
+// Caddy cannot be asked, the original error stands: no pin, no retry.
 func (s *Server) guardedLoadError(cl *caddy.Client, loadErr, wrapped error) error {
 	plan := s.guardPlan.Load()
-	if plan == nil || cl == nil || !plan.emitted.Load() || !caddy.IsGuardedTransportMissingError(loadErr.Error()) {
+	if plan == nil || cl == nil || loadErr == nil || !plan.emitted.Load() || !caddy.IsGuardedTransportMissingError(loadErr.Error()) {
 		return wrapped
 	}
+	present, known := guardedTransportProbe(cl) // fresh: never the cache
+	if !known || present {
+		log.Printf("caddy sync: %s refused a load that names the caddyui_guarded module, but the module probe says present=%v known=%v: not falling back to the plain transport", cl.AdminURL, present, known)
+		return wrapped
+	}
+	guardedProbeMu.Lock()
+	guardedProbeCache[cl.AdminURL] = guardedProbe{present: false, known: true, at: time.Now()}
+	guardedProbeMu.Unlock()
 	return &guardedModuleMissingError{cl: cl, err: wrapped}
 }
 
-// guardedModuleRejected handles a guardedModuleMissingError: it drops the
-// cached "module present" answer for that Caddy, probes again, and leaves the
-// cache saying "absent" whatever the probe said — the /load refusal is what
-// Caddy actually runs, so the retry must use the plain transport (the
-// fallback: save-time check only, and the Caddy servers page says so).
+// guardedModuleRejected reports a guardedModuleMissingError: CaddyUI's probe
+// confirmed the module is gone (guardedLoadError already pinned "absent"),
+// so the sync is retried once on the plain transport — the fallback:
+// save-time check only, and the Caddy servers page says so.
 func (s *Server) guardedModuleRejected(serverID int64, cl *caddy.Client) {
-	key := cl.AdminURL
-	guardedProbeMu.Lock()
-	delete(guardedProbeCache, key)
-	guardedProbeMu.Unlock()
-	present, known := guardedTransportAvailable(cl) // re-probe
-	guardedProbeMu.Lock()
-	guardedProbeCache[key] = guardedProbe{present: false, known: true, at: time.Now()}
-	guardedProbeMu.Unlock()
-	detail := "Caddy refused the caddyui_guarded transport (module not loaded): retrying the sync once with the plain http transport; non-admin upstreams are checked at save time only on this server until the module is back"
-	if present && known {
-		detail += " (the module probe still reports it; the refused load wins)"
-	}
-	log.Printf("caddy sync: server %d (%s): %s", serverID, key, detail)
+	detail := "this Caddy no longer has the caddyui_guarded transport module (confirmed by CaddyUI's module probe): retrying the sync once with the plain http transport; non-admin upstreams are checked at save time only on this server until the module is back"
+	log.Printf("caddy sync: server %d (%s): %s", serverID, cl.AdminURL, detail)
 	if s != nil && s.DB != nil {
 		_ = models.LogActivity(s.DB, serverID, "system", "sync_guarded_module_missing", "", detail, false)
 	}
@@ -348,6 +356,13 @@ func (s *Server) activeSyncWarnings(servers []models.CaddyServer, viewer *models
 		}
 		if w.ServerName == "" {
 			w.ServerName = sr.Name
+		}
+		// T-0976 review round 2 (F4): only CaddyUI's own fixed sentences
+		// are shown, also for a record an earlier build stored.
+		for i := range w.Skipped {
+			if !slices.Contains(caddy.GuardSkipReasons, w.Skipped[i].Why) {
+				w.Skipped[i].Why = caddy.GuardSkipGeneric
+			}
 		}
 		if !admin {
 			mine := w.Skipped[:0:0]

@@ -242,7 +242,8 @@ func (t *Transport) denied(ip netip.Addr) bool {
 // Denied reports whether ip (IPv4-mapped IPv6 is unmapped first) falls in any
 // prefix of deny. An IPv6 address that carries an IPv4 address (NAT64
 // 64:ff9b::/96, 6to4 2002::/16, IPv4-compatible ::/96) is also denied when
-// that IPv4 address is, so 64:ff9b::7f00:1 cannot stand in for 127.0.0.1 on a
+// that IPv4 address is (also SIIT ::ffff:0:0/96 and local-use NAT64
+// 64:ff9b:1::/48, T-0976 review round 2), so 64:ff9b::7f00:1 cannot stand in for 127.0.0.1 on a
 // host with a NAT64 or 6to4 path. Exported for tests and for CaddyUI's own
 // reuse.
 func Denied(ip netip.Addr, deny []netip.Prefix) bool {
@@ -253,8 +254,10 @@ func Denied(ip netip.Addr, deny []netip.Prefix) bool {
 	if deniedAddr(ip, deny) {
 		return true
 	}
-	if v4, ok := EmbeddedIPv4(ip); ok && deniedAddr(v4, deny) {
-		return true
+	for _, v4 := range EmbeddedIPv4s(ip) {
+		if deniedAddr(v4, deny) {
+			return true
+		}
 	}
 	return false
 }
@@ -272,28 +275,63 @@ func deniedAddr(ip netip.Addr, deny []netip.Prefix) bool {
 }
 
 var (
-	nat64Prefix    = netip.MustParsePrefix("64:ff9b::/96") // RFC 6052 well-known prefix
-	sixToFourPfx   = netip.MustParsePrefix("2002::/16")    // RFC 3056
-	v4CompatPrefix = netip.MustParsePrefix("::/96")        // RFC 4291 IPv4-compatible (deprecated)
+	nat64Prefix      = netip.MustParsePrefix("64:ff9b::/96")    // RFC 6052 well-known prefix
+	nat64LocalPrefix = netip.MustParsePrefix("64:ff9b:1::/48")  // RFC 8215 local-use NAT64
+	siitPrefix       = netip.MustParsePrefix("::ffff:0:0:0/96") // RFC 2765/6145 SIIT IPv4-translated
+	sixToFourPfx     = netip.MustParsePrefix("2002::/16")       // RFC 3056
+	v4CompatPrefix   = netip.MustParsePrefix("::/96")           // RFC 4291 IPv4-compatible (deprecated)
 )
 
-// EmbeddedIPv4 returns the IPv4 address an IPv6 address carries in the NAT64
-// well-known prefix (64:ff9b::a.b.c.d), 6to4 (2002:aabb:ccdd::/48) or the
-// deprecated IPv4-compatible form (::a.b.c.d). ip must be unmapped and
-// without zone; IPv4 and IPv4-mapped addresses return ok=false.
-func EmbeddedIPv4(ip netip.Addr) (netip.Addr, bool) {
+// rfc6052Layouts are the byte positions of the IPv4 address in an IPv6
+// address for the RFC 6052 prefix lengths /48, /56, /64 and /96 (byte 8,
+// the "u" octet, is skipped). Inside 64:ff9b:1::/48 an operator may use any
+// of them, so each is tried.
+var rfc6052Layouts = [][4]int{
+	{6, 7, 9, 10},    // /48
+	{7, 9, 10, 11},   // /56
+	{9, 10, 11, 12},  // /64
+	{12, 13, 14, 15}, // /96
+}
+
+// EmbeddedIPv4s returns the IPv4 addresses an IPv6 address may carry: in the
+// NAT64 well-known prefix (64:ff9b::a.b.c.d), in local-use NAT64
+// 64:ff9b:1::/48 (every RFC 6052 layout that fits in it), in SIIT's
+// IPv4-translated form (::ffff:0:a.b.c.d), in 6to4 (2002:aabb:ccdd::/48) or
+// in the deprecated IPv4-compatible form (::a.b.c.d). ip must be unmapped
+// and without zone; IPv4 and IPv4-mapped addresses return none.
+//
+// Out of scope: Teredo (2001::/32, client address obfuscated) and ISATAP
+// (interface id ::5efe:a.b.c.d / ::200:5efe:a.b.c.d under any prefix). Both
+// need a tunnel the Caddy host itself sets up and routes; a host that has
+// one can reach far more than one embedded address, and ISATAP's interface
+// id under an arbitrary global prefix cannot be told from an ordinary one.
+func EmbeddedIPv4s(ip netip.Addr) []netip.Addr {
 	if !ip.Is6() || ip.Is4In6() {
-		return netip.Addr{}, false
+		return nil
 	}
 	ip = ip.WithZone("")
 	b := ip.As16()
+	at := func(l [4]int) netip.Addr { return netip.AddrFrom4([4]byte{b[l[0]], b[l[1]], b[l[2]], b[l[3]]}) }
 	switch {
-	case nat64Prefix.Contains(ip), v4CompatPrefix.Contains(ip):
-		return netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]}), true
+	case nat64LocalPrefix.Contains(ip):
+		out := make([]netip.Addr, 0, len(rfc6052Layouts))
+		for i, l := range rfc6052Layouts {
+			// A shorter layout read from an address written in another
+			// one lands in 0.0.0.0/8 (the bytes before a /96 IPv4 are
+			// zero), which a NAT64 gateway cannot translate to; those are
+			// left out so ordinary local-use NAT64 upstreams still work.
+			// The /96 layout is always kept.
+			if v := at(l); i == len(rfc6052Layouts)-1 || v.As4()[0] != 0 {
+				out = append(out, v)
+			}
+		}
+		return out
+	case nat64Prefix.Contains(ip), siitPrefix.Contains(ip), v4CompatPrefix.Contains(ip):
+		return []netip.Addr{at([4]int{12, 13, 14, 15})}
 	case sixToFourPfx.Contains(ip):
-		return netip.AddrFrom4([4]byte{b[2], b[3], b[4], b[5]}), true
+		return []netip.Addr{at([4]int{2, 3, 4, 5})}
 	}
-	return netip.Addr{}, false
+	return nil
 }
 
 // UnmarshalCaddyfile accepts exactly the `http` transport's Caddyfile syntax,

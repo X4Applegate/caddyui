@@ -46,8 +46,9 @@ import (
 // save-time check is the only one, and the Caddy servers page says so
 // ("stock Caddy: DNS rebinding not guarded"). Keep the two deny sets in step:
 // ipBlockedForNonAdmin + extraBlockedIPs here, builtinDeny in the module; both
-// also refuse an IPv6 address carrying a refused IPv4 one (embeddedIPv4 here,
-// EmbeddedIPv4 in the module: NAT64, 6to4, IPv4-compatible).
+// also refuse an IPv6 address carrying a refused IPv4 one (embeddedIPv4s here,
+// EmbeddedIPv4s in the module: NAT64 incl. local-use, SIIT, 6to4,
+// IPv4-compatible).
 
 // ipBlockedForNonAdmin reports whether a resolved IP is one a non-admin account
 // must not be able to reach as a proxy upstream.
@@ -63,24 +64,33 @@ func ipBlockedForNonAdmin(ip net.IP) bool {
 	}
 	// T-0976: an IPv6 form that carries a blocked IPv4 address (NAT64,
 	// 6to4, IPv4-compatible) is blocked too, as in the dial-time module.
-	if v4 := embeddedIPv4(ip); v4 != nil {
-		return ipBlockedForNonAdmin(v4) || extraBlockedIP(v4)
+	for _, v4 := range embeddedIPv4s(ip) {
+		if ipBlockedForNonAdmin(v4) || extraBlockedIP(v4) {
+			return true
+		}
 	}
 	return false
 }
 
 var (
-	nat64Prefix    = netip.MustParsePrefix("64:ff9b::/96") // RFC 6052 well-known prefix
-	sixToFourPfx   = netip.MustParsePrefix("2002::/16")    // RFC 3056
-	v4CompatPrefix = netip.MustParsePrefix("::/96")        // RFC 4291 IPv4-compatible (deprecated)
+	nat64Prefix      = netip.MustParsePrefix("64:ff9b::/96")    // RFC 6052 well-known prefix
+	nat64LocalPrefix = netip.MustParsePrefix("64:ff9b:1::/48")  // RFC 8215 local-use NAT64
+	siitPrefix       = netip.MustParsePrefix("::ffff:0:0:0/96") // RFC 2765/6145 SIIT IPv4-translated
+	sixToFourPfx     = netip.MustParsePrefix("2002::/16")       // RFC 3056
+	v4CompatPrefix   = netip.MustParsePrefix("::/96")           // RFC 4291 IPv4-compatible (deprecated)
 )
 
-// embeddedIPv4 returns the IPv4 address an IPv6 address carries in the NAT64
-// well-known prefix (64:ff9b::a.b.c.d), 6to4 (2002:aabb:ccdd::/48) or the
-// deprecated IPv4-compatible form (::a.b.c.d), else nil. A host with a NAT64
-// or 6to4 path can reach that IPv4 address through it. Kept in step with
-// EmbeddedIPv4 in caddymodules/guardedtransport.
-func embeddedIPv4(ip net.IP) net.IP {
+// rfc6052Layouts: the IPv4 byte positions for RFC 6052 prefix lengths /48,
+// /56, /64 and /96 (byte 8 skipped); all fit in 64:ff9b:1::/48.
+var rfc6052Layouts = [][4]int{{6, 7, 9, 10}, {7, 9, 10, 11}, {9, 10, 11, 12}, {12, 13, 14, 15}}
+
+// embeddedIPv4s returns the IPv4 addresses an IPv6 address may carry: NAT64
+// 64:ff9b::/96, local-use NAT64 64:ff9b:1::/48 (every RFC 6052 layout), SIIT
+// ::ffff:0:0/96, 6to4 2002::/16 and IPv4-compatible ::/96. A host with such a
+// path can reach that IPv4 address through it. Kept in step with
+// EmbeddedIPv4s in caddymodules/guardedtransport. Teredo and ISATAP are out
+// of scope (see there).
+func embeddedIPv4s(ip net.IP) []net.IP {
 	if ip == nil || ip.To4() != nil { // IPv4 and IPv4-mapped: nothing embedded
 		return nil
 	}
@@ -89,11 +99,25 @@ func embeddedIPv4(ip net.IP) net.IP {
 		return nil
 	}
 	b := a.As16()
+	at := func(l [4]int) net.IP { return net.IPv4(b[l[0]], b[l[1]], b[l[2]], b[l[3]]) }
 	switch {
-	case nat64Prefix.Contains(a), v4CompatPrefix.Contains(a):
-		return net.IPv4(b[12], b[13], b[14], b[15])
+	case nat64LocalPrefix.Contains(a):
+		out := make([]net.IP, 0, len(rfc6052Layouts))
+		for i, l := range rfc6052Layouts {
+			// A shorter layout read from an address written in another
+			// one lands in 0.0.0.0/8 (the bytes before a /96 IPv4 are
+			// zero), which a NAT64 gateway cannot translate to; those are
+			// left out so ordinary local-use NAT64 upstreams still work.
+			// The /96 layout is always kept.
+			if v := at(l); i == len(rfc6052Layouts)-1 || v.To4()[0] != 0 {
+				out = append(out, v)
+			}
+		}
+		return out
+	case nat64Prefix.Contains(a), siitPrefix.Contains(a), v4CompatPrefix.Contains(a):
+		return []net.IP{at([4]int{12, 13, 14, 15})}
 	case sixToFourPfx.Contains(a):
-		return net.IPv4(b[2], b[3], b[4], b[5])
+		return []net.IP{at([4]int{2, 3, 4, 5})}
 	}
 	return nil
 }
