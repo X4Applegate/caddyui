@@ -242,6 +242,9 @@ func celPhProblem(c ast.CallExpr) string {
 	if containsDangerousPlaceholder("{"+string(name)+"}") || containsDangerousPlaceholder(string(name)) {
 		return tenantCELPlaceholderReason
 	}
+	if bodyPlaceholderName(string(name)) || containsBodyPlaceholder(string(name)) { // T-1045
+		return tenantBodyPlaceholderReason
+	}
 	if !celPhNameAllowed(string(name)) {
 		return tenantCELPhNameReason
 	}
@@ -258,6 +261,9 @@ func celLiteralProblem(e ast.Expr) string {
 		case types.String:
 			if containsDangerousPlaceholder(string(v)) {
 				return tenantCELPlaceholderReason
+			}
+			if containsBodyPlaceholder(string(v)) { // T-1045
+				return tenantBodyPlaceholderReason
 			}
 			return ""
 		case types.Bool, types.Int, types.Uint, types.Double, types.Null:
