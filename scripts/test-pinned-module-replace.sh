@@ -394,7 +394,9 @@ echo '=== 17. the shipped Dockerfile.caddy still reconciles ==='
 REAL_OUT="$(mktemp -d "$WORK/real.XXXXXX")"
 PINWATCH_SKIP_GITHUB=1 "$SCRIPT" --dockerfile "$REPO/Dockerfile.caddy" \
   --out-dir "$REAL_OUT" --json >/dev/null 2>"$REAL_OUT/stderr.txt"
-REAL_PINS="$(wc -l < "$REAL_OUT/pins.tsv" | tr -d ' ')"
+# In-tree modules (T-1102) are parsed but kept out of pins.tsv, so they are
+# added back here: every flag must still be accounted for somewhere.
+REAL_PINS="$(( $(wc -l < "$REAL_OUT/pins.tsv" | tr -d ' ') + $(wc -l < "$REAL_OUT/intree.txt" | tr -d ' ') ))"
 EXPECT_PINS="$(awk '
   !inblock {
     where = match($0, /xcaddy[ \t]+build/)
@@ -410,6 +412,32 @@ check "shipped Dockerfile: pins parsed = flags present" "$EXPECT_PINS" "$REAL_PI
 grep -q 'silently unwatched' "$REAL_OUT/stderr.txt" \
   && check "no reconciliation failure on the real file" n y \
   || check "no reconciliation failure on the real file" n n
+
+echo
+echo "=== 8. an in-tree module (this repo, v0.0.0, local path) is not an upstream pin (T-1102) ==="
+# caddymodules/guardedtransport is built from this repo. Watched like a plugin,
+# OSV matched CaddyUI's own app advisories against v0.0.0 and `linked` read
+# **not linked**. It must land in intree.txt, not pins.tsv -- but a local fork
+# of a THIRD-PARTY plugin, or a non-v0.0.0 self pin, must keep the loud caveat.
+{ echo "$FROM_LINE"
+  echo 'RUN xcaddy build \'
+  echo '    --with github.com/caddy-dns/route53@v1.6.2 \'
+  echo '    --with github.com/example/self/caddymodules/gt@v0.0.0=/src/caddymodules/gt \'
+  echo '    --with github.com/caddy-dns/cloudflare@v0.2.4=../fork/cloudflare'
+  echo "$RUNTIME_LINE"
+} > "$WORK/Dockerfile.intree"
+printf 'github.com/caddy-dns/route53\tgithub.com/caddy-dns/route53\tv1.6.2\ngithub.com/caddy-dns/cloudflare\tgithub.com/caddy-dns/cloudflare\tv0.2.4\n' > "$WORK/fx.intree"
+J="$(PINWATCH_SELF_MODULE=github.com/example/self run "$WORK/Dockerfile.intree" "$WORK/fx.intree")"
+check "in-tree module is not in pins.tsv" "0" "$(grep -c 'example/self' "$(lastout)/pins.tsv")"
+check "in-tree module is in intree.txt" "1" "$(grep -c 'example/self/caddymodules/gt' "$(lastout)/intree.txt")"
+check "third-party local fork is still a pin" "1" "$(grep -c 'caddy-dns/cloudflare' "$(lastout)/pins.tsv")"
+check "third-party local fork keeps the caveat" "1" "$(grep -c 'cloudflare' "$(lastout)/replaced.txt")"
+grep -q 'silently unwatched' "$(lastout)/stderr.txt" \
+  && check "reconciliation counts the in-tree flag" n y || check "reconciliation counts the in-tree flag" n n
+grep -q 'In-tree modules' "$(lastout)/report.md" \
+  && check "report lists it under In-tree modules" y y || check "report lists it under In-tree modules" y n
+J="$(PINWATCH_SELF_MODULE=github.com/other/repo run "$WORK/Dockerfile.intree" "$WORK/fx.intree")"
+check "a different self module does not swallow it" "1" "$(grep -c 'example/self' "$(lastout)/pins.tsv")"
 
 echo
 printf '\n%d passed, %d failed\n' "$pass" "$fail"

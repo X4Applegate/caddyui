@@ -554,6 +554,26 @@ notices="$OUT_DIR/notices.txt"
 pins_file="$OUT_DIR/pins.tsv"
 : > "$pins_file"
 unpinned_file="$OUT_DIR/unpinned.txt"
+# IN-TREE MODULES (T-1102). A `--with <this repo's module>/sub@v0.0.0=/local/path`
+# argument (caddymodules/guardedtransport) is code built from THIS repository at
+# the same commit, not a published plugin. Watching it like one cried wolf twice
+# every week: OSV matched CaddyUI's own repository advisories against the
+# placeholder v0.0.0 (they are about the CaddyUI app, which is not in this
+# binary), and `linked` read **not linked** because the binary records it as
+# `dep <mod> v0.0.0` / `=> /src/... (devel)`, a versionless local replacement.
+# Its own dependencies are still watched: they are in the image graph sweep and
+# in the repo's go.mod sweep. So it is listed in its own section, with a
+# measured linked/not-linked answer, and kept out of the upstream/OSV table.
+# Narrow on purpose: the module must be under this repo's module path, the
+# replacement must be a local path, and the version must be exactly v0.0.0.
+# Anything else (a local fork of a third-party plugin) keeps the loud
+# local-replacement caveat below.
+intree_file="$OUT_DIR/intree.txt"
+: > "$intree_file"
+SELF_MODULE="${PINWATCH_SELF_MODULE-}"
+if [ -z "$SELF_MODULE" ] && [ -f "$(dirname "$DOCKERFILE")/go.mod" ]; then
+  SELF_MODULE="$(awk '$1=="module"{print $2; exit}' "$(dirname "$DOCKERFILE")/go.mod")"
+fi
 : > "$unpinned_file"
 replaced_file="$OUT_DIR/replaced.txt"
 : > "$replaced_file"
@@ -799,6 +819,18 @@ while IFS= read -r raw; do
   fi
   # Must look like <host-with-a-dot>/<path>; prose words never do.
   printf '%s' "$arg" | grep -qE '^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/[^ ]+$' || continue
+  if [ -n "$replacement" ] && [ -n "$SELF_MODULE" ]; then
+    case "$replacement" in
+      /*|./*|../*)
+        case "${arg%@*}" in
+          "$SELF_MODULE"/*)
+            if [ "${arg##*@}" = "v0.0.0" ]; then
+              printf '%s\t%s\n' "${arg%@*}" "$replacement" >> "$intree_file"
+              continue
+            fi ;;
+        esac ;;
+    esac
+  fi
   [ -n "$replacement" ] && printf '%s\t%s\n' "$arg" "$replacement" >> "$replaced_file"
   case "$arg" in
     *@*) printf '%s\t%s\n' "${arg%@*}" "${arg##*@}" >> "$pins_file" ;;
@@ -859,7 +891,8 @@ fi
 # pins, and why they went unseen from the day they were added.
 raw_with_count="$(printf '%s\n' "$xcaddy_args" \
   | grep -oE -- '(^|[[:space:]])--(with|replace)([=[:space:]]|$)' | wc -l | tr -d ' ')"
-parsed_count=$(( pin_count + unpinned_count ))
+intree_count="$(wc -l < "$intree_file" | tr -d ' ')"
+parsed_count=$(( pin_count + unpinned_count + intree_count ))
 if [ "$raw_with_count" != "$parsed_count" ]; then
   die "parsed $parsed_count pin(s) but $DOCKERFILE contains $raw_with_count --with/--replace argument(s); an unparsed pin would be silently unwatched"
 fi
@@ -2995,6 +3028,21 @@ done
   if [ -s "$unpinned_file" ]; then
     echo "**An unpinned \`--with\` argument reappeared** — every one should carry a version (T-0617):"
     while IFS= read -r u; do echo "- \`$u\`"; done < "$unpinned_file"
+    echo
+  fi
+  if [ -s "$intree_file" ]; then
+    echo "**In-tree modules** (built from this repository at the same commit; not compared against upstream or OSV, since \`v0.0.0\` is a placeholder and this repo's advisories describe the CaddyUI app, not this binary. Their dependencies are covered by the image and go.mod sweeps):"
+    while IFS=$'\t' read -r it_mod it_to; do
+      if [ "$img_graph_state" != "ok" ]; then
+        it_state="*not measured*"
+      elif awk -F'\t' -v m="$it_mod" '{k=1; if ($1=="") k=2} held && $k=="=>" {found=1; exit} {held = ($k=="dep" && $(k+1)==m)} END{exit !found}' "$graph_raw"; then
+        it_state="linked (local)"
+      else
+        it_state="**not linked**"
+        echo "in-tree module \`$it_mod\` is in $DOCKERFILE but is not in the built binary as a local replacement" >> "$errors"
+      fi
+      echo "- \`$it_mod\` → \`$it_to\`: $it_state"
+    done < "$intree_file"
     echo
   fi
   if [ -s "$replaced_file" ]; then
