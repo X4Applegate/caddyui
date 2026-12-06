@@ -1,0 +1,25 @@
+# code-scanning acknowledgements — read by scripts/code-scanning-gate.sh (T-1098)
+#
+# The release workflows refuse to build or publish while refs/heads/main has an
+# OPEN code-scanning (CodeQL) alert. This file is the only way past that for an
+# alert that genuinely should not block a release (a false positive you have
+# not dismissed in the GitHub UI yet, or a fix that is scheduled). Prefer
+# fixing it, or dismissing it in GitHub with a reason; both leave a better
+# trail than this file.
+#
+# FORMAT — one per line, '#' comments and blank lines ignored:
+#
+#   <alert-number> rule=<rule-id> expires=YYYY-MM-DD [ref=T-xxxx] reason=<prose>
+#
+#   alert-number  the number in the alert URL (.../code-scanning/<number>)
+#   rule=         REQUIRED and must match the alert's rule id, so an ack can
+#                 never silently cover a different finding.
+#   expires=      REQUIRED. A real date (YYYY-MM-DD) at most 90 days ahead;
+#                 9999-12-31 or 2026-99-99 make the gate refuse this file.
+#                 After this date the alert blocks releases again; renew the
+#                 line if it still applies.
+#   ref=          optional task id for the decision.
+#   reason=       REQUIRED, LAST, runs to end of line. Say why it may ship.
+#
+# Example:
+#   231 rule=go/log-injection expires=2027-01-15 ref=T-1234 reason=value is a fixed enum, CodeQL cannot see the switch

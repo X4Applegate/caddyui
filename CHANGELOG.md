@@ -7,6 +7,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+### Changed
+- **Releases refuse to build or publish while `main` has open code-scanning (CodeQL) alerts.** `release-docker.yml` (plan job) and `release-binaries.yml` (a gate job that the build waits for) run `scripts/code-scanning-gate.sh` first. It waits up to 20 minutes for CodeQL to finish analysing the commit being released on `main` in both languages (Go and JavaScript/TypeScript), because at tag time the newest finished analysis is usually of the previous commit, and it refuses the release if that analysis never appears. It then lists every open alert on `main` and fails unless each one is listed in `scripts/code-scanning-acks.txt` with its rule, a reason and an expiry no more than 90 days ahead. The script and the ack file always come from `main`, so re-publishing an older tag runs today's gate rather than failing because the tag has no gate script. `scripts/test-code-scanning-gate.sh` covers this in CI. [[T-1098]]
+
 ### Fixed
 - **"Add X-Request-Hostname" sent the literal text `{http.request.hostname}`** to the upstream instead of the host name. Broken since v2.10.0; it now sends the request's host (`{http.request.host}`).
 - **Trailing slash "Remove" redirected to the literal text `{http.regexp.capture.1}`** instead of the path without its trailing slash. Broken since v2.10.0; it now redirects `/a/b/` to `/a/b` (the query string is not kept, as before).
