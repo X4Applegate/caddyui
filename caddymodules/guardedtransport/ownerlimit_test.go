@@ -132,3 +132,32 @@ func TestWrapBodyKeepsWriter(t *testing.T) {
 		t.Fatalf("release calls: %d", n)
 	}
 }
+
+// The tunnel copier needs CloseWrite to half-close one direction (T-1153).
+func TestWrapBodyKeepsCloseWrite(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		c, err := ln.Accept()
+		if err == nil {
+			defer c.Close()
+			_, _ = io.Copy(io.Discard, c)
+		}
+	}()
+	c, err := net.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := wrapBody(c, func() {})
+	defer b.Close()
+	cw, ok := b.(interface{ CloseWrite() error })
+	if !ok {
+		t.Fatal("101 body lost CloseWrite")
+	}
+	if err := cw.CloseWrite(); err != nil {
+		t.Fatalf("CloseWrite: %v", err)
+	}
+}

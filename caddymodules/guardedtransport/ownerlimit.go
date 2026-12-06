@@ -120,6 +120,17 @@ func (b *releaseRWBody) Close() error {
 	return err
 }
 
+// CloseWrite passes the half-close through: net/http's 101 body has it, and
+// reverse_proxy's tunnel copier type-asserts it to forward a clean EOF in
+// one direction while the other keeps draining. Hiding it would end the
+// whole tunnel on the first EOF.
+func (b *releaseRWBody) CloseWrite() error {
+	if cw, ok := b.ReadWriteCloser.(interface{ CloseWrite() error }); ok {
+		return cw.CloseWrite()
+	}
+	return http.ErrNotSupported
+}
+
 func wrapBody(body io.ReadCloser, release func()) io.ReadCloser {
 	if rw, ok := body.(io.ReadWriteCloser); ok {
 		return &releaseRWBody{ReadWriteCloser: rw, release: release}
