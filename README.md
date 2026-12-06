@@ -740,7 +740,7 @@ The `applegater/caddyui-caddy` image includes CaddyUI's `caddyui_guarded` revers
 2. Check the page says **Guarded transport: off** and the flash says the sync succeeded.
 3. Switch the image and recreate the Caddy container. It starts from the cleaned `autosave.json`.
 
-Non-admin upstreams are then checked at save time only. Turn the setting back on after returning to `applegater/caddyui-caddy`.
+Non-admin upstreams are then checked at save time only. Turn the setting back on after returning to `applegater/caddyui-caddy`. On servers with tenant accounts, also see [Tenant hosts: kernel socket memory and the HTTP/2 window](docs/tenant-hosts-memory.md): without the guarded transport, HTTP/2 upstreams get Go's 4 MiB per-stream window instead of 256 KiB.
 
 **Already switched and Caddy will not start?** Move the autosave aside and let CaddyUI redeploy. With the compose file above (Caddy's `/config` on the `caddy_config` volume; Compose prefixes it with the project name, see `docker volume ls`):
 
