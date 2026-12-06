@@ -16,7 +16,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ### Changed
 
-- **`POST /api/v1/proxy-hosts` fills omitted fields from the proxy host defaults** (#209), once an administrator has set any. A field the request sends, even `false`, `0` or `""`, keeps the request's value; send `"apply_defaults": false` to create the host from the request alone, as before. The `201` response lists the filled fields in `defaults_applied` (names as in the JSON export), and a validation error caused by a filled value names those fields and the opt-out. Updates (`PUT`) never apply defaults. With no defaults set, requests and responses are unchanged, except that a create body over 1 MiB is now refused with `413` (a proxy host is a few KB).
+- **`POST /api/v1/proxy-hosts` fills omitted fields from the proxy host defaults** (#209), once an administrator has set any. A field the request sends, even `false`, `0` or `""`, keeps the request's value; send `"apply_defaults": false` to create the host from the request alone, as before. The `201` response lists the filled fields in `defaults_applied`, by the API's own JSON keys (for example `security_headers_enabled`; a field the API does not accept is listed by its name in the JSON export, for example `RobotsTxtDisallowAll`). When defaults filled fields, any validation error of that request also names them and the opt-out. Updates (`PUT`) never apply defaults. With no defaults set, requests and responses are unchanged, except that a create body over 1 MiB is now refused with `413` (a proxy host is a few KB).
 
 ## [2.69.12] - 2026-12-06 - Health checks skip the per-account in-flight limit
 

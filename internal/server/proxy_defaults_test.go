@@ -823,7 +823,7 @@ func TestNewProxyHostFormPrefilledFromDefaults(t *testing.T) {
 // typed, while an administrator's goes through.
 func TestProxyDefaultsDoNotBypassTenantRules(t *testing.T) {
 	e := newSecEnv(t)
-	e.setDefaults(t, url.Values{"forward_auth_url": {"http://127.0.0.1:9091/api/verify"}})
+	e.setDefaults(t, url.Values{"forward_auth_url": {"http://127.0.0.1:9091/api/verify"}, "security_headers_enabled": {"on"}})
 	for _, who := range []string{"alice", "admin"} {
 		page := e.do(t, who, http.MethodGet, "/proxy-hosts/new?mode=advanced", nil).Body.String()
 		form := withValues(submission(renderedFormControls(t, page, "proxy-host-form")), url.Values{
@@ -851,16 +851,24 @@ func TestProxyDefaultsDoNotBypassTenantRules(t *testing.T) {
 	if rec.Code == http.StatusCreated {
 		t.Errorf("API: alice's create with a loopback forward auth default was accepted")
 	}
-	if body := rec.Body.String(); !strings.Contains(body, "the proxy host defaults set ForwardAuthURL") || !strings.Contains(body, `apply_defaults\": false`) {
+	// The hint names the filled fields by their API keys (a field the API
+	// does not take by its JSON-export name).
+	if body := rec.Body.String(); !strings.Contains(body, "the proxy host defaults set security_headers_enabled, ForwardAuthURL") || !strings.Contains(body, `apply_defaults\": false`) {
 		t.Errorf("API error does not point at the defaults: %s", body)
 	}
 	rec = e.apiJSON(t, "alice", http.MethodPost, "/api/v1/proxy-hosts", map[string]any{"domains": "api.alice.test", "forward_host": "203.0.113.9", "forward_port": 80, "enabled": true, "apply_defaults": false})
 	if rec.Code != http.StatusCreated {
 		t.Errorf("API: alice's create without the defaults: %d %s", rec.Code, rec.Body.String())
 	}
-	// An error the defaults did not cause carries no hint.
+	// No defaults filled, no hint.
 	if got := apiDefaultsHint("x", nil); got != "x" {
 		t.Errorf("hint without defaults: %q", got)
+	}
+	for k, want := range map[string]string{"SecurityHeadersEnabled": "security_headers_enabled", "HSTSPreload": "hsts_preload",
+		"ClientAuthCAFiles": "client_auth_ca_files", "XRobotsTag": "XRobotsTag"} {
+		if got := apiProxyFieldKey(k); got != want {
+			t.Errorf("apiProxyFieldKey(%s) = %q, want %q", k, got, want)
+		}
 	}
 }
 
@@ -943,7 +951,9 @@ func TestAPICreateAppliesDefaultsToMissingFields(t *testing.T) {
 	if !h.SSLForced || h.CompressionEnabled {
 		t.Errorf("fields the request sent were overridden (ssl_forced=%v compression=%v)", h.SSLForced, h.CompressionEnabled)
 	}
-	if got, want := fmt.Sprint(out["defaults_applied"]), "[SecurityHeadersEnabled RobotsTxtDisallowAll XRobotsTag]"; got != want {
+	// By the API's JSON keys; a field the API does not take keeps its name
+	// from the JSON export.
+	if got, want := fmt.Sprint(out["defaults_applied"]), "[security_headers_enabled RobotsTxtDisallowAll XRobotsTag]"; got != want {
 		t.Errorf("defaults_applied = %s, want %s", got, want)
 	}
 	// encoding/json matches keys with Unicode case folding ("ſ" is "s"); a

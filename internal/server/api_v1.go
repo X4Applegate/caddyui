@@ -390,8 +390,8 @@ func (s *Server) apiV1CreateProxyHost(w http.ResponseWriter, r *http.Request) {
 	}
 	out := proxyHostToAPIMap(created)
 	if len(defaulted) > 0 {
-		// Issue #209: which fields came from the proxy host defaults (names
-		// as in the JSON export). Absent when none did.
+		// Issue #209: which fields came from the proxy host defaults, by
+		// the API's JSON keys (apiProxyFieldKey). Absent when none did.
 		out["defaults_applied"] = defaulted
 	}
 	writeJSON(w, http.StatusCreated, out)

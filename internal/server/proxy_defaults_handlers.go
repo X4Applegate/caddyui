@@ -657,7 +657,7 @@ func (s *Server) previewProxyHostsValidate(serverID int64, rows []models.ProxyHo
 // as false, 0 or "", keeps the request's value. The checks that follow in
 // the handler apply to the result.
 //
-// It returns the names of the fields it filled.
+// It returns the fields it filled by their API names (apiProxyFieldKey).
 func (s *Server) applyProxyDefaultsForAPI(ph *models.ProxyHost, cu *models.User, body []byte) []string {
 	d := loadProxyDefaults(s.DB)
 	if d.Empty() {
@@ -674,14 +674,27 @@ func (s *Server) applyProxyDefaultsForAPI(ph *models.ProxyHost, cu *models.User,
 		}
 		if f, ok := proxyDefaultFieldByName(name); ok {
 			f.set(ph, f.get(&start))
-			filled = append(filled, name)
+			filled = append(filled, apiProxyFieldKey(name))
 		}
 	}
 	return filled
 }
 
-// apiDefaultsHint is appended to a create request's validation error when
-// the proxy host defaults filled fields of the host.
+// apiProxyFieldKey is the API's JSON key for the ProxyHost field name (as in
+// apiProxyHostInput, e.g. "security_headers_enabled"), or name itself for a
+// field the API does not accept (its name in the JSON export).
+func apiProxyFieldKey(name string) string {
+	if f, ok := reflect.TypeOf(apiProxyHostInput{}).FieldByName(name); ok {
+		if key, _, _ := strings.Cut(f.Tag.Get("json"), ","); key != "" && key != "-" {
+			return key
+		}
+	}
+	return name
+}
+
+// apiDefaultsHint is appended to any validation error of a create request
+// once the proxy host defaults filled fields of the host; filled are their
+// API names.
 func apiDefaultsHint(msg string, filled []string) string {
 	if msg == "" || len(filled) == 0 {
 		return msg
