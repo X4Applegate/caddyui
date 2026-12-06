@@ -2084,6 +2084,7 @@ func (s *Server) createProxyHost(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	p.CrowdSecSkip = crowdSecSkipFromForm(r, s.currentUser(r), false) // issue #183: an administrator's choice
 	// Issue #184 round 8: a non-admin's oversized Advanced config is a form
 	// error that keeps what was typed, before any adapt.
 	if errMsg := s.advancedConfigSizeRefusal(r); errMsg != "" {
@@ -2202,6 +2203,13 @@ func (s *Server) createProxyHost(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	// Issue #183: only an administrator's save writes crowdsec_skip.
+	if isAdminUser(cu) && p.CrowdSecSkip {
+		if err := models.SetProxyHostCrowdSecSkip(s.DB, id, true); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+	}
 	p.ID = id
 	p.ServerID = s.currentServerID(r)
 	_ = models.SetProxyHostProfile(s.DB, id, s.hostProfileFromForm(r)) // v2.60.0 (issue #124)
@@ -2295,6 +2303,13 @@ func (s *Server) updateProxyHost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p.ID = id
+	// Issue #183: an administrator's choice; anyone else's save keeps what
+	// is stored.
+	storedSkip := false
+	if cur, err := models.GetProxyHost(s.DB, id); err == nil && cur != nil {
+		storedSkip = cur.CrowdSecSkip
+	}
+	p.CrowdSecSkip = crowdSecSkipFromForm(r, cu, storedSkip)
 	// Issue #184 round 8: a non-admin's oversized Advanced config is a form
 	// error that keeps what was typed, before any adapt.
 	if errMsg := s.advancedConfigSizeRefusal(r); errMsg != "" {
@@ -2432,6 +2447,13 @@ func (s *Server) updateProxyHost(w http.ResponseWriter, r *http.Request) {
 	if err := models.UpdateProxyHost(s.DB, p); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
+	}
+	// Issue #183: only an administrator's save writes crowdsec_skip.
+	if isAdminUser(cu) && p.CrowdSecSkip != storedSkip {
+		if err := models.SetProxyHostCrowdSecSkip(s.DB, p.ID, p.CrowdSecSkip); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
 	}
 	_ = models.SetProxyHostProfile(s.DB, p.ID, s.hostProfileFromForm(r)) // v2.60.0 (issue #124)
 	if err := models.UpdateProxyHostDNSProfile(s.DB, p.ID, p.DNSProfileID); err != nil {
@@ -2578,5 +2600,10 @@ func (s *Server) cloneProxyHost(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = models.UpdateProxyHostDNSProfile(s.DB, newID, clone.DNSProfileID)
 	_ = models.SetProxyHostProfile(s.DB, newID, models.ProxyHostProfileID(s.DB, src.ID)) // v2.60.0 (issue #124)
+	// Issue #183: an administrator's copy keeps "Exclude this route from CrowdSec IP blocking";
+	// anyone else's starts protected (CreateProxyHost never writes it).
+	if isAdminUser(cu) && src.CrowdSecSkip {
+		_ = models.SetProxyHostCrowdSecSkip(s.DB, newID, true)
+	}
 	http.Redirect(w, r, fmt.Sprintf("/proxy-hosts/%d/edit", newID), http.StatusSeeOther)
 }

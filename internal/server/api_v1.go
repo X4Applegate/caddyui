@@ -163,6 +163,9 @@ func proxyHostToAPIMap(p *models.ProxyHost) map[string]any {
 		"owner_email":               p.OwnerEmail,
 		"created_at":                p.CreatedAt,
 		"updated_at":                p.UpdatedAt,
+		// Issue #183: read-only here; set in the form.
+		"crowdsec_skip":  p.CrowdSecSkip,
+		"appsec_enabled": p.AppSecEnabled,
 	}
 }
 
@@ -676,6 +679,9 @@ func redirectionHostToAPIMap(r *models.RedirectionHost) map[string]any {
 		"owner_email":       r.OwnerEmail,
 		"created_at":        r.CreatedAt,
 		"updated_at":        r.UpdatedAt,
+		// Issue #183: read-only here; set in the form.
+		"crowdsec_skip":  r.CrowdSecSkip,
+		"appsec_enabled": r.AppSecEnabled,
 	}
 }
 
@@ -982,6 +988,9 @@ func rawRouteToAPIMap(r *models.RawRoute) map[string]any {
 		"owner_email":           r.OwnerEmail,
 		"created_at":            r.CreatedAt,
 		"updated_at":            r.UpdatedAt,
+		// Issue #183: read-only here; set in the form.
+		"crowdsec_skip":  r.CrowdSecSkip,
+		"appsec_enabled": r.AppSecEnabled,
 	}
 }
 

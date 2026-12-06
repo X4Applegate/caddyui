@@ -731,8 +731,21 @@ type ProxyHost struct {
 	// fields, which are Caddy presenting a certificate *to the backend*.
 	ClientAuthMode    string // "" (off) | request | require | verify_if_given | require_and_verify
 	ClientAuthCAFiles string // newline-separated PEM paths holding the trusted CA(s)
-	CreatedAt         time.Time
-	UpdatedAt         time.Time
+	// Issue #183: per-route CrowdSec choices. Both only matter on a Caddy
+	// server CrowdSec is enabled for (Settings → Integrations).
+	//
+	// CrowdSecSkip leaves this route out of the server's CrowdSec IP
+	// blocking. Only an administrator sets it: CreateProxyHost and
+	// UpdateProxyHost never write it, SetProxyHostCrowdSecSkip does, so a
+	// save path that forgets about it leaves the route protected.
+	//
+	// AppSecEnabled sends the route's requests to the CrowdSec AppSec
+	// component first (when an AppSec URL is set). It only adds a check, so
+	// every account may set it.
+	CrowdSecSkip  bool
+	AppSecEnabled bool
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
 }
 
 // ClientAuthCAFileList splits ClientAuthCAFiles into individual PEM paths,
@@ -1180,9 +1193,12 @@ type RedirectionHost struct {
 	RedirectWildcardSubdomain bool
 	// v2.9.232: sunset_at — ISO-8601 date (YYYY-MM-DD) after which this
 	// redirect returns 410 Gone instead of redirecting. Empty = no sunset.
-	SunsetAt  string
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	SunsetAt string
+	// Issue #183: see ProxyHost.CrowdSecSkip and ProxyHost.AppSecEnabled.
+	CrowdSecSkip  bool
+	AppSecEnabled bool
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
 }
 
 // ProxyRedirectRuleList parses the JSON-encoded ProxyRedirectRules column
@@ -2061,7 +2077,8 @@ const proxyHostBaseCols = `ph.id, ph.server_id, ph.domains, ph.forward_scheme, p
     COALESCE(ph.rate_limit_events,0),
     COALESCE(ph.rate_limit_window_sec,0),
     COALESCE(ph.client_auth_mode,''),
-    COALESCE(ph.client_auth_ca_files,'')`
+    COALESCE(ph.client_auth_ca_files,''),
+    COALESCE(ph.crowdsec_skip,0), COALESCE(ph.appsec_enabled,0)`
 
 // scanProxyHost pulls a single row into the struct. Centralises the
 // bool-int unpack so each query site doesn't repeat it.
@@ -2069,6 +2086,7 @@ func scanProxyHost(s interface {
 	Scan(dest ...any) error
 }, p *ProxyHost, ownerEmail *string) error {
 	var ws, bce, ssl, sslf, h2, en, bae, dnsSkipRecord, nodeLocal, internalTLS, rateLimitEnabled int
+	var crowdSecSkip, appSec int // issue #183
 	var ownerID int64
 	var compr, sechdrs, maint, sticky, cors, disableAccessLog, addReqID, hstsPreload, forceHTTP1, h2c, flushImm, bufResp, denyDot, corsCredentials, sslVerify, blockUA, hstsSubdomains, hcFollowRedirects, stripPfx, fwdClientIP, stripQS, decompResp, comprPrefGzip, grpcWeb, kaDisabled, corsPrivNet, robotsDisallowAll, canonicalLink, fwdHeader, blockPrivIP, brotli, stripEtag, injectReqTimestamp, stripAcceptEnc, addUpstreamTiming, stripSrvHdr, addNosniff, stripAuthHdr, addXFwdPort, addXFwdHost, addCacheCtrlNoStore, denyRefEmpty, lbCookieHTTPOnly, lbCookieSecure, tlsEarlyData, addVia, addExpectCT, stripXPoweredBy, addCacheCtrlPublic, addXReqStart, addXFwdScheme, addReqIDToResp, addXRealIP, stripIncomingXFwdFor, hcTLSSkipVerify, addCORSVary, addSrvTiming, addXDNSPrefetch, addAcceptRanges, tlsSNIFromHost, addXDlOpts, addPragmaNC, addXReqPath, addAgeZero, addXReqMethod, addXReqQuery, addXRealScheme, addOAC, addXReqReferer, addXReqOrigin, addXFwdURI, addXNoArch, addXReqHost, addXXSSDis, addXReqRemotePort, addXReqProto, addSaveDataVary, addXTraceID, addXSessionID, addXRespTraceID, addXReqLocalAddr, addXReqLocalPort, addXReqPathInfo, addXFwdPath, addXRealSSLProto, addXRealSSLCipher, addXReqUA, addXReqByteCount, addXReqReceivedAt, addXFwdMethod, addXReqOrigHost, addXReqDNT, addXReqSecure, addXReqQueryCount, addXReqIDHdrResp, addXRobotsNoindex, blockBotUA, blockAdminPaths, addXCSPDis, addXMethodOverride, disableUpstreamCompression int
 	dst := []any{
@@ -2388,6 +2406,7 @@ func scanProxyHost(s interface {
 		&internalTLS,                                                 // v2.46.0
 		&rateLimitEnabled, &p.RateLimitEvents, &p.RateLimitWindowSec, // v2.51.0
 		&p.ClientAuthMode, &p.ClientAuthCAFiles, // v2.64.0 (discussion #137)
+		&crowdSecSkip, &appSec, // issue #183
 	}
 	if ownerEmail != nil {
 		dst = append(dst, ownerEmail)
@@ -2507,6 +2526,8 @@ func scanProxyHost(s interface {
 	p.NodeLocal = nodeLocal == 1               // v2.33.0
 	p.InternalTLS = internalTLS == 1           // v2.46.0
 	p.RateLimitEnabled = rateLimitEnabled == 1 // v2.51.0
+	p.CrowdSecSkip = crowdSecSkip == 1         // issue #183
+	p.AppSecEnabled = appSec == 1
 	if ownerID != 0 {
 		p.OwnerID = sql.NullInt64{Int64: ownerID, Valid: true}
 	}
@@ -2843,8 +2864,8 @@ func CreateProxyHost(db *sql.DB, serverID int64, ownerID int64, p *ProxyHost) (i
             monitor_mode, monitor_path, monitor_method, monitor_expect_status,
             monitor_interval_sec, monitor_timeout_sec, node_local, internal_tls,
             rate_limit_enabled, rate_limit_events, rate_limit_window_sec,
-            client_auth_mode, client_auth_ca_files)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            client_auth_mode, client_auth_ca_files, appsec_enabled)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		serverID,
 		p.Domains, p.ForwardScheme, p.ForwardHost, p.ForwardPort,
 		boolInt(p.WebsocketSupport), boolInt(p.BlockCommonExploits),
@@ -2973,6 +2994,7 @@ func CreateProxyHost(db *sql.DB, serverID int64, ownerID int64, p *ProxyHost) (i
 		boolInt(p.InternalTLS),                                               // v2.46.0
 		boolInt(p.RateLimitEnabled), p.RateLimitEvents, p.RateLimitWindowSec, // v2.51.0
 		p.ClientAuthMode, p.ClientAuthCAFiles, // v2.64.0 (discussion #137)
+		boolInt(p.AppSecEnabled), // issue #183; crowdsec_skip: SetProxyHostCrowdSecSkip
 	)
 	if err != nil {
 		return 0, err
@@ -3313,6 +3335,7 @@ func UpdateProxyHost(db *sql.DB, p *ProxyHost) error {
             internal_tls=?,
             rate_limit_enabled=?, rate_limit_events=?, rate_limit_window_sec=?,
             client_auth_mode=?, client_auth_ca_files=?,
+            appsec_enabled=?,
             updated_at=CURRENT_TIMESTAMP
         WHERE id = ?`,
 		p.Domains, p.ForwardScheme, p.ForwardHost, p.ForwardPort,
@@ -3623,6 +3646,7 @@ func UpdateProxyHost(db *sql.DB, p *ProxyHost) error {
 		boolInt(p.InternalTLS),                                               // v2.46.0
 		boolInt(p.RateLimitEnabled), p.RateLimitEvents, p.RateLimitWindowSec, // v2.51.0
 		p.ClientAuthMode, p.ClientAuthCAFiles, // v2.64.0 (discussion #137)
+		boolInt(p.AppSecEnabled), // issue #183; crowdsec_skip: SetProxyHostCrowdSecSkip
 		p.ID,
 	)
 	if err != nil {
@@ -3640,6 +3664,27 @@ func UpdateProxyHost(db *sql.DB, p *ProxyHost) error {
 func SetProxyHostOwner(db *sql.DB, id int64, ownerID int64) error {
 	_, err := db.Exec(`UPDATE proxy_hosts SET owner_id=?, updated_at=CURRENT_TIMESTAMP WHERE id=?`,
 		nilIfZero(ownerID), id)
+	return err
+}
+
+// SetProxyHostCrowdSecSkip sets whether the proxy host is left out of the
+// server's CrowdSec IP blocking (issue #183). Kept out of CreateProxyHost and
+// UpdateProxyHost for the reason SetProxyHostOwner is: those run on every
+// account's save, and this is an administrator's decision, so only the
+// administrator's paths call it (the handlers enforce the role).
+func SetProxyHostCrowdSecSkip(db *sql.DB, id int64, skip bool) error {
+	return setCrowdSecSkip(db, "proxy_hosts", id, skip)
+}
+
+// setCrowdSecSkip writes crowdsec_skip on one row of a route table. table is
+// always one of the three constants above, never input.
+func setCrowdSecSkip(db *sql.DB, table string, id int64, skip bool) error {
+	switch table {
+	case "proxy_hosts", "redirection_hosts", "raw_routes":
+	default:
+		return fmt.Errorf("setCrowdSecSkip: unknown table %q", table)
+	}
+	_, err := db.Exec(`UPDATE `+table+` SET crowdsec_skip=?, updated_at=CURRENT_TIMESTAMP WHERE id=?`, boolInt(skip), id)
 	return err
 }
 
@@ -3801,7 +3846,8 @@ func ListRedirectionHosts(db *sql.DB, serverID int64, viewerID int64, isAdmin bo
                COALESCE(rh.sunset_at,''),
                COALESCE(rh.dns_provider,''), COALESCE(rh.dns_zone_id,''),
                COALESCE(rh.dns_zone_name,''), COALESCE(rh.dns_record_id,''),
-               COALESCE(rh.dns_profile_id,''), COALESCE(rh.dns_skip_record,0)
+               COALESCE(rh.dns_profile_id,''), COALESCE(rh.dns_skip_record,0),
+               COALESCE(rh.crowdsec_skip,0), COALESCE(rh.appsec_enabled,0)
         FROM redirection_hosts rh
         LEFT JOIN users u ON u.id = rh.owner_id
         WHERE rh.server_id = ? ORDER BY rh.sort_order ASC, rh.id DESC`, serverID)
@@ -3828,7 +3874,8 @@ func ListRedirectionHosts(db *sql.DB, serverID int64, viewerID int64, isAdmin bo
                COALESCE(rh.sunset_at,''),
                COALESCE(rh.dns_provider,''), COALESCE(rh.dns_zone_id,''),
                COALESCE(rh.dns_zone_name,''), COALESCE(rh.dns_record_id,''),
-               COALESCE(rh.dns_profile_id,''), COALESCE(rh.dns_skip_record,0)
+               COALESCE(rh.dns_profile_id,''), COALESCE(rh.dns_skip_record,0),
+               COALESCE(rh.crowdsec_skip,0), COALESCE(rh.appsec_enabled,0)
         FROM redirection_hosts rh
         LEFT JOIN users u ON u.id = rh.owner_id
         WHERE rh.server_id = ?
@@ -3844,7 +3891,7 @@ func ListRedirectionHosts(db *sql.DB, serverID int64, viewerID int64, isAdmin bo
 		var r RedirectionHost
 		var pp, ssl, sslf, en, maintMode int
 		var ownerID int64
-		var hstsSubdomains, hstsPreload, wildcardSub, dnsSkipRecord int
+		var hstsSubdomains, hstsPreload, wildcardSub, dnsSkipRecord, crowdSecSkip, appSec int
 		if err := rows.Scan(&r.ID, &r.Domains, &r.ForwardScheme, &r.ForwardDomain,
 			&r.ForwardHTTPCode, &pp, &ssl, &sslf, &en, &r.CertificateID,
 			&r.CreatedAt, &r.UpdatedAt, &ownerID, &r.OwnerEmail,
@@ -3855,9 +3902,12 @@ func ListRedirectionHosts(db *sql.DB, serverID int64, viewerID int64, isAdmin bo
 			&r.AdvancedConfig, &r.Color,
 			&r.MaintenanceStatusCode, &r.SortOrder, &r.RedirectRules,
 			&r.RedirectStripPathPrefix, &wildcardSub, &r.SunsetAt,
-			&r.DNSProvider, &r.DNSZoneID, &r.DNSZoneName, &r.DNSRecordID, &r.DNSProfileID, &dnsSkipRecord); err != nil {
+			&r.DNSProvider, &r.DNSZoneID, &r.DNSZoneName, &r.DNSRecordID, &r.DNSProfileID, &dnsSkipRecord,
+			&crowdSecSkip, &appSec); err != nil {
 			return nil, err
 		}
+		r.CrowdSecSkip = crowdSecSkip == 1 // issue #183
+		r.AppSecEnabled = appSec == 1
 		r.PreservePath = pp == 1
 		r.SSLEnabled = ssl == 1
 		r.SSLForced = sslf == 1
@@ -3879,7 +3929,7 @@ func GetRedirectionHost(db *sql.DB, id int64) (*RedirectionHost, error) {
 	var r RedirectionHost
 	var pp, ssl, sslf, en, maintMode int
 	var ownerID int64
-	var hstsSubdomains, hstsPreload, wildcardSub, dnsSkipRecord int
+	var hstsSubdomains, hstsPreload, wildcardSub, dnsSkipRecord, crowdSecSkip, appSec int
 	err := db.QueryRow(`
         SELECT id, domains, forward_scheme, forward_domain, forward_http_code,
                preserve_path, ssl_enabled, ssl_forced, enabled,
@@ -3900,7 +3950,8 @@ func GetRedirectionHost(db *sql.DB, id int64) (*RedirectionHost, error) {
                COALESCE(sunset_at,''),
                COALESCE(dns_provider,''), COALESCE(dns_zone_id,''),
                COALESCE(dns_zone_name,''), COALESCE(dns_record_id,''),
-               COALESCE(dns_profile_id,''), COALESCE(dns_skip_record,0)
+               COALESCE(dns_profile_id,''), COALESCE(dns_skip_record,0),
+               COALESCE(crowdsec_skip,0), COALESCE(appsec_enabled,0)
         FROM redirection_hosts WHERE id = ?`, id).Scan(
 		&r.ID, &r.Domains, &r.ForwardScheme, &r.ForwardDomain, &r.ForwardHTTPCode,
 		&pp, &ssl, &sslf, &en, &r.CertificateID, &r.CreatedAt, &r.UpdatedAt,
@@ -3912,10 +3963,13 @@ func GetRedirectionHost(db *sql.DB, id int64) (*RedirectionHost, error) {
 		&r.MaintenanceStatusCode, &r.SortOrder, &r.RedirectRules,
 		&r.RedirectStripPathPrefix, &wildcardSub, &r.SunsetAt,
 		&r.DNSProvider, &r.DNSZoneID, &r.DNSZoneName, &r.DNSRecordID, &r.DNSProfileID, &dnsSkipRecord,
+		&crowdSecSkip, &appSec,
 	)
 	if err != nil {
 		return nil, err
 	}
+	r.CrowdSecSkip = crowdSecSkip == 1 // issue #183
+	r.AppSecEnabled = appSec == 1
 	r.PreservePath = pp == 1
 	r.SSLEnabled = ssl == 1
 	r.SSLForced = sslf == 1
@@ -3952,8 +4006,9 @@ func CreateRedirectionHost(db *sql.DB, serverID int64, ownerID int64, r *Redirec
             hsts_max_age_sec, hsts_include_subdomains, hsts_preload, advanced_config, color,
             maintenance_status_code, sort_order, redirect_rules,
             redirect_strip_path_prefix, redirect_wildcard_subdomain, sunset_at,
-            dns_provider, dns_zone_id, dns_zone_name, dns_record_id, dns_profile_id, dns_skip_record)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            dns_provider, dns_zone_id, dns_zone_name, dns_record_id, dns_profile_id, dns_skip_record,
+            appsec_enabled)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		serverID,
 		r.Domains, r.ForwardScheme, r.ForwardDomain, r.ForwardHTTPCode,
 		boolInt(r.PreservePath), boolInt(r.SSLEnabled), boolInt(r.SSLForced),
@@ -3966,6 +4021,7 @@ func CreateRedirectionHost(db *sql.DB, serverID int64, ownerID int64, r *Redirec
 		r.MaintenanceStatusCode, r.SortOrder, r.RedirectRules,
 		r.RedirectStripPathPrefix, boolInt(r.RedirectWildcardSubdomain), r.SunsetAt,
 		r.DNSProvider, r.DNSZoneID, r.DNSZoneName, r.DNSRecordID, r.DNSProfileID, boolInt(r.DNSSkipRecord),
+		boolInt(r.AppSecEnabled), // issue #183; crowdsec_skip: SetRedirectionHostCrowdSecSkip
 	)
 	if err != nil {
 		return 0, err
@@ -3994,6 +4050,7 @@ func UpdateRedirectionHost(db *sql.DB, r *RedirectionHost) error {
             maintenance_status_code=?, sort_order=?, redirect_rules=?,
             redirect_strip_path_prefix=?, redirect_wildcard_subdomain=?, sunset_at=?,
             dns_provider=?, dns_zone_id=?, dns_zone_name=?, dns_record_id=?, dns_profile_id=?, dns_skip_record=?,
+            appsec_enabled=?,
             updated_at=CURRENT_TIMESTAMP WHERE id = ?`,
 		r.Domains, r.ForwardScheme, r.ForwardDomain, r.ForwardHTTPCode,
 		boolInt(r.PreservePath), boolInt(r.SSLEnabled), boolInt(r.SSLForced),
@@ -4005,6 +4062,7 @@ func UpdateRedirectionHost(db *sql.DB, r *RedirectionHost) error {
 		r.MaintenanceStatusCode, r.SortOrder, r.RedirectRules,
 		r.RedirectStripPathPrefix, boolInt(r.RedirectWildcardSubdomain), r.SunsetAt,
 		r.DNSProvider, r.DNSZoneID, r.DNSZoneName, r.DNSRecordID, r.DNSProfileID, boolInt(r.DNSSkipRecord),
+		boolInt(r.AppSecEnabled), // issue #183; crowdsec_skip: SetRedirectionHostCrowdSecSkip
 		r.ID,
 	)
 	return err
@@ -4041,6 +4099,13 @@ func SetRedirectionHostOwner(db *sql.DB, id int64, ownerID int64) error {
 	return err
 }
 
+// SetRedirectionHostCrowdSecSkip sets whether the redirection is left out
+// of the server's CrowdSec IP blocking (issue #183). See
+// SetProxyHostCrowdSecSkip.
+func SetRedirectionHostCrowdSecSkip(db *sql.DB, id int64, skip bool) error {
+	return setCrowdSecSkip(db, "redirection_hosts", id, skip)
+}
+
 type RawRoute struct {
 	ID                  int64
 	Label               string
@@ -4069,11 +4134,14 @@ type RawRoute struct {
 	// emitted as their own apps.http.servers entry, grouped by identical listen
 	// set (see server.buildRawListenServers). Read via ListenAddrs / ListenDisplay,
 	// write via NormalizeRawRouteListen.
-	Listen     string
-	OwnerID    sql.NullInt64
-	OwnerEmail string // populated via JOIN for display
-	CreatedAt  time.Time
-	UpdatedAt  time.Time
+	Listen string
+	// Issue #183: see ProxyHost.CrowdSecSkip and ProxyHost.AppSecEnabled.
+	CrowdSecSkip  bool
+	AppSecEnabled bool
+	OwnerID       sql.NullInt64
+	OwnerEmail    string // populated via JOIN for display
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
 }
 
 // ListenAddrs decodes Listen. Nil when the route lives on the default servers.
@@ -4176,20 +4244,24 @@ const rawRouteCols = `id, label, json_data, COALESCE(caddyfile_src, ''), enabled
     COALESCE(dns_zone_name,''), COALESCE(dns_record_id,''),
     COALESCE(dns_profile_id,''), COALESCE(dns_skip_record,0),
     COALESCE(node_local,0), COALESCE(listen,''),
-    created_at, updated_at, COALESCE(owner_id, 0)`
+    created_at, updated_at, COALESCE(owner_id, 0),
+    COALESCE(crowdsec_skip,0), COALESCE(appsec_enabled,0)`
 
 func scanRawRoute(s interface {
 	Scan(dest ...any) error
 }) (RawRoute, error) {
 	var r RawRoute
-	var en, force, block, dnsSkipRecord, nodeLocal int
+	var en, force, block, dnsSkipRecord, nodeLocal, crowdSecSkip, appSec int
 	var ownerID int64
 	err := s.Scan(&r.ID, &r.Label, &r.JSONData, &r.CaddyfileSrc, &en,
 		&r.CertificateID, &force, &block,
 		&r.DNSProvider, &r.DNSZoneID, &r.DNSZoneName, &r.DNSRecordID, &r.DNSProfileID, &dnsSkipRecord,
 		&nodeLocal, &r.Listen,
-		&r.CreatedAt, &r.UpdatedAt, &ownerID)
+		&r.CreatedAt, &r.UpdatedAt, &ownerID,
+		&crowdSecSkip, &appSec)
 	if err == nil {
+		r.CrowdSecSkip = crowdSecSkip == 1 // issue #183
+		r.AppSecEnabled = appSec == 1
 		r.Enabled = en == 1
 		r.ForceSSL = force == 1
 		r.BlockCommonExploits = block == 1
@@ -4217,7 +4289,8 @@ func ListRawRoutes(db *sql.DB, serverID int64, viewerID int64, isAdmin bool, pee
                COALESCE(rr.dns_zone_name,''), COALESCE(rr.dns_record_id,''),
                COALESCE(rr.dns_profile_id,''), COALESCE(rr.dns_skip_record,0),
                COALESCE(rr.node_local,0), COALESCE(rr.listen,''),
-               rr.created_at, rr.updated_at, COALESCE(rr.owner_id, 0), COALESCE(u.email, '')
+               rr.created_at, rr.updated_at, COALESCE(rr.owner_id, 0), COALESCE(u.email, ''),
+               COALESCE(rr.crowdsec_skip,0), COALESCE(rr.appsec_enabled,0)
         FROM raw_routes rr
         LEFT JOIN users u ON u.id = rr.owner_id
         WHERE rr.server_id = ? ORDER BY rr.id ASC`, serverID)
@@ -4231,7 +4304,8 @@ func ListRawRoutes(db *sql.DB, serverID int64, viewerID int64, isAdmin bool, pee
                COALESCE(rr.dns_zone_name,''), COALESCE(rr.dns_record_id,''),
                COALESCE(rr.dns_profile_id,''), COALESCE(rr.dns_skip_record,0),
                COALESCE(rr.node_local,0), COALESCE(rr.listen,''),
-               rr.created_at, rr.updated_at, COALESCE(rr.owner_id, 0), COALESCE(u.email, '')
+               rr.created_at, rr.updated_at, COALESCE(rr.owner_id, 0), COALESCE(u.email, ''),
+               COALESCE(rr.crowdsec_skip,0), COALESCE(rr.appsec_enabled,0)
         FROM raw_routes rr
         LEFT JOIN users u ON u.id = rr.owner_id
         WHERE rr.server_id = ?
@@ -4245,15 +4319,18 @@ func ListRawRoutes(db *sql.DB, serverID int64, viewerID int64, isAdmin bool, pee
 	var out []RawRoute
 	for rows.Next() {
 		var r RawRoute
-		var en, force, block, dnsSkipRecord, nodeLocal int
+		var en, force, block, dnsSkipRecord, nodeLocal, crowdSecSkip, appSec int
 		var ownerID int64
 		if err := rows.Scan(&r.ID, &r.Label, &r.JSONData, &r.CaddyfileSrc, &en,
 			&r.CertificateID, &force, &block,
 			&r.DNSProvider, &r.DNSZoneID, &r.DNSZoneName, &r.DNSRecordID, &r.DNSProfileID, &dnsSkipRecord,
 			&nodeLocal, &r.Listen,
-			&r.CreatedAt, &r.UpdatedAt, &ownerID, &r.OwnerEmail); err != nil {
+			&r.CreatedAt, &r.UpdatedAt, &ownerID, &r.OwnerEmail,
+			&crowdSecSkip, &appSec); err != nil {
 			return nil, err
 		}
+		r.CrowdSecSkip = crowdSecSkip == 1 // issue #183
+		r.AppSecEnabled = appSec == 1
 		r.Enabled = en == 1
 		r.ForceSSL = force == 1
 		r.BlockCommonExploits = block == 1
@@ -4272,14 +4349,15 @@ func CreateRawRoute(db *sql.DB, serverID int64, ownerID int64, r *RawRoute) (int
 	res, err := db.Exec(`INSERT INTO raw_routes (server_id, label, json_data, caddyfile_src, enabled,
             certificate_id, force_ssl, block_common_exploits,
             dns_provider, dns_zone_id, dns_zone_name, dns_record_id, dns_profile_id, dns_skip_record,
-            node_local, listen, owner_id, rules_184)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+            node_local, listen, owner_id, rules_184, appsec_enabled)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
 		serverID, r.Label, r.JSONData, r.CaddyfileSrc, boolInt(r.Enabled),
 		nilIfZero(r.CertificateID), boolInt(r.ForceSSL), boolInt(r.BlockCommonExploits),
 		r.DNSProvider, r.DNSZoneID, r.DNSZoneName, r.DNSRecordID, r.DNSProfileID, boolInt(r.DNSSkipRecord),
 		boolInt(r.NodeLocal), // v2.33.0
 		r.Listen,             // v2.36.1 (issue #64)
-		nilIfZero(ownerID))
+		nilIfZero(ownerID),
+		boolInt(r.AppSecEnabled)) // issue #183; crowdsec_skip: SetRawRouteCrowdSecSkip
 	if err != nil {
 		return 0, err
 	}
@@ -4331,13 +4409,15 @@ func UpdateRawRoute(db *sql.DB, r *RawRoute) error {
 	_, err := db.Exec(`UPDATE raw_routes SET label=?, json_data=?, caddyfile_src=?, enabled=?,
             certificate_id=?, force_ssl=?, block_common_exploits=?,
             dns_provider=?, dns_zone_id=?, dns_zone_name=?, dns_record_id=?, dns_profile_id=?, dns_skip_record=?,
-            node_local=?, listen=?,
+            node_local=?, listen=?, appsec_enabled=?,
             updated_at=CURRENT_TIMESTAMP WHERE id=?`,
 		r.Label, r.JSONData, r.CaddyfileSrc, boolInt(r.Enabled),
 		nilIfZero(r.CertificateID), boolInt(r.ForceSSL), boolInt(r.BlockCommonExploits),
 		r.DNSProvider, r.DNSZoneID, r.DNSZoneName, r.DNSRecordID, r.DNSProfileID, boolInt(r.DNSSkipRecord),
 		boolInt(r.NodeLocal), // v2.33.0
 		r.Listen,             // v2.36.1 (issue #64)
+		// Issue #183; crowdsec_skip is written by SetRawRouteCrowdSecSkip only.
+		boolInt(r.AppSecEnabled),
 		r.ID)
 	return err
 }
@@ -4348,6 +4428,12 @@ func SetRawRouteOwner(db *sql.DB, id int64, ownerID int64) error {
 	_, err := db.Exec(`UPDATE raw_routes SET owner_id=?, updated_at=CURRENT_TIMESTAMP WHERE id=?`,
 		nilIfZero(ownerID), id)
 	return err
+}
+
+// SetRawRouteCrowdSecSkip sets whether the Advanced route is left out of the
+// server's CrowdSec IP blocking (issue #183). See SetProxyHostCrowdSecSkip.
+func SetRawRouteCrowdSecSkip(db *sql.DB, id int64, skip bool) error {
+	return setCrowdSecSkip(db, "raw_routes", id, skip)
 }
 
 // UpdateRawRouteDNSRecord persists the record ID + zone identifier after

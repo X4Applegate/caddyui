@@ -1,0 +1,112 @@
+# CrowdSec and AppSec
+
+CaddyUI drives the [caddy-crowdsec-bouncer](https://github.com/hslatman/caddy-crowdsec-bouncer)
+modules that `applegater/caddyui-caddy` ships with (v0.15.1: the `crowdsec` app, the
+`http.handlers.crowdsec` IP-blocking handler and the `http.handlers.appsec` handler).
+
+## Server level: Settings → Integrations → CrowdSec bouncer
+
+- **Enable CrowdSec bouncer** and pick the Caddy servers it applies to. Every route on those
+  servers then gets the `crowdsec` handler first: an IP with an active CrowdSec decision is
+  refused (403) before the route does anything else.
+- **Excluded hosts / Excluded paths** leave whole hostnames, or matching paths on every route,
+  out of IP blocking.
+- **AppSec** (issue #183) connects the same CrowdSec installation's
+  [AppSec component](https://docs.crowdsec.net/docs/appsec/intro), a WAF that inspects each
+  request (path, headers, body) with CrowdSec's virtual-patching rules and, if you install them,
+  the OWASP Core Rule Set:
+  - **AppSec URL**: the component's listen address, often `http://crowdsec:7422/`. Empty means
+    AppSec is off. It authenticates with the bouncer API key above.
+  - **Request body sent to AppSec (KiB)**: AppSec inspects this much of a request body; the rest
+    still reaches the upstream, uninspected. Default 10240 (10 MiB). `0` sends the whole body, which
+    Caddy then holds in memory for every request with a body on an AppSec route.
+  - **AppSec timeout**: how long to wait for an answer, such as `2s`. Empty uses the bouncer's
+    default (2s).
+  - **Let requests through when AppSec is unavailable**: off by default, as in the bouncer. When
+    AppSec cannot be reached or answers with an error, the request fails.
+
+  Saving checks, through Caddy's `/adapt` (nothing is applied), that each selected Caddy has
+  `http.handlers.appsec` and the AppSec options used. A bouncer older than v0.15 is refused there
+  instead of breaking the next sync.
+
+## Per route: proxy hosts, redirections, Advanced routes
+
+Each of the three forms has a **CrowdSec** card (design by
+[@Thibault-MTZ](https://github.com/Thibault-MTZ)). On a proxy host it is under
+*Security & Performance*; on a redirection, under *Access Control & Maintenance*; on an Advanced
+route, under *Options*. Both boxes are unchecked by default, so existing routes keep the
+server's CrowdSec policy and nothing is sent to AppSec:
+
+- **Exclude this route from CrowdSec IP blocking**: the route gets no `crowdsec` handler. Its
+  HTTP→HTTPS redirect on port 80, when Force SSL is on, is left out too. Other routes are not
+  affected, including another route on the same hostname with a different path.
+- **Enable AppSec inspection**: the route gets the `appsec` handler, after the `crowdsec`
+  handler and before everything the route does (authentication, headers, the proxy or the
+  redirect). Nothing happens until CrowdSec is enabled for the server and an AppSec URL is set.
+  The form says so.
+
+The server-level excluded hosts and paths apply to IP blocking only. A route that opts in to
+AppSec is inspected on every path.
+
+Generated handler order for a route with both boxes in their non-default state, and the default:
+
+```json
+{"match": [{"host": ["app.example.com"]}], "handle": [{"handler": "appsec"}, {"handler": "reverse_proxy", "...": "..."}]}
+{"match": [{"host": ["app.example.com"]}], "handle": [{"handler": "crowdsec"}, {"handler": "reverse_proxy", "...": "..."}]}
+```
+
+### Who can change what
+
+| | Administrator | Other accounts (user role) |
+| --- | --- | --- |
+| Exclude from CrowdSec IP blocking | yes | no: the box is shown disabled, and the server ignores a submitted value and keeps what is stored |
+| Enable AppSec inspection | yes | yes, on their own routes (it only adds a check) |
+
+Excluding a route undoes protection an administrator turned on, so only an administrator sets
+it. The server enforces this: the model's normal save never writes the column, and only an
+administrator's form save, or an administrator's clone, does. A copy made by "Also deploy to" or
+a fleet sync takes the value from the stored source row, never from the request. The sync reads
+each row's choices from the database and applies them to the route object it built for that
+row. Nothing inside a route's JSON can select them, so an Advanced route cannot claim to be
+excluded.
+
+A non-admin's own Advanced route may still contain `crowdsec` or `appsec` handlers. CaddyUI did
+not refuse them before this change and does not now. They only add checks and cannot remove the
+`crowdsec` handler CaddyUI puts in front of the route. If the server has no CrowdSec app
+configured, Caddy refuses the config and the sync leaves that route out, as it does for any
+route Caddy refuses.
+
+The REST API returns `crowdsec_skip` and `appsec_enabled` read-only for each row. A new row
+created through the API, a JSON import or a Caddyfile import starts with both off.
+
+### Finer control inside one Advanced route
+
+The two boxes apply to a whole row. An administrator who needs a split inside one Advanced route
+can use the bouncer's own Caddyfile directives there, inside a `route` block, since they have no
+default directive order:
+
+```caddyfile
+# Advanced route with "Exclude this route from CrowdSec IP blocking" ticked:
+# protect everything except the webhook path, and inspect /api with AppSec.
+app.example.com {
+	@guarded not path /webhooks/*
+	route @guarded {
+		crowdsec
+	}
+	route /api/* {
+		appsec
+	}
+	reverse_proxy app:8080
+}
+```
+
+The `crowdsec` app itself (LAPI, key, AppSec URL) still comes from Settings; the directives only
+place the handlers.
+
+## Not in this version
+
+- **Path or method exceptions for AppSec** (for example, skip inspection of a large upload
+  endpoint, or of `PUT`) are not configured in CaddyUI. They belong in the AppSec configuration of
+  CrowdSec (an `appsec-config` with `on_match` / `pre_eval` hooks), where they apply to every
+  bouncer. The request body limit above also keeps large uploads from being buffered whole.
+- The REST API does not set the two options yet. Use the forms.

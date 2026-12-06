@@ -419,11 +419,14 @@ document.addEventListener('DOMContentLoaded', function() {
     <p class="text-xs text-ink-500 mt-1.5 max-w-2xl">A shared bundle of security headers, forward auth, IP restrictions and extra headers, maintained once under <strong>Middleware Profiles</strong>. A value you set on this host itself wins over the profile; fields left empty here inherit it, and header lists merge by name.{{if not .Profiles}} No profiles exist yet.{{end}}</p>
   </div>
 
-  <details id="ph-security" class="pt-4 border-t border-ink-100"{{if or .Host.CompressionEnabled .Host.SecurityHeadersEnabled .Host.TLSMinVersion .Host.ClientAuthMode .Host.MaintenanceMode .Host.MaxRequestBodyMB .Host.StickySessions .Host.CORSEnabled .Host.HealthCheckURI .Host.KeepaliveConns .Host.DisableAccessLog .Host.AddRequestID .Host.BlockedAgents .Host.ForceHTTP1 .Host.ProxyProtocol .Host.H2CEnabled .Host.FlushImmediate .Host.BufferResponses .Host.APIKeyHeader .Host.APIKeyValue .Host.BlockEmptyUserAgent .Host.MaxConnDurationSec .Host.DecompressResponse .Host.StripReqHeaders .Host.UpstreamPathPrefix .Host.CompressionLevel .Host.CompressionPreferGzip}} open{{end}}>
+  <details id="ph-security" class="pt-4 border-t border-ink-100"{{if or .Host.CompressionEnabled .Host.SecurityHeadersEnabled .Host.TLSMinVersion .Host.ClientAuthMode .Host.MaintenanceMode .Host.MaxRequestBodyMB .Host.StickySessions .Host.CORSEnabled .Host.HealthCheckURI .Host.KeepaliveConns .Host.DisableAccessLog .Host.AddRequestID .Host.BlockedAgents .Host.ForceHTTP1 .Host.ProxyProtocol .Host.H2CEnabled .Host.FlushImmediate .Host.BufferResponses .Host.APIKeyHeader .Host.APIKeyValue .Host.BlockEmptyUserAgent .Host.MaxConnDurationSec .Host.DecompressResponse .Host.StripReqHeaders .Host.UpstreamPathPrefix .Host.CompressionLevel .Host.CompressionPreferGzip .Host.CrowdSecSkip .Host.AppSecEnabled}} open{{end}}>
     <summary class="cursor-pointer select-none text-xs uppercase tracking-wider text-ink-500 hover:text-ink-700 font-medium transition">
       Security &amp; Performance <span class="font-normal normal-case">(compression, headers, TLS)</span>
     </summary>
     <div class="mt-3 space-y-4">
+
+      {{/* Issue #183: per-route CrowdSec / AppSec (layout.html). */}}
+      {{template "crowdsecRouteOptions" (dict "V" $.CrowdSecRoute "Skip" .Host.CrowdSecSkip "AppSec" .Host.AppSecEnabled "Lang" $.Lang)}}
 
       {{/* Compression */}}
       <div>

@@ -153,6 +153,8 @@ func (s *Server) parseRawRouteForm(r *http.Request) (*models.RawRoute, string) {
 		DNSZoneName:         zoneName,
 		DNSProfileID:        profileID,
 		DNSSkipRecord:       provider != "" && r.FormValue("dns_create_record") != "on",
+		// Issue #183: CrowdSecSkip is the handler's (crowdSecSkipFromForm).
+		AppSecEnabled: r.FormValue("appsec_enabled") == "on",
 	}, ""
 }
 
@@ -475,8 +477,8 @@ func (s *Server) validateProposedConfig(serverID int64, proxies []models.ProxyHo
 		previewRoutes = s.withFallbackRoute(previewRoutes)     // v2.59.4 (issue #123)
 		httpRoutes := s.buildHTTPRoutesG(tg, proxies, redirs, raws)
 		crowdSecCfg := loadCrowdSecConfig(s.DB) // as syncCaddyInner (T-0966)
-		previewRoutes = protectRoutesWithCrowdSec(previewRoutes, crowdSecCfg, serverID)
-		httpRoutes = protectRoutesWithCrowdSec(httpRoutes, crowdSecCfg, serverID)
+		previewRoutes = protectRoutesWithCrowdSec(previewRoutes, crowdSecCfg, serverID, tg)
+		httpRoutes = protectRoutesWithCrowdSec(httpRoutes, crowdSecCfg, serverID, tg)
 		// issue #100: mirror the global blocklist prepend so preview validation
 		// matches what sync would push.
 		if gb := caddy.BuildGlobalBlocklistRoute(mustGetSetting(s.DB, settingGlobalIPBlocklist)); gb != nil {
@@ -490,7 +492,7 @@ func (s *Server) validateProposedConfig(serverID int64, proxies []models.ProxyHo
 		rawListenServers := s.buildRawListenServersG(tg, raws)
 		for name, srv := range rawListenServers {
 			if routes, ok := srv["routes"].([]any); ok {
-				srv["routes"] = protectRoutesWithCrowdSec(routes, crowdSecCfg, serverID)
+				srv["routes"] = protectRoutesWithCrowdSec(routes, crowdSecCfg, serverID, tg)
 			}
 			rawListenServers[name] = srv
 		}
@@ -542,6 +544,8 @@ func (s *Server) createRawRoute(w http.ResponseWriter, r *http.Request) {
 		s.renderRawRouteFormError(w, r, rr, errMsg)
 		return
 	}
+	// Issue #183: an administrator's choice.
+	rr.CrowdSecSkip = crowdSecSkipFromForm(r, s.currentUser(r), false)
 	if errMsg := s.validateRawRouteForUser(s.currentUser(r), rr); errMsg != "" { // v2.57.1 — see tenant_guard.go
 		s.renderRawRouteFormError(w, r, rr, errMsg)
 		return
@@ -591,6 +595,13 @@ func (s *Server) createRawRoute(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
+	}
+	// Issue #183: only an administrator's save writes crowdsec_skip.
+	if isAdminUser(cu) && rr.CrowdSecSkip {
+		if err := models.SetRawRouteCrowdSecSkip(s.DB, id, true); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
 	}
 	// v2.5.6: Managed DNS parity with proxy hosts — auto-create the A
 	// record when the user picked a provider + zone. No-op otherwise.
@@ -650,8 +661,18 @@ func (s *Server) renderRawRouteFormError(w http.ResponseWriter, r *http.Request,
 			DNSZoneName:         zoneName,
 			DNSProfileID:        strings.TrimSpace(r.FormValue("dns_profile_id")),
 			DNSSkipRecord:       provider != "" && r.FormValue("dns_create_record") != "on",
+			AppSecEnabled:       r.FormValue("appsec_enabled") == "on", // issue #183
 		}
 		s.applyRawDNSFormSelection(rr)
+		// Issue #183: what this save would store (the stored value for a
+		// non-admin).
+		stored := false
+		if id, _ := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64); id != 0 {
+			if cur, err := models.GetRawRoute(s.DB, id); err == nil && cur != nil {
+				stored = cur.CrowdSecSkip
+			}
+		}
+		rr.CrowdSecSkip = crowdSecSkipFromForm(r, s.currentUser(r), stored)
 	}
 	id, _ := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	if id != 0 {
@@ -712,6 +733,13 @@ func (s *Server) updateRawRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rr.ID = id
+	// Issue #183: an administrator's choice; anyone else's save keeps what
+	// is stored.
+	storedSkip := false
+	if cur, err := models.GetRawRoute(s.DB, id); err == nil && cur != nil {
+		storedSkip = cur.CrowdSecSkip
+	}
+	rr.CrowdSecSkip = crowdSecSkipFromForm(r, cu, storedSkip)
 	if errMsg := s.validateRawRouteForUser(s.currentUser(r), rr); errMsg != "" { // v2.57.1 — see tenant_guard.go
 		s.renderRawRouteFormError(w, r, rr, errMsg)
 		return
@@ -793,6 +821,13 @@ func (s *Server) updateRawRoute(w http.ResponseWriter, r *http.Request) {
 	if err := models.UpdateRawRoute(s.DB, rr); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
+	}
+	// Issue #183: only an administrator's save writes crowdsec_skip.
+	if isAdminUser(cu) && rr.CrowdSecSkip != storedSkip {
+		if err := models.SetRawRouteCrowdSecSkip(s.DB, rr.ID, rr.CrowdSecSkip); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
 	}
 	// Issue #184 round 12: text adapted by this save, or JSON other than
 	// what was stored, leaves the upgrade migration nothing to do.
@@ -1466,8 +1501,8 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool, iso *
 	routes = sortRoutesBySpecificity(routes) // v2.61.3 (issue #129): wildcard certificate routes after exact hosts
 	routes = s.withFallbackRoute(routes)     // v2.59.4 (issue #123)
 	httpRoutes := s.buildHTTPRoutesG(tg, proxies, redirs, raws)
-	routes = protectRoutesWithCrowdSec(routes, crowdSecCfg, serverID)
-	httpRoutes = protectRoutesWithCrowdSec(httpRoutes, crowdSecCfg, serverID)
+	routes = protectRoutesWithCrowdSec(routes, crowdSecCfg, serverID, tg)
+	httpRoutes = protectRoutesWithCrowdSec(httpRoutes, crowdSecCfg, serverID, tg)
 	// issue #100: fleet-wide IP blocklist — a top-level 403 route ahead of all
 	// host routing, on both the HTTPS and (when present) the plain :80 server.
 	if gb := caddy.BuildGlobalBlocklistRoute(mustGetSetting(s.DB, settingGlobalIPBlocklist)); gb != nil {
@@ -1481,7 +1516,7 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool, iso *
 	rawListenServers := s.buildRawListenServersG(tg, raws)
 	for name, srv := range rawListenServers {
 		if routes, ok := srv["routes"].([]any); ok {
-			srv["routes"] = protectRoutesWithCrowdSec(routes, crowdSecCfg, serverID)
+			srv["routes"] = protectRoutesWithCrowdSec(routes, crowdSecCfg, serverID, tg)
 		}
 		rawListenServers[name] = srv
 	}

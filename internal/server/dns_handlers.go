@@ -1522,6 +1522,11 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 		"CrowdSecServerSelected":  integrationServerSelection(caddyServers, crowdSecCfg.ServerIDs),
 		"CrowdSecExcludedHosts":   mustGetSetting(s.DB, settingCrowdSecExcludeHost),
 		"CrowdSecExcludedPaths":   mustGetSetting(s.DB, settingCrowdSecExcludePath),
+		// Issue #183: the AppSec component.
+		"CrowdSecAppSecURL":       crowdSecCfg.AppSecURL,
+		"CrowdSecAppSecMaxBodyKB": crowdSecCfg.AppSecMaxBodyKB,
+		"CrowdSecAppSecTimeout":   crowdSecCfg.AppSecTimeout,
+		"CrowdSecAppSecFailOpen":  crowdSecCfg.AppSecFailOpen,
 		"MetricsEnabled":          metricsCfg.Enabled,
 		"MetricsPerHost":          metricsCfg.PerHost,
 		"MetricsObserveCatchAll":  metricsCfg.ObserveCatchAllHost,

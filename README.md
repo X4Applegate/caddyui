@@ -111,7 +111,7 @@ run CaddyUI directly in an LXC, VM, or bare-metal host.
 ### What's new in v2.21
 
 - **Fleet file access logs** — independently write native JSON or console access logs to selected Caddy servers with HTTP/HTTPS scope and rotation controls while preserving CaddyUI Visitor Analytics.
-- **CrowdSec request protection** — configure the LAPI, masked bouncer key, streaming, refresh, hard-fail, selected environments, host/path exclusions, module validation, and live connection testing from Settings.
+- **CrowdSec request protection** — configure the LAPI, masked bouncer key, streaming, refresh, hard-fail, selected environments, host/path exclusions, module validation, and live connection testing from Settings. Each proxy host, redirection and Advanced route can be excluded from IP blocking (administrators only) or opt in to CrowdSec AppSec inspection; see [docs/crowdsec.md](docs/crowdsec.md).
 - **Correct client IPs** — configure `client_ip_headers` alongside trusted proxy ranges so logging and CrowdSec evaluate Caddy's resolved client address behind Cloudflare or another load balancer.
 - **Batteries-included custom Caddy** — `Dockerfile.caddy` includes the CrowdSec HTTP bouncer module and the repository Compose stack persists `/var/log/caddy`.
 

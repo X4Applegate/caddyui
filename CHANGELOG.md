@@ -7,6 +7,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+### Added
+
+- **Per-route CrowdSec options on proxy hosts, redirections and Advanced routes** (#183, design by @Thibault-MTZ). A new CrowdSec card on each form has two boxes, both unchecked by default, so every existing route keeps the server's CrowdSec policy and nothing changes on upgrade. **Exclude this route from CrowdSec IP blocking** leaves that one route, and its HTTP→HTTPS redirect, without the `crowdsec` handler. Other routes on the same hostname are not affected. **Enable AppSec inspection** sends the route's requests to CrowdSec's AppSec component, after the IP check and before the proxy or redirect. Only an administrator can exclude a route: for other accounts the box is shown disabled and the server ignores a submitted value. The sync reads the choices from the database, never from the route's JSON, so an Advanced route cannot mark itself as excluded. Any account may enable AppSec on its own routes. See [docs/crowdsec.md](docs/crowdsec.md), which also shows how to split one Advanced route with the bouncer's `crowdsec` / `appsec` Caddyfile directives.
+- **AppSec settings next to the CrowdSec bouncer settings** (#183): AppSec URL, request body sent to AppSec (default 10 MiB; the rest still reaches the upstream), timeout, and fail-open (off by default, as in the bouncer). Saving checks through `/adapt` that each selected Caddy has `http.handlers.appsec`. `applegater/caddyui-caddy` already does (caddy-crowdsec-bouncer v0.15.1), so no Caddy image change is needed. With no AppSec URL set, the pushed `crowdsec` app is the same as before. Path and method exceptions for AppSec stay in CrowdSec's own AppSec configuration.
+- The REST API returns `crowdsec_skip` and `appsec_enabled` for proxy hosts, redirections and Advanced routes (read-only) (#183).
+
 ## [2.69.12] - 2026-12-06 - Health checks skip the per-account in-flight limit
 
 Bug-fix release. **`applegater/caddyui-caddy` is rebuilt** (the `caddyui_guarded` module in `caddymodules/` changed). Update **the Caddy image first, then CaddyUI**. The Go module set and the Caddy module list are identical to 2.69.11. Rollback: `applegater/caddyui:v2.69.11` + `applegater/caddyui-caddy:v2.69.11`.

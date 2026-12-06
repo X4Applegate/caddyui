@@ -1395,6 +1395,10 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, name string, dat
 			}
 		}
 	}
+	// Issue #183: the per-route CrowdSec options of the three route forms.
+	if _, ok := data["CrowdSecRoute"]; !ok && r != nil && isCrowdSecRouteForm(name) {
+		data["CrowdSecRoute"] = s.crowdSecRouteFormView(r)
+	}
 	tpl, ok := s.Templates[name]
 	if !ok {
 		http.Error(w, "template not found: "+name, http.StatusInternalServerError)
@@ -3359,6 +3363,8 @@ func parseRedirectionHostForm(r *http.Request) (*models.RedirectionHost, error) 
 		DNSZoneName:   zoneName,
 		DNSProfileID:  profileID,
 		DNSSkipRecord: provider != "" && r.FormValue("dns_create_record") != "on",
+		// Issue #183: CrowdSecSkip is the handler's (crowdSecSkipFromForm).
+		AppSecEnabled: r.FormValue("appsec_enabled") == "on",
 	}, nil
 }
 
@@ -3368,6 +3374,7 @@ func (s *Server) createRedirectionHost(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	rh.CrowdSecSkip = crowdSecSkipFromForm(r, s.currentUser(r), false) // issue #183: an administrator's choice
 	s.applyRedirectionDNSFormSelection(rh)
 	if errMsg := validateSSLFlags(rh.SSLEnabled, rh.SSLForced, rh.CertificateID); errMsg != "" {
 		s.renderRedirectionHostFormError(w, r, rh, errMsg)
@@ -3428,6 +3435,13 @@ func (s *Server) createRedirectionHost(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	// Issue #183: only an administrator's save writes crowdsec_skip.
+	if isAdminUser(cu) && rh.CrowdSecSkip {
+		if err := models.SetRedirectionHostCrowdSecSkip(s.DB, id, true); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+	}
 	rh.ID = id
 	// v2.12.2: auto-create A record(s) per hostname when Managed DNS is set.
 	if rh.DNSProvider != "" && rh.DNSZoneID != "" && !rh.DNSSkipRecord {
@@ -3487,6 +3501,13 @@ func (s *Server) updateRedirectionHost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rh.ID = id
+	// Issue #183: an administrator's choice; anyone else's save keeps what
+	// is stored.
+	storedSkip := false
+	if cur, err := models.GetRedirectionHost(s.DB, id); err == nil && cur != nil {
+		storedSkip = cur.CrowdSecSkip
+	}
+	rh.CrowdSecSkip = crowdSecSkipFromForm(r, cu, storedSkip)
 	s.applyRedirectionDNSFormSelection(rh)
 	if errMsg := validateSSLFlags(rh.SSLEnabled, rh.SSLForced, rh.CertificateID); errMsg != "" {
 		s.renderRedirectionHostFormError(w, r, rh, errMsg)
@@ -3544,6 +3565,13 @@ func (s *Server) updateRedirectionHost(w http.ResponseWriter, r *http.Request) {
 	if err := models.UpdateRedirectionHost(s.DB, rh); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
+	}
+	// Issue #183: only an administrator's save writes crowdsec_skip.
+	if isAdminUser(cu) && rh.CrowdSecSkip != storedSkip {
+		if err := models.SetRedirectionHostCrowdSecSkip(s.DB, rh.ID, rh.CrowdSecSkip); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
 	}
 	// v2.12.2: DNS provider / zone changed → drop the old A records, create
 	// fresh ones for the new triple. Same pattern as proxy hosts.
@@ -3660,6 +3688,10 @@ func (s *Server) cloneRedirectionHost(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		http.Error(w, "clone failed: "+err.Error(), http.StatusInternalServerError)
 		return
+	}
+	// Issue #183: see cloneProxyHost.
+	if isAdminUser(cu) && src.CrowdSecSkip {
+		_ = models.SetRedirectionHostCrowdSecSkip(s.DB, newID, true)
 	}
 	http.Redirect(w, r, fmt.Sprintf("/redirection-hosts/%d/edit", newID), http.StatusSeeOther)
 }
@@ -5550,6 +5582,7 @@ func (s *Server) prefetchTenantNames(g *tenantGuard, proxies []tenantBuiltRoute,
 type tenantBuiltRoute struct {
 	ref   tenantRowRef
 	route any
+	cs    crowdSecRoutePolicy // issue #183: the row's CrowdSec choices
 }
 
 // buildMergedRoutesG is buildMergedRoutes within one sync's or preview's
@@ -5618,7 +5651,7 @@ func (s *Server) buildMergedRoutesG(g *tenantGuard, proxies []models.ProxyHost, 
 				s.noteAdvancedFailure(p, why, false)
 				// Round 12: the 503 route carries the host's own match,
 				// held to the same rules as its normal route.
-				built = append(built, tenantBuiltRoute{tenantRowRef{models.FleetResourceProxy, p.ID, "proxy host " + p.Domains, p.OwnerID}, advancedFailedRoute(p)})
+				built = append(built, tenantBuiltRoute{tenantRowRef{models.FleetResourceProxy, p.ID, "proxy host " + p.Domains, p.OwnerID}, advancedFailedRoute(p), proxyCrowdSecPolicy(p)})
 				// T-1085: it has no reverse_proxy, so no local_address,
 				// and its local-address state is kept as it was: the
 				// state is about the config it will deploy again.
@@ -5627,7 +5660,7 @@ func (s *Server) buildMergedRoutesG(g *tenantGuard, proxies []models.ProxyHost, 
 		}
 		route := caddy.BuildProxyRoute(p, append(preHandlers, advanced...))
 		advMain := caddy.MergeReverseProxyOverrides(route, advancedOverrides) && caddy.OverridesSetLocalAddr(advancedOverrides)
-		built = append(built, tenantBuiltRoute{tenantRowRef{models.FleetResourceProxy, p.ID, "proxy host " + p.Domains, p.OwnerID}, route})
+		built = append(built, tenantBuiltRoute{tenantRowRef{models.FleetResourceProxy, p.ID, "proxy host " + p.Domains, p.OwnerID}, route, proxyCrowdSecPolicy(p)})
 		laRoutes = append(laRoutes, localAddrRoute{len(built) - 1, p, advMain})
 	}
 	localAddrs.checkRoutes(built, laRoutes, raws) // T-1081: the Advanced routes' names too
@@ -5636,6 +5669,7 @@ func (s *Server) buildMergedRoutesG(g *tenantGuard, proxies []models.ProxyHost, 
 		// v2.57.1: enforcement point for routes owned by a non-admin — see
 		// tenant_guard.go. Admin-owned routes pass through untouched.
 		if safe, ok := s.sanitizeTenantRoute(g, b.ref, b.route); ok {
+			g.noteCrowdSecPolicy(safe, b.cs) // issue #183: the route as deployed
 			routes = append(routes, safe)
 		}
 	}
@@ -5644,6 +5678,7 @@ func (s *Server) buildMergedRoutesG(g *tenantGuard, proxies []models.ProxyHost, 
 			continue
 		}
 		if safe, ok := s.sanitizeTenantRoute(g, tenantRowRef{models.FleetResourceRedirect, rd.ID, "redirection " + rd.Domains, rd.OwnerID}, caddy.BuildRedirectRoute(rd)); ok {
+			g.noteCrowdSecPolicy(safe, redirectCrowdSecPolicy(rd)) // issue #183
 			routes = append(routes, safe)
 		}
 	}
@@ -5894,12 +5929,15 @@ func applyPlainHTTPServer(cfg map[string]any, routes []any) {
 // outcome is noted from the entries that are deployed.
 func (s *Server) tenantSafeRawEntries(g *tenantGuard, rr models.RawRoute) []any {
 	if !s.isTenantOwner(rr.OwnerID) {
-		return s.localAddrsFor(g).checkAdminRawEntries(&rr, rawRouteEntries(rr))
+		out := s.localAddrsFor(g).checkAdminRawEntries(&rr, rawRouteEntries(rr))
+		g.noteCrowdSecPolicyAll(out, rawCrowdSecPolicy(rr)) // issue #183
+		return out
 	}
 	out := s.tenantRawEntries(g, rr)
 	for _, e := range out {
 		g.recordOutput(models.FleetResourceRawRoute, rr.ID, e) // T-1079 review M1
 	}
+	g.noteCrowdSecPolicyAll(out, rawCrowdSecPolicy(rr)) // issue #183: the entries as deployed
 	return out
 }
 
@@ -6319,7 +6357,16 @@ func (s *Server) buildHTTPRoutes(proxies []models.ProxyHost, redirs []models.Red
 // buildHTTPRoutesG is buildHTTPRoutes within one sync's or preview's guard.
 func (s *Server) buildHTTPRoutesG(g *tenantGuard, proxies []models.ProxyHost, redirs []models.RedirectionHost, raws []models.RawRoute) []any {
 	httpProxies := make([]models.ProxyHost, 0)
-	var forcedDomains []string
+	// Issue #183: the HTTPS redirects of rows that skip CrowdSec go in a
+	// route of their own, which is left without the crowdsec handler too.
+	var forcedDomains, forcedSkipDomains []string
+	forced := func(skip bool, domains ...string) {
+		if skip {
+			forcedSkipDomains = append(forcedSkipDomains, domains...)
+		} else {
+			forcedDomains = append(forcedDomains, domains...)
+		}
+	}
 	for _, p := range proxies {
 		if !p.Enabled {
 			continue
@@ -6331,7 +6378,7 @@ func (s *Server) buildHTTPRoutesG(g *tenantGuard, proxies []models.ProxyHost, re
 		if !p.SSLForced && !p.ClientAuthEnabled() {
 			httpProxies = append(httpProxies, p)
 		} else {
-			forcedDomains = append(forcedDomains, p.DomainList()...)
+			forced(p.CrowdSecSkip, p.DomainList()...)
 		}
 	}
 	httpRedirs := make([]models.RedirectionHost, 0)
@@ -6342,7 +6389,7 @@ func (s *Server) buildHTTPRoutesG(g *tenantGuard, proxies []models.ProxyHost, re
 		if !rd.SSLForced {
 			httpRedirs = append(httpRedirs, rd)
 		} else {
-			forcedDomains = append(forcedDomains, rd.DomainList()...)
+			forced(rd.CrowdSecSkip, rd.DomainList()...)
 		}
 	}
 	httpRaws := make([]models.RawRoute, 0)
@@ -6358,7 +6405,7 @@ func (s *Server) buildHTTPRoutesG(g *tenantGuard, proxies []models.ProxyHost, re
 		if !rr.ForceSSL || rawRouteHTTPOnly(&rr) {
 			httpRaws = append(httpRaws, rr)
 		} else {
-			forcedDomains = append(forcedDomains, rawRouteHosts(rr)...)
+			forced(rr.CrowdSecSkip, rawRouteHosts(rr)...)
 		}
 	}
 	routes := s.buildMergedRoutesG(g, httpProxies, httpRedirs, httpRaws)
@@ -6366,6 +6413,10 @@ func (s *Server) buildHTTPRoutesG(g *tenantGuard, proxies []models.ProxyHost, re
 		// v2.68.3 (issue #149): after the last host-matched route, but before
 		// any catch-all that follows it. Appended at the end, a catch-all
 		// Advanced route served on :80 answered every Force SSL host first.
+		routes = insertAfterLastHostRoute(routes, redirect)
+	}
+	if redirect := buildHTTPSRedirectRoute(forcedSkipDomains); redirect != nil {
+		g.noteCrowdSecPolicy(redirect, crowdSecRoutePolicy{Skip: true}) // issue #183
 		routes = insertAfterLastHostRoute(routes, redirect)
 	}
 	// The HTTPS redirect for forced hosts must also beat a wildcard host that

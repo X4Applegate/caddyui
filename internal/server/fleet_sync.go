@@ -192,6 +192,11 @@ func (s *Server) upsertFleetProxyHost(sourceServerID, targetServerID int64, sour
 		}
 		source.OwnerID = cur.OwnerID
 		ownerID = fleetOwnerID(cur.OwnerID)
+		// Issue #183: as the owner, "Exclude this route from CrowdSec IP blocking" is the stored
+		// row's (an administrator's choice), never the caller's copy.
+		source.CrowdSecSkip = cur.CrowdSecSkip
+	} else {
+		source.CrowdSecSkip = false
 	}
 	targetID, err := s.mappedFleetTarget(sourceServerID, models.FleetResourceProxy, source.ID, targetServerID)
 	if err != nil {
@@ -254,6 +259,9 @@ func (s *Server) upsertFleetProxyHost(sourceServerID, targetServerID int64, sour
 			err = models.SetProxyHostOwner(s.DB, copy.ID, ownerID)
 		}
 	}
+	if err == nil && ((created && copy.CrowdSecSkip) || (!created && changed && existing.CrowdSecSkip != copy.CrowdSecSkip)) {
+		err = models.SetProxyHostCrowdSecSkip(s.DB, targetID, copy.CrowdSecSkip) // issue #183
+	}
 	if err != nil {
 		return fleetUpsertResult{}, err
 	}
@@ -307,6 +315,10 @@ func (s *Server) upsertFleetRedirectionHost(sourceServerID, targetServerID int64
 		}
 		source.OwnerID = cur.OwnerID
 		ownerID = fleetOwnerID(cur.OwnerID) // the copy is the source owner's — see upsertFleetProxyHost
+		// Issue #183: see upsertFleetProxyHost.
+		source.CrowdSecSkip = cur.CrowdSecSkip
+	} else {
+		source.CrowdSecSkip = false
 	}
 	targetID, err := s.mappedFleetTarget(sourceServerID, models.FleetResourceRedirect, source.ID, targetServerID)
 	if err != nil {
@@ -369,6 +381,9 @@ func (s *Server) upsertFleetRedirectionHost(sourceServerID, targetServerID int64
 			err = models.SetRedirectionHostOwner(s.DB, copy.ID, ownerID)
 		}
 	}
+	if err == nil && ((created && copy.CrowdSecSkip) || (!created && changed && existing.CrowdSecSkip != copy.CrowdSecSkip)) {
+		err = models.SetRedirectionHostCrowdSecSkip(s.DB, targetID, copy.CrowdSecSkip) // issue #183
+	}
 	if err != nil {
 		return fleetUpsertResult{}, err
 	}
@@ -420,12 +435,17 @@ func (s *Server) upsertFleetRawRoute(sourceServerID, targetServerID int64, sourc
 		}
 		source.OwnerID = cur.OwnerID
 		ownerID = fleetOwnerID(cur.OwnerID) // the copy is the source owner's — see upsertFleetProxyHost
+		// Issue #183: see upsertFleetProxyHost.
+		source.CrowdSecSkip = cur.CrowdSecSkip
 		// Issue #184 round 12: a row still waiting for the upgrade check is
 		// not deployed on its own server, and a copy would be a new row the
 		// check does not know — on every path, not only the fleet sync.
 		if s.rawRouteMigrationBlocks(*cur) {
 			return fleetUpsertResult{}, fmt.Errorf("the Advanced route is waiting to be checked again under the current rules (upgrade check); deploy it once that is done")
 		}
+	}
+	if source.ID <= 0 {
+		source.CrowdSecSkip = false // issue #183
 	}
 	targetID, err := s.mappedFleetTarget(sourceServerID, models.FleetResourceRawRoute, source.ID, targetServerID)
 	if err != nil {
@@ -484,6 +504,9 @@ func (s *Server) upsertFleetRawRoute(sourceServerID, targetServerID int64, sourc
 		if err == nil {
 			err = models.SetRawRouteOwner(s.DB, copy.ID, ownerID)
 		}
+	}
+	if err == nil && ((created && copy.CrowdSecSkip) || (!created && changed && existing.CrowdSecSkip != copy.CrowdSecSkip)) {
+		err = models.SetRawRouteCrowdSecSkip(s.DB, targetID, copy.CrowdSecSkip) // issue #183
 	}
 	if err != nil {
 		return fleetUpsertResult{}, err
