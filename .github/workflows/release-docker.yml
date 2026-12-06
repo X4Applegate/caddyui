@@ -1335,14 +1335,22 @@ jobs:
   # dispatch (push=false) or a branch run never publishes the overview. Before this gate the
   # build-only runs 47570833177 and 47571464475 on fix/t1094-caddy-deps published both Hub
   # pages from the branch. Guarded by scripts/test-release-overview-push-gate.sh.
+  #
+  # STABLE ONLY, FROM THE RELEASED TAG (review round 2, M1). The overview is the Hub page for
+  # :stable/:latest, so only kind=stable publishes it: re-publishing an older tag (kind=older)
+  # or a pre-release (kind=pre) must not overwrite it with that tag's docs. And the docs are
+  # read from needs.plan.outputs.ref (refs/tags/<version>), like every image job, not from
+  # github.ref, which on a dispatch with version=<tag> is the branch the run was started on.
   overview:
     name: Publish Docker Hub overviews
     runs-on: ubuntu-latest
     needs: [plan, caddyui, caddy]
     # `caddy` is conditional, so tolerate it being skipped; fail if an upstream job failed.
-    if: always() && needs.plan.outputs.push == 'true' && needs.caddyui.result == 'success' && needs.caddy.result != 'failure'
+    if: always() && needs.plan.outputs.push == 'true' && needs.plan.outputs.kind == 'stable' && needs.caddyui.result == 'success' && needs.caddy.result != 'failure'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.ref }}
 
       - name: Publish caddyui overview
         env:
