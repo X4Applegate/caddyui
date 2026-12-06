@@ -475,8 +475,8 @@ RUN set -o pipefail && GOOS=${TARGETOS} GOARCH=${TARGETARCH} xcaddy build \
     --replace go.step.sm/crypto=go.step.sm/crypto@v0.92.1 \
     # pin-watch: floor pin=v1.8.1 against=v1.8.2 ref=T-0753 reason=v1.7.8 was the exact version fixing CVE-2026-44982 and CVE-2026-44981, so it was a true CVE-BEARING boundary -- but NOT a clean version: 2 of the 3 GitHub-only advisories reach <= 1.7.8, and OSV is blind to all 3 because none carries a CVE id, so an OSV-clean reading of either version proves nothing (T-0646). All 3 are acquisition/notification code, outside the 6-package closure of pkg/apiclient + the bouncer, so none is linked and a bump buys no reachable fix; v1.8.2 still would not clear the splunk one. RAISED v1.7.8 -> v1.8.1 BY T-0753, which is a correction to the written pin and not a change to what ships: the bouncer at v0.15.0 requires crowdsec v1.8.1, MVS has resolved to 1.8.1 since T-0636, and the published binary has carried 1.8.1 all along. The floor is written at the version actually linked so the Dockerfile stops disagreeing with its own artefact -- the two acquisition advisories past v1.7.8 were cleared in fact, and are now cleared on paper too. Still below upstream v1.8.2, so this stays a floor and stays exempt from staleness. Kept so a future bouncer cannot silently drop below it. Measured: header, T-0653, T-0816.
     --with github.com/crowdsecurity/crowdsec/pkg/apiclient@v1.8.1 \
-    # pin-watch: security pin=v0.62.0 ref=T-0667 reason=lifts golang.org/x/net past CVE-2026-78669, CVE-2026-78661 and CVE-2026-97045. Asserted against the built binary by scripts/assert-floor-versions.sh: a later plugin raising this via MVS is a change to a reviewed security decision and must be seen, not absorbed.
-    --with golang.org/x/net/http2@v0.62.0 \
+    # pin-watch: security pin=v0.63.0 ref=T-1101 reason=lifts golang.org/x/net past CVE-2026-78669, CVE-2026-78661 and CVE-2026-97045 (fixed v0.62.0, T-0667). RAISED v0.62.0 -> v0.63.0 BY T-1101, which is not a security change to x/net: the OTLP exporter floors below (v1.48.0 / v0.24.0) require x/net v0.63.0, so MVS ships it and --strict needs the pin to say so. Asserted against the built binary by scripts/assert-floor-versions.sh: a later plugin raising this via MVS is a change to a reviewed security decision and must be seen, not absorbed.
+    --with golang.org/x/net/http2@v0.63.0 \
     # pin-watch: security pin=v5.5.0 ref=T-0652 reason=lifts go-chi past CVE-2026-114437 and CVE-2026-118681; CVE-2026-122132 has no fixed tag yet. chi itself IS linked (caddypki/acmeserver, smallstep acme/api) but chi/v5/middleware is not, so this floor is prophylactic -- kept because smallstep ca/ca.go already imports that package.
     --with github.com/go-chi/chi/v5@v5.5.0 \
     # pin-watch: security pin=v4.1.9 ref=T-0753 reason=lifts go-jose past SIX live advisories: CVE-2026-116587 plus five CVE-less ones (v6h2, c67m, p9j4, r39w, 27pc) each vulnerable at <= v4.1.6 and patched only in v4.1.7. 4.1.6 would be insufficient. Five are absent from OSV and from GitHub's global index, so an OSV-clean reading proves nothing here. WRITTEN AT v4.1.9, NOT v4.1.7, BY T-0753: the --replace on go.step.sm/crypto (T-0718; v0.92.0, and v0.92.1 since T-0854 -- both go.mod files say so) requires go-jose/v4 v4.1.9, so MVS has shipped v4.1.9 since that landed while this line still said v4.1.7 -- a divergence nothing reported until T-0816 asserted the pins against the binary. v4.1.9 is current upstream and strictly past the v4.1.7 fix, so the security claim above is unchanged and merely stated at the version that actually ships. Raising it is required for --strict on the publish paths, which otherwise fails every release on an already-reviewed lift.
@@ -549,6 +549,38 @@ RUN set -o pipefail && GOOS=${TARGETOS} GOARCH=${TARGETARCH} xcaddy build \
     # change (see the T-1094 CHANGELOG entry for the GitHub-only exporter advisories it leaves).
     # pin-watch: security pin=v1.48.0 ref=T-1094 reason=lifts go.opentelemetry.io/otel/sdk/log past GO-2026-6974 / CVE-2026-128085 (AttributeValueLengthLimit bypass via U+FFFD runes, fixed v1.47.0). Caddy 2.11.9 requires sdk/log@v0.22.0, so without this floor MVS would select v0.22.0 and the finding would stand (T-0840). WRITTEN AT v1.48.0, NOT v1.47.0, BY T-1094: caddymodules/guardedtransport requires the otel core at v1.48.0 since T-1035, so MVS ships v1.48.0 and --strict on the publish paths needs the pin to say so. v1.48.0 is upstream latest and clears no further sdk/log advisory, so the security claim is unchanged and merely stated at the version that ships. Full reasoning in the comment above.
     --with go.opentelemetry.io/otel/sdk/log@v1.48.0 \
+    # SECURITY FLOORS (T-1101): the six OTLP exporters Caddy 2.11.9 links at v1.46.0 / v0.22.0
+    # (its go.mod lists them // indirect; they are pulled by the tracing/metrics autoexport path).
+    # Three GitHub-only advisories, absent from OSV so Trivy and the image gate read them clean:
+    # GHSA-49pp-h3pg-v763 (invalid UTF-8 drops whole export batches, fixed 1.48.0 / 0.24.0),
+    # GHSA-fjhj-hvgg-j937 (retry budget bypass on a saturated throttle blocks exports, fixed
+    # 1.48.0 / 0.24.0) and GHSA-g3pw-h497-xqr9 (malformed OTEL_EXPORTER_OTLP_HEADERS can log
+    # credentials; vulnerable <= 1.47.0 / <= 0.23.0, patched_versions null but 1.48.0 / 0.24.0
+    # are above the range). REACHABLE ONLY through the two places Caddy 2.11.9 builds an OTLP
+    # exporter: the tracing directive (autoexport.NewSpanExporter, modules/caddyhttp/tracing/
+    # tracer.go:73) and the otlp option of the metrics global option (autoexport.NewMetricReader,
+    # modules/caddyhttp/metrics.go:172-191). Caddy never calls autoexport.NewLogExporter and that
+    # function is not in the binary, so the two otlplog pins are PROPHYLACTIC: linked, never
+    # built. On a traced route any client can trigger GHSA-49pp with an invalid-UTF-8 header,
+    # which drops that telemetry batch (responses unaffected); GHSA-g3pw needs an operator-set
+    # malformed OTEL_EXPORTER_OTLP_HEADERS. No fleet host uses tracing or OTLP metrics (running
+    # config, 4 hosts, 2026-12-05). Each module root is a Go package, so plain --with works. The
+    # parent module otlptrace (named by GHSA-49pp) moves v1.46.0 -> v1.48.0 with them. Their
+    # go.mod raises x/net to v0.63.0 (pin above), grpc-gateway v2.30.0 -> v2.34.0, genproto
+    # api/rpc to 20261202 and x/exp to 20261113; grpc stays v1.85.0.
+    # Delete these six once a Caddy release requires >= v1.48.0 / v0.24.0 itself.
+    # pin-watch: security pin=v1.48.0 ref=T-1101 reason=lifts otlptracegrpc past GHSA-49pp-h3pg-v763, GHSA-fjhj-hvgg-j937 and GHSA-g3pw-h497-xqr9 (GitHub-only). Reachable only through the Caddy tracing directive. See the block above.
+    --with go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc@v1.48.0 \
+    # pin-watch: security pin=v1.48.0 ref=T-1101 reason=lifts otlptracehttp past GHSA-49pp-h3pg-v763, GHSA-fjhj-hvgg-j937 and GHSA-g3pw-h497-xqr9 (GitHub-only). Reachable only through the Caddy tracing directive. See the block above.
+    --with go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp@v1.48.0 \
+    # pin-watch: security pin=v1.48.0 ref=T-1101 reason=lifts otlpmetricgrpc past GHSA-49pp-h3pg-v763, GHSA-fjhj-hvgg-j937 and GHSA-g3pw-h497-xqr9 (GitHub-only). Reachable only through the otlp option of the Caddy metrics global option. See the block above.
+    --with go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc@v1.48.0 \
+    # pin-watch: security pin=v1.48.0 ref=T-1101 reason=lifts otlpmetrichttp past GHSA-49pp-h3pg-v763, GHSA-fjhj-hvgg-j937 and GHSA-g3pw-h497-xqr9 (GitHub-only). Reachable only through the otlp option of the Caddy metrics global option. See the block above.
+    --with go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp@v1.48.0 \
+    # pin-watch: security pin=v0.24.0 ref=T-1101 reason=lifts otlploggrpc past GHSA-49pp-h3pg-v763, GHSA-fjhj-hvgg-j937 and GHSA-g3pw-h497-xqr9 (GitHub-only). PROPHYLACTIC: linked but never built, because Caddy 2.11.9 never calls autoexport.NewLogExporter (not in the binary). Kept so the linked module is past the advisories. See the block above.
+    --with go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc@v0.24.0 \
+    # pin-watch: security pin=v0.24.0 ref=T-1101 reason=lifts otlploghttp past GHSA-49pp-h3pg-v763, GHSA-fjhj-hvgg-j937 and GHSA-g3pw-h497-xqr9 (GitHub-only). PROPHYLACTIC: linked but never built, because Caddy 2.11.9 never calls autoexport.NewLogExporter (not in the binary). Kept so the linked module is past the advisories. See the block above.
+    --with go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp@v0.24.0 \
     # SECURITY FLOOR (T-0840), PROPHYLACTIC: lifts golang.org/x/crypto past GO-2026-5932 (the
     # openpgp package is unmaintained and unsafe by design). This buys no REACHABLE fix --
     # openpgp is NOT LINKED here. The advisory is PACKAGE-scoped with no `symbols` key on any
@@ -630,7 +662,7 @@ RUN set -o pipefail && GOOS=${TARGETOS} GOARCH=${TARGETARCH} xcaddy build \
 # the build if they drift, which is the point.
 COPY scripts/assert-floor-versions.sh /tmp/assert-floor-versions.sh
 COPY Dockerfile.caddy /tmp/Dockerfile.caddy
-ARG FLOOR_SELFCHECK="github.com/crowdsecurity/crowdsec/pkg/apiclient@v1.8.1 golang.org/x/net/http2@v0.62.0 github.com/go-chi/chi/v5@v5.5.0 github.com/go-jose/go-jose/v4@v4.1.9 github.com/aws/aws-sdk-go-v2/service/route53@v1.59.4 github.com/corazawaf/libinjection-go@v0.3.7 github.com/go-openapi/jsonpointer@v1.0.3 github.com/go-openapi/jsonreference@v1.0.3 github.com/go-openapi/validate@v1.0.3 github.com/caddy-dns/route53@v1.6.2 go.opentelemetry.io/otel/sdk/log@v1.48.0 golang.org/x/crypto/chacha20@v0.59.0"
+ARG FLOOR_SELFCHECK="github.com/crowdsecurity/crowdsec/pkg/apiclient@v1.8.1 golang.org/x/net/http2@v0.63.0 github.com/go-chi/chi/v5@v5.5.0 github.com/go-jose/go-jose/v4@v4.1.9 github.com/aws/aws-sdk-go-v2/service/route53@v1.59.4 github.com/corazawaf/libinjection-go@v0.3.7 github.com/go-openapi/jsonpointer@v1.0.3 github.com/go-openapi/jsonreference@v1.0.3 github.com/go-openapi/validate@v1.0.3 github.com/caddy-dns/route53@v1.6.2 go.opentelemetry.io/otel/sdk/log@v1.48.0 go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc@v1.48.0 go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp@v1.48.0 go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc@v1.48.0 go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp@v1.48.0 go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc@v0.24.0 go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp@v0.24.0 golang.org/x/crypto/chacha20@v0.59.0"
 
 # STRICT ON THE PUBLISH PATHS, REPORTING EVERYWHERE ELSE (T-0753).
 #
@@ -660,7 +692,7 @@ ARG FLOOR_SELFCHECK="github.com/crowdsecurity/crowdsec/pkg/apiclient@v1.8.1 gola
 # Hand-kept count of `# pin-watch: floor|security` directives above (T-0906).
 # Fewer parsed directives than this fails the build even if --expect were
 # dropped. Keep it in step with FLOOR_SELFCHECK.
-ARG FLOOR_MIN=12
+ARG FLOOR_MIN=18
 ARG FLOOR_STRICT=0
 RUN set -e; \
     case "$FLOOR_STRICT" in \

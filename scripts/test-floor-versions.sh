@@ -305,7 +305,10 @@ echo "=== 17. against the REAL Dockerfile and the REAL measured graph ==="
 # T-0973 added four more `security` floors (libinjection-go and three
 # go-openapi modules, all CVE-less GitHub-only advisories), and T-1094
 # repinned otel/sdk/log to v1.48.0 (our own guardedtransport module requires
-# it since T-1035, so the published binary links it). Because a floor whose module has no
+# it since T-1035, so the published binary links it), and T-1101 added six
+# `security` floors on the OTLP exporters (otlptrace/otlpmetric grpc+http at
+# v1.48.0, otlplog grpc+http at v0.24.0; GitHub-only advisories) and raised
+# the x/net pin v0.62.0 -> v0.63.0, which those exporters require. Because a floor whose module has no
 # row in the graph is a hard error rather than a pass — correctly, that is the
 # fail-open shape assert-floor-versions.sh exists to remove — each drift
 # surfaced as failures here rather than as a silent miscount. Keeping this case
@@ -319,7 +322,7 @@ echo "=== 17. against the REAL Dockerfile and the REAL measured graph ==="
 # publish paths now depend on, asserted here against the real file.
 mk_graph "$WORK/G17" <<EOF
 github.com/crowdsecurity/crowdsec	v1.8.1
-golang.org/x/net	v0.62.0
+golang.org/x/net	v0.63.0
 github.com/go-chi/chi/v5	v5.5.0
 github.com/go-jose/go-jose/v4	v4.1.9
 github.com/aws/aws-sdk-go-v2/service/route53	v1.59.4
@@ -330,6 +333,12 @@ github.com/corazawaf/libinjection-go	v0.3.7
 github.com/go-openapi/jsonpointer	v1.0.3
 github.com/go-openapi/jsonreference	v1.0.3
 github.com/go-openapi/validate	v1.0.3
+go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc	v1.48.0
+go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp	v1.48.0
+go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc	v1.48.0
+go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp	v1.48.0
+go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc	v0.24.0
+go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp	v0.24.0
 EOF
 run "$REPO/Dockerfile.caddy" "$WORK/G17"
 check "rc=0"                      "0" "$(rc)"
@@ -337,8 +346,8 @@ check "no divergence left"        "0" "$(out | grep -c '\[DIVERGED\]')"
 check "no parse error"            "0" "$(err | grep -c 'ERROR')"
 # The coverage assertion. A regression that drops a directive would still
 # exit 0 with a clean-looking report, so the COUNT is checked explicitly.
-check "all 12 declared floors checked" "1" "$(out | grep -c '12 floor(s) checked')"
-check "all 12 are [ok]"                "12" "$(out | grep -c '\[ok\]')"
+check "all 18 declared floors checked" "1" "$(out | grep -c '18 floor(s) checked')"
+check "all 18 are [ok]"                "18" "$(out | grep -c '\[ok\]')"
 # The publish paths pass --strict (T-0753), so the live file must satisfy the
 # strict reading too. If it does not, every release fails — which is a thing to
 # learn here rather than from a red pipeline.
@@ -356,7 +365,7 @@ echo "=== 17b. T-0840's two floors are asserted by directive, not by grep (T-090
 mk_g17() { # $1=dest $2=sdk/log version $3=x/crypto version
   mk_graph "$1" <<EOG
 github.com/crowdsecurity/crowdsec	v1.8.1
-golang.org/x/net	v0.62.0
+golang.org/x/net	v0.63.0
 github.com/go-chi/chi/v5	v5.5.0
 github.com/go-jose/go-jose/v4	v4.1.9
 github.com/aws/aws-sdk-go-v2/service/route53	v1.59.4
@@ -367,6 +376,12 @@ github.com/corazawaf/libinjection-go	v0.3.7
 github.com/go-openapi/jsonpointer	v1.0.3
 github.com/go-openapi/jsonreference	v1.0.3
 github.com/go-openapi/validate	v1.0.3
+go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc	v1.48.0
+go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp	v1.48.0
+go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc	v1.48.0
+go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp	v1.48.0
+go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc	v0.24.0
+go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp	v0.24.0
 EOG
 }
 mk_g17 "$WORK/G17b1" v0.22.0 v0.59.0
@@ -403,7 +418,7 @@ echo "=== 17c. T-0973's four floors hold against the PRE-FIX graph (GitHub-only 
 mk_g17c() { # $1=dest $2=libinjection $3=jsonpointer $4=jsonreference $5=validate
   mk_graph "$1" <<EOG
 github.com/crowdsecurity/crowdsec	v1.8.1
-golang.org/x/net	v0.62.0
+golang.org/x/net	v0.63.0
 github.com/go-chi/chi/v5	v5.5.0
 github.com/go-jose/go-jose/v4	v4.1.9
 github.com/aws/aws-sdk-go-v2/service/route53	v1.59.4
@@ -414,6 +429,12 @@ github.com/corazawaf/libinjection-go	$2
 github.com/go-openapi/jsonpointer	$3
 github.com/go-openapi/jsonreference	$4
 github.com/go-openapi/validate	$5
+go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc	v1.48.0
+go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp	v1.48.0
+go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc	v1.48.0
+go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp	v1.48.0
+go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc	v0.24.0
+go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp	v0.24.0
 EOG
 }
 mk_g17c "$WORK/G17c1" v0.3.3 v1.0.3 v1.0.3 v1.0.3
@@ -449,6 +470,62 @@ run "$REPO/Dockerfile.caddy" "$WORK/G17c7" --strict
 check "17c control at the pins -> rc=0 under --strict" "0" "$(rc)"
 
 echo
+echo "=== 17d. T-1101's six exporter floors hold against the PRE-FIX graph (GitHub-only advisories) ==="
+# Caddy 2.11.9 links the OTLP exporters at v1.46.0 (trace, metric) and
+# v0.22.0 (log): what the :stable binary carried before T-1101, measured with
+# `go version -m`. GHSA-49pp-h3pg-v763, GHSA-fjhj-hvgg-j937 and
+# GHSA-g3pw-h497-xqr9 are CVE-less and absent from OSV, so no scanner here
+# would flag a regression to them: the directives are the ONLY thing that
+# would. Put back at Caddy's versions with every other floor satisfied, the
+# six must give six violations, each one named.
+mk_g17d() { # $1=dest $2=tracegrpc $3=tracehttp $4=metricgrpc $5=metrichttp $6=loggrpc $7=loghttp
+  mk_graph "$1" <<EOG
+github.com/crowdsecurity/crowdsec	v1.8.1
+golang.org/x/net	v0.63.0
+github.com/go-chi/chi/v5	v5.5.0
+github.com/go-jose/go-jose/v4	v4.1.9
+github.com/aws/aws-sdk-go-v2/service/route53	v1.59.4
+github.com/caddy-dns/route53	v1.6.2
+go.opentelemetry.io/otel/sdk/log	v1.48.0
+golang.org/x/crypto	v0.59.0
+github.com/corazawaf/libinjection-go	v0.3.7
+github.com/go-openapi/jsonpointer	v1.0.3
+github.com/go-openapi/jsonreference	v1.0.3
+github.com/go-openapi/validate	v1.0.3
+go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc	$2
+go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp	$3
+go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc	$4
+go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp	$5
+go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc	$6
+go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp	$7
+EOG
+}
+mk_g17d "$WORK/G17d1" v1.46.0 v1.46.0 v1.46.0 v1.46.0 v0.22.0 v0.22.0
+run "$REPO/Dockerfile.caddy" "$WORK/G17d1"
+check "17d exporters back at Caddy's v1.46.0/v0.22.0 -> rc=1" "1" "$(rc)"
+check "17d ...with all six counted, not one"           "6" "$(out | grep -c '\[VIOLATED\]')"
+for m in otlptracegrpc otlptracehttp otlpmetricgrpc otlpmetrichttp otlploggrpc otlploghttp; do
+  check "17d names $m as [VIOLATED]"                   "1" "$(out | grep '\[VIOLATED\]' | grep -c "/$m")"
+done
+# The last versions GHSA-g3pw-h497-xqr9 still covers (<= 1.47.0 / <= 0.23.0):
+# one release below each pin must fail too, not only Caddy's older ones.
+mk_g17d "$WORK/G17d2" v1.47.0 v1.47.0 v1.47.0 v1.47.0 v0.23.0 v0.23.0
+run "$REPO/Dockerfile.caddy" "$WORK/G17d2"
+check "17d one release below each pin -> rc=1"         "1" "$(rc)"
+check "17d ...six violations"                          "6" "$(out | grep -c '\[VIOLATED\]')"
+# One exporter alone back at Caddy's version is caught on its own.
+mk_g17d "$WORK/G17d3" v1.48.0 v1.48.0 v1.48.0 v1.48.0 v0.22.0 v0.24.0
+run "$REPO/Dockerfile.caddy" "$WORK/G17d3"
+check "17d otlploggrpc alone at v0.22.0 -> rc=1"       "1" "$(rc)"
+check "17d ...named as [VIOLATED]"                     "1" "$(out | grep '\[VIOLATED\]' | grep -c '/otlploggrpc')"
+check "17d ...and no other"                            "1" "$(out | grep -c '\[VIOLATED\]')"
+# Control: the same helper at the pinned versions passes under --strict, so
+# the violations above come from the versions and not from the fixture.
+mk_g17d "$WORK/G17d4" v1.48.0 v1.48.0 v1.48.0 v1.48.0 v0.24.0 v0.24.0
+run "$REPO/Dockerfile.caddy" "$WORK/G17d4" --strict
+check "17d control at the pins -> rc=0 under --strict" "0" "$(rc)"
+
+echo
 echo "=== 18. the live Dockerfile is readable by the WATCHER too ==="
 # The two scripts parse the same directives. A `security` kind the watcher
 # rejects would turn the weekly run into verdict=error, so the Dockerfile
@@ -460,7 +537,7 @@ if "$REPO/scripts/check-pinned-modules.sh" --dockerfile "$REPO/Dockerfile.caddy"
 # compares "0\n0" against "0". Count through wc instead, which always exits 0.
 check "no unknown-kind error" "0" \
   "$(grep 'unknown .*pin-watch' "$WORK/w18/errors.txt" 2>/dev/null | wc -l | tr -d ' ')"
-check "10 security pins recorded" "10" \
+check "16 security pins recorded" "16" \
   "$(wc -l < "$WORK/w18/security-pins.tsv" 2>/dev/null | tr -d ' ')"
 
 echo

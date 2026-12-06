@@ -188,6 +188,12 @@ var (
 		"github.com/go-openapi/jsonreference",
 		"github.com/go-openapi/validate",
 		"go.opentelemetry.io/otel/sdk/log",
+		"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc",
+		"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp",
+		"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc",
+		"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp",
+		"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc",
+		"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp",
 		"golang.org/x/crypto/chacha20",
 	}
 	// Fields with request matcher sets that a route cannot reach.
