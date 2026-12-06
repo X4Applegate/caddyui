@@ -278,7 +278,7 @@ func TestTrailingSlashRedirectStaysOnHostInCaddy(t *testing.T) {
 		{"rm." + host, "/%5Cevil.com/", ""},
 		{"rm." + host, "/%09/evil.com/", ""},
 		{"rm." + host, "//evil.com/", "/evil.com"},
-		{"rm." + host, "/%2F%2Fevil.com/", "/evil.com"},
+		{"rm." + host, "/%2F%2Fevil.com/", ""}, // T-1129: raw %2F is never redirected
 		{"rm." + host, "//evil%E3%80%82com/", "/evil\u3002com"},
 		{"rm." + host, "/%5Cevil%E3%80%82com/", ""},
 		{"rm." + host, "/%0A/evil.com/", ""},
@@ -293,14 +293,22 @@ func TestTrailingSlashRedirectStaysOnHostInCaddy(t *testing.T) {
 		// Add (T-1096 M1)
 		{"add." + host, "//evil", "/evil/"},
 		{"add." + host, "//134744072", "/134744072/"},
-		{"add." + host, "/%2F%2Fevil", "/evil/"},
+		{"add." + host, "/%2F%2Fevil", ""}, // T-1129
 		{"add." + host, "//evil%E3%80%82com", "/evil\u3002com/"},
 		{"add." + host, "/%09/evil", ""},
 		{"add." + host, "/%5Cevil", ""},
 		{"add." + host, "/%5C%5Cevil", ""},
 		{"add." + host, "/a%3Fb", ""},
+		// T-1129: an encoded slash inside a segment would become a real one
+		{"add." + host, "/a%2Fb", ""},
+		{"add." + host, "/a%2fb", ""},
+		{"rm." + host, "/a%2Fb/", ""},
+		{"rm." + host, "/a%2fb/", ""},
+		{"rm." + host, "/x/a%2Fb/", ""},
 		// false-positive controls
 		{"add." + host, "/a/b?x=1", "/a/b/?x=1"},
+		{"add." + host, "/a%2Cb", "/a,b/"},
+		{"rm." + host, "/a%2Cb/", "/a,b"},
 		{"add." + host, "/a", "/a/"},
 		{"add." + host, "/a/b.css", ""}, // has an extension: never redirected
 	}
