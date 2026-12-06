@@ -4,7 +4,9 @@ package server
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -215,9 +217,137 @@ func (e *secEnv) setDefaults(t *testing.T, set url.Values) {
 
 // --- field classification --------------------------------------------------
 
+// proxyDefaultableFieldsPinned is every ProxyHost field that can be a
+// default, in struct order. A field added to ProxyHost later is a default
+// unless proxyDefaultsExcluded lists it, so it fails
+// TestProxyDefaultsFieldClassification until it is listed in one place or
+// the other: either here (it is a setting every new host may start with) or
+// in proxyDefaultsExcluded (identity, placement, state, a credential, a
+// label or raw configuration).
+var proxyDefaultableFieldsPinned = []string{
+	"WebsocketSupport", "BlockCommonExploits", "SSLEnabled", "SSLForced", "HTTP2Support", "AccessList",
+	"CompressionEnabled", "SecurityHeadersEnabled", "TLSMinVersion", "CustomReqHeaders", "CustomRespHeaders",
+	"URLRewrites", "MaxRequestBodyMB", "StickySessions", "UpstreamTimeoutSec", "CORSEnabled", "CORSOrigins",
+	"HealthCheckURI", "HealthCheckIntervalSec", "HealthCheckMethod", "KeepaliveConns", "DisableAccessLog", "AddRequestID",
+	"StripRespHeaders", "BlockedAgents", "ResponseCacheControl", "HSTSPreload", "MaxConnsPerHost",
+	"HealthCheckTimeoutSec", "UpstreamRetries", "ForceHTTP1", "ErrorPageHTML", "IPBlocklist", "LBPolicy", "ProxyProtocol",
+	"RobotsTxt", "PassiveFailDurationSec", "PassiveMaxFails", "HSTSMaxAgeSec", "CSPHeader", "H2CEnabled",
+	"HealthCheckHeaders", "FlushImmediate", "BufferResponses", "TrustedProxies", "ReadTimeoutSec", "DenyDotfiles",
+	"RequestBuffersKB", "CORSAllowCredentials", "CORSExposeHeaders", "SSLVerifyUpstream", "DialTimeoutSec",
+	"BlockEmptyUserAgent", "ErrorRedirectURL", "PermissionsPolicy", "XFrameOptions", "ReferrerPolicy",
+	"HSTSIncludeSubdomains", "CSPReportOnly", "KeepaliveIdleTimeoutSec", "HealthCheckExpectStatus",
+	"HealthCheckExpectBody", "HealthCheckFollowRedirects", "StickyCookieName", "LBTryDurationSec", "LBTryIntervalMS",
+	"CompressionMinSizeKB", "ForwardClientIP", "CORSMaxAgeSec", "CORSAllowMethods", "CORSAllowHeaders",
+	"RetryStatusCodes", "WriteTimeoutSec", "UpstreamTLSMinVersion", "ForwardProxyURL", "BlockedMethods", "ForwardAuthURL",
+	"ForwardAuthCopyHeaders", "StripQueryString", "DeleteQueryParams", "RequestBodyReadTimeoutSec",
+	"ResponseHeaderTimeoutSec", "MaxConnDurationSec", "DecompressResponse", "WWWRedirect", "StripReqHeaders",
+	"UpstreamPathPrefix", "CompressionLevel", "CompressionPreferGzip", "AllowedMethods", "UpstreamMaxRespHeaderKB",
+	"RequestIDHeaderName", "LBCookiePath", "PassiveUnhealthyLatencyMS", "TLSHandshakeTimeoutSec",
+	"ExpectContinueTimeoutSec", "ResponseBuffersKB", "UpstreamMaxIdleConns", "UpstreamKeepAliveProbeIntervalSec",
+	"ForwardAuthMethod", "GRPCWebEnabled", "ForwardAuthHeadersPrefix", "HealthCheckMaxSizeKB", "StripPathSuffix",
+	"AddReqQueryParams", "ErrorPageCodes", "UpstreamTLSCAPEMFile", "KeepaliveDisabled", "TrailingSlashRedirect",
+	"DialFallbackDelayMS", "UpstreamNetwork", "DNSResolver", "CORSAllowPrivateNetwork", "RobotsTxtDisallowAll",
+	"UpstreamResolveTimeoutSec", "UpstreamReadBufferSizeKB", "UpstreamWriteBufferSizeKB", "ReqHeaderReplace",
+	"RespHeaderReplace", "UpstreamHTTPVersions", "HealthCheckBody", "AddCanonicalLinkHeader", "BlockUARegexp",
+	"SecurityTxtBody", "ServerHeaderValue", "XRobotsTag", "AddForwardedHeader", "PassiveUnhealthyStatusCodes",
+	"HealthCheckContentType", "UpstreamTLSClientCertFile", "UpstreamTLSClientKeyFile", "BlockPrivateIPs", "EnableBrotli",
+	"VaryHeader", "StripETag", "HTTP2PushPaths", "DenyContentTypes", "UpstreamLocalAddr", "UpstreamTLSRenegotiation",
+	"UpstreamTLSCurves", "UpstreamTLSMaxVersion", "UpstreamTLSPins", "LBHeaderField", "DenyExtensions",
+	"InjectRequestTimestamp", "AddRespCookies", "StripAcceptEncoding", "AddUpstreamTimingHeader", "StripServerHeader",
+	"BlockRefererRegexp", "AddContentTypeNosniff", "StripAuthorizationHeader", "RealIPFromHeader", "AddXForwardedPort",
+	"LBRetryOn", "MaxBufferSizeKB", "UpstreamKeepaliveProbes", "UpstreamFlushIntervalMS", "AddXForwardedHost",
+	"UpstreamTLSCipherSuites", "AddCacheControlNoStore", "DenyRefererEmpty", "LBCookieHTTPOnly", "LBCookieSecure",
+	"LBCookieSameSite", "UpstreamTLSEarlyData", "AddViaHeader", "ReqHeaderRename", "AddExpectCTHeader",
+	"ForceUpstreamEncoding", "PassiveUnhealthyCount", "StripXPoweredBy", "AddTimingAllowOrigin", "LBCookieMaxAgeSec",
+	"CrossOriginOpenerPolicy", "CrossOriginResourcePolicy", "CrossOriginEmbedderPolicy", "DenyRequestContentType",
+	"CompressionExcludeRegexp", "AddCacheControlPublic", "AddXRequestStart", "LBRandomChooseCount", "AddXForwardedScheme",
+	"ResponseCacheTTLSec", "AddLinkPreload", "DenyPathRegexp", "AddRequestIDToResponse", "HealthCheckTLSServerName",
+	"AddXRealIP", "StripIncomingXForwardedFor", "HealthCheckTLSInsecureSkipVerify", "AddCORSVaryHeader",
+	"UpstreamTLSALPN", "AddXPoweredBy", "BlockQueryParams", "AddDocumentPolicy", "UpstreamKeepaliveMaxLifetimeSec",
+	"AddOriginHeader", "UpstreamTLSCAPEMInline", "AddServerTimingHeader", "AddClearSiteData", "AddXDNSPrefetchControl",
+	"AddAcceptRanges", "AddContentDisposition", "UpstreamTLSServerNameFromHost", "AddXPermittedCrossDomainPolicies",
+	"StripResponseHeaders", "AddReportTo", "AddNELHeader", "BlockHTTPMethods", "AddServiceWorkerAllowed", "AddAcceptCH",
+	"AddAltSvc", "AddContentLanguage", "AddCriticalCH", "AddXDownloadOptions", "DenyUserAgentRegexp", "AddPragmaNoCache",
+	"HealthCheckUserAgent", "AddXRequestPath", "AddXClacksOverhead", "AddXUACompatible", "ForwardAuthSkipPaths",
+	"AddAgeZero", "AddSurrogateControl", "AddWarningHeader", "AddXRequestMethod", "AddXRequestQuery", "AddXForwardedUser",
+	"AddXRealScheme", "AddOriginAgentCluster", "AddXForwardedGroups", "AddXForwardedEmail", "AddXForwardedRoles",
+	"BlockQueryParamRegexp", "AddXRequestReferer", "AddXRequestOrigin", "AddXForwardedURI", "AddXNoArchive",
+	"AddXRequestHostname", "AddXXSSProtectionDisabled", "AddXRequestRemotePort", "AddXRequestProtocol", "AddSaveDataVary",
+	"AddXEnvironment", "AddXTraceID", "HealthCheckQueryParams", "AddXSessionID", "AddXResponseTraceID",
+	"AddXRequestLocalAddr", "AddXRequestLocalPort", "AddXRequestPathInfo", "AddXAuthenticatedUser", "BlockPathExtensions",
+	"AddLinkModulePreload", "AddXRemoteUser", "AddXForwardedPath", "AddXGeoCountryCode", "AddXRequestPriority",
+	"AddXRealSSLProtocol", "AddXRealSSLCipher", "AddXCacheStatus", "DenyRefererRegexp", "AddXRequestUserAgent",
+	"AddReportingEndpoints", "AddXRequestByteCount", "AddXRequestReceivedAt", "StripRequestHeaders",
+	"AddXForwardedMethod", "AddXRequestOriginalHost", "AddXRequestDNT", "AddXGeoRegion", "AddXRequestSecure",
+	"AddXRequestQueryCount", "AddXRequestIDHeaderResponse", "AddXRobotsNoindexQuick", "BlockBotUserAgents",
+	"BlockAdminPaths", "AddLinkDNSPrefetch", "AddLinkPreconnect", "AddXCSPDisabled", "AddXRequestMethodOverride",
+	"DisableUpstreamCompression", "MonitorMode", "MonitorPath", "MonitorMethod", "MonitorExpectStatus",
+	"MonitorIntervalSec", "MonitorTimeoutSec", "InternalTLS", "RateLimitEnabled", "RateLimitEvents", "RateLimitWindowSec",
+	"ClientAuthMode", "ClientAuthCAFiles",
+}
+
+// proxyDefaultsSuspiciousName reports whether a field name looks like a
+// credential, placement, owner or state field.
+func proxyDefaultsSuspiciousName(name string) bool {
+	if proxyDefaultsNotCredentials[name] {
+		return false
+	}
+	lower := strings.ToLower(name)
+	for _, w := range []string{"secret", "password", "passw", "token", "cred", "privatekey", "basicauth", "apikey", "owner", "maintenance"} {
+		if strings.Contains(lower, w) {
+			return true
+		}
+	}
+	return strings.HasPrefix(lower, "dns") && name != "DNSResolver"
+}
+
+// proxyDefaultsNotCredentials are default-able fields whose names match
+// proxyDefaultsSuspiciousName but are not secrets.
+var proxyDefaultsNotCredentials = map[string]bool{
+	"CORSAllowCredentials": true, // the Access-Control-Allow-Credentials flag
+}
+
+func TestProxyDefaultsSuspiciousName(t *testing.T) {
+	for _, name := range []string{"UpstreamToken", "OIDCCredentials", "AdminPassword", "BackendPasswd", "TLSPrivateKeyPEM", "LBCookieSecret", "APIKeyValue", "OwnerID", "DNSZoneID", "MaintenanceMode"} {
+		if !proxyDefaultsSuspiciousName(name) {
+			t.Errorf("%s is not flagged", name)
+		}
+	}
+	for _, name := range []string{"CORSAllowCredentials", "DNSResolver", "HSTSMaxAgeSec", "UpstreamTLSClientKeyFile"} {
+		if proxyDefaultsSuspiciousName(name) {
+			t.Errorf("%s is flagged", name)
+		}
+	}
+}
+
 // Every ProxyHost field is either a possible default or excluded with a
 // reason; credentials and the fields that name one host are never defaults.
 func TestProxyDefaultsFieldClassification(t *testing.T) {
+	var got []string
+	for _, f := range proxyDefaultFields() {
+		got = append(got, f.Name)
+	}
+	if !reflect.DeepEqual(got, proxyDefaultableFieldsPinned) {
+		pinned := map[string]bool{}
+		for _, n := range proxyDefaultableFieldsPinned {
+			pinned[n] = true
+		}
+		have := map[string]bool{}
+		for _, n := range got {
+			have[n] = true
+			if !pinned[n] {
+				t.Errorf("ProxyHost field %s can be a default but is not classified: add it to proxyDefaultableFieldsPinned if every new host may start with it, or to proxyDefaultsExcluded", n)
+			}
+		}
+		for _, n := range proxyDefaultableFieldsPinned {
+			if !have[n] {
+				t.Errorf("proxyDefaultableFieldsPinned lists %s, which is no longer a possible default", n)
+			}
+		}
+		if !t.Failed() {
+			t.Errorf("possible defaults are in a different order than proxyDefaultableFieldsPinned")
+		}
+	}
 	typ := reflect.TypeOf(models.ProxyHost{})
 	have := map[string]bool{}
 	for i := 0; i < typ.NumField(); i++ {
@@ -228,10 +358,7 @@ func TestProxyDefaultsFieldClassification(t *testing.T) {
 		if excluded == defaultable {
 			t.Errorf("field %s: excluded=%v defaultable=%v; every field must be exactly one", f.Name, excluded, defaultable)
 		}
-		lower := strings.ToLower(f.Name)
-		if defaultable && (strings.Contains(lower, "secret") || strings.Contains(lower, "password") || strings.Contains(lower, "basicauth") ||
-			strings.Contains(lower, "apikey") || strings.HasPrefix(lower, "dns") && f.Name != "DNSResolver" || strings.HasPrefix(lower, "owner") ||
-			strings.HasPrefix(lower, "maintenance")) {
+		if defaultable && proxyDefaultsSuspiciousName(f.Name) {
 			t.Errorf("field %s looks like a credential, placement or state field but is a possible default", f.Name)
 		}
 	}
@@ -323,7 +450,8 @@ func TestProxyDefaultsFormShowsOnlyDefaultableFields(t *testing.T) {
 			t.Errorf("the defaults form has a %q control, which is not a default", name)
 		}
 	}
-	for _, want := range []string{`action="/proxy-hosts/defaults"`, "data-proxy-defaults-empty", "Save defaults"} {
+	for _, want := range []string{`action="/proxy-hosts/defaults"`, "data-proxy-defaults-empty", "Save defaults",
+		"forward proxy URL (user:pass@)", "forward auth URL", "health check headers"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("defaults page lacks %s", want)
 		}
@@ -501,6 +629,11 @@ func TestProxyDefaultsRefuseInvalidValues(t *testing.T) {
 		"verify without a CA":  {"client_auth_mode": {"verify_if_given"}},
 		"forced without SSL":   {"ssl_enabled": nil, "ssl_forced": {"on"}},
 		"bad forward auth URL": {"forward_auth_url": {"javascript:alert(1)"}},
+		// Round 2: every account sees the defaults, so no credentials in URLs.
+		"forward proxy user:pass":        {"forward_proxy_url": {"http://user:pass@squid.example:3128"}},
+		"forward proxy without a scheme": {"forward_proxy_url": {"user:pass@squid.example:3128"}},
+		"forward auth userinfo":          {"forward_auth_url": {"https://svc:token@auth.example.com/verify"}},
+		"error redirect user only":       {"error_redirect_url": {"https://someone@status.example.com/"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			form := withValues(base, set)
@@ -712,10 +845,22 @@ func TestProxyDefaultsDoNotBypassTenantRules(t *testing.T) {
 		t.Errorf("hosts = %+v", hosts)
 	}
 
-	// Same through the REST API.
+	// Same through the REST API; the error says the value came from the
+	// defaults and how to leave them out.
 	rec := e.apiJSON(t, "alice", http.MethodPost, "/api/v1/proxy-hosts", map[string]any{"domains": "api.alice.test", "forward_host": "203.0.113.9", "forward_port": 80, "enabled": true})
 	if rec.Code == http.StatusCreated {
 		t.Errorf("API: alice's create with a loopback forward auth default was accepted")
+	}
+	if body := rec.Body.String(); !strings.Contains(body, "the proxy host defaults set ForwardAuthURL") || !strings.Contains(body, `apply_defaults\": false`) {
+		t.Errorf("API error does not point at the defaults: %s", body)
+	}
+	rec = e.apiJSON(t, "alice", http.MethodPost, "/api/v1/proxy-hosts", map[string]any{"domains": "api.alice.test", "forward_host": "203.0.113.9", "forward_port": 80, "enabled": true, "apply_defaults": false})
+	if rec.Code != http.StatusCreated {
+		t.Errorf("API: alice's create without the defaults: %d %s", rec.Code, rec.Body.String())
+	}
+	// An error the defaults did not cause carries no hint.
+	if got := apiDefaultsHint("x", nil); got != "x" {
+		t.Errorf("hint without defaults: %q", got)
 	}
 }
 
@@ -778,13 +923,14 @@ func TestAPICreateAppliesDefaultsToMissingFields(t *testing.T) {
 		"ssl_forced":               nil,
 		"x_robots_tag":             {"noindex"},
 	})
+	var out map[string]any
 	create := func(body map[string]any) *models.ProxyHost {
 		t.Helper()
 		rec := e.apiJSON(t, "admin", http.MethodPost, "/api/v1/proxy-hosts", body)
 		if rec.Code != http.StatusCreated {
 			t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
 		}
-		var out map[string]any
+		out = nil
 		_ = json.Unmarshal(rec.Body.Bytes(), &out)
 		h, _ := models.GetProxyHost(e.db, int64(out["id"].(float64)))
 		return h
@@ -797,9 +943,22 @@ func TestAPICreateAppliesDefaultsToMissingFields(t *testing.T) {
 	if !h.SSLForced || h.CompressionEnabled {
 		t.Errorf("fields the request sent were overridden (ssl_forced=%v compression=%v)", h.SSLForced, h.CompressionEnabled)
 	}
+	if got, want := fmt.Sprint(out["defaults_applied"]), "[SecurityHeadersEnabled RobotsTxtDisallowAll XRobotsTag]"; got != want {
+		t.Errorf("defaults_applied = %s, want %s", got, want)
+	}
+	// encoding/json matches keys with Unicode case folding ("ſ" is "s"); a
+	// key it reads as ssl_forced counts as sent.
+	h = create(map[string]any{"domains": "f.api.test", "forward_host": "10.0.0.5", "forward_port": 80, "enabled": true,
+		"ssl_enabled": true, "ſsl_forced": true})
+	if !h.SSLForced {
+		t.Errorf("a folded key the decoder read as ssl_forced was overridden by the default")
+	}
 	h = create(map[string]any{"domains": "b.api.test", "forward_host": "10.0.0.5", "forward_port": 80, "enabled": true, "apply_defaults": false})
 	if h.SecurityHeadersEnabled || h.RobotsTxtDisallowAll || h.XRobotsTag != "" {
 		t.Errorf("apply_defaults:false still applied them: %+v", h)
+	}
+	if _, ok := out["defaults_applied"]; ok {
+		t.Errorf("defaults_applied present with apply_defaults:false")
 	}
 	// An update leaves the host as it is apart from what it sends.
 	rec := e.apiJSON(t, "admin", http.MethodPut, "/api/v1/proxy-hosts/"+strconv.FormatInt(h.ID, 10), map[string]any{"notes": "x"})
@@ -822,6 +981,9 @@ func TestAPICreateUnchangedWithoutDefaults(t *testing.T) {
 	rec := e.apiJSON(t, "admin", http.MethodPost, "/api/v1/proxy-hosts", body)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("%d %s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "defaults_applied") {
+		t.Errorf("the response changed with no defaults set: %s", rec.Body.String())
 	}
 	body["domains"], body["apply_defaults"] = "b.api.test", false
 	rec2 := e.apiJSON(t, "admin", http.MethodPost, "/api/v1/proxy-hosts", body)
@@ -893,6 +1055,12 @@ func (e *secEnv) applyDefaults(t *testing.T, form url.Values) string {
 		t.Fatalf("bulk-apply-defaults: %d %s", rec.Code, rec.Body.String())
 	}
 	return rec.Body.String()
+}
+
+// confirmDefaults posts the confirm form of an apply preview page.
+func (e *secEnv) confirmDefaults(t *testing.T, preview string) string {
+	t.Helper()
+	return e.applyDefaults(t, submission(renderedFormControls(t, preview, "proxy-defaults-confirm")))
 }
 
 // applyHostSection returns the page's section for one host.
@@ -995,7 +1163,7 @@ func TestBulkApplyProxyDefaultsPreviewThenApply(t *testing.T) {
 	}
 
 	// Confirm, all fields.
-	page = e.applyDefaults(t, withValues(ids, url.Values{"confirm": {"1"}}))
+	page = e.confirmDefaults(t, e.applyDefaults(t, ids))
 	if !strings.Contains(page, "Defaults applied to 1 host(s). 2 skipped, 1 already matched.") {
 		t.Errorf("result line missing: %s", page)
 	}
@@ -1048,7 +1216,7 @@ func TestBulkApplyProxyDefaultsPreviewThenApply(t *testing.T) {
 	}
 
 	// Confirm robots.txt only: C (alice's) now gets it, within her rules.
-	e.applyDefaults(t, withValues(ids, url.Values{"confirm": {"1"}, "fields_chosen": {"1"}, "field": {"RobotsTxtDisallowAll"}}))
+	e.confirmDefaults(t, e.applyDefaults(t, withValues(ids, url.Values{"fields_chosen": {"1"}, "field": {"RobotsTxtDisallowAll"}})))
 	if hc, _ := models.GetProxyHost(e.db, c); !hc.RobotsTxtDisallowAll || hc.RequestBuffersKB != 0 || hc.SecurityHeadersEnabled {
 		t.Errorf("C after robots-only apply: %+v", hc)
 	}
@@ -1059,44 +1227,47 @@ func TestBulkApplyProxyDefaultsPreviewThenApply(t *testing.T) {
 	}
 }
 
-// Caddy refuses the batch: each host is tried alone, the one Caddy refuses
-// is skipped with Caddy's message, the others are applied, and Caddy ends up
-// synced from the database.
-func TestBulkApplyProxyDefaultsSkipsHostsCaddyRefuses(t *testing.T) {
-	var mu sync.Mutex
-	var loadOK, loadRefused int
-	refuses := func(body []byte) bool {
-		var cfg map[string]any
-		if json.Unmarshal(body, &cfg) != nil {
-			return false
-		}
-		servers, _ := cfg["apps"].(map[string]any)["http"].(map[string]any)["servers"].(map[string]any)
-		for _, srv := range servers {
-			routes, _ := srv.(map[string]any)["routes"].([]any)
-			for _, rt := range routes {
-				b, _ := json.Marshal(rt)
-				if strings.Contains(string(b), "bad.example.test") && strings.Contains(string(b), "Disallow: /") {
-					return true
-				}
-			}
-		}
-		return false
-	}
+// applyEnv drives bulkApplyProxyDefaults against a fake Caddy whose /load
+// answers are decided per test, counting the loads.
+type applyEnv struct {
+	s        *Server
+	db       *sql.DB
+	serverID int64
+	mu       sync.Mutex
+	ok       int
+	refused  int
+	// refuse decides a /load; onLoad runs on each one (n counts from 1).
+	refuse func(body string) bool
+	onLoad func(n int)
+}
+
+func newApplyEnv(t *testing.T, refuse func(body string) bool) *applyEnv {
+	t.Helper()
+	a := &applyEnv{refuse: refuse}
 	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/config"):
 			_, _ = w.Write([]byte(`{"apps":{"http":{"servers":{"srv0":{"listen":[":443"],"routes":[]}}}}}`))
 		case r.URL.Path == "/load":
 			body, _ := io.ReadAll(r.Body)
-			mu.Lock()
-			defer mu.Unlock()
-			if refuses(body) {
-				loadRefused++
+			a.mu.Lock()
+			n := a.ok + a.refused + 1
+			bad := a.refuse != nil && a.refuse(string(body))
+			if bad {
+				a.refused++
+			} else {
+				a.ok++
+			}
+			onLoad := a.onLoad
+			a.mu.Unlock()
+			if onLoad != nil {
+				onLoad(n)
+			}
+			if bad {
 				w.WriteHeader(http.StatusBadRequest)
 				_, _ = w.Write([]byte(`{"error":"loading config: the bad host cannot have that"}`))
 				return
 			}
-			loadOK++
 			_, _ = w.Write([]byte(`{}`))
 		default:
 			_, _ = w.Write([]byte(`{}`))
@@ -1108,7 +1279,8 @@ func TestBulkApplyProxyDefaultsSkipsHostsCaddyRefuses(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
-	serverID, err := models.CreateCaddyServer(conn, &models.CaddyServer{Name: "primary", AdminURL: fake.URL, Type: models.CaddyServerTypeManaged})
+	a.db = conn
+	a.serverID, err = models.CreateCaddyServer(conn, &models.CaddyServer{Name: "primary", AdminURL: fake.URL, Type: models.CaddyServerTypeManaged})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1116,41 +1288,287 @@ func TestBulkApplyProxyDefaultsSkipsHostsCaddyRefuses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &Server{DB: conn, Caddy: caddy.New(fake.URL, "", ""), Templates: tpls,
+	a.s = &Server{DB: conn, Caddy: caddy.New(fake.URL, "", ""), Templates: tpls,
 		healthFailures: map[int64]int{}, appHealth: map[int64]appHealthEntry{}, runtimeLogTimers: map[int64]*time.Timer{}}
-	good, _ := models.CreateProxyHost(conn, serverID, 0, &models.ProxyHost{Domains: "good.example.test", ForwardScheme: "http", ForwardHost: "10.0.0.5", ForwardPort: 80, Enabled: true})
-	bad, _ := models.CreateProxyHost(conn, serverID, 0, &models.ProxyHost{Domains: "bad.example.test", ForwardScheme: "http", ForwardHost: "10.0.0.6", ForwardPort: 80, Enabled: true})
-	if err := saveProxyDefaults(conn, map[string]any{"RobotsTxtDisallowAll": true}, "admin@t"); err != nil {
+	return a
+}
+
+func (a *applyEnv) host(t *testing.T, domains string) int64 {
+	t.Helper()
+	id, err := models.CreateProxyHost(a.db, a.serverID, 0, &models.ProxyHost{Domains: domains, ForwardScheme: "http", ForwardHost: "10.0.0.5", ForwardPort: 80, Enabled: true})
+	if err != nil {
 		t.Fatal(err)
 	}
-	admin := &models.User{ID: 1, Email: "admin@t", Role: models.RoleAdmin}
-	form := url.Values{"ids[]": {strconv.FormatInt(good, 10), strconv.FormatInt(bad, 10)}, "confirm": {"1"}}
+	return id
+}
+
+func (a *applyEnv) loads() (ok, refused int) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.ok, a.refused
+}
+
+// post sends form to the handler as an administrator, with ctx.
+func (a *applyEnv) post(t *testing.T, ctx context.Context, form url.Values) string {
+	t.Helper()
 	req := httptest.NewRequest(http.MethodPost, "/proxy-hosts/bulk-apply-defaults", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.AddCookie(&http.Cookie{Name: serverCookie, Value: strconv.FormatInt(serverID, 10)})
-	req = req.WithContext(context.WithValue(req.Context(), auth.ContextUserKey, admin))
+	req.AddCookie(&http.Cookie{Name: serverCookie, Value: strconv.FormatInt(a.serverID, 10)})
+	admin := &models.User{ID: 1, Email: "admin@t", Role: models.RoleAdmin}
+	req = req.WithContext(context.WithValue(ctx, auth.ContextUserKey, admin))
 	rec := httptest.NewRecorder()
-	s.bulkApplyProxyDefaults(rec, req)
+	a.s.bulkApplyProxyDefaults(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("%d %s", rec.Code, rec.Body.String())
 	}
-	page := rec.Body.String()
+	return rec.Body.String()
+}
+
+// previewThenConfirm shows the preview for ids, then posts its confirm form
+// with ctx, and returns the result page.
+func (a *applyEnv) previewThenConfirm(t *testing.T, ctx context.Context, ids []int64) string {
+	t.Helper()
+	form := url.Values{}
+	for _, id := range ids {
+		form.Add("ids[]", strconv.FormatInt(id, 10))
+	}
+	preview := a.post(t, context.Background(), form)
+	return a.post(t, ctx, submission(renderedFormControls(t, preview, "proxy-defaults-confirm")))
+}
+
+func robotsRouteFor(body, domain string) bool {
+	var cfg map[string]any
+	if json.Unmarshal([]byte(body), &cfg) != nil {
+		return false
+	}
+	servers, _ := cfg["apps"].(map[string]any)["http"].(map[string]any)["servers"].(map[string]any)
+	for _, srv := range servers {
+		routes, _ := srv.(map[string]any)["routes"].([]any)
+		for _, rt := range routes {
+			b, _ := json.Marshal(rt)
+			if strings.Contains(string(b), `"`+domain+`"`) && strings.Contains(string(b), "Disallow: /") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Caddy refuses the batch: the host it refuses is found and skipped with
+// Caddy's message, the others are applied, and Caddy ends up synced from the
+// database.
+func TestBulkApplyProxyDefaultsSkipsHostsCaddyRefuses(t *testing.T) {
+	a := newApplyEnv(t, func(body string) bool { return robotsRouteFor(body, "bad.example.test") })
+	good := a.host(t, "good.example.test")
+	bad := a.host(t, "bad.example.test")
+	if err := saveProxyDefaults(a.db, map[string]any{"RobotsTxtDisallowAll": true}, "admin@t"); err != nil {
+		t.Fatal(err)
+	}
+	page := a.previewThenConfirm(t, context.Background(), []int64{good, bad})
 	if sb := applyHostSection(t, page, bad); !strings.Contains(sb, `data-apply-status="skipped"`) || !strings.Contains(sb, "the bad host cannot have that") {
 		t.Errorf("bad host: %s", sb)
 	}
 	if sg := applyHostSection(t, page, good); !strings.Contains(sg, `data-apply-status="applied"`) {
 		t.Errorf("good host: %s", sg)
 	}
-	hg, _ := models.GetProxyHost(conn, good)
-	hb, _ := models.GetProxyHost(conn, bad)
+	hg, _ := models.GetProxyHost(a.db, good)
+	hb, _ := models.GetProxyHost(a.db, bad)
 	if !hg.RobotsTxtDisallowAll || hb.RobotsTxtDisallowAll {
 		t.Errorf("good=%v bad=%v", hg.RobotsTxtDisallowAll, hb.RobotsTxtDisallowAll)
 	}
-	mu.Lock()
-	defer mu.Unlock()
-	// batch (refused), bad alone (refused), good alone, good batch, the sync.
-	if loadRefused != 2 || loadOK < 2 {
-		t.Errorf("loads: %d refused, %d accepted", loadRefused, loadOK)
+	// both (refused), good alone, good again as the rest, the sync.
+	if ok, refused := a.loads(); refused != 1 || ok < 2 || ok+refused > 4 {
+		t.Errorf("loads: %d refused, %d accepted", refused, ok)
+	}
+}
+
+// With one host Caddy refuses among 150, finding it costs about log2(n)+1
+// loads, not one per host (round 1 made 152).
+func TestBulkApplyProxyDefaultsFindsARefusedHostInLogLoads(t *testing.T) {
+	a := newApplyEnv(t, func(body string) bool { return robotsRouteFor(body, "h077.example.test") })
+	var ids []int64
+	for i := 0; i < 150; i++ {
+		ids = append(ids, a.host(t, fmt.Sprintf("h%03d.example.test", i)))
+	}
+	if err := saveProxyDefaults(a.db, map[string]any{"RobotsTxtDisallowAll": true}, "admin@t"); err != nil {
+		t.Fatal(err)
+	}
+	page := a.previewThenConfirm(t, context.Background(), ids)
+	if !strings.Contains(page, "Defaults applied to 149 host(s). 1 skipped") {
+		t.Errorf("result: %s", page[strings.Index(page, "data-apply-result"):][:300])
+	}
+	if sb := applyHostSection(t, page, ids[77]); !strings.Contains(sb, "the bad host cannot have that") {
+		t.Errorf("h077: %s", sb)
+	}
+	// 1 (all) + 8 (binary search, ceil(log2 150)) + 1 (the other 149) + 1 sync.
+	if ok, refused := a.loads(); ok+refused > 11 {
+		t.Errorf("%d loads (%d refused) to find one refused host among 150", ok+refused, refused)
+	}
+	for i, id := range ids {
+		h, _ := models.GetProxyHost(a.db, id)
+		if h.RobotsTxtDisallowAll != (i != 77) {
+			t.Errorf("host %d: robots=%v", i, h.RobotsTxtDisallowAll)
+		}
+	}
+}
+
+// When Caddy refuses everything, the number of loads is capped; the hosts
+// not cleared by then are skipped with Caddy's message and a hint to apply
+// to fewer hosts, and no host changes.
+func TestBulkApplyProxyDefaultsCapsCaddyLoads(t *testing.T) {
+	a := newApplyEnv(t, func(body string) bool { return strings.Contains(body, "Disallow: /") })
+	var ids []int64
+	for i := 0; i < 150; i++ {
+		ids = append(ids, a.host(t, fmt.Sprintf("h%03d.example.test", i)))
+	}
+	if err := saveProxyDefaults(a.db, map[string]any{"RobotsTxtDisallowAll": true}, "admin@t"); err != nil {
+		t.Fatal(err)
+	}
+	page := a.previewThenConfirm(t, context.Background(), ids)
+	// The checks, plus the resync of the stored state.
+	if ok, refused := a.loads(); ok+refused > proxyDefaultsApplyMaxLoads+1 {
+		t.Errorf("%d loads (%d refused); the cap is %d", ok+refused, refused, proxyDefaultsApplyMaxLoads)
+	}
+	if !strings.Contains(page, "Defaults applied to 0 host(s). 150 skipped") || !strings.Contains(page, "Apply the defaults to fewer hosts at a time") {
+		t.Errorf("result page lacks the outcome or the hint")
+	}
+	for _, id := range ids {
+		if h, _ := models.GetProxyHost(a.db, id); h.RobotsTxtDisallowAll {
+			t.Fatalf("host %d changed although Caddy refused everything", id)
+		}
+	}
+}
+
+// The request is checked between loads: once it is cancelled, no more loads
+// are made and nothing is applied; a request cancelled before the apply
+// makes none.
+func TestBulkApplyProxyDefaultsStopsWhenTheRequestEnds(t *testing.T) {
+	a := newApplyEnv(t, func(body string) bool { return strings.Contains(body, "Disallow: /") })
+	var ids []int64
+	for i := 0; i < 20; i++ {
+		ids = append(ids, a.host(t, fmt.Sprintf("h%03d.example.test", i)))
+	}
+	if err := saveProxyDefaults(a.db, map[string]any{"RobotsTxtDisallowAll": true}, "admin@t"); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	a.onLoad = func(int) { cancel() } // the client goes away during the first check
+	page := a.previewThenConfirm(t, ctx, ids)
+	// The first check, plus the resync of the stored state.
+	if ok, refused := a.loads(); ok+refused > 2 {
+		t.Errorf("%d loads after the request ended", ok+refused)
+	}
+	if !strings.Contains(page, "The request ended before Caddy had checked this host") {
+		t.Errorf("skip reason missing")
+	}
+
+	b := newApplyEnv(t, nil)
+	id := b.host(t, "one.example.test")
+	if err := saveProxyDefaults(b.db, map[string]any{"RobotsTxtDisallowAll": true}, "admin@t"); err != nil {
+		t.Fatal(err)
+	}
+	preview := b.post(t, context.Background(), url.Values{"ids[]": {strconv.FormatInt(id, 10)}})
+	gone, stop := context.WithCancel(context.Background())
+	stop()
+	b.post(t, gone, submission(renderedFormControls(t, preview, "proxy-defaults-confirm")))
+	if ok, refused := b.loads(); ok+refused != 0 {
+		t.Errorf("%d loads for a request that had already ended", ok+refused)
+	}
+	if h, _ := models.GetProxyHost(b.db, id); h.RobotsTxtDisallowAll {
+		t.Errorf("applied after the request ended")
+	}
+}
+
+// The confirmation applies the preview it was given: when a previewed
+// default's value (or a host) changed since, nothing is applied and the new
+// preview is shown; a default added since is not applied.
+func TestBulkApplyProxyDefaultsConfirmIsTheReviewedPreview(t *testing.T) {
+	a := newApplyEnv(t, nil)
+	id := a.host(t, "one.example.test")
+	if err := saveProxyDefaults(a.db, map[string]any{"RobotsTxtDisallowAll": true, "XRobotsTag": "noindex"}, "admin@t"); err != nil {
+		t.Fatal(err)
+	}
+	form := url.Values{"ids[]": {strconv.FormatInt(id, 10)}}
+	preview := a.post(t, context.Background(), form)
+	confirm := submission(renderedFormControls(t, preview, "proxy-defaults-confirm"))
+	if confirm.Get("plan") == "" {
+		t.Fatal("the confirm form carries no plan")
+	}
+	// A previewed default's value changes after the preview.
+	if err := saveProxyDefaults(a.db, map[string]any{"RobotsTxtDisallowAll": true, "XRobotsTag": "noindex, nofollow"}, "admin@t"); err != nil {
+		t.Fatal(err)
+	}
+	page := a.post(t, context.Background(), confirm)
+	if !strings.Contains(page, "data-apply-stale") || strings.Contains(page, "data-apply-result") || !strings.Contains(page, "noindex, nofollow") {
+		t.Errorf("a stale confirmation was not refused with the new preview")
+	}
+	if h, _ := models.GetProxyHost(a.db, id); h.RobotsTxtDisallowAll || h.XRobotsTag != "" {
+		t.Errorf("a stale confirmation applied: robots=%v x-robots=%q", h.RobotsTxtDisallowAll, h.XRobotsTag)
+	}
+	if ok, refused := a.loads(); ok+refused != 0 {
+		t.Errorf("a stale confirmation called Caddy")
+	}
+	// A confirmation without a plan is a preview too.
+	confirm.Del("plan")
+	if page := a.post(t, context.Background(), confirm); !strings.Contains(page, "data-apply-stale") {
+		t.Errorf("a confirmation without a plan was not refused")
+	}
+	// The host changes after the preview.
+	preview = a.post(t, context.Background(), form)
+	confirm = submission(renderedFormControls(t, preview, "proxy-defaults-confirm"))
+	h, _ := models.GetProxyHost(a.db, id)
+	h.XRobotsTag = "all"
+	if err := models.UpdateProxyHost(a.db, h); err != nil {
+		t.Fatal(err)
+	}
+	page = a.post(t, context.Background(), confirm)
+	if !strings.Contains(page, "data-apply-stale") || !strings.Contains(page, ">all<") {
+		t.Errorf("a confirmation after the host changed was not refused with the new diff")
+	}
+	// A default added after the preview is not applied by its confirmation.
+	newConfirm := submission(renderedFormControls(t, page, "proxy-defaults-confirm"))
+	if err := saveProxyDefaults(a.db, map[string]any{"RobotsTxtDisallowAll": true, "XRobotsTag": "noindex, nofollow", "CompressionEnabled": true}, "admin@t"); err != nil {
+		t.Fatal(err)
+	}
+	page = a.post(t, context.Background(), newConfirm)
+	if !strings.Contains(page, "Defaults applied to 1 host(s)") {
+		t.Errorf("the reviewed preview was not applied")
+	}
+	if h, _ := models.GetProxyHost(a.db, id); !h.RobotsTxtDisallowAll || h.XRobotsTag != "noindex, nofollow" || h.CompressionEnabled {
+		t.Errorf("after the reviewed apply: robots=%v x-robots=%q compression=%v", h.RobotsTxtDisallowAll, h.XRobotsTag, h.CompressionEnabled)
+	}
+}
+
+// A host edited while the defaults are being checked keeps the edit: it is
+// skipped (the checks did not see it), and the other hosts get only the
+// planned fields.
+func TestBulkApplyProxyDefaultsKeepsAConcurrentEdit(t *testing.T) {
+	a := newApplyEnv(t, nil)
+	idA := a.host(t, "a.example.test")
+	idB := a.host(t, "b.example.test")
+	if err := saveProxyDefaults(a.db, map[string]any{"RobotsTxtDisallowAll": true}, "admin@t"); err != nil {
+		t.Fatal(err)
+	}
+	a.onLoad = func(n int) {
+		if n != 1 {
+			return
+		}
+		h, _ := models.GetProxyHost(a.db, idB)
+		h.Notes = "edited during the apply"
+		h.ForwardPort = 8081
+		_ = models.UpdateProxyHost(a.db, h)
+	}
+	page := a.previewThenConfirm(t, context.Background(), []int64{idA, idB})
+	if sb := applyHostSection(t, page, idB); !strings.Contains(sb, `data-apply-status="skipped"`) || !strings.Contains(sb, "was edited while the defaults were being applied") {
+		t.Errorf("B: %s", sb)
+	}
+	hb, _ := models.GetProxyHost(a.db, idB)
+	if hb.Notes != "edited during the apply" || hb.ForwardPort != 8081 || hb.RobotsTxtDisallowAll {
+		t.Errorf("B lost the edit or got the defaults: notes=%q port=%d robots=%v", hb.Notes, hb.ForwardPort, hb.RobotsTxtDisallowAll)
+	}
+	if ha, _ := models.GetProxyHost(a.db, idA); !ha.RobotsTxtDisallowAll {
+		t.Errorf("A not applied")
 	}
 }
 
@@ -1186,7 +1604,7 @@ func TestProxyDefaultsHostPassesCaddyValidate(t *testing.T) {
 	created.ID, created.Domains, created.ForwardHost, created.ForwardPort = 1, "new.example.test", "10.0.0.5", 8080
 
 	id, _ := models.CreateProxyHost(e.db, 1, 0, &models.ProxyHost{Domains: "old.example.test", ForwardScheme: "http", ForwardHost: "10.0.0.6", ForwardPort: 80, Enabled: true})
-	e.applyDefaults(t, url.Values{"ids[]": {strconv.FormatInt(id, 10)}, "confirm": {"1"}})
+	e.confirmDefaults(t, e.applyDefaults(t, url.Values{"ids[]": {strconv.FormatInt(id, 10)}}))
 	applied, _ := models.GetProxyHost(e.db, id)
 	if !applied.RobotsTxtDisallowAll || applied.HSTSMaxAgeSec != 63072000 {
 		t.Fatalf("defaults not applied: %+v", applied)

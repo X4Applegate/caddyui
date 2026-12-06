@@ -29,6 +29,7 @@
   {{t $ "proxy_defaults.apply.result" "applied" .Applied "skipped" .Skipped "unchanged" .Unchanged}}
 </div>
 {{else}}
+{{if .Stale}}<div data-toast="error" data-apply-stale class="mb-4 max-w-4xl rounded-xl px-4 py-3 text-sm bg-amber-50 border border-amber-200 text-amber-900">{{t $ "proxy_defaults.apply.stale"}}</div>{{end}}
 <form method="post" action="/proxy-hosts/bulk-apply-defaults" class="bg-white border border-ink-200 rounded-xl shadow-card p-5 mb-4 max-w-4xl" data-apply-fields>
   {{range .IDs}}<input type="hidden" name="ids[]" value="{{.}}">{{end}}
   <input type="hidden" name="fields_chosen" value="1">
@@ -88,11 +89,13 @@
 
 {{if not .Confirmed}}
 {{if .Ready}}
-<form method="post" action="/proxy-hosts/bulk-apply-defaults" onsubmit="return confirm(this.dataset.confirm)" data-confirm="{{t $ "proxy_defaults.apply.confirm_prompt"}}" class="max-w-4xl flex items-center gap-3" data-apply-confirm>
+<form id="proxy-defaults-confirm" method="post" action="/proxy-hosts/bulk-apply-defaults" onsubmit="return confirm(this.dataset.confirm)" data-confirm="{{t $ "proxy_defaults.apply.confirm_prompt"}}" class="max-w-4xl flex items-center gap-3" data-apply-confirm>
   {{range .IDs}}<input type="hidden" name="ids[]" value="{{.}}">{{end}}
   <input type="hidden" name="fields_chosen" value="1">
   {{range .Fields}}{{if .Selected}}<input type="hidden" name="field" value="{{.Field}}">{{end}}{{end}}
   <input type="hidden" name="confirm" value="1">
+  {{/* The confirmation applies this preview only (proxyDefaultsPlanHash). */}}
+  <input type="hidden" name="plan" value="{{.PlanHash}}">
   <button type="submit" class="inline-flex items-center bg-brand-600 hover:bg-brand-700 text-white font-medium text-sm px-5 py-2 rounded-lg shadow-sm transition">{{t $ "proxy_defaults.apply.confirm" "count" .Ready}}</button>
   <a href="/proxy-hosts" class="text-sm text-ink-500 hover:text-ink-900 transition">{{t $ "ui.cancel"}}</a>
 </form>

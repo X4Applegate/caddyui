@@ -2007,7 +2007,7 @@
   "proxy_defaults.saved": "Proxy host defaults saved. Existing hosts are unchanged: to copy the defaults onto hosts, select them on the Proxy Hosts page and choose Apply defaults.",
   "proxy_defaults.how_it_works": "Every new proxy host starts with these values, whether it is created from this form, the guided workflow or the REST API, and each host can still change them. Changing the defaults never changes an existing host. To copy them onto existing hosts, select the hosts on the Proxy Hosts page and choose Apply defaults; you see every field that would change before anything is saved.",
   "proxy_defaults.excluded": "Not on this page: the fields that belong to one host (domains, upstreams, path routing, certificate, managed DNS, owner, deployment targets), credentials (Basic Auth, API key, upstream credentials, cookie secret), maintenance mode, tags, notes and the Advanced config.",
-  "proxy_defaults.tenants": "Non-admin accounts get these values pre-filled too, so do not put credentials in custom headers here. Their hosts are still held to the non-admin rules: buffer and rate limit values above their limits are lowered to the limit, and any other value those rules refuse must be changed before the host can be saved.",
+  "proxy_defaults.tenants": "Every account sees these values pre-filled on its new-host form, non-admin accounts included, so a default must not hold a secret: no credentials in a forward proxy URL (user:pass@), no tokens or keys in a forward auth URL or its query string, and no Authorization, API key or cookie values in custom request headers or health check headers. A URL with a user name or password is refused here. Non-admin accounts' hosts are still held to the non-admin rules: buffer and rate limit values above their limits are lowered to the limit, and any other value those rules refuse must be changed before the host can be saved.",
   "proxy_defaults.unreadable": "The stored defaults could not be read and are ignored. Saving this page replaces them.",
   "proxy_defaults.ignored": "Some stored defaults are ignored because this version has no such field, or the value has the wrong type: {fields}. Saving this page removes them.",
   "proxy_defaults.current": "Current defaults ({count})",
@@ -2045,5 +2045,11 @@
   "page.proxy_hosts.defaults": "Defaults",
   "page.proxy_hosts.defaults_hint": "The values a new proxy host starts with",
   "page.proxy_hosts.apply_defaults": "Apply defaults",
-  "page.api_docs.proxy_defaults": "Fields the request leaves out get the proxy host defaults, if an administrator has set any (Proxy Hosts → Defaults); every field you send keeps your value, even false or empty. To create the host from the request alone, send"
+  "page.api_docs.proxy_defaults": "Fields the request leaves out get the proxy host defaults, if an administrator has set any (Proxy Hosts → Defaults); every field you send keeps your value, even false or empty. To create the host from the request alone, send",
+  "proxy_defaults.error.userinfo": "{field}: a default must not carry a user name or password (user:pass@). Every account sees the defaults on its new-host form; set credentials on the hosts that need them.",
+  "proxy_defaults.skip.cancelled": "The request ended before Caddy had checked this host, so it was left as it is.",
+  "proxy_defaults.skip.too_many": "Caddy refused the change: {error}. CaddyUI stopped narrowing down which host Caddy refuses after {count} checks, so this host was left as it is. Apply the defaults to fewer hosts at a time.",
+  "proxy_defaults.skip.edited": "This host was edited while the defaults were being applied, so it was left as it is. Apply the defaults again to review it.",
+  "proxy_defaults.apply.stale": "The defaults or the selected hosts changed since the preview you confirmed, so nothing was applied. Review the changes below and confirm again.",
+  "page.api_docs.proxy_defaults_applied": "When the defaults filled any field, a validation error names those fields and the 201 response lists them in"
 }

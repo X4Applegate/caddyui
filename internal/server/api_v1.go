@@ -314,24 +314,28 @@ func (s *Server) apiV1CreateProxyHost(w http.ResponseWriter, r *http.Request) {
 		BasicAuthRealm: "Restricted", CustomReqHeaders: "{}", CustomRespHeaders: "{}",
 		URLRewrites: "[]",
 	}
+	// Issue #209: the fields the proxy host defaults filled. A validation
+	// error below names them (apiDefaultsHint), as the caller did not send
+	// those values.
+	var defaulted []string
 	if inp.ApplyDefaults == nil || *inp.ApplyDefaults {
-		s.applyProxyDefaultsForAPI(ph, cu, body)
+		defaulted = s.applyProxyDefaultsForAPI(ph, cu, body)
 		// A default can supply the client certificate mode or its CA files,
 		// so the pair is checked again; without defaults the request's own
 		// pair was checked above.
 		if err := validateClientAuthInput(ph.ClientAuthMode, ph.ClientAuthCAFiles); err != nil {
-			writeJSONError(w, http.StatusBadRequest, err.Error())
+			writeJSONError(w, http.StatusBadRequest, apiDefaultsHint(err.Error(), defaulted))
 			return
 		}
 	}
 	// SSRF guard (GHSA-r4wm-rgc5-q834): non-admins may not point an upstream at
 	// loopback/link-local/internal management addresses (e.g. the Caddy admin API).
 	if msg := s.pathMatcherError(r, ph); msg != "" { // T-1010
-		writeJSONError(w, http.StatusBadRequest, msg)
+		writeJSONError(w, http.StatusBadRequest, apiDefaultsHint(msg, defaulted))
 		return
 	}
 	if msg := s.validateProxyUpstreamsForUser(cu, ph); msg != "" {
-		writeJSONError(w, http.StatusForbidden, msg)
+		writeJSONError(w, http.StatusForbidden, apiDefaultsHint(msg, defaulted))
 		return
 	}
 	serverID := s.currentServerID(r)
@@ -358,7 +362,7 @@ func (s *Server) apiV1CreateProxyHost(w http.ResponseWriter, r *http.Request) {
 	// non-admin's host is tried on Caddy before it is stored.
 	resync, msg := s.apiProxyHostPreview(r, cu, serverID, ph)
 	if msg != "" {
-		writeJSONError(w, http.StatusBadRequest, msg)
+		writeJSONError(w, http.StatusBadRequest, apiDefaultsHint(msg, defaulted))
 		return
 	}
 	defer resync.unlessSynced()
@@ -376,7 +380,13 @@ func (s *Server) apiV1CreateProxyHost(w http.ResponseWriter, r *http.Request) {
 	if created == nil {
 		created = ph
 	}
-	writeJSON(w, http.StatusCreated, proxyHostToAPIMap(created))
+	out := proxyHostToAPIMap(created)
+	if len(defaulted) > 0 {
+		// Issue #209: which fields came from the proxy host defaults (names
+		// as in the JSON export). Absent when none did.
+		out["defaults_applied"] = defaulted
+	}
+	writeJSON(w, http.StatusCreated, out)
 }
 
 // PUT /api/v1/proxy-hosts/{id}

@@ -4,11 +4,14 @@ package server
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"reflect"
 	"strconv"
 	"strings"
@@ -123,7 +126,49 @@ func (s *Server) proxyDefaultsValueProblem(r *http.Request, p *models.ProxyHost)
 	if msg := validateForwardAuthURL(p.ForwardAuthURL); msg != "" {
 		return msg
 	}
+	if label := proxyDefaultsURLWithUserinfo(p); label != "" {
+		return s.tr(r, "proxy_defaults.error.userinfo", "field", label)
+	}
 	return s.routeFieldError(r, p)
+}
+
+// proxyDefaultsURLWithUserinfo returns the label of a URL field of p that
+// carries a user name or password (user:pass@host), or "". Every new host,
+// a non-admin account's too, starts with the defaults and shows them on its
+// form, so a default must not hold credentials.
+func proxyDefaultsURLWithUserinfo(p *models.ProxyHost) string {
+	for _, f := range proxyDefaultFields() {
+		if f.kind != reflect.String || !strings.HasSuffix(f.Name, "URL") {
+			continue
+		}
+		if urlHasUserinfo(f.get(p).(string)) {
+			return proxyFieldLabel(f.Name)
+		}
+	}
+	return ""
+}
+
+// urlHasUserinfo reports whether raw, with or without a scheme, names a
+// user (user@ or user:pass@) before its host.
+func urlHasUserinfo(raw string) bool {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return false
+	}
+	if !strings.Contains(raw, "://") {
+		raw = "http://" + raw
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		// Not a URL Go can read: refuse an '@' before the first '/', '?' or
+		// '#' after the scheme, as a URL parser would read it as userinfo.
+		rest := raw[strings.Index(raw, "://")+3:]
+		if i := strings.IndexAny(rest, "/?#"); i >= 0 {
+			rest = rest[:i]
+		}
+		return strings.Contains(rest, "@")
+	}
+	return u.User != nil
 }
 
 // fieldListSuffix is ": A, B, C" (at most ten names, then "and N more").
@@ -152,6 +197,8 @@ type proxyDefaultsChange struct {
 	Label string
 	From  string
 	To    string
+	// from and to are the field values (string, bool or int64).
+	from, to any
 }
 
 // proxyDefaultsHostPlan is what applying the defaults does to one host.
@@ -164,7 +211,9 @@ type proxyDefaultsHostPlan struct {
 	// host is ready, "" without changes means it already matches.
 	Skip    string
 	Applied bool
-	updated *models.ProxyHost
+	// base is the host as it was read for the plan, updated the same host
+	// with the changes, as the checks and Caddy saw it.
+	base, updated *models.ProxyHost
 }
 
 // Ready reports whether the host has changes and passed every check.
@@ -198,7 +247,14 @@ func (s *Server) bulkApplyProxyDefaults(w http.ResponseWriter, r *http.Request) 
 	fields := selectedProxyDefaultFields(r, d)
 	serverID := s.currentServerID(r)
 	plans := s.planProxyDefaults(r, cu, serverID, ids, d, fields)
+	planHash := proxyDefaultsPlanHash(plans)
 	confirmed := r.FormValue("confirm") == "1"
+	// The confirmation applies exactly the preview it was given: when the
+	// defaults or a selected host changed since, the preview is shown again.
+	stale := false
+	if confirmed && r.FormValue("plan") != planHash {
+		confirmed, stale = false, true
+	}
 	if confirmed {
 		s.applyProxyDefaultsPlan(r, cu, serverID, plans)
 	}
@@ -234,6 +290,8 @@ func (s *Server) bulkApplyProxyDefaults(w http.ResponseWriter, r *http.Request) 
 		"Fields":     choices,
 		"IDs":        idStrings,
 		"Confirmed":  confirmed,
+		"Stale":      stale,
+		"PlanHash":   planHash,
 		"NoDefaults": d.Empty(),
 		"Ready":      ready,
 		"Unchanged":  unchanged,
@@ -309,10 +367,11 @@ func (s *Server) planProxyDefaults(r *http.Request, admin *models.User, serverID
 			if proxyDefaultValuesEqual(have, want) {
 				continue
 			}
-			plan.Changes = append(plan.Changes, proxyDefaultsChange{Field: name, Label: proxyFieldLabel(name), From: proxyDefaultDisplay(have), To: proxyDefaultDisplay(want)})
+			plan.Changes = append(plan.Changes, proxyDefaultsChange{Field: name, Label: proxyFieldLabel(name),
+				From: proxyDefaultDisplay(have), To: proxyDefaultDisplay(want), from: have, to: want})
 			f.set(&updated, want)
 		}
-		plan.updated = &updated
+		plan.base, plan.updated = ph, &updated
 		if len(plan.Changes) == 0 {
 			continue
 		}
@@ -373,78 +432,195 @@ func (s *Server) proxyDefaultsCheckUser(admin *models.User, owner sql.NullInt64)
 	return &models.User{ID: owner.Int64, Role: models.RoleUser}
 }
 
-// applyProxyDefaultsPlan saves the ready hosts of plans. Caddy is asked
-// first, with every ready host changed at once; when it refuses, each host
-// is tried on its own to find the ones it refuses, and those are skipped.
-func (s *Server) applyProxyDefaultsPlan(r *http.Request, admin *models.User, serverID int64, plans []*proxyDefaultsHostPlan) {
-	readyHosts := func() []models.ProxyHost {
-		var out []models.ProxyHost
-		for _, p := range plans {
-			if p.Ready() {
-				out = append(out, *p.updated)
-			}
-		}
-		return out
-	}
-	batch := readyHosts()
-	if len(batch) == 0 {
-		return
-	}
-	// The preview's /load is live (T-0965): whatever happens below, Caddy
-	// ends up synced from the database.
-	resync := s.resyncAfterPreview(serverID)
-	defer resync.unlessSynced()
-	if msg := s.previewProxyHostsValidate(serverID, batch); msg != "" {
-		for _, p := range plans {
-			if !p.Ready() {
-				continue
-			}
-			if m := s.previewProxyHostValidate(serverID, p.updated); m != "" {
-				p.Skip = s.previewMessageFor(r, m)
-			}
-		}
-		if batch = readyHosts(); len(batch) > 0 {
-			if msg := s.previewProxyHostsValidate(serverID, batch); msg != "" {
-				for _, p := range plans {
-					if p.Ready() {
-						p.Skip = s.previewMessageFor(r, msg)
-					}
-				}
-			}
-		}
-	}
-	var changed []*models.ProxyHost
-	skipped := 0
+// proxyDefaultsPlanHash identifies a preview: for every selected host with
+// changes, whether it is skipped and each field's current and new value.
+// The confirm form carries it, so the confirmation applies what the
+// administrator saw and not defaults or hosts that changed in between.
+func proxyDefaultsPlanHash(plans []*proxyDefaultsHostPlan) string {
+	h := sha256.New()
 	for _, p := range plans {
-		if p.Skip != "" && len(p.Changes) > 0 {
-			skipped++
+		if len(p.Changes) == 0 {
+			continue
+		}
+		fmt.Fprintf(h, "host %d skip=%t\n", p.ID, p.Skip != "")
+		for _, c := range p.Changes {
+			from, _ := json.Marshal(c.from)
+			to, _ := json.Marshal(c.to)
+			fmt.Fprintf(h, "%s %s %s\n", c.Field, from, to)
+		}
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// proxyDefaultsApplyMaxLoads caps the configurations one "apply defaults"
+// loads into Caddy to check the hosts. Each check is a live /load of the
+// whole server under the sync lock (T-0965), so finding the hosts Caddy
+// refuses must not cost one load per host.
+const proxyDefaultsApplyMaxLoads = 24
+
+// applyProxyDefaultsPlan saves the ready hosts of plans that Caddy accepts
+// (checkProxyDefaultsWithCaddy). A host is re-read just before it is saved
+// and only the planned fields change on it; a host edited since it was
+// checked is skipped, as the checks did not see the edit.
+func (s *Server) applyProxyDefaultsPlan(r *http.Request, admin *models.User, serverID int64, plans []*proxyDefaultsHostPlan) {
+	var ready []*proxyDefaultsHostPlan
+	for _, p := range plans {
+		if p.Ready() {
+			ready = append(ready, p)
+		}
+	}
+	if len(ready) > 0 {
+		if r.Context().Err() != nil {
+			for _, p := range ready {
+				p.Skip = s.tr(r, "proxy_defaults.skip.cancelled")
+			}
+		} else {
+			// The checks' /loads are live (T-0965): whatever happens
+			// below, Caddy ends up synced from the database.
+			resync := s.resyncAfterPreview(serverID)
+			defer resync.unlessSynced()
+			s.checkProxyDefaultsWithCaddy(r, serverID, ready)
+			defer func() {
+				if changed := appliedProxyDefaultHosts(plans); len(changed) > 0 {
+					resync.synced()
+					s.syncChangedProxyHosts(admin.Email, changed)
+				}
+			}()
+		}
+	}
+	applied, skipped := 0, 0
+	for _, p := range plans {
+		if p.Ready() {
+			s.saveProxyDefaultsHost(r, p)
+		}
+		if len(p.Changes) == 0 {
+			continue
+		}
+		if p.Applied {
+			applied++
+			names := make([]string, len(p.Changes))
+			for i, c := range p.Changes {
+				names[i] = c.Field
+			}
 			_ = models.LogActivity(s.DB, serverID, admin.Email, "proxy_defaults_apply", fmt.Sprintf("proxy:%d", p.ID),
-				fmt.Sprintf("%s: skipped: %s", p.Domains, p.Skip), false)
+				p.Domains+fieldListSuffix(names), true)
 			continue
 		}
-		if !p.Ready() {
-			continue
-		}
-		if err := models.UpdateProxyHost(s.DB, p.updated); err != nil {
-			log.Printf("apply proxy defaults: update %d: %v", p.ID, err)
-			p.Skip = "could not save: " + err.Error()
-			skipped++
-			continue
-		}
-		p.Applied = true
-		changed = append(changed, p.updated)
-		names := make([]string, len(p.Changes))
-		for i, c := range p.Changes {
-			names[i] = c.Field
-		}
+		skipped++
 		_ = models.LogActivity(s.DB, serverID, admin.Email, "proxy_defaults_apply", fmt.Sprintf("proxy:%d", p.ID),
-			p.Domains+fieldListSuffix(names), true)
+			fmt.Sprintf("%s: skipped: %s", p.Domains, p.Skip), false)
 	}
 	_ = models.LogActivity(s.DB, serverID, admin.Email, "proxy_bulk_defaults", "proxy-hosts",
-		fmt.Sprintf("defaults applied to %d proxy host(s), %d skipped", len(changed), skipped), len(changed) > 0 || skipped == 0)
-	if len(changed) > 0 {
-		resync.synced()
-		s.syncChangedProxyHosts(admin.Email, changed)
+		fmt.Sprintf("defaults applied to %d proxy host(s), %d skipped", applied, skipped), applied > 0 || skipped == 0)
+}
+
+// saveProxyDefaultsHost saves one checked host: re-read, unchanged since
+// the plan, then only the planned fields set on the stored row.
+func (s *Server) saveProxyDefaultsHost(r *http.Request, p *proxyDefaultsHostPlan) {
+	cur, err := models.GetProxyHost(s.DB, p.ID)
+	if err != nil || cur == nil {
+		p.Skip = s.tr(r, "proxy_defaults.skip.not_found")
+		return
+	}
+	if !reflect.DeepEqual(*cur, *p.base) {
+		p.Skip = s.tr(r, "proxy_defaults.skip.edited")
+		return
+	}
+	for _, c := range p.Changes {
+		if f, ok := proxyDefaultFieldByName(c.Field); ok {
+			f.set(cur, c.to)
+		}
+	}
+	if err := models.UpdateProxyHost(s.DB, cur); err != nil {
+		log.Printf("apply proxy defaults: update %d: %v", p.ID, err)
+		p.Skip = "could not save: " + err.Error()
+		return
+	}
+	p.Applied, p.updated = true, cur
+}
+
+// appliedProxyDefaultHosts are the hosts an apply saved.
+func appliedProxyDefaultHosts(plans []*proxyDefaultsHostPlan) []*models.ProxyHost {
+	var out []*models.ProxyHost
+	for _, p := range plans {
+		if p.Applied {
+			out = append(out, p.updated)
+		}
+	}
+	return out
+}
+
+// checkProxyDefaultsWithCaddy asks Caddy about the ready hosts, changed all
+// at once, and skips the ones it refuses. When Caddy accepts them all that
+// is one load. When it refuses, a binary search over the hosts not yet
+// cleared finds one host it refuses (log2(n) loads), that host is skipped,
+// and the rest are tried together again (one load), until Caddy accepts
+// them: about log2(n)+1 loads for each refused host. A host is only applied
+// when Caddy accepted it together with every other host being applied.
+//
+// It never makes more than proxyDefaultsApplyMaxLoads loads, and checks the
+// request between loads: past the cap, or once the request is cancelled,
+// the hosts not yet cleared are skipped, with Caddy's message and a hint to
+// apply the defaults to fewer hosts at a time.
+func (s *Server) checkProxyDefaultsWithCaddy(r *http.Request, serverID int64, ready []*proxyDefaultsHostPlan) {
+	ctx := r.Context()
+	loads := 0
+	validate := func(group []*proxyDefaultsHostPlan) string {
+		loads++
+		rows := make([]models.ProxyHost, len(group))
+		for i, p := range group {
+			rows[i] = *p.updated
+		}
+		return s.previewProxyHostsValidate(serverID, rows)
+	}
+	// stop is why no more loads may be made, or "".
+	stop := func(refused string) string {
+		if ctx.Err() != nil {
+			return s.tr(r, "proxy_defaults.skip.cancelled")
+		}
+		if loads >= proxyDefaultsApplyMaxLoads {
+			return s.tr(r, "proxy_defaults.skip.too_many", "error", s.previewMessageFor(r, refused), "count", proxyDefaultsApplyMaxLoads)
+		}
+		return ""
+	}
+	remaining := ready
+	refused := validate(remaining)
+	for refused != "" {
+		// Find one host Caddy refuses in group, which it refused with msg.
+		group, msg := remaining, refused
+		for len(group) > 1 {
+			if why := stop(msg); why != "" {
+				for _, p := range remaining {
+					p.Skip = why
+				}
+				return
+			}
+			first := group[:len(group)/2]
+			if m := validate(first); m != "" {
+				group, msg = first, m
+			} else {
+				group = group[len(group)/2:] // refused, but not its first half
+			}
+		}
+		bad := group[0]
+		bad.Skip = s.previewMessageFor(r, msg)
+		next := remaining[:0:0]
+		for _, p := range remaining {
+			if p != bad {
+				next = append(next, p)
+			}
+		}
+		remaining = next
+		if len(remaining) == 0 {
+			return
+		}
+		if why := stop(refused); why != "" {
+			for _, p := range remaining {
+				p.Skip = why
+			}
+			return
+		}
+		refused = validate(remaining)
 	}
 }
 
@@ -480,33 +656,43 @@ func (s *Server) previewProxyHostsValidate(serverID int64, rows []models.ProxyHo
 // non-admin, as the form pre-fills them). A field the request sends, even
 // as false, 0 or "", keeps the request's value. The checks that follow in
 // the handler apply to the result.
-func (s *Server) applyProxyDefaultsForAPI(ph *models.ProxyHost, cu *models.User, body []byte) {
+//
+// It returns the names of the fields it filled.
+func (s *Server) applyProxyDefaultsForAPI(ph *models.ProxyHost, cu *models.User, body []byte) []string {
 	d := loadProxyDefaults(s.DB)
 	if d.Empty() {
-		return
+		return nil
 	}
 	var present map[string]json.RawMessage
 	_ = json.NewDecoder(bytes.NewReader(body)).Decode(&present)
 	given := apiGivenProxyFields(present)
 	start := newProxyHostFromDefaults(d, cu)
+	var filled []string
 	for _, name := range d.Names() {
 		if given[name] {
 			continue
 		}
 		if f, ok := proxyDefaultFieldByName(name); ok {
 			f.set(ph, f.get(&start))
+			filled = append(filled, name)
 		}
 	}
+	return filled
+}
+
+// apiDefaultsHint is appended to a create request's validation error when
+// the proxy host defaults filled fields of the host.
+func apiDefaultsHint(msg string, filled []string) string {
+	if msg == "" || len(filled) == 0 {
+		return msg
+	}
+	return msg + " (the proxy host defaults set " + strings.Join(filled, ", ") + `; send "apply_defaults": false to create the host from the request alone)`
 }
 
 // apiGivenProxyFields returns the ProxyHost fields (by name) that the keys of
-// a REST request body set. Keys match like encoding/json matches them, that
-// is without regard to case.
+// a REST request body set. Keys match like encoding/json matches them: with
+// Unicode case folding (strings.EqualFold), so "ſsl_forced" sets SSLForced.
 func apiGivenProxyFields(present map[string]json.RawMessage) map[string]bool {
-	keys := make(map[string]bool, len(present))
-	for k := range present {
-		keys[strings.ToLower(k)] = true
-	}
 	out := map[string]bool{}
 	typ := reflect.TypeOf(apiProxyHostInput{})
 	for i := 0; i < typ.NumField(); i++ {
@@ -515,8 +701,11 @@ func apiGivenProxyFields(present map[string]json.RawMessage) map[string]bool {
 		if key == "" || key == "-" {
 			key = f.Name
 		}
-		if keys[strings.ToLower(key)] {
-			out[f.Name] = true
+		for k := range present {
+			if strings.EqualFold(k, key) {
+				out[f.Name] = true
+				break
+			}
 		}
 	}
 	return out
