@@ -43,7 +43,8 @@ server's CrowdSec policy and nothing is sent to AppSec:
 - **Enable AppSec inspection**: the route gets the `appsec` handler, after the `crowdsec`
   handler and before everything the route does (authentication, headers, the proxy or the
   redirect). Nothing happens until CrowdSec is enabled for the server and an AppSec URL is set.
-  The form says so.
+  The form says so. With Force SSL on, the HTTP→HTTPS redirect on port 80 is not inspected;
+  the HTTPS request it leads to is.
 
 The server-level excluded hosts and paths apply to IP blocking only. A route that opts in to
 AppSec is inspected on every path.
