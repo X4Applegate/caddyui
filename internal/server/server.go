@@ -2235,12 +2235,19 @@ func peerHost(r *http.Request) string {
 // LAN — and trust loopback and private/link-local peers only. A directly
 // connected public client is never trusted, so it cannot forge the header.
 func (s *Server) peerIsTrustedProxy(peerIP net.IP) bool {
-	if peerIP == nil {
+	raw, _ := models.GetSetting(s.DB, settingTrustedProxies)
+	return ipIsTrustedProxy(peerIP, raw)
+}
+
+// ipIsTrustedProxy is peerIsTrustedProxy against an already-loaded
+// trusted_proxies value, so one request can test several hops without
+// re-reading the setting.
+func ipIsTrustedProxy(ip net.IP, raw string) bool {
+	if ip == nil {
 		return false
 	}
-	raw, _ := models.GetSetting(s.DB, settingTrustedProxies)
 	if strings.TrimSpace(raw) == "" {
-		return peerIP.IsLoopback() || peerIP.IsPrivate() || peerIP.IsLinkLocalUnicast()
+		return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast()
 	}
 	for _, line := range strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || r == '\n' }) {
 		entry := strings.TrimSpace(line)
@@ -2248,16 +2255,43 @@ func (s *Server) peerIsTrustedProxy(peerIP net.IP) bool {
 			continue
 		}
 		if strings.Contains(entry, "/") {
-			if _, ipnet, err := net.ParseCIDR(entry); err == nil && ipnet.Contains(peerIP) {
+			if _, ipnet, err := net.ParseCIDR(entry); err == nil && ipnet.Contains(ip) {
 				return true
 			}
 			continue
 		}
-		if ip := net.ParseIP(entry); ip != nil && ip.Equal(peerIP) {
+		if e := net.ParseIP(entry); e != nil && e.Equal(ip) {
 			return true
 		}
 	}
 	return false
+}
+
+// rightmostUntrustedXFF walks X-Forwarded-For right to left and returns the
+// first address that is not a trusted proxy — the same choice Caddy makes in
+// strict mode (strictUntrustedClientIp, T-1093/T-1136). Entries may carry a
+// port or an IPv6 zone; unparseable entries are skipped. Multiple header lines
+// are joined in order. Returns "" when every parseable entry is trusted, so
+// the caller falls back to the peer, as Caddy does.
+func rightmostUntrustedXFF(values []string, trustedRaw string) string {
+	parts := strings.Split(strings.Join(values, ","), ",")
+	for i := len(parts) - 1; i >= 0; i-- {
+		part := strings.TrimSpace(parts[i])
+		host, _, err := net.SplitHostPort(part)
+		if err != nil {
+			host = part
+		}
+		host, _, _ = strings.Cut(strings.TrimSpace(host), "%")
+		host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
+		ip := net.ParseIP(host)
+		if ip == nil {
+			continue
+		}
+		if !ipIsTrustedProxy(ip, trustedRaw) {
+			return ip.String()
+		}
+	}
+	return ""
 }
 
 // rateLimitClientIP returns a client IP suitable as a security rate-limit key
@@ -2278,9 +2312,9 @@ func (s *Server) rateLimitClientIP(r *http.Request) string {
 // and whether that came from a proxy header rather than the connection.
 //
 // A forwarded header is believed only when the machine that opened the
-// connection is itself a trusted proxy, and the *right-most* entry is taken —
-// the one the trusted proxy appended — so a visitor cannot prepend a chosen
-// address to X-Forwarded-For and be believed.
+// connection is itself a trusted proxy, and the right-most entry that is not
+// itself a trusted proxy is taken (Caddy strict mode, T-1136) — so a visitor
+// cannot prepend a chosen address to X-Forwarded-For and be believed.
 //
 // v2.65.0 (issue #140): split out of rateLimitClientIP so the admin IP
 // allowlist resolves the address the same way the login rate limiter does,
@@ -2298,13 +2332,13 @@ func (s *Server) resolvedClientIP(r *http.Request) (ip string, viaTrustedProxy b
 				return v, true
 			}
 		}
-		if v := r.Header.Get("X-Forwarded-For"); v != "" {
-			parts := strings.Split(v, ",")
-			for i := len(parts) - 1; i >= 0; i-- {
-				if p := strings.TrimSpace(parts[i]); p != "" {
-					return p, true
-				}
-			}
+		// T-1136: skip trusted-proxy hops from the right, like Caddy strict
+		// mode, so a chain of 2+ trusted proxies yields the visitor rather
+		// than the inner proxy. Entries left of the first untrusted address
+		// are client-supplied and never consulted.
+		raw, _ := models.GetSetting(s.DB, settingTrustedProxies)
+		if ip := rightmostUntrustedXFF(r.Header.Values("X-Forwarded-For"), raw); ip != "" {
+			return ip, true
 		}
 	}
 	return peer, false
@@ -2349,7 +2383,7 @@ func (s *Server) postLogin(w http.ResponseWriter, r *http.Request) {
 		}
 		s.render(w, r, "login.html", data)
 	}
-	if ok, err := verifyCaptcha(captchaCfg, r); err != nil || !ok {
+	if ok, err := verifyCaptcha(captchaCfg, r, s.rateLimitClientIP(r)); err != nil || !ok {
 		renderLoginErr(s.tr(r, "login.error.security_check"))
 		return
 	}
@@ -2479,7 +2513,7 @@ func (s *Server) postTOTPVerify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if ok2, err := verifyCaptcha(captchaCfg, r); err != nil || !ok2 {
+	if ok2, err := verifyCaptcha(captchaCfg, r, s.rateLimitClientIP(r)); err != nil || !ok2 {
 		// Don't delete the pendingTOTP token on captcha fail — let the
 		// user retry with a fresh challenge. Captcha being wrong is an
 		// "I am a bot probably" signal, not an "I burned my TOTP slot"
@@ -6878,7 +6912,7 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
 		}
 		s.render(w, r, "user_form.html", data)
 	}
-	if ok, err := verifyCaptcha(captchaCfg, r); err != nil || !ok {
+	if ok, err := verifyCaptcha(captchaCfg, r, s.rateLimitClientIP(r)); err != nil || !ok {
 		renderErr("Security check failed. Please try again.")
 		return
 	}
