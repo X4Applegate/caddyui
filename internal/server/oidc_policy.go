@@ -59,14 +59,32 @@ func parseOIDCVerificationPolicy(mode, claim, value string) oidcVerificationPoli
 	return oidcVerificationPolicy{Mode: oidcPolicyStrict}
 }
 
-// oidcReservedClaims are claims that say nothing about who owns an email
-// address, so naming one as the verification claim is always a mistake —
-// "email" with any value, or "sub", would let anyone through.
-var oidcReservedClaims = map[string]bool{
-	"iss": true, "sub": true, "aud": true, "exp": true, "nbf": true, "iat": true,
-	"jti": true, "nonce": true, "azp": true, "auth_time": true, "at_hash": true,
-	"c_hash": true, "acr": true, "amr": true, "sid": true, "email": true,
-	"name": true, "preferred_username": true,
+// oidcReservedClaims can never be the verification claim, whatever their
+// value. Compared case-insensitively. Issue #158 (round 2 of review):
+//
+//   - every standard claim of OpenID Connect Core §5.1 except email_verified
+//     (handled separately below), and the ID-token claims of §2: none says
+//     that this person owns this mailbox, and several (email, name,
+//     preferred_username, nickname, …) are often user-editable;
+//   - Microsoft Entra ID's upn, unique_name, oid and tid, and the usual
+//     groups and roles claims: identity and membership, not mailbox
+//     ownership;
+//   - xms_edov: Entra's email-domain-owner-verified flag. It says the
+//     tenant verified the email's domain, not that the mailbox belongs to
+//     the person signing in, which is the distinction the maintainer drew
+//     publicly on #158. Entra's route is the existing-accounts policy.
+var oidcReservedClaims = []string{
+	// OpenID Connect Core 1.0 §5.1, without email_verified.
+	"sub", "name", "given_name", "family_name", "middle_name", "nickname",
+	"preferred_username", "profile", "picture", "website", "email", "gender",
+	"birthdate", "zoneinfo", "locale", "phone_number", "phone_number_verified",
+	"address", "updated_at",
+	// ID token (§2) and JWT (RFC 7519) claims.
+	"iss", "aud", "exp", "iat", "nbf", "jti", "auth_time", "nonce", "acr",
+	"amr", "azp", "at_hash", "c_hash", "sid",
+	// Identity and membership claims.
+	"upn", "unique_name", "oid", "tid", "groups", "roles",
+	"xms_edov",
 }
 
 const (
@@ -84,10 +102,21 @@ func validateOIDCVerificationClaim(name, value string) error {
 		return errors.New("enter the name of the claim that establishes verification")
 	case len(name) > oidcClaimNameMaxLen:
 		return fmt.Errorf("the claim name is longer than %d characters", oidcClaimNameMaxLen)
-	case oidcReservedClaims[name]:
+	case strings.EqualFold(name, "xms_edov"):
+		return errors.New("xms_edov only says the tenant verified the email's domain, not that the person signing in owns the mailbox, so it cannot establish verification; for Microsoft Entra ID use \"Trust this provider's email for existing accounts only\"")
+	case oidcReservedClaim(name):
 		return fmt.Errorf("the claim %q says nothing about who owns the email address and cannot establish verification", name)
+	case strings.EqualFold(name, "email_verified") && name != "email_verified":
+		// email_verified itself is allowed (with the value true, it accepts
+		// the string "true" an IdP may send), but a differently-cased name
+		// would read a different claim from the one every decoder reads.
+		return fmt.Errorf("write the claim name as email_verified, not %q", name)
 	case value == "":
 		return errors.New("enter the value the claim must have, for example true")
+	case strings.EqualFold(value, "false"):
+		// Requiring false proves nothing: false is what a claim says when
+		// it has nothing to vouch for.
+		return errors.New("the required value cannot be false; name a claim that is true (or a specific value) only for a verified mailbox")
 	case len(value) > oidcClaimValueMaxLen:
 		return fmt.Errorf("the claim value is longer than %d characters", oidcClaimValueMaxLen)
 	}
@@ -102,6 +131,16 @@ func validateOIDCVerificationClaim(name, value string) error {
 		}
 	}
 	return nil
+}
+
+// oidcReservedClaim reports whether name is a reserved claim, ignoring case.
+func oidcReservedClaim(name string) bool {
+	for _, r := range oidcReservedClaims {
+		if strings.EqualFold(name, r) {
+			return true
+		}
+	}
+	return false
 }
 
 // oidcVerificationPolicyFromForm reads the policy from the settings form.

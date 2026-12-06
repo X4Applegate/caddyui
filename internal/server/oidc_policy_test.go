@@ -104,7 +104,7 @@ func TestParseOIDCVerificationPolicyFailsSafe(t *testing.T) {
 
 func TestValidateOIDCVerificationClaim(t *testing.T) {
 	ok := []struct{ name, value string }{
-		{"xms_edov", "true"},
+		{"mailbox_verified", "true"},
 		{"email_verified", "true"},
 		{"https://example.com/claims/mailbox_owner", "yes"},
 		{"verified", "a value with spaces"},
@@ -116,7 +116,22 @@ func TestValidateOIDCVerificationClaim(t *testing.T) {
 	}
 	bad := []struct{ name, value string }{
 		{"", "true"},
-		{"xms_edov", ""},
+		{"mailbox_verified", ""},
+		{"xms_edov", "true"},
+		{"XMS_EDOV", "true"},
+		{"Email_Verified", "true"},
+		{"EMAIL", "x"},
+		{"Sub", "x"},
+		{"given_name", "x"},
+		{"phone_number_verified", "true"},
+		{"upn", "x"},
+		{"unique_name", "x"},
+		{"oid", "x"},
+		{"tid", "x"},
+		{"groups", "x"},
+		{"Roles", "x"},
+		{"mailbox_verified", "false"},
+		{"mailbox_verified", "FALSE"},
 		{"email", "u@example.com"},
 		{"sub", "x"},
 		{"iss", "x"},
@@ -127,9 +142,9 @@ func TestValidateOIDCVerificationClaim(t *testing.T) {
 		{"newline\nname", "true"},
 		{"ünicode", "true"},
 		{strings.Repeat("a", 129), "true"},
-		{"xms_edov", strings.Repeat("a", 257)},
-		{"xms_edov", "line\nbreak"},
-		{"xms_edov", "del\x7f"},
+		{"mailbox_verified", strings.Repeat("a", 257)},
+		{"mailbox_verified", "line\nbreak"},
+		{"mailbox_verified", "del\x7f"},
 	}
 	for _, c := range bad {
 		if err := validateOIDCVerificationClaim(c.name, c.value); err == nil {
@@ -154,11 +169,11 @@ func TestOIDCVerificationPolicyFromForm(t *testing.T) {
 	if _, err := oidcVerificationPolicyFromForm(form(url.Values{"oidc_verification_policy": {"claim"}, "oidc_verification_claim": {"email"}, "oidc_verification_value": {"x"}})); err == nil {
 		t.Error("a claim policy naming the email claim was accepted")
 	}
-	if _, err := oidcVerificationPolicyFromForm(form(url.Values{"oidc_verification_policy": {"claim"}, "oidc_verification_claim": {"xms_edov"}})); err == nil {
+	if _, err := oidcVerificationPolicyFromForm(form(url.Values{"oidc_verification_policy": {"claim"}, "oidc_verification_claim": {"mailbox_verified"}})); err == nil {
 		t.Error("a claim policy without a value was accepted")
 	}
-	p, err := oidcVerificationPolicyFromForm(form(url.Values{"oidc_verification_policy": {"claim"}, "oidc_verification_claim": {" xms_edov "}, "oidc_verification_value": {" true "}}))
-	if err != nil || p.Mode != oidcPolicyClaim || p.Claim != "xms_edov" || p.Value != "true" {
+	p, err := oidcVerificationPolicyFromForm(form(url.Values{"oidc_verification_policy": {"claim"}, "oidc_verification_claim": {" mailbox_verified "}, "oidc_verification_value": {" true "}}))
+	if err != nil || p.Mode != oidcPolicyClaim || p.Claim != "mailbox_verified" || p.Value != "true" {
 		t.Errorf("valid claim policy: %+v %v", p, err)
 	}
 	// The claim fields are only validated when the claim policy is chosen.
@@ -241,8 +256,8 @@ func TestOIDCPolicyChangesAreAuditedAndValidated(t *testing.T) {
 	}
 
 	// Claim policy: the claim and value are part of the policy.
-	postSecuritySettings(t, e, "admin", url.Values{"oidc_verification_policy": {"claim"}, "oidc_verification_claim": {"xms_edov"}, "oidc_verification_value": {"true"}})
-	postSecuritySettings(t, e, "admin", url.Values{"oidc_verification_policy": {"claim"}, "oidc_verification_claim": {"xms_edov"}, "oidc_verification_value": {"yes"}})
+	postSecuritySettings(t, e, "admin", url.Values{"oidc_verification_policy": {"claim"}, "oidc_verification_claim": {"mailbox_verified"}, "oidc_verification_value": {"true"}})
+	postSecuritySettings(t, e, "admin", url.Values{"oidc_verification_policy": {"claim"}, "oidc_verification_claim": {"mailbox_verified"}, "oidc_verification_value": {"yes"}})
 	if count() != 3 {
 		t.Errorf("entries = %d after two claim-policy changes, want 3", count())
 	}
@@ -280,7 +295,7 @@ func TestOIDCPolicyChangesAreAuditedAndValidated(t *testing.T) {
 func TestOIDCPolicyAndUnlinkAreAdminOnly(t *testing.T) {
 	e := newSecEnv(t)
 	postSecuritySettings(t, e, "admin", url.Values{"oidc_verification_policy": {"existing"}})
-	if err := models.LinkUserSSO(e.db, e.ids["alice"], models.SSOIdentity{Issuer: "https://idp.example", Subject: "alice-sub"}); err != nil {
+	if err := models.LinkUserSSO(e.db, e.ids["alice"], models.SSOIdentity{Issuer: "https://idp.example", Subject: "alice-sub"}, models.SSOLinkHowVerifiedEmail); err != nil {
 		t.Fatal(err)
 	}
 	for _, who := range []string{"alice", "viewer"} {
@@ -339,14 +354,29 @@ func TestOIDCPolicySettingsRender(t *testing.T) {
 			t.Errorf("the Entra guidance does not mention %q", w)
 		}
 	}
-	for _, w := range []string{"Impersonation", "administrators included", "cannot choose or change their own email"} {
+	for _, w := range []string{"Impersonation", "not-yet-linked", "cannot choose or change their own email"} {
 		if !strings.Contains(en["settings.security.oidc.policy.existing_warning_title"]+" "+en["settings.security.oidc.policy.existing_warning"], w) {
 			t.Errorf("the existing-accounts warning does not say %q", w)
 		}
 	}
+	// Round 2 of review: the guidance names the administrator exclusion,
+	// Entra guests, the TOTP lockout and that switching back does not unlink.
+	for k, ws := range map[string][]string{
+		"settings.security.oidc.policy.existing_help":   {"Administrator accounts", "pending administrator invitations"},
+		"settings.security.oidc.policy.entra":           {"Guest (B2B)", "invite guests", "the address the inviter typed"},
+		"settings.security.oidc.policy.existing_totp":   {"two-factor prompt", "lock it out", "sign in through SSO once"},
+		"settings.security.oidc.policy.existing_revert": {"does not unlink", "Linked from an unverified email"},
+	} {
+		for _, w := range ws {
+			if !strings.Contains(en[k], w) {
+				t.Errorf("%s does not say %q", k, w)
+			}
+		}
+	}
+	check(html.EscapeString(en["settings.security.oidc.policy.existing_totp"]), html.EscapeString(en["settings.security.oidc.policy.existing_revert"]))
 
-	postSecuritySettings(t, e, "admin", url.Values{"oidc_verification_policy": {"claim"}, "oidc_verification_claim": {"xms_edov"}, "oidc_verification_value": {"true"}})
-	check(`name="oidc_verification_policy" value="claim" checked`, `value="xms_edov"`, `value="true"`)
+	postSecuritySettings(t, e, "admin", url.Values{"oidc_verification_policy": {"claim"}, "oidc_verification_claim": {"mailbox_verified"}, "oidc_verification_value": {"true"}})
+	check(`name="oidc_verification_policy" value="claim" checked`, `value="mailbox_verified"`, `value="true"`)
 	postSecuritySettings(t, e, "admin", url.Values{"oidc_verification_policy": {"existing"}})
 	check(`name="oidc_verification_policy" value="existing" checked`)
 	// An unrecognised stored value renders as the default it acts as.
@@ -364,7 +394,7 @@ func TestUsersPageShowsAndUnlinksTheSSOIdentity(t *testing.T) {
 	}
 
 	id := models.SSOIdentity{Issuer: "https://login.microsoftonline.com/tenant-1/v2.0", Subject: "pairwise-sub-<x>", OID: "11111111-2222-3333-4444-555555555555", TID: "tenant-1"}
-	if err := models.LinkUserSSO(e.db, e.ids["alice"], id); err != nil {
+	if err := models.LinkUserSSO(e.db, e.ids["alice"], id, models.SSOLinkHowVerifiedEmail); err != nil {
 		t.Fatal(err)
 	}
 	body = e.do(t, "admin", http.MethodGet, "/users/"+alice+"/edit", nil).Body.String()

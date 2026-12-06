@@ -2567,6 +2567,10 @@ func migrate(db *sql.DB) error {
 		// NULL until linked. Explicitly NULL: on MariaDB a bare TIMESTAMP
 		// column can be given an implicit NOT NULL default.
 		{"sso_linked_at", `ALTER TABLE users ADD COLUMN sso_linked_at TIMESTAMP NULL`},
+		// What established the email when the link was made
+		// (models.SSOLinkHow*), so links made from an unverified email can
+		// be found and reviewed.
+		{"sso_link_how", `ALTER TABLE users ADD COLUMN sso_link_how TEXT NOT NULL DEFAULT ''`},
 	} {
 		if !columnExists2(db, "users", col.name) {
 			migrationStep(db, col.ddl)

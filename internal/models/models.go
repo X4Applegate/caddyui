@@ -57,7 +57,23 @@ type User struct {
 	SSOLinkOID     string // Microsoft Entra ID object ID, when the token carried one
 	SSOLinkTID     string // Microsoft Entra ID tenant ID, when the token carried one
 	SSOLinkedAt    sql.NullTime
+	// SSOLinkHow records what established the email when the link was made:
+	// one of the SSOLinkHow* constants. An administrator needs to tell a link
+	// made from an unverified email (SSOLinkHowExistingTrust) from the rest,
+	// because switching the policy back does not undo it.
+	SSOLinkHow string
 }
+
+// What established the email when an account was linked. Issue #158.
+const (
+	SSOLinkHowVerifiedEmail = "verified_email" // email_verified was the JSON boolean true
+	SSOLinkHowClaim         = "claim"          // the administrator's verification claim matched
+	SSOLinkHowExistingTrust = "existing_trust" // an unverified email, trusted for an existing account
+)
+
+// SSOLinkFromUnverifiedEmail reports whether the link was made on the
+// provider's word alone, under the existing-accounts policy.
+func (u User) SSOLinkFromUnverifiedEmail() bool { return u.SSOLinkHow == SSOLinkHowExistingTrust }
 
 // SSOLinked reports whether this account is linked to an identity at an
 // identity provider. A linked account signs in through SSO only as that
@@ -1314,7 +1330,7 @@ const userCols = `id, email, password_hash, COALESCE(name,''), is_admin,
     COALESCE(color_theme,''), COALESCE(locale,''),
     sso_last_login, COALESCE(sso_issuer,''),
     COALESCE(sso_link_key,''), COALESCE(sso_link_issuer,''), COALESCE(sso_link_subject,''),
-    COALESCE(sso_link_oid,''), COALESCE(sso_link_tid,''), sso_linked_at`
+    COALESCE(sso_link_oid,''), COALESCE(sso_link_tid,''), sso_linked_at, COALESCE(sso_link_how,'')`
 
 func scanUser(s interface {
 	Scan(dest ...any) error
@@ -1322,7 +1338,7 @@ func scanUser(s interface {
 	u := &User{}
 	var isAdmin, totpEnabled int
 	if err := s.Scan(&u.ID, &u.Email, &u.PasswordHash, &u.Name, &isAdmin, &u.Role, &u.CreatedAt, &u.TOTPSecret, &totpEnabled, &u.BackupCodes, &u.ColorTheme, &u.Locale, &u.SSOLastLogin, &u.SSOIssuer,
-		&u.SSOLinkKey, &u.SSOLinkIssuer, &u.SSOLinkSubject, &u.SSOLinkOID, &u.SSOLinkTID, &u.SSOLinkedAt); err != nil {
+		&u.SSOLinkKey, &u.SSOLinkIssuer, &u.SSOLinkSubject, &u.SSOLinkOID, &u.SSOLinkTID, &u.SSOLinkedAt, &u.SSOLinkHow); err != nil {
 		return nil, err
 	}
 	u.IsAdmin = isAdmin == 1
@@ -1397,15 +1413,20 @@ func GetUserBySSOLink(db *sql.DB, key string) (*User, error) {
 // to another account (the unique index refuses the write). Linking the same
 // identity to the same account again is a no-op success, so two concurrent
 // first sign-ins by one person do not fail each other.
-func LinkUserSSO(db *sql.DB, userID int64, id SSOIdentity) error {
+func LinkUserSSO(db *sql.DB, userID int64, id SSOIdentity, how string) error {
 	key := SSOLinkKey(id.Issuer, id.Subject)
 	if key == "" {
 		return fmt.Errorf("%w: no issuer or subject to link", ErrSSOLinkConflict)
 	}
+	switch how {
+	case SSOLinkHowVerifiedEmail, SSOLinkHowClaim, SSOLinkHowExistingTrust:
+	default:
+		return fmt.Errorf("sso link: unknown link origin %q", how)
+	}
 	res, err := db.Exec(`UPDATE users SET sso_link_key = ?, sso_link_issuer = ?, sso_link_subject = ?,
-		sso_link_oid = ?, sso_link_tid = ?, sso_linked_at = ?
+		sso_link_oid = ?, sso_link_tid = ?, sso_linked_at = ?, sso_link_how = ?
 		WHERE id = ? AND (sso_link_key IS NULL OR sso_link_key = '')`,
-		key, id.Issuer, id.Subject, id.OID, id.TID, time.Now().UTC(), userID)
+		key, id.Issuer, id.Subject, id.OID, id.TID, time.Now().UTC(), how, userID)
 	if err != nil {
 		// The only constraint this UPDATE can break is the unique link key:
 		// the identity is linked to another account.
@@ -1433,7 +1454,7 @@ func LinkUserSSO(db *sql.DB, userID int64, id SSOIdentity) error {
 // only. Issue #158.
 func UnlinkUserSSO(db *sql.DB, userID int64) error {
 	_, err := db.Exec(`UPDATE users SET sso_link_key = NULL, sso_link_issuer = '', sso_link_subject = '',
-		sso_link_oid = '', sso_link_tid = '', sso_linked_at = NULL WHERE id = ?`, userID)
+		sso_link_oid = '', sso_link_tid = '', sso_linked_at = NULL, sso_link_how = '' WHERE id = ?`, userID)
 	return err
 }
 
@@ -1514,6 +1535,34 @@ func GetUser(db *sql.DB, userID int64) (*User, error) {
 
 func GetUserByEmail(db *sql.DB, email string) (*User, error) {
 	return scanUser(db.QueryRow(`SELECT `+userCols+` FROM users WHERE email = ?`, strings.ToLower(email)))
+}
+
+// ErrEmailOnlyFoldMatch means an account's stored email equals the address
+// looked up only under the database's comparison rules, not byte for byte.
+var ErrEmailOnlyFoldMatch = errors.New("the stored email matches only under case or accent folding")
+
+// GetUserByExactEmail returns the account whose stored email is exactly
+// email, byte for byte, or sql.ErrNoRows.
+//
+// Issue #158: GetUserByEmail compares with the database's rules. MariaDB's
+// utf8mb4_unicode_ci collation treats admin@exämple.com, ádmin@…, the
+// full-width ａdmin@… and ADMİN@… as equal to admin@example.com, and
+// GetUserByEmail's strings.ToLower maps U+0130 (İ) to i and the Kelvin sign
+// to k on every backend. Where the address comes from someone other than
+// the account's owner (an identity provider's token), that folding is an
+// impersonation path. Callers pass an address already normalised the way it
+// is stored; if the row found is not that exact address the result is
+// ErrEmailOnlyFoldMatch, which callers must treat as "no such account" or
+// refuse outright, never as a match.
+func GetUserByExactEmail(db *sql.DB, email string) (*User, error) {
+	u, err := scanUser(db.QueryRow(`SELECT `+userCols+` FROM users WHERE email = ?`, email))
+	if err != nil {
+		return nil, err
+	}
+	if u.Email != email {
+		return nil, ErrEmailOnlyFoldMatch
+	}
+	return u, nil
 }
 
 func GetUserByID(db *sql.DB, id int64) (*User, error) {

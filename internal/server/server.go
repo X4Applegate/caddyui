@@ -2492,6 +2492,16 @@ func (s *Server) getTOTPVerify(w http.ResponseWriter, r *http.Request) {
 	}
 	data := captchaTemplateData(loadCaptchaConfig(s.DB))
 	data["Token"] = tok
+	// Issue #158: say what a first-time single sign-on link will do, so the
+	// person entering the code can see which identity their account is
+	// about to be tied to. Only in the browser the link is bound to: in any
+	// other, completing the code signs in without linking.
+	if v, ok := s.pendingSSOLink.Load(tok); ok {
+		if link, _ := v.(*oidcPendingLink); link != nil && link.boundTo(r) {
+			data["SSOLinkSubject"] = link.Identity.Subject
+			data["SSOLinkIssuer"] = link.Identity.Issuer
+		}
+	}
 	s.render(w, r, "totp_verify.html", data)
 }
 
@@ -2579,13 +2589,30 @@ func (s *Server) postTOTPVerify(w http.ResponseWriter, r *http.Request) {
 	// identity provider identity links it now, with both factors passed. A
 	// link that can no longer be made (the account or the identity was
 	// linked elsewhere meanwhile) refuses the sign-in.
+	//
+	// The link is made only from the browser that completed single sign-on
+	// (oidcPendingLink.boundTo). A /login/totp?t= URL handed to someone else
+	// — say by a person who signed in through SSO with that someone's
+	// address — must not let their code tie their account to the sender's
+	// identity. In any other browser the code still signs the account's
+	// owner in, just without linking.
 	if v, ok := s.pendingSSOLink.LoadAndDelete(tok); ok {
-		if link, _ := v.(*oidcPendingLink); link == nil || link.UserID != userID {
+		clearOIDCLinkCookie(w, r)
+		link, _ := v.(*oidcPendingLink)
+		switch {
+		case link == nil || link.UserID != userID:
 			http.Redirect(w, r, "/login?error=sso", http.StatusSeeOther)
 			return
-		} else if err := s.completeOIDCLink(r, link); err != nil {
-			http.Redirect(w, r, "/login?error="+oidcLinkErrorCode(err), http.StatusSeeOther)
-			return
+		case !link.boundTo(r):
+			log.Printf("oidc: not linking %q to subject %q at %q: the second factor was entered in a different browser from the one that completed single sign-on; signing in without linking [%s]",
+				link.Email, link.Identity.Subject, link.Identity.Issuer, link.Policy.logLabel())
+			_ = models.LogActivity(s.DB, 0, activitySystemActor, "sso_link_refused", link.Email,
+				fmt.Sprintf("not linked to subject %q at %s: the second factor was entered in a different browser; ip:%s", link.Identity.Subject, link.Identity.Issuer, clientIPFromRequest(r)), false)
+		default:
+			if err := s.completeOIDCLink(r, link); err != nil {
+				http.Redirect(w, r, "/login?error="+oidcLinkErrorCode(err), http.StatusSeeOther)
+				return
+			}
 		}
 	}
 

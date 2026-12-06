@@ -11,6 +11,12 @@
     </div>
     <div class="bg-white border border-ink-200 rounded-xl shadow-card p-6">
       {{if .Error}}<div class="bg-red-50 border border-red-200 text-red-700 text-sm px-4 py-2 rounded-lg mb-4">{{.Error}}</div>{{end}}
+      {{/* Issue #158: a first-time single sign-on link waits for this code. */}}
+      {{if .SSOLinkSubject}}<div class="bg-brand-50 border border-brand-200 text-ink-800 text-xs px-4 py-2 rounded-lg mb-4 space-y-1" data-sso-link-notice>
+        <p>{{t $ "login.totp.sso_link_notice"}}</p>
+        <p><span class="text-ink-500">{{t $ "page.users.sso_link.subject"}}:</span> <span class="font-mono break-all">{{.SSOLinkSubject}}</span></p>
+        <p><span class="text-ink-500">{{t $ "page.users.sso_link.issuer"}}:</span> <span class="font-mono break-all">{{.SSOLinkIssuer}}</span></p>
+      </div>{{end}}
       <form id="totp-form" method="post" action="/login/totp">
         <input type="hidden" name="token" value="{{.Token}}">
         <div class="mb-4">

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	appdb "github.com/X4Applegate/caddyui/internal/db"
@@ -19,7 +20,7 @@ import (
 // every existing account starts unlinked, the link key is unique, re-opening
 // is a no-op, and the link survives the SQLite → MariaDB copy.
 
-var ssoLinkColumns = []string{"sso_link_key", "sso_link_issuer", "sso_link_subject", "sso_link_oid", "sso_link_tid", "sso_linked_at"}
+var ssoLinkColumns = []string{"sso_link_key", "sso_link_issuer", "sso_link_subject", "sso_link_oid", "sso_link_tid", "sso_linked_at", "sso_link_how"}
 
 // rollBackSSOLink returns the users table to its pre-#158 shape.
 func rollBackSSOLink(t *testing.T, conn *sql.DB, mariadb bool) {
@@ -66,21 +67,21 @@ func exerciseSSOLinks(t *testing.T, conn *sql.DB, a, b int64) {
 	t.Helper()
 	const iss = "https://login.microsoftonline.com/tenant-1/v2.0"
 	idA := models.SSOIdentity{Issuer: iss, Subject: "Subject-A", OID: "oid-a", TID: "tenant-1"}
-	if err := models.LinkUserSSO(conn, a, idA); err != nil {
+	if err := models.LinkUserSSO(conn, a, idA, models.SSOLinkHowVerifiedEmail); err != nil {
 		t.Fatalf("link a: %v", err)
 	}
-	if err := models.LinkUserSSO(conn, a, idA); err != nil {
+	if err := models.LinkUserSSO(conn, a, idA, models.SSOLinkHowVerifiedEmail); err != nil {
 		t.Errorf("re-linking the same identity: %v", err)
 	}
-	if err := models.LinkUserSSO(conn, b, idA); !errors.Is(err, models.ErrSSOLinkConflict) {
+	if err := models.LinkUserSSO(conn, b, idA, models.SSOLinkHowVerifiedEmail); !errors.Is(err, models.ErrSSOLinkConflict) {
 		t.Errorf("linking a's identity to b: err = %v, want ErrSSOLinkConflict", err)
 	}
-	if err := models.LinkUserSSO(conn, a, models.SSOIdentity{Issuer: iss, Subject: "Subject-Z"}); !errors.Is(err, models.ErrSSOLinkConflict) {
+	if err := models.LinkUserSSO(conn, a, models.SSOIdentity{Issuer: iss, Subject: "Subject-Z"}, models.SSOLinkHowExistingTrust); !errors.Is(err, models.ErrSSOLinkConflict) {
 		t.Errorf("relinking a to another identity: err = %v, want ErrSSOLinkConflict", err)
 	}
 	// Subjects differing only in case are different identities, on every
 	// backend (MariaDB's default collation is case-insensitive).
-	if err := models.LinkUserSSO(conn, b, models.SSOIdentity{Issuer: iss, Subject: "subject-a"}); err != nil {
+	if err := models.LinkUserSSO(conn, b, models.SSOIdentity{Issuer: iss, Subject: "subject-a"}, models.SSOLinkHowClaim); err != nil {
 		t.Fatalf("linking b to a subject that differs only in case: %v", err)
 	}
 	if u, err := models.GetUserBySSOLink(conn, models.SSOLinkKey(iss, "Subject-A")); err != nil || u.ID != a {
@@ -103,14 +104,71 @@ func exerciseSSOLinks(t *testing.T, conn *sql.DB, a, b int64) {
 	if u.SSOLinkIssuer != iss || u.SSOLinkSubject != "Subject-A" || u.SSOLinkOID != "oid-a" || u.SSOLinkTID != "tenant-1" || !u.SSOLinkedAt.Valid {
 		t.Errorf("link fields not read back: %+v", u)
 	}
+	if u.SSOLinkHow != models.SSOLinkHowVerifiedEmail || u.SSOLinkFromUnverifiedEmail() {
+		t.Errorf("link origin = %q", u.SSOLinkHow)
+	}
+	if ub, _ := models.GetUserByID(conn, b); ub.SSOLinkHow != models.SSOLinkHowClaim {
+		t.Errorf("b's link origin = %q, want claim", ub.SSOLinkHow)
+	}
+	if err := models.LinkUserSSO(conn, a, models.SSOIdentity{Issuer: iss, Subject: "x"}, "made-up"); err == nil {
+		t.Error("an unknown link origin was stored")
+	}
 	if err := models.UnlinkUserSSO(conn, a); err != nil {
 		t.Fatal(err)
 	}
 	if u, _ := models.GetUserByID(conn, a); u.SSOLinked() || u.SSOLinkSubject != "" || u.SSOLinkedAt.Valid {
 		t.Errorf("not unlinked: %+v", u)
 	}
-	if err := models.LinkUserSSO(conn, a, models.SSOIdentity{Issuer: iss, Subject: "Subject-Z"}); err != nil {
+	if err := models.LinkUserSSO(conn, a, models.SSOIdentity{Issuer: iss, Subject: "Subject-Z"}, models.SSOLinkHowExistingTrust); err != nil {
 		t.Errorf("linking after unlink: %v", err)
+	}
+	if u, _ := models.GetUserByID(conn, a); !u.SSOLinkFromUnverifiedEmail() {
+		t.Errorf("link origin after relink = %q, want existing_trust", u.SSOLinkHow)
+	}
+	if err := appdb.SSOLinkIndexError(conn); err != nil {
+		t.Errorf("the unique index is reported missing: %v", err)
+	}
+}
+
+// Issue #158 review: linking is refused unless users.sso_link_key has its
+// unique, single-column index. Each way it can be wrong is reported.
+func checkSSOLinkIndexReporting(t *testing.T, conn *sql.DB, mariadb bool) {
+	t.Helper()
+	on := ""
+	if mariadb {
+		on = " ON users"
+	}
+	steps := []struct {
+		ddl, want string
+	}{
+		{`DROP INDEX idx_users_sso_link_key` + on, "does not exist"},
+		{`CREATE INDEX idx_users_sso_link_key ON users(sso_link_key)`, "not unique"},
+		{`DROP INDEX idx_users_sso_link_key` + on, ""},
+		{`CREATE UNIQUE INDEX idx_users_sso_link_key ON users(sso_link_key, sso_link_issuer(32))`, "covers"},
+		{`DROP INDEX idx_users_sso_link_key` + on, ""},
+		{`CREATE UNIQUE INDEX idx_users_sso_link_key ON users(sso_link_key)`, "ok"},
+	}
+	for _, st := range steps {
+		ddl := st.ddl
+		if !mariadb {
+			ddl = strings.Replace(ddl, "sso_link_issuer(32)", "sso_link_issuer", 1)
+		}
+		if _, err := conn.Exec(ddl); err != nil {
+			t.Fatalf("%s: %v", ddl, err)
+		}
+		if st.want == "" {
+			continue
+		}
+		err := appdb.SSOLinkIndexError(conn)
+		if st.want == "ok" {
+			if err != nil {
+				t.Errorf("after %s: %v, want nil", ddl, err)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), st.want) {
+			t.Errorf("after %s: err = %v, want one saying %q", ddl, err, st.want)
+		}
 	}
 }
 
@@ -145,10 +203,11 @@ func TestOpenUpgradesUsersWithSSOLink(t *testing.T) {
 			exerciseSSOLinks(t, conn, a.ID, b.ID)
 		} else {
 			a, _ := models.GetUserByEmail(conn, "a@example.com")
-			if a.SSOLinkSubject != "Subject-Z" {
+			if a.SSOLinkSubject != "Subject-Z" || a.SSOLinkHow != models.SSOLinkHowExistingTrust {
 				conn.Close()
 				t.Fatalf("pass 2: link made in pass 1 lost on re-open: %+v", a)
 			}
+			checkSSOLinkIndexReporting(t, conn, false)
 		}
 		conn.Close()
 	}
@@ -201,6 +260,7 @@ func TestMariaDBSSOLinkUpgradeUniquenessAndCopy(t *testing.T) {
 	a, _ := models.GetUserByEmail(conn, "a@example.com")
 	b, _ := models.GetUserByEmail(conn, "b@example.com")
 	exerciseSSOLinks(t, conn, a.ID, b.ID)
+	checkSSOLinkIndexReporting(t, conn, true)
 
 	// SQLite → MariaDB copy carries the link.
 	cleanMariaDBTestTables(t, conn)
@@ -216,14 +276,14 @@ func TestMariaDBSSOLinkUpgradeUniquenessAndCopy(t *testing.T) {
 	if _, err := models.CreateUser(source, "plain@example.com", "x", "", models.RoleView); err != nil {
 		t.Fatal(err)
 	}
-	if err := models.LinkUserSSO(source, linkedID, models.SSOIdentity{Issuer: "https://idp.example", Subject: "copied-sub"}); err != nil {
+	if err := models.LinkUserSSO(source, linkedID, models.SSOIdentity{Issuer: "https://idp.example", Subject: "copied-sub"}, models.SSOLinkHowExistingTrust); err != nil {
 		t.Fatal(err)
 	}
 	source.Close()
 	if err := appdb.MigrateSQLiteToMariaDB(context.Background(), sourcePath, dsn, appdb.DataMigrationOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if u, err := models.GetUserBySSOLink(conn, models.SSOLinkKey("https://idp.example", "copied-sub")); err != nil || u.Email != "linked@example.com" || !u.SSOLinkedAt.Valid {
+	if u, err := models.GetUserBySSOLink(conn, models.SSOLinkKey("https://idp.example", "copied-sub")); err != nil || u.Email != "linked@example.com" || !u.SSOLinkedAt.Valid || !u.SSOLinkFromUnverifiedEmail() {
 		t.Fatalf("copied link resolves to %+v, %v", u, err)
 	}
 	var plainNull bool

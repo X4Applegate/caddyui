@@ -109,7 +109,10 @@
               </span>
             {{end}}
             {{/* Issue #158: linked to one identity at the provider. */}}
-            {{if .SSOLinked}}
+            {{if .SSOLinkFromUnverifiedEmail}}
+              <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-amber-50 text-amber-700"
+                    data-sso-linked data-sso-link-unverified title="{{t $ "page.users.sso_linked_unverified_title"}}">{{t $ "page.users.sso_linked_badge"}}</span>
+            {{else if .SSOLinked}}
               <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-brand-50 text-brand-700"
                     data-sso-linked title="{{t $ "page.users.sso_linked_title"}}">{{t $ "page.users.sso_linked_badge"}}</span>
             {{end}}

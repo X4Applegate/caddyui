@@ -279,16 +279,22 @@ func TestOIDCCallbackVerifiedEmailStillSignsIn(t *testing.T) {
 }
 
 // Review finding on #158: the logged reason used exact-key lookups while the
-// decision uses encoding/json's case-insensitive, last-key-wins matching, so a
+// decision used encoding/json's case-insensitive, last-key-wins matching, so a
 // token could log an empty reason or claim the email was missing while
 // printing it. Both tokens from that review, end to end.
+//
+// Round 2 of the #158 review: such a token is now refused before any
+// decision is made, because two decoders can read it differently (see
+// oidcClaimKeyProblem). The log must say so, and must still not contradict
+// itself.
 func TestOIDCCallbackRejectionReasonMatchesTheDecision(t *testing.T) {
 	cases := []struct {
 		name   string
 		claims map[string]any
+		want   string
 	}{
-		{"duplicate email_verified, last false", nil},
-		{"upper-case EMAIL", map[string]any{"EMAIL": "a@x.test", "email_verified": false}},
+		{"duplicate email_verified, last false", nil, `the claim "Email_Verified" differs from the claim "email_verified" only by letter case`},
+		{"upper-case EMAIL", map[string]any{"EMAIL": "a@x.test", "email_verified": false}, `the claim "EMAIL" differs from the claim "email" only by letter case`},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -303,11 +309,11 @@ func TestOIDCCallbackRejectionReasonMatchesTheDecision(t *testing.T) {
 
 			loc, logged := runOIDCCallback(t, s, p)
 
-			if loc != "/login?error=sso_email" {
-				t.Errorf("redirect = %q, want /login?error=sso_email", loc)
+			if loc != "/login?error=sso" {
+				t.Errorf("redirect = %q, want /login?error=sso", loc)
 			}
-			if !strings.Contains(logged, `("a@x.test" verified=false): email_verified is false; every SSO sign-in`) {
-				t.Errorf("logged reason does not match the decision:\n%s", logged)
+			if !strings.Contains(logged, "oidc: rejecting sign-in: ID token claims are ambiguous: "+c.want) {
+				t.Errorf("logged reason does not explain the refusal:\n%s", logged)
 			}
 			if strings.Contains(logged, "no email claim") || strings.Contains(logged, "): ; ") {
 				t.Errorf("logged reason contradicts the decision:\n%s", logged)

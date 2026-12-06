@@ -134,3 +134,70 @@ func splitSchemaStatements(schemaText string) []string {
 	}
 	return out
 }
+
+// SSOLinkIndexError reports why users.sso_link_key is not protected by its
+// single-column unique index, or nil when it is. Issue #158: CaddyUI's
+// guarantee that one identity-provider identity links to at most one
+// account rests on that index (models.LinkUserSSO relies on it to refuse a
+// second link), and the migration that creates it only logs a failure.
+// Callers must not link an account while this returns an error.
+func SSOLinkIndexError(conn *sql.DB) error {
+	const index = "idx_users_sso_link_key"
+	var unique bool
+	var cols []string
+	if BackendOf(conn) == BackendMariaDB {
+		rows, err := conn.Query(`SELECT NON_UNIQUE, COLUMN_NAME FROM information_schema.statistics
+			WHERE table_schema = DATABASE() AND table_name = 'users' AND index_name = ? ORDER BY SEQ_IN_INDEX`, index)
+		if err != nil {
+			return fmt.Errorf("reading index %s: %w", index, err)
+		}
+		defer rows.Close()
+		unique = true
+		for rows.Next() {
+			var nonUnique int
+			var col string
+			if err := rows.Scan(&nonUnique, &col); err != nil {
+				return fmt.Errorf("reading index %s: %w", index, err)
+			}
+			unique = unique && nonUnique == 0
+			cols = append(cols, col)
+		}
+		if err := rows.Err(); err != nil {
+			return fmt.Errorf("reading index %s: %w", index, err)
+		}
+	} else {
+		var u int
+		err := conn.QueryRow(`SELECT "unique" FROM pragma_index_list('users') WHERE name = ?`, index).Scan(&u)
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("the unique index %s on users(sso_link_key) does not exist", index)
+		}
+		if err != nil {
+			return fmt.Errorf("reading index %s: %w", index, err)
+		}
+		unique = u == 1
+		rows, err := conn.Query(`SELECT name FROM pragma_index_info(?) ORDER BY seqno`, index)
+		if err != nil {
+			return fmt.Errorf("reading index %s: %w", index, err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var col string
+			if err := rows.Scan(&col); err != nil {
+				return fmt.Errorf("reading index %s: %w", index, err)
+			}
+			cols = append(cols, col)
+		}
+		if err := rows.Err(); err != nil {
+			return fmt.Errorf("reading index %s: %w", index, err)
+		}
+	}
+	switch {
+	case len(cols) == 0:
+		return fmt.Errorf("the unique index %s on users(sso_link_key) does not exist", index)
+	case !unique:
+		return fmt.Errorf("the index %s exists but is not unique", index)
+	case len(cols) != 1 || cols[0] != "sso_link_key":
+		return fmt.Errorf("the index %s covers %v, not just sso_link_key", index, cols)
+	}
+	return nil
+}

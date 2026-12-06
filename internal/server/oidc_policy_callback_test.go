@@ -79,6 +79,32 @@ func resetOIDCTestState(t *testing.T, s *Server) {
 	}
 }
 
+// postTOTP submits the second-factor form, from the browser holding cookie
+// (nil: a browser without the SSO link cookie).
+func postTOTP(s *Server, tok, code string, cookie *http.Cookie) *httptest.ResponseRecorder {
+	form := url.Values{"token": {tok}, "code": {code}}
+	req := httptest.NewRequest(http.MethodPost, "/login/totp", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if cookie != nil {
+		req.AddCookie(cookie)
+	}
+	rec := httptest.NewRecorder()
+	s.postTOTPVerify(rec, req)
+	return rec
+}
+
+// ssoLinkCookie is the link-binding cookie the callback set, or fails.
+func ssoLinkCookie(t *testing.T, rec *httptest.ResponseRecorder) *http.Cookie {
+	t.Helper()
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == oidcLinkCookie && c.Value != "" {
+			return &http.Cookie{Name: c.Name, Value: c.Value}
+		}
+	}
+	t.Fatal("the callback set no SSO link cookie")
+	return nil
+}
+
 func setOIDCPolicy(t *testing.T, s *Server, mode, claim, value string) {
 	t.Helper()
 	for k, v := range map[string]string{
@@ -237,7 +263,7 @@ func TestOIDCFirstSignInLinksTheAccount(t *testing.T) {
 	if got.SSOLinkIssuer != p.srv.URL || got.SSOLinkSubject != "sub-A" || got.SSOLinkOID != "00000000-0000-0000-0000-00000000000a" || got.SSOLinkTID != "tenant-1" || !got.SSOLinkedAt.Valid {
 		t.Fatalf("link details not recorded: %+v", got)
 	}
-	if !strings.Contains(res.log, `oidc: linked u@example.com to subject "sub-A"`) || !strings.Contains(res.log, "(verified email)") {
+	if !strings.Contains(res.log, `oidc: linked "u@example.com" to subject "sub-A"`) || !strings.Contains(res.log, "(verified email)") {
 		t.Errorf("link not logged:\n%s", res.log)
 	}
 	if activityCount(t, s, "sso_link") != 1 {
@@ -258,12 +284,12 @@ func TestOIDCDifferentSubjectPresentingALinkedEmailIsRefused(t *testing.T) {
 		t.Run(pol, func(t *testing.T) {
 			p := newFakeIdP(t)
 			s := oidcCallbackTestServer(t, p.srv.URL)
-			setOIDCPolicy(t, s, pol, "xms_edov", "true")
+			setOIDCPolicy(t, s, pol, "mailbox_verified", "true")
 			victim := mustCreateUser(t, s, "victim@example.com")
-			p.claims = map[string]any{"email": "victim@example.com", "email_verified": true, "xms_edov": true, "sub": "victim-sub"}
+			p.claims = map[string]any{"email": "victim@example.com", "email_verified": true, "mailbox_verified": true, "sub": "victim-sub"}
 			expectSignedInAs(t, s, ssoSignIn(t, s, p), victim)
 
-			p.claims = map[string]any{"email": "victim@example.com", "email_verified": true, "xms_edov": true, "sub": "attacker-sub"}
+			p.claims = map[string]any{"email": "victim@example.com", "email_verified": true, "mailbox_verified": true, "sub": "attacker-sub"}
 			res := ssoSignIn(t, s, p)
 			expectRefused(t, s, res, "/login?error=sso_linked")
 			if !strings.Contains(res.log, "the account is linked to a different identity") || !strings.Contains(res.log, `"attacker-sub"`) {
@@ -425,32 +451,31 @@ func TestOIDCClaimPolicy(t *testing.T) {
 		claims map[string]any
 		want   string
 	}{
-		{"boolean true", "xms_edov", "true", map[string]any{"xms_edov": true}, "/"},
-		{"string true", "xms_edov", "true", map[string]any{"xms_edov": "true"}, "/"},
-		{"boolean false", "xms_edov", "true", map[string]any{"xms_edov": false}, "/login?error=sso_email"},
-		{"string false", "xms_edov", "true", map[string]any{"xms_edov": "false"}, "/login?error=sso_email"},
-		{"string True (case)", "xms_edov", "true", map[string]any{"xms_edov": "True"}, "/login?error=sso_email"},
-		{"string with space", "xms_edov", "true", map[string]any{"xms_edov": "true "}, "/login?error=sso_email"},
-		{"number 1", "xms_edov", "true", map[string]any{"xms_edov": 1}, "/login?error=sso_email"},
-		{"array", "xms_edov", "true", map[string]any{"xms_edov": []any{"true"}}, "/login?error=sso_email"},
-		{"object", "xms_edov", "true", map[string]any{"xms_edov": map[string]any{"v": true}}, "/login?error=sso_email"},
-		{"null", "xms_edov", "true", map[string]any{"xms_edov": nil}, "/login?error=sso_email"},
-		{"missing", "xms_edov", "true", map[string]any{}, "/login?error=sso_email"},
-		// Claim names are case-sensitive.
-		{"differently-cased claim name", "xms_edov", "true", map[string]any{"XMS_EDOV": true}, "/login?error=sso_email"},
+		{"boolean true", "mailbox_verified", "true", map[string]any{"mailbox_verified": true}, "/"},
+		{"string true", "mailbox_verified", "true", map[string]any{"mailbox_verified": "true"}, "/"},
+		{"boolean false", "mailbox_verified", "true", map[string]any{"mailbox_verified": false}, "/login?error=sso_email"},
+		{"string false", "mailbox_verified", "true", map[string]any{"mailbox_verified": "false"}, "/login?error=sso_email"},
+		{"string True (case)", "mailbox_verified", "true", map[string]any{"mailbox_verified": "True"}, "/login?error=sso_email"},
+		{"string with space", "mailbox_verified", "true", map[string]any{"mailbox_verified": "true "}, "/login?error=sso_email"},
+		{"number 1", "mailbox_verified", "true", map[string]any{"mailbox_verified": 1}, "/login?error=sso_email"},
+		{"array", "mailbox_verified", "true", map[string]any{"mailbox_verified": []any{"true"}}, "/login?error=sso_email"},
+		{"object", "mailbox_verified", "true", map[string]any{"mailbox_verified": map[string]any{"v": true}}, "/login?error=sso_email"},
+		{"null", "mailbox_verified", "true", map[string]any{"mailbox_verified": nil}, "/login?error=sso_email"},
+		{"missing", "mailbox_verified", "true", map[string]any{}, "/login?error=sso_email"},
 		// The claim replaces email_verified: email_verified=true alone is
 		// not the configured proof.
-		{"email_verified true but no claim", "xms_edov", "true", map[string]any{"email_verified": true}, "/login?error=sso_email"},
+		{"email_verified true but no claim", "mailbox_verified", "true", map[string]any{"email_verified": true}, "/login?error=sso_email"},
 		// The reporter's case: an IdP sending email_verified as a string. The
 		// default refuses it; naming it here accepts it, explicitly.
 		{"email_verified as string, named", "email_verified", "true", map[string]any{"email_verified": "true"}, "/"},
 		{"custom string value", "https://example.com/claims/mailbox", "owner", map[string]any{"https://example.com/claims/mailbox": "owner"}, "/"},
 		{"custom string value, boolean sent", "https://example.com/claims/mailbox", "owner", map[string]any{"https://example.com/claims/mailbox": true}, "/login?error=sso_email"},
-		{"value false matches boolean false only", "unverified_flag", "false", map[string]any{"unverified_flag": false}, "/"},
-		{"value false, claim missing", "unverified_flag", "false", map[string]any{}, "/login?error=sso_email"},
 		// A hand-edited database with an unusable claim fails closed.
 		{"misconfigured: reserved claim", "email", "u@example.com", map[string]any{"email_verified": true}, "/login?error=sso_email"},
-		{"misconfigured: empty value", "xms_edov", "", map[string]any{"xms_edov": true}, "/login?error=sso_email"},
+		{"misconfigured: reserved claim, other case", "Preferred_Username", "u", map[string]any{"Preferred_Username": "u"}, "/login?error=sso_email"},
+		{"misconfigured: xms_edov", "xms_edov", "true", map[string]any{"xms_edov": true}, "/login?error=sso_email"},
+		{"misconfigured: value false", "unverified_flag", "false", map[string]any{"unverified_flag": false}, "/login?error=sso_email"},
+		{"misconfigured: empty value", "mailbox_verified", "", map[string]any{"mailbox_verified": true}, "/login?error=sso_email"},
 	}
 	p := newFakeIdP(t)
 	s := oidcCallbackTestServer(t, p.srv.URL)
@@ -493,16 +518,16 @@ func TestOIDCClaimPolicy(t *testing.T) {
 func TestOIDCClaimPolicyAutoCreate(t *testing.T) {
 	p := newFakeIdP(t)
 	s := oidcCallbackTestServer(t, p.srv.URL)
-	setOIDCPolicy(t, s, oidcPolicyClaim, "xms_edov", "true")
+	setOIDCPolicy(t, s, oidcPolicyClaim, "mailbox_verified", "true")
 	_ = models.SetSetting(s.DB, settingOIDCAutoCreate, "1")
 
-	p.claims = map[string]any{"email": "nope@example.com", "xms_edov": false}
+	p.claims = map[string]any{"email": "nope@example.com", "mailbox_verified": false}
 	expectRefused(t, s, ssoSignIn(t, s, p), "/login?error=sso_email")
 	if u, _ := models.GetUserByEmail(s.DB, "nope@example.com"); u != nil {
 		t.Fatal("account created without the configured claim")
 	}
 
-	p.claims = map[string]any{"email": "new@example.com", "xms_edov": true, "sub": "sub-new"}
+	p.claims = map[string]any{"email": "new@example.com", "mailbox_verified": true, "sub": "sub-new"}
 	res := ssoSignIn(t, s, p)
 	u, err := models.GetUserByEmail(s.DB, "new@example.com")
 	if err != nil {
@@ -622,9 +647,9 @@ func TestOIDCLenientPoliciesStillRequireAStringEmail(t *testing.T) {
 		t.Run(pol, func(t *testing.T) {
 			p := newFakeIdP(t)
 			s := oidcCallbackTestServer(t, p.srv.URL)
-			setOIDCPolicy(t, s, pol, "xms_edov", "true")
+			setOIDCPolicy(t, s, pol, "mailbox_verified", "true")
 			mustCreateUser(t, s, "u@example.com")
-			p.claims = map[string]any{"email": []any{"u@example.com"}, "xms_edov": true}
+			p.claims = map[string]any{"email": []any{"u@example.com"}, "mailbox_verified": true}
 			res := ssoSignIn(t, s, p)
 			expectRefused(t, s, res, "/login?error=sso")
 			if !strings.Contains(res.log, `claim "email" is a JSON array`) {
@@ -652,13 +677,9 @@ func TestOIDCLinkWaitsForTOTP(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	var linkCookie *http.Cookie
 	totpPost := func(tok, code string) *httptest.ResponseRecorder {
-		form := url.Values{"token": {tok}, "code": {code}}
-		req := httptest.NewRequest(http.MethodPost, "/login/totp", strings.NewReader(form.Encode()))
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		rec := httptest.NewRecorder()
-		s.postTOTPVerify(rec, req)
-		return rec
+		return postTOTP(s, tok, code, linkCookie)
 	}
 	pendingToken := func(res ssoResult) string {
 		t.Helper()
@@ -670,7 +691,9 @@ func TestOIDCLinkWaitsForTOTP(t *testing.T) {
 
 	// The attacker's identity: wrong codes until the token is spent.
 	p.claims = map[string]any{"email": "u@example.com", "sub": "attacker"}
-	tok := pendingToken(ssoSignIn(t, s, p))
+	res := ssoSignIn(t, s, p)
+	tok := pendingToken(res)
+	linkCookie = ssoLinkCookie(t, res.rec)
 	if reloadUser(t, s, u.ID).SSOLinked() {
 		t.Fatal("linked before the second factor")
 	}
@@ -686,7 +709,9 @@ func TestOIDCLinkWaitsForTOTP(t *testing.T) {
 
 	// The owner's identity: the right code links, then signs in.
 	p.claims = map[string]any{"email": "u@example.com", "sub": "owner"}
-	tok = pendingToken(ssoSignIn(t, s, p))
+	res = ssoSignIn(t, s, p)
+	tok = pendingToken(res)
+	linkCookie = ssoLinkCookie(t, res.rec)
 	code, err := totplib.GenerateCode(key.Secret(), time.Now())
 	if err != nil {
 		t.Fatal(err)
@@ -711,15 +736,12 @@ func TestOIDCPendingLinkLosesARace(t *testing.T) {
 	p.claims = map[string]any{"email": "u@example.com", "email_verified": true, "sub": "first"}
 	res := ssoSignIn(t, s, p)
 	tok := strings.TrimPrefix(res.loc, "/login/totp?t=")
-	if err := models.LinkUserSSO(s.DB, u.ID, models.SSOIdentity{Issuer: p.srv.URL, Subject: "second"}); err != nil {
+	cookie := ssoLinkCookie(t, res.rec)
+	if err := models.LinkUserSSO(s.DB, u.ID, models.SSOIdentity{Issuer: p.srv.URL, Subject: "second"}, models.SSOLinkHowVerifiedEmail); err != nil {
 		t.Fatal(err)
 	}
 	code, _ := totplib.GenerateCode(key.Secret(), time.Now())
-	form := url.Values{"token": {tok}, "code": {code}}
-	req := httptest.NewRequest(http.MethodPost, "/login/totp", strings.NewReader(form.Encode()))
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	rec := httptest.NewRecorder()
-	s.postTOTPVerify(rec, req)
+	rec := postTOTP(s, tok, code, cookie)
 	if rec.Header().Get("Location") != "/login?error=sso_linked" {
 		t.Fatalf("redirect = %q, want /login?error=sso_linked", rec.Header().Get("Location"))
 	}
@@ -758,7 +780,7 @@ func TestOIDCLinkFailureRefusesTheSignIn(t *testing.T) {
 func TestResolveOIDCAccountBackstopRefusesUnverifiedEmail(t *testing.T) {
 	s := oidcCallbackTestServer(t, "https://idp.example.test")
 	mustCreateUser(t, s, "u@example.com")
-	for _, pol := range []oidcVerificationPolicy{{Mode: oidcPolicyStrict}, {Mode: oidcPolicyClaim, Claim: "xms_edov", Value: "true"}} {
+	for _, pol := range []oidcVerificationPolicy{{Mode: oidcPolicyStrict}, {Mode: oidcPolicyClaim, Claim: "mailbox_verified", Value: "true"}} {
 		cfg := s.oidcConfig()
 		cfg.Policy = pol
 		cfg.AutoCreate = true
@@ -783,7 +805,7 @@ func TestOIDCIssuerChangeFailsClosedAndSaysWhy(t *testing.T) {
 	p := newFakeIdP(t)
 	s := oidcCallbackTestServer(t, p.srv.URL)
 	u := mustCreateUser(t, s, "u@example.com")
-	if err := models.LinkUserSSO(s.DB, u.ID, models.SSOIdentity{Issuer: "https://old-idp.example", Subject: "s1"}); err != nil {
+	if err := models.LinkUserSSO(s.DB, u.ID, models.SSOIdentity{Issuer: "https://old-idp.example", Subject: "s1"}, models.SSOLinkHowVerifiedEmail); err != nil {
 		t.Fatal(err)
 	}
 	p.claims = map[string]any{"email": "u@example.com", "email_verified": true, "sub": "s1"}
