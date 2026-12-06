@@ -151,6 +151,11 @@ func TestValidateOIDCVerificationClaim(t *testing.T) {
 			t.Errorf("%q=%q accepted", c.name, c.value)
 		}
 	}
+	// xms_edov gets its own explanation, pointing Entra administrators at
+	// the policy meant for them.
+	if err := validateOIDCVerificationClaim("Xms_Edov", "true"); err == nil || !strings.Contains(err.Error(), "domain") || !strings.Contains(err.Error(), "existing accounts only") {
+		t.Errorf("xms_edov refusal does not explain itself: %v", err)
+	}
 }
 
 func TestOIDCVerificationPolicyFromForm(t *testing.T) {
