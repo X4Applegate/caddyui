@@ -2000,5 +2000,15 @@
   "page.servers.admin_api_every_interface": "L’API d’administration écoute sur toutes les interfaces —",
   "page.servers.primary_admin_url_env_changed": "L’ancienne URL d’administration par défaut est toujours utilisée, mais CADDY_ADMIN_URL vaut désormais",
   "page.servers.update_admin_url": "Mettre à jour l’URL d’administration",
-  "page.servers.harden_it": "restreindre son accès"
+  "page.servers.harden_it": "restreindre son accès",
+  "page.onboarding.progress": "Étapes obligatoires terminées : {done} sur {total}",
+  "page.onboarding.environment_ready": "Environnement prêt à être utilisé",
+  "page.onboarding.finish_setup": "Terminez la configuration recommandée",
+  "page.onboarding.percent_complete": "Progression : {percent} %",
+  "page.onboarding.review_dns_profiles": "Consulter les profils DNS",
+  "page.onboarding.add_dns_provider": "Ajouter un fournisseur DNS",
+  "page.onboarding.review_two_factor": "Vérifier la double authentification",
+  "page.onboarding.enable_two_factor": "Activer la double authentification",
+  "page.onboarding.configured_hosts": "Hôtes configurés : {count}",
+  "page.onboarding.violet": "Violet"
 }

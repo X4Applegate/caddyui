@@ -1,4 +1,4 @@
-{{define "title"}}Getting Started · CaddyUI{{end}}
+{{define "title"}}{{t $ "nav.getting_started"}} · CaddyUI{{end}}
 {{define "content"}}
 <div class="enterprise-page onboarding-page">
   <header class="enterprise-page-header">
@@ -20,18 +20,18 @@
 
   <section class="onboarding-hero ui-panel" aria-labelledby="setup-progress-title">
     <div class="onboarding-hero__copy">
-      <span class="ui-status {{if eq .CompletedSteps 4}}ui-status--success{{else}}ui-status--info{{end}}">
-        {{.CompletedSteps}} of 4 required foundations ready
+      <span class="ui-status {{if eq .CompletedSteps .RequiredSteps}}ui-status--success{{else}}ui-status--info{{end}}">
+        {{t $ "page.onboarding.progress" "done" .CompletedSteps "total" .RequiredSteps}}
       </span>
-      <h2 id="setup-progress-title">{{if eq .CompletedSteps 4}}Environment ready for operations{{else}}Finish the recommended foundation{{end}}</h2>
+      <h2 id="setup-progress-title">{{if eq .CompletedSteps .RequiredSteps}}{{t $ "page.onboarding.environment_ready"}}{{else}}{{t $ "page.onboarding.finish_setup"}}{{end}}</h2>
       <p>{{t $ "page.onboarding.caddyui_checks_real_configuration_state_so_this_p"}}</p>
     </div>
-    <div class="onboarding-progress" role="progressbar" aria-valuemin="0" aria-valuemax="4" aria-valuenow="{{.CompletedSteps}}" aria-label="{{t $ "page.onboarding.aria-label.setup_progress"}}">
+    <div class="onboarding-progress" role="progressbar" aria-valuemin="0" aria-valuemax="{{.RequiredSteps}}" aria-valuenow="{{.CompletedSteps}}" aria-label="{{t $ "page.onboarding.aria-label.setup_progress"}}">
       <div class="onboarding-progress__track">
-        <span style="width: {{mulDivInt .CompletedSteps 100 4}}%"></span>
+        <span style="width: {{mulDivInt .CompletedSteps 100 .RequiredSteps}}%"></span>
       </div>
       <div class="onboarding-progress__meta">
-        <span>{{mulDivInt .CompletedSteps 100 4}}% complete</span>
+        <span>{{t $ "page.onboarding.percent_complete" "percent" (mulDivInt .CompletedSteps 100 .RequiredSteps)}}</span>
         <span>{{t $ "page.onboarding.dns_automation_is_optional"}}</span>
       </div>
     </div>
@@ -104,7 +104,7 @@
           {{if eq .User.Role "admin"}}
           <div class="onboarding-step__actions">
             <a href="/settings/dns" class="ui-button {{if .DNSConfigured}}ui-button--secondary{{else}}ui-button--primary{{end}}">
-              {{if .DNSConfigured}}Review DNS profiles{{else}}Add DNS provider{{end}}
+              {{if .DNSConfigured}}{{t $ "page.onboarding.review_dns_profiles"}}{{else}}{{t $ "page.onboarding.add_dns_provider"}}{{end}}
             </a>
             <a href="/docs#proxy-hosts" class="ui-section-header__action">{{t $ "page.onboarding.how_automation_works"}}</a>
           </div>
@@ -126,7 +126,7 @@
           <p>{{t $ "page.onboarding.enable_totp_and_save_the_recovery_codes_before_p"}}</p>
           <div class="onboarding-step__actions">
             <a href="/totp/setup" class="ui-button {{if .TOTPEnabled}}ui-button--secondary{{else}}ui-button--primary{{end}}">
-              {{if .TOTPEnabled}}Review two-factor auth{{else}}Enable two-factor auth{{end}}
+              {{if .TOTPEnabled}}{{t $ "page.onboarding.review_two_factor"}}{{else}}{{t $ "page.onboarding.enable_two_factor"}}{{end}}
             </a>
             {{if eq .User.Role "admin"}}<a href="/settings/security" class="ui-section-header__action">{{t $ "page.onboarding.security_policy"}}</a>{{end}}
           </div>
@@ -141,7 +141,7 @@
               <div class="onboarding-step__kicker">{{t $ "nav.section.traffic"}}</div>
               <h2>{{t $ "page.admin.publish_your_first_service"}}</h2>
             </div>
-            {{if .ProxyCount}}<span class="ui-status ui-status--success">{{.ProxyCount}} configured</span>
+            {{if .ProxyCount}}<span class="ui-status ui-status--success">{{t $ "page.onboarding.configured_hosts" "count" .ProxyCount}}</span>
             {{else}}<span class="ui-status ui-status--info">{{t $ "page.onboarding.next_step"}}</span>{{end}}
           </div>
           <p>{{t $ "page.onboarding.the_guided_publishing_workflow_checks_the_public"}}</p>
@@ -170,7 +170,7 @@
           <div><dt><span class="semantic-dot semantic-dot--success"></span>{{t $ "page.onboarding.green"}}</dt><dd>{{t $ "page.onboarding.healthy_enabled_or_completed"}}</dd></div>
           <div><dt><span class="semantic-dot semantic-dot--warning"></span>{{t $ "page.onboarding.amber"}}</dt><dd>{{t $ "page.onboarding.pending_degraded_or_maintenance"}}</dd></div>
           <div><dt><span class="semantic-dot semantic-dot--danger"></span>{{t $ "page.onboarding.red"}}</dt><dd>{{t $ "page.onboarding.failure_offline_or_destructive"}}</dd></div>
-          <div><dt><span class="semantic-dot semantic-dot--automation"></span>Violet</dt><dd>{{t $ "page.onboarding.tls_automation_or_managed_policy"}}</dd></div>
+          <div><dt><span class="semantic-dot semantic-dot--automation"></span>{{t $ "page.onboarding.violet"}}</dt><dd>{{t $ "page.onboarding.tls_automation_or_managed_policy"}}</dd></div>
           <div><dt><span class="semantic-dot semantic-dot--neutral"></span>{{t $ "page.onboarding.gray"}}</dt><dd>{{t $ "page.onboarding.disabled_unknown_or_informational"}}</dd></div>
         </dl>
       </section>
