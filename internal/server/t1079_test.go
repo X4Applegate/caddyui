@@ -486,10 +486,11 @@ func TestT1079TrialNotRememberedAsAccepted(t *testing.T) {
 	}
 }
 
-// A path that does not try the row on Caddy first, here the REST API's
-// enable toggle of a row saved disabled, reaches the same check: the sync
-// it runs leaves out the row, deploys the rest and succeeds, within the
-// full pass's interval.
+// A path that does not try the row on Caddy first, here the form's bulk
+// enable of a row saved disabled, reaches the same check: the sync it runs
+// leaves out the row, deploys the rest and succeeds, within the full
+// pass's interval. (The REST API's enable toggle used to be this path; it
+// previews since T-1115, see TestT1115APIRawToggleOnPreviewed.)
 func TestT1079ToggleOnOfRefusedRowIsIsolated(t *testing.T) {
 	f := newGuardedFixture(t, true)
 	addHost(t, f, f.adminID, "admin.example.test")
@@ -504,10 +505,16 @@ func TestT1079ToggleOnOfRefusedRowIsIsolated(t *testing.T) {
 	markIsolatedNow(f)
 	f.refuseLoadContaining = []string{"refused-marker("}
 	tu, _ := f.users(t)
+	form := url.Values{"action": {"enable"}, "ids[]": {strconv.FormatInt(id, 10)}}
+	req := httptest.NewRequest(http.MethodPost, "/raw-routes/bulk", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	rec := httptest.NewRecorder()
-	f.s.apiV1ToggleRawRoute(rec, rawJSONRequest(t, f, http.MethodPost, "", tu, id))
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"enabled":true`) {
-		t.Fatalf("toggle: %d %s", rec.Code, rec.Body.String())
+	f.s.bulkToggleRawRoutes(rec, asUser(req, f.sid, tu, nil))
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("bulk enable: %d %s", rec.Code, rec.Body.String())
+	}
+	if rr, _ := models.GetRawRoute(f.conn, id); rr == nil || !rr.Enabled {
+		t.Fatal("bulk enable did not store the row on")
 	}
 	if e := f.s.syncErrorFor(f.sid); e != nil {
 		t.Fatalf("the toggle's sync failed for the whole server: %+v", e)
