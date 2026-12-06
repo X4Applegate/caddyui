@@ -651,3 +651,12 @@ func TestFailedSyncKeepsSyncWarning(t *testing.T) {
 		t.Error("a failed sync cleared the warning, although the route is still not deployed")
 	}
 }
+
+func TestTenantMaxInflightEnv(t *testing.T) {
+	for v, want := range map[string]int{"": DefaultTenantMaxInflight, "0": 0, "64": 64, "-3": DefaultTenantMaxInflight, "x": DefaultTenantMaxInflight} {
+		t.Setenv("CADDYUI_TENANT_MAX_INFLIGHT", v)
+		if got := tenantMaxInflight(); got != want {
+			t.Errorf("%q: got %d want %d", v, got, want)
+		}
+	}
+}

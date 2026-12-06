@@ -46,6 +46,7 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"sync/atomic"
 
 	"github.com/caddyserver/caddy/v2"
 	"github.com/caddyserver/caddy/v2/caddyconfig/caddyfile"
@@ -70,8 +71,19 @@ type Transport struct {
 	// addresses of every Caddy admin endpoint it knows about here.
 	DenyCIDRs []string `json:"deny_cidrs,omitempty"`
 
-	deny   []netip.Prefix
-	logger *zap.Logger
+	// OwnerKey names the account that owns the route (T-1143). Every
+	// transport with the same OwnerKey shares one in-flight counter
+	// across all routes and config reloads (see ownerlimit.go).
+	OwnerKey string `json:"owner_key,omitempty"`
+	// MaxInflight is the most requests the OwnerKey account may have in
+	// flight through this module at once; more get 503 at once. It is
+	// only enforced when both it (> 0) and OwnerKey are set.
+	MaxInflight int `json:"max_inflight,omitempty"`
+
+	deny       []netip.Prefix
+	logger     *zap.Logger
+	inflight   *atomic.Int64
+	overLogged *atomic.Bool
 }
 
 // CaddyModule returns the Caddy module information.
@@ -151,6 +163,13 @@ func (t *Transport) Provision(ctx caddy.Context) error {
 		return err
 	}
 	t.deny = append(slices.Clone(builtinDeny), extra...)
+	if t.MaxInflight < 0 {
+		return fmt.Errorf("caddyui_guarded: max_inflight must not be negative")
+	}
+	if t.OwnerKey != "" && t.MaxInflight > 0 {
+		t.inflight = ownerCounter(t.OwnerKey)
+		t.overLogged = new(atomic.Bool)
+	}
 	if err := t.HTTPTransport.Provision(ctx); err != nil {
 		return err
 	}
@@ -361,7 +380,8 @@ func EmbeddedIPv4s(ip netip.Addr) []netip.Addr {
 }
 
 // UnmarshalCaddyfile accepts exactly the `http` transport's Caddyfile syntax,
-// so `transport caddyui_guarded { … }` adapts. deny_cidrs is JSON-only.
+// so `transport caddyui_guarded { … }` adapts. deny_cidrs, owner_key and
+// max_inflight are JSON-only.
 func (t *Transport) UnmarshalCaddyfile(d *caddyfile.Dispenser) error {
 	return t.HTTPTransport.UnmarshalCaddyfile(d)
 }
