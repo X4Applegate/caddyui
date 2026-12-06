@@ -316,7 +316,9 @@ func (s *Server) apiV1CreateProxyHost(w http.ResponseWriter, r *http.Request) {
 	}
 	if inp.ApplyDefaults == nil || *inp.ApplyDefaults {
 		s.applyProxyDefaultsForAPI(ph, cu, body)
-		// A default can supply the client certificate mode or its CA files.
+		// A default can supply the client certificate mode or its CA files,
+		// so the pair is checked again; without defaults the request's own
+		// pair was checked above.
 		if err := validateClientAuthInput(ph.ClientAuthMode, ph.ClientAuthCAFiles); err != nil {
 			writeJSONError(w, http.StatusBadRequest, err.Error())
 			return
