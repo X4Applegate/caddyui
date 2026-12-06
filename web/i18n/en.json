@@ -2000,5 +2000,15 @@
   "page.snapshot_diff.removed": "-{count} removed in live",
   "page.snapshot_diff.unified": "Unified diff — snapshot #{id} vs. live config",
   "page.snapshot_diff.summary": "{added} added, {removed} removed",
-  "page.snapshots.size_kb": "{size} KB"
+  "page.snapshots.size_kb": "{size} KB",
+  "page.onboarding.progress": "{done} of {total} required foundations ready",
+  "page.onboarding.environment_ready": "Environment ready for operations",
+  "page.onboarding.finish_setup": "Finish the recommended foundation",
+  "page.onboarding.percent_complete": "{percent}% complete",
+  "page.onboarding.review_dns_profiles": "Review DNS profiles",
+  "page.onboarding.add_dns_provider": "Add DNS provider",
+  "page.onboarding.review_two_factor": "Review two-factor auth",
+  "page.onboarding.enable_two_factor": "Enable two-factor auth",
+  "page.onboarding.configured_hosts": "{count} configured",
+  "page.onboarding.violet": "Violet"
 }
