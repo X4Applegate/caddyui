@@ -3,9 +3,11 @@
 package server
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -109,6 +111,10 @@ type apiProxyHostInput struct {
 	UpstreamRetries        int    `json:"upstream_retries"`
 	ForceHTTP1             bool   `json:"force_http1"`
 	ProxyProtocol          string `json:"proxy_protocol"`
+	// ApplyDefaults (issue #209, create only): false creates the host from
+	// the request alone; absent or true fills every field the request does
+	// not send with the proxy host defaults.
+	ApplyDefaults *bool `json:"apply_defaults,omitempty"`
 }
 
 // proxyHostToAPIMap converts a ProxyHost to a JSON-serialisable map.
@@ -239,8 +245,15 @@ func (s *Server) apiV1CreateProxyHost(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
+	// Issue #209: the body is kept to tell which fields the request sent
+	// (the proxy host defaults fill the others).
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return
+	}
 	var inp apiProxyHostInput
-	if err := json.NewDecoder(r.Body).Decode(&inp); err != nil {
+	if err := json.NewDecoder(bytes.NewReader(body)).Decode(&inp); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
 		return
 	}
@@ -300,6 +313,14 @@ func (s *Server) apiV1CreateProxyHost(w http.ResponseWriter, r *http.Request) {
 		ForceHTTP1: inp.ForceHTTP1, ProxyProtocol: inp.ProxyProtocol,
 		BasicAuthRealm: "Restricted", CustomReqHeaders: "{}", CustomRespHeaders: "{}",
 		URLRewrites: "[]",
+	}
+	if inp.ApplyDefaults == nil || *inp.ApplyDefaults {
+		s.applyProxyDefaultsForAPI(ph, cu, body)
+		// A default can supply the client certificate mode or its CA files.
+		if err := validateClientAuthInput(ph.ClientAuthMode, ph.ClientAuthCAFiles); err != nil {
+			writeJSONError(w, http.StatusBadRequest, err.Error())
+			return
+		}
 	}
 	// SSRF guard (GHSA-r4wm-rgc5-q834): non-admins may not point an upstream at
 	// loopback/link-local/internal management addresses (e.g. the Caddy admin API).
