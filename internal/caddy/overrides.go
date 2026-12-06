@@ -179,6 +179,11 @@ func walkLocalAddrs(route map[string]any, fn func(rp, tr map[string]any, key str
 		for _, tk := range jsonFieldKeys(rp, "transport") {
 			tr, _ := rp[tk].(map[string]any)
 			for _, lk := range jsonFieldKeys(tr, "local_address") {
+				// T-1114 item 3: a JSON null leaves the field unset in
+				// Caddy's decoding, so it is no value to judge or drop.
+				if tr[lk] == nil {
+					continue
+				}
 				fn(rp, tr, lk)
 			}
 		}
