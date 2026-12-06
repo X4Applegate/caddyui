@@ -133,7 +133,10 @@ type Server struct {
 	isoMu       sync.Mutex
 	refusedMemo map[int64]map[string]refusedMemoEntry
 	lastIsolate map[int64]time.Time
-	withheld    map[string]string
+	// T-1079: per server, the non-admin rows (key -> content hash) the last
+	// accepted sync deployed. Guarded by isoMu.
+	lastAccepted map[int64]map[string]string
+	withheld     map[string]string
 	// tenantSnippets is which administrator snippets non-admin accounts
 	// may import (tenant_snippet_sharing.go), loaded by New.
 	tenantSnippets tenantSnippetPolicy
@@ -3367,6 +3370,8 @@ func (s *Server) createRedirectionHost(w http.ResponseWriter, r *http.Request) {
 		s.renderRedirectionHostFormError(w, r, rh, errMsg)
 		return
 	}
+	// T-1079: previewed as its owner's, as the sync builds it.
+	rh.OwnerID = sql.NullInt64{Int64: rhOwnerID, Valid: rhOwnerID != 0}
 	if errMsg := s.previewMessageFor(r, s.previewRedirectValidate(s.currentServerID(r), rh)); errMsg != "" { // v2.42.1 (issue #74)
 		s.renderRedirectionHostFormError(w, r, rh, errMsg)
 		return
@@ -3479,6 +3484,11 @@ func (s *Server) updateRedirectionHost(w http.ResponseWriter, r *http.Request) {
 	if errMsg := s.validateRedirectionForUser(s.currentUser(r), rh); errMsg != "" { // v2.57.1
 		s.renderRedirectionHostFormError(w, r, rh, errMsg)
 		return
+	}
+	// T-1079 review H1: the preview builds the row as its owner's: the
+	// stored owner (previewOwner), or the one an administrator assigns.
+	if o, ok := formOwnerChoice(r, isAdmin); ok {
+		rh.OwnerID = o
 	}
 	if errMsg := s.previewMessageFor(r, s.previewRedirectValidate(s.currentServerID(r), rh)); errMsg != "" { // v2.42.1 (issue #74)
 		s.renderRedirectionHostFormError(w, r, rh, errMsg)
@@ -5829,6 +5839,15 @@ func (s *Server) tenantSafeRawEntries(g *tenantGuard, rr models.RawRoute) []any 
 	if !s.isTenantOwner(rr.OwnerID) {
 		return rawRouteEntries(rr)
 	}
+	out := s.tenantRawEntries(g, rr)
+	for _, e := range out {
+		g.recordOutput(models.FleetResourceRawRoute, rr.ID, e) // T-1079 review M1
+	}
+	return out
+}
+
+// tenantRawEntries is tenantSafeRawEntries for a non-admin's row.
+func (s *Server) tenantRawEntries(g *tenantGuard, rr models.RawRoute) []any {
 	// Issue #184 round 8: a route whose Caddyfile breaks the tenant text
 	// rules is not deployed. Its stored JSON was adapted from that text, so
 	// a file the text imported may be baked into it (as header names, for

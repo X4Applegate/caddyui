@@ -3,6 +3,7 @@
 package server
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -396,16 +397,23 @@ func (s *Server) previewRawRouteValidate(serverID int64, rr *models.RawRoute) st
 	if !ok {
 		return ""
 	}
+	row := *rr
 	replaced := false
 	for i, existing := range raws {
 		if existing.ID == rr.ID && rr.ID != 0 {
-			raws[i] = *rr
+			row.OwnerID = previewOwner(row.OwnerID, existing.OwnerID) // T-1079 review H1
+			raws[i] = row
 			replaced = true
 			break
 		}
 	}
 	if !replaced {
-		raws = append(raws, *rr)
+		if !row.OwnerID.Valid && row.ID != 0 {
+			if cur, err := models.GetRawRoute(s.DB, row.ID); err == nil && cur != nil {
+				row.OwnerID = cur.OwnerID
+			}
+		}
+		raws = append(raws, row)
 	}
 	return s.validateProposedConfig(serverID, proxies, redirs, raws, certs)
 }
@@ -539,6 +547,23 @@ func (s *Server) createRawRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.applyRawDNSFormSelection(rr)
+	cu := s.currentUser(r)
+	var rrOwnerID int64
+	if cu != nil && cu.Role != models.RoleAdmin {
+		rrOwnerID = cu.ID
+	} else if cu != nil && cu.Role == models.RoleAdmin {
+		// v2.7.3: admin can assign this raw route to a specific user at create
+		// time. Same pattern as proxy/redirect handlers.
+		if v := strings.TrimSpace(r.FormValue("owner_id")); v != "" {
+			if parsed, err := strconv.ParseInt(v, 10, 64); err == nil && parsed >= 0 {
+				rrOwnerID = parsed
+			}
+		}
+	}
+	// T-1079: the preview builds the new row as the sync will, as its
+	// owner's; without an owner it was built as an administrator's row,
+	// unguarded, and an accepted preview is live (T-0965).
+	rr.OwnerID = sql.NullInt64{Int64: rrOwnerID, Valid: rrOwnerID != 0}
 	if errMsg := s.previewMessageFor(r, s.previewRawRouteValidate(s.currentServerID(r), rr)); errMsg != "" {
 		s.renderRawRouteFormError(w, r, rr, errMsg)
 		return
@@ -557,19 +582,6 @@ func (s *Server) createRawRoute(w http.ResponseWriter, r *http.Request) {
 	if errMsg := s.validateManagedDNSRecordTarget(s.currentServerID(r), rr.DNSProvider, rr.DNSZoneID, rr.DNSSkipRecord); errMsg != "" && len(rawRouteHosts(*rr)) > 0 {
 		s.renderRawRouteFormError(w, r, rr, errMsg)
 		return
-	}
-	cu := s.currentUser(r)
-	var rrOwnerID int64
-	if cu != nil && cu.Role != models.RoleAdmin {
-		rrOwnerID = cu.ID
-	} else if cu != nil && cu.Role == models.RoleAdmin {
-		// v2.7.3: admin can assign this raw route to a specific user at create
-		// time. Same pattern as proxy/redirect handlers.
-		if v := strings.TrimSpace(r.FormValue("owner_id")); v != "" {
-			if parsed, err := strconv.ParseInt(v, 10, 64); err == nil && parsed >= 0 {
-				rrOwnerID = parsed
-			}
-		}
 	}
 	id, err := models.CreateRawRoute(s.DB, s.currentServerID(r), rrOwnerID, rr)
 	if err != nil {
@@ -763,6 +775,11 @@ func (s *Server) updateRawRoute(w http.ResponseWriter, r *http.Request) {
 	needCreate := rr.DNSProvider != "" && rr.DNSZoneID != "" && !rr.DNSSkipRecord && len(newHosts) > 0 &&
 		(rr.DNSRecordID == "" || providerChanged || profileChanged || zoneChanged || fqdnChanged || recordModeChanged)
 
+	// T-1079 review H1: the preview builds the row as its owner's: the
+	// stored owner (previewOwner), or the one an administrator assigns.
+	if o, ok := formOwnerChoice(r, isAdmin); ok {
+		rr.OwnerID = o
+	}
 	if errMsg := s.previewMessageFor(r, s.previewRawRouteValidate(s.currentServerID(r), rr)); errMsg != "" {
 		s.renderRawRouteFormError(w, r, rr, errMsg)
 		return
@@ -1422,6 +1439,7 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool, iso *
 	// T-1044 item 3: an isolation pass's trials and final run reuse the
 	// first run's guard, so their lookups are not repeated.
 	tg := iso.guardFor(s)
+	tg.resetOutputs() // T-1079 review M1: what this run builds, per row
 	// T-1088 round 3: the account rate-limit budget, over every row.
 	s.planTenantRateBudget(tg, proxies, raws)
 	s.startFollowUpGuard(serverID, tg)
@@ -1545,6 +1563,7 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool, iso *
 	if iso.isTrial() {
 		return nil // T-1032: the trial only asks whether Caddy accepts it
 	}
+	s.rememberAccepted(serverID, iso, tg) // T-1079: Caddy accepted these rows, as built
 	s.recordCertificateKeyTypeWritten(serverID, keyTypeOwned)
 
 	// Snapshot current state so we can roll back if anything goes wrong later.
