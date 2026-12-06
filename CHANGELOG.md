@@ -7,6 +7,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+### Fixed
+
+- **Active health checks no longer count against the per-account in-flight limit.** In 2.69.11 an account at its limit also got the `503` on its own active health checks, so with `503` among the unhealthy statuses its upstreams were marked down until load dropped, which could cause a flapping outage. Health checks now skip the limit. Caddy's HTTP server attaches per-request context to every request it handles; health checks don't have that context, and a client cannot add it. Needs a `caddyui-caddy` image built from this release. [[T-1156]]
+
 ## [2.69.11] - 2026-12-05 - Per-account in-flight request limit
 
 Security release. **`applegater/caddyui-caddy` is rebuilt** (the `caddyui_guarded` module in `caddymodules/` changed). Update **the Caddy image first, then CaddyUI**: a Caddy image older than 2.69.11 refuses a config that carries the new `owner_key`/`max_inflight` fields. The Go module set and the Caddy module list are identical to 2.69.10. Rollback: `applegater/caddyui:v2.69.10` + `applegater/caddyui-caddy:v2.69.10` (roll CaddyUI back first).
