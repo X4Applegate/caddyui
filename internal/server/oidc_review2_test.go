@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -173,12 +174,115 @@ func TestOIDCTOTPLinkCookieAndNotice(t *testing.T) {
 		t.Error("the link cookie was not cleared")
 	}
 
-	// Behind TLS the cookie is Secure.
-	tlsReq := httptest.NewRequest(http.MethodGet, "https://caddyui.example.test/auth/oidc/callback", nil)
-	w := httptest.NewRecorder()
-	setOIDCLinkCookie(w, tlsReq, "v")
-	if c := w.Result().Cookies()[0]; !c.Secure {
-		t.Error("the link cookie is not Secure over TLS")
+	// Over plain HTTP the cookie keeps its unprefixed name and is not
+	// Secure (a browser would drop a Secure cookie set over HTTP).
+	if set.Name != oidcLinkCookie || set.Secure {
+		t.Errorf("plain-HTTP link cookie = %+v", set)
+	}
+
+	// Over TLS (directly or behind a proxy saying so) it is a __Host-
+	// cookie: Secure, Path=/, no Domain.
+	for _, tlsReq := range []*http.Request{
+		httptest.NewRequest(http.MethodGet, "https://caddyui.example.test/auth/oidc/callback", nil),
+		func() *http.Request {
+			r := httptest.NewRequest(http.MethodGet, "/auth/oidc/callback", nil)
+			r.Header.Set("X-Forwarded-Proto", "https")
+			return r
+		}(),
+	} {
+		w := httptest.NewRecorder()
+		setOIDCLinkCookie(w, tlsReq, "v")
+		c := w.Result().Cookies()[0]
+		if c.Name != oidcLinkCookieSecure || !c.Secure || c.Path != "/" || c.Domain != "" || !c.HttpOnly || c.SameSite != http.SameSiteLaxMode {
+			t.Errorf("TLS link cookie = %+v, want __Host-caddyui_sso_link, Secure, Path=/, no Domain", c)
+		}
+	}
+}
+
+// Review round 3: over TLS only the __Host- cookie binds the link. A cookie
+// under the plain name, which a sibling subdomain or an injected plain-HTTP
+// response can plant, never counts, even with the right value; neither does
+// a __Host- cookie with the wrong value. A wrong code from the bound browser
+// keeps the link notice on the re-rendered page.
+func TestOIDCTOTPLinkCookieOverTLS(t *testing.T) {
+	p := newFakeIdP(t)
+	s := oidcCallbackTestServer(t, p.srv.URL)
+	tpls, err := parseTemplates(os.DirFS("../../web/templates"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Templates = tpls
+	u := mustCreateUser(t, s, "u@example.com")
+	secret := enableTOTP(t, s, u)
+	p.claims = map[string]any{"email": "u@example.com", "email_verified": true, "sub": "owner"}
+
+	behindTLS := func(r *http.Request) *http.Request {
+		r.Header.Set("X-Forwarded-Proto", "https")
+		return r
+	}
+	signIn := func() (string, *http.Cookie) {
+		t.Helper()
+		req := behindTLS(httptest.NewRequest(http.MethodGet, "/auth/oidc/callback?code=auth-code&state=state-1", nil))
+		req.AddCookie(&http.Cookie{Name: oidcStateCookie, Value: "state-1"})
+		req.AddCookie(&http.Cookie{Name: oidcNonceCookie, Value: p.nonce})
+		rec := httptest.NewRecorder()
+		s.getOIDCCallback(rec, req)
+		loc := rec.Header().Get("Location")
+		if !strings.HasPrefix(loc, "/login/totp?t=") {
+			t.Fatalf("redirect = %q, want the TOTP challenge", loc)
+		}
+		c := ssoLinkCookie(t, rec)
+		if c.Name != oidcLinkCookieSecure {
+			t.Fatalf("over TLS the link cookie is %q, want %q", c.Name, oidcLinkCookieSecure)
+		}
+		return strings.TrimPrefix(loc, "/login/totp?t="), c
+	}
+	submit := func(tok, code string, cookies ...*http.Cookie) *httptest.ResponseRecorder {
+		form := url.Values{"token": {tok}, "code": {code}}
+		req := behindTLS(httptest.NewRequest(http.MethodPost, "/login/totp", strings.NewReader(form.Encode())))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		for _, c := range cookies {
+			req.AddCookie(c)
+		}
+		rec := httptest.NewRecorder()
+		s.postTOTPVerify(rec, req)
+		return rec
+	}
+
+	// A plain-named cookie with the right value: signs in, does not link.
+	tok, good := signIn()
+	rec := submit(tok, totpCode(t, secret), &http.Cookie{Name: oidcLinkCookie, Value: good.Value})
+	if rec.Header().Get("Location") != "/" || reloadUser(t, s, u.ID).SSOLinked() {
+		t.Fatalf("plain-named cookie over TLS: %q, linked=%v; want signed in, not linked", rec.Header().Get("Location"), reloadUser(t, s, u.ID).SSOLinked())
+	}
+	// A forged __Host- cookie: signs in, does not link.
+	tok, _ = signIn()
+	rec = submit(tok, totpCode(t, secret), &http.Cookie{Name: oidcLinkCookieSecure, Value: "forged"})
+	if rec.Header().Get("Location") != "/" || reloadUser(t, s, u.ID).SSOLinked() {
+		t.Fatal("a forged __Host- cookie linked the account")
+	}
+
+	// The bound browser: a wrong code keeps the notice; an unbound one never sees it.
+	tok, good = signIn()
+	if body := submit(tok, "000000", good).Body.String(); !strings.Contains(body, "data-sso-link-notice") || !strings.Contains(body, "owner") {
+		t.Errorf("the notice is gone after a wrong code in the bound browser:\n%s", body)
+	}
+	if body := submit(tok, "000000").Body.String(); !strings.Contains(body, `name="token"`) || strings.Contains(body, "data-sso-link-notice") {
+		t.Error("the re-rendered page shows the notice in an unbound browser")
+	}
+	rec = submit(tok, totpCode(t, secret), good)
+	if rec.Header().Get("Location") != "/" {
+		t.Fatalf("bound browser: %q", rec.Header().Get("Location"))
+	}
+	if got := reloadUser(t, s, u.ID); got.SSOLinkSubject != "owner" {
+		t.Fatalf("the bound __Host- cookie did not link: %+v", got)
+	}
+	cleared := false
+	for _, c := range rec.Result().Cookies() {
+		cleared = cleared || (c.Name == oidcLinkCookieSecure && c.MaxAge < 0 && c.Path == "/" && c.Secure)
+	}
+	if !cleared {
+		t.Error("the __Host- link cookie was not cleared")
 	}
 }
 

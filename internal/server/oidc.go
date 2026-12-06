@@ -936,20 +936,40 @@ func decodeOIDCIdentity(idToken *oidc.IDToken, issuer string, pol oidcVerificati
 	return id, true
 }
 
-// oidcLinkCookie binds a first-time link waiting for the second factor to
+// The cookie that binds a first-time link waiting for the second factor to
 // the browser that completed single sign-on. Issue #158.
-const oidcLinkCookie = "caddyui_sso_link"
+//
+// Over HTTPS it carries the __Host- prefix, which browsers only accept from
+// a secure origin, with Path=/ and no Domain: a sibling subdomain, or a
+// plain-HTTP response injected on the way, cannot set or overwrite it.
+// Plain-HTTP installs cannot use the prefix and keep the unprefixed name,
+// limited to the TOTP page.
+const (
+	oidcLinkCookie       = "caddyui_sso_link"
+	oidcLinkCookieSecure = "__Host-caddyui_sso_link"
+)
+
+// oidcLinkCookieNameAndPath is the cookie's name and path for r. The setter
+// and boundTo both use it, so they always agree on which cookie counts.
+func oidcLinkCookieNameAndPath(r *http.Request) (string, string) {
+	if oidcSecure(r) {
+		return oidcLinkCookieSecure, "/"
+	}
+	return oidcLinkCookie, "/login/totp"
+}
 
 func setOIDCLinkCookie(w http.ResponseWriter, r *http.Request, value string) {
+	name, path := oidcLinkCookieNameAndPath(r)
 	http.SetCookie(w, &http.Cookie{
-		Name: oidcLinkCookie, Value: value, Path: "/login/totp", MaxAge: 300,
+		Name: name, Value: value, Path: path, MaxAge: 300,
 		HttpOnly: true, Secure: oidcSecure(r), SameSite: http.SameSiteLaxMode,
 	})
 }
 
 func clearOIDCLinkCookie(w http.ResponseWriter, r *http.Request) {
+	name, path := oidcLinkCookieNameAndPath(r)
 	http.SetCookie(w, &http.Cookie{
-		Name: oidcLinkCookie, Value: "", Path: "/login/totp", MaxAge: -1,
+		Name: name, Value: "", Path: path, MaxAge: -1,
 		HttpOnly: true, Secure: oidcSecure(r), SameSite: http.SameSiteLaxMode,
 	})
 }
@@ -964,20 +984,22 @@ type oidcPendingLink struct {
 	How     string
 	HowCode string
 	Policy  oidcVerificationPolicy
-	// binder is the value of oidcLinkCookie when the link waits for TOTP.
+	// binder is the link cookie's value when the link waits for TOTP.
 	binder string
 }
 
 // boundTo reports whether r comes from the browser this pending link was
 // handed to.
 func (l *oidcPendingLink) boundTo(r *http.Request) bool {
-	c, err := r.Cookie(oidcLinkCookie)
+	name, _ := oidcLinkCookieNameAndPath(r)
+	c, err := r.Cookie(name)
 	return err == nil && l.binder != "" && subtle.ConstantTimeCompare([]byte(c.Value), []byte(l.binder)) == 1
 }
 
 // errSSOLinkAdmin refuses a link from an unverified email to an account
-// that has become an administrator's since the sign-in started.
-var errSSOLinkAdmin = errors.New("an administrator account is never linked from an unverified email")
+// that has become an administrator's since the sign-in started. The same
+// error as the database-level guard in models.LinkUserSSO.
+var errSSOLinkAdmin = models.ErrSSOLinkAdmin
 
 // resolveOIDCAccount maps an identity to the account it signs in as.
 //

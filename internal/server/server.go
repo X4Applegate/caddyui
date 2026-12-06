@@ -2492,17 +2492,22 @@ func (s *Server) getTOTPVerify(w http.ResponseWriter, r *http.Request) {
 	}
 	data := captchaTemplateData(loadCaptchaConfig(s.DB))
 	data["Token"] = tok
-	// Issue #158: say what a first-time single sign-on link will do, so the
-	// person entering the code can see which identity their account is
-	// about to be tied to. Only in the browser the link is bound to: in any
-	// other, completing the code signs in without linking.
+	s.addSSOLinkNotice(r, tok, data)
+	s.render(w, r, "totp_verify.html", data)
+}
+
+// addSSOLinkNotice tells the TOTP page what a first-time single sign-on
+// link will do, so the person entering the code can see which identity
+// their account is about to be tied to. Issue #158. Only in the browser
+// the link is bound to: in any other, completing the code signs in without
+// linking, so there is nothing to announce.
+func (s *Server) addSSOLinkNotice(r *http.Request, tok string, data map[string]any) {
 	if v, ok := s.pendingSSOLink.Load(tok); ok {
 		if link, _ := v.(*oidcPendingLink); link != nil && link.boundTo(r) {
 			data["SSOLinkSubject"] = link.Identity.Subject
 			data["SSOLinkIssuer"] = link.Identity.Issuer
 		}
 	}
-	s.render(w, r, "totp_verify.html", data)
 }
 
 // postTOTPVerify validates the TOTP code and creates a session.
@@ -2522,6 +2527,7 @@ func (s *Server) postTOTPVerify(w http.ResponseWriter, r *http.Request) {
 		for k, v := range tplData {
 			data[k] = v
 		}
+		s.addSSOLinkNotice(r, tok, data) // issue #158: still pending after a wrong code
 		s.render(w, r, "totp_verify.html", data)
 	}
 

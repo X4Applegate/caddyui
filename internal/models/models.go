@@ -1397,6 +1397,11 @@ type SSOIdentity struct {
 // to a different account.
 var ErrSSOLinkConflict = errors.New("sso link conflict")
 
+// ErrSSOLinkAdmin means a link from an unverified email
+// (SSOLinkHowExistingTrust) was not made because the account is an
+// administrator's. Issue #158.
+var ErrSSOLinkAdmin = errors.New("an administrator account is never linked from an unverified email")
+
 // GetUserBySSOLink returns the account linked to this identity key, or
 // sql.ErrNoRows. An empty key never matches: it would otherwise find no row
 // only by accident of how NULL compares.
@@ -1423,9 +1428,19 @@ func LinkUserSSO(db *sql.DB, userID int64, id SSOIdentity, how string) error {
 	default:
 		return fmt.Errorf("sso link: unknown link origin %q", how)
 	}
+	// A link from an unverified email never lands on an administrator's
+	// account. Callers check the role first; repeating it in the UPDATE
+	// closes the window in which the account could be promoted between
+	// that check and this write. "Administrator" is read the way scanUser
+	// reads it: is_admin, or a role of admin (a NULL role on an old row
+	// falls back to is_admin).
+	notAdmin := ""
+	if how == SSOLinkHowExistingTrust {
+		notAdmin = ` AND COALESCE(is_admin, 0) = 0 AND COALESCE(role, 'view') <> 'admin'`
+	}
 	res, err := db.Exec(`UPDATE users SET sso_link_key = ?, sso_link_issuer = ?, sso_link_subject = ?,
 		sso_link_oid = ?, sso_link_tid = ?, sso_linked_at = ?, sso_link_how = ?
-		WHERE id = ? AND (sso_link_key IS NULL OR sso_link_key = '')`,
+		WHERE id = ? AND (sso_link_key IS NULL OR sso_link_key = '')`+notAdmin,
 		key, id.Issuer, id.Subject, id.OID, id.TID, time.Now().UTC(), how, userID)
 	if err != nil {
 		// The only constraint this UPDATE can break is the unique link key:
@@ -1444,6 +1459,11 @@ func LinkUserSSO(db *sql.DB, userID int64, id SSOIdentity, how string) error {
 	}
 	if u.SSOLinkKey == key {
 		return nil
+	}
+	if u.SSOLinkKey == "" && how == SSOLinkHowExistingTrust {
+		// Unlinked, yet nothing was written: the administrator guard
+		// above refused it.
+		return ErrSSOLinkAdmin
 	}
 	return fmt.Errorf("%w: account already linked to another identity", ErrSSOLinkConflict)
 }

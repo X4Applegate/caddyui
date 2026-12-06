@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -127,6 +128,35 @@ func exerciseSSOLinks(t *testing.T, conn *sql.DB, a, b int64) {
 	}
 	if err := appdb.SSOLinkIndexError(conn); err != nil {
 		t.Errorf("the unique index is reported missing: %v", err)
+	}
+
+	// Issue #158 review round 3: the UPDATE itself refuses a link from an
+	// unverified email to an administrator's account, so a promotion between
+	// the caller's role check and the write cannot slip through. Both ways
+	// a row can say "administrator" count.
+	for i, mark := range []string{
+		`UPDATE users SET role = 'admin', is_admin = 1 WHERE id = ?`,
+		`UPDATE users SET role = 'view', is_admin = 1 WHERE id = ?`,  // legacy row: flag only
+		`UPDATE users SET role = 'admin', is_admin = 0 WHERE id = ?`, // role only
+	} {
+		cid, err := models.CreateUser(conn, fmt.Sprintf("guard%d@example.com", i), "x", "", models.RoleView)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := conn.Exec(mark, cid); err != nil {
+			t.Fatal(err)
+		}
+		gid := models.SSOIdentity{Issuer: iss, Subject: fmt.Sprintf("guard-%d", i)}
+		if err := models.LinkUserSSO(conn, cid, gid, models.SSOLinkHowExistingTrust); !errors.Is(err, models.ErrSSOLinkAdmin) {
+			t.Errorf("%s: unverified link to an administrator: err = %v, want ErrSSOLinkAdmin", mark, err)
+		}
+		if u, _ := models.GetUserByID(conn, cid); u.SSOLinked() {
+			t.Errorf("%s: an administrator's account was linked from an unverified email", mark)
+		}
+		// A verified email may link an administrator.
+		if err := models.LinkUserSSO(conn, cid, gid, models.SSOLinkHowVerifiedEmail); err != nil {
+			t.Errorf("%s: verified link to an administrator: %v", mark, err)
+		}
 	}
 }
 

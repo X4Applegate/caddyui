@@ -93,11 +93,12 @@ func postTOTP(s *Server, tok, code string, cookie *http.Cookie) *httptest.Respon
 	return rec
 }
 
-// ssoLinkCookie is the link-binding cookie the callback set, or fails.
+// ssoLinkCookie is the link-binding cookie the callback set (under either
+// name), or fails.
 func ssoLinkCookie(t *testing.T, rec *httptest.ResponseRecorder) *http.Cookie {
 	t.Helper()
 	for _, c := range rec.Result().Cookies() {
-		if c.Name == oidcLinkCookie && c.Value != "" {
+		if (c.Name == oidcLinkCookie || c.Name == oidcLinkCookieSecure) && c.Value != "" {
 			return &http.Cookie{Name: c.Name, Value: c.Value}
 		}
 	}
