@@ -1354,6 +1354,10 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 						"path_regexp": map[string]any{
 							"pattern": trailingSlashAddPattern,
 						},
+						// T-1129: the capture is the decoded path, so "/a%2Fb/"
+						// would redirect to "/a/b", another resource. Skip any
+						// path whose raw form has an encoded slash.
+						"not": trailingSlashEncodedSlashNot(),
 					}},
 					"handle": []any{map[string]any{
 						"handler":     "static_response",
@@ -1379,6 +1383,10 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 						"path_regexp": map[string]any{
 							"pattern": trailingSlashRemovePattern,
 						},
+						// T-1129: the capture is the decoded path, so "/a%2Fb/"
+						// would redirect to "/a/b", another resource. Skip any
+						// path whose raw form has an encoded slash.
+						"not": trailingSlashEncodedSlashNot(),
 					}},
 					"handle": []any{map[string]any{
 						"handler":     "static_response",
@@ -5139,4 +5147,15 @@ func denyAllSubroute() map[string]any {
 			"terminal": true,
 		}},
 	}
+}
+
+// trailingSlashEncodedSlashNot (T-1129) is a "not" matcher list that is true
+// when the raw request path (the request-target before "?", as the client
+// sent it) contains %2F or %2f. {http.request.uri} is the raw request-target;
+// path_regexp and the path matcher see the decoded, cleaned path, where the
+// encoded slash is already a real one.
+func trailingSlashEncodedSlashNot() []any {
+	return []any{map[string]any{"vars_regexp": map[string]any{
+		"{http.request.uri}": map[string]any{"pattern": `(?i)^[^?]*%2F`},
+	}}}
 }
