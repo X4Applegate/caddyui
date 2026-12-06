@@ -62,6 +62,9 @@ func (s *Server) apiV1ListServers(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+// apiProxyHostMaxBody caps a proxy host create request's body (1 MiB).
+const apiProxyHostMaxBody = 1 << 20
+
 // apiProxyHostInput is the JSON request body for create / update.
 type apiProxyHostInput struct {
 	Domains                string `json:"domains"`
@@ -246,10 +249,15 @@ func (s *Server) apiV1CreateProxyHost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Issue #209: the body is kept to tell which fields the request sent
-	// (the proxy host defaults fill the others).
-	body, err := io.ReadAll(r.Body)
+	// (the proxy host defaults fill the others). A proxy host is a few KB
+	// of JSON; more than apiProxyHostMaxBody is refused, not buffered.
+	body, err := io.ReadAll(io.LimitReader(r.Body, apiProxyHostMaxBody+1))
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return
+	}
+	if len(body) > apiProxyHostMaxBody {
+		writeJSONError(w, http.StatusRequestEntityTooLarge, "request body too large")
 		return
 	}
 	var inp apiProxyHostInput

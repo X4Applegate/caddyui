@@ -974,6 +974,29 @@ func TestAPICreateAppliesDefaultsToMissingFields(t *testing.T) {
 	}
 }
 
+// apiGivenProxyFields tells sent fields by name: every field of the API
+// input must have the same name on ProxyHost, or a value the request sent
+// for it would be taken as missing and replaced by a default.
+func TestAPIProxyHostInputFieldsAreProxyHostFields(t *testing.T) {
+	host := reflect.TypeOf(models.ProxyHost{})
+	in := reflect.TypeOf(apiProxyHostInput{})
+	for i := 0; i < in.NumField(); i++ {
+		name := in.Field(i).Name
+		if name == "ApplyDefaults" {
+			continue
+		}
+		if _, ok := host.FieldByName(name); !ok {
+			t.Errorf("apiProxyHostInput.%s has no ProxyHost field of the same name", name)
+		}
+	}
+	// A create body over the cap is refused before it is read in full.
+	e := newSecEnv(t)
+	rec := e.apiJSON(t, "admin", http.MethodPost, "/api/v1/proxy-hosts", map[string]any{"domains": "big.api.test", "forward_host": "10.0.0.5", "forward_port": 80, "notes": strings.Repeat("x", apiProxyHostMaxBody)})
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Errorf("oversized body: %d", rec.Code)
+	}
+}
+
 // With no defaults the API creates exactly the host it did before.
 func TestAPICreateUnchangedWithoutDefaults(t *testing.T) {
 	e := newSecEnv(t)
