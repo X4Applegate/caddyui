@@ -173,3 +173,24 @@ func TestSettingsPagesSaveOnlyTheirOwnKeys(t *testing.T) {
 		}
 	}
 }
+
+// T-1122: trust_x_real_ip is a checkbox, so a save from any other page would
+// post it absent and reset it to "0" unless the security page owns the key.
+func TestTrustXRealIPSurvivesOtherPageSaves(t *testing.T) {
+	s, _ := newPreflightTestServer(t)
+	rec := postSettingsPage(t, s, url.Values{"settings_section": {"security"}, "trust_x_real_ip": {"1"}})
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("security save → %d", rec.Code)
+	}
+	if got := setting(t, s, settingTrustXRealIP); got != "1" {
+		t.Fatalf("security save: trust_x_real_ip = %q, want 1", got)
+	}
+	postSettingsPage(t, s, url.Values{"settings_section": {"general"}, "site_title": {"X"}, "timezone": {"UTC"}, "auto_sync_hours": {"6"}})
+	if got := setting(t, s, settingTrustXRealIP); got != "1" {
+		t.Fatalf("general save reset trust_x_real_ip to %q", got)
+	}
+	postSettingsPage(t, s, url.Values{"settings_section": {"security"}})
+	if got := setting(t, s, settingTrustXRealIP); got != "0" {
+		t.Fatalf("security save without the box: trust_x_real_ip = %q, want 0", got)
+	}
+}

@@ -898,6 +898,19 @@
         placeholder="103.21.244.0/22&#10;103.22.200.0/22&#10;10.0.0.0/8"
         class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition">{{.TrustedProxies}}</textarea>
     </div>
+    {{/* T-1119: X-Real-IP is ignored unless the admin opts in. */}}
+    <div class="py-4 border-b border-ink-100">
+      <div class="flex items-start justify-between gap-4">
+        <div>
+          <label class="block text-sm font-medium text-ink-900 mb-0.5">{{t $ "settings.security.trust_x_real_ip.label"}}</label>
+          <p class="text-xs text-ink-500">{{t $ "settings.security.trust_x_real_ip.help"}}</p>
+        </div>
+        <label class="relative inline-flex items-center cursor-pointer shrink-0 mt-0.5">
+          <input type="checkbox" name="trust_x_real_ip" value="1" {{if eq .TrustXRealIP "1"}}checked{{end}} class="sr-only peer">
+          <div class="w-10 h-5 bg-ink-200 rounded-full peer peer-checked:bg-brand-600 peer-focus:ring-2 peer-focus:ring-brand-500/30 transition-all after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-5"></div>
+        </label>
+      </div>
+    </div>
     <div class="py-4 border-b border-ink-100">
       <label class="block text-sm font-medium text-ink-900 mb-1.5">{{t $ "settings.security.client_headers.label"}}</label>
       <p class="text-xs text-ink-500 mb-2">{{t $ "settings.security.client_headers.help"}}</p>

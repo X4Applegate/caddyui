@@ -2265,9 +2265,10 @@ func (s *Server) peerIsTrustedProxy(peerIP net.IP) bool {
 // trusts forwarding headers unconditionally for activity-log display — this
 // only honours X-Real-IP / X-Forwarded-For when the immediate peer is a trusted
 // proxy, so a directly connected attacker cannot rotate a forged header to
-// reset the lockout counter. When trusted, X-Real-IP (a single proxy-set value)
-// wins; otherwise the right-most X-Forwarded-For entry is used, since that is
-// the hop appended by the closest trusted proxy and is not client-spoofable.
+// reset the lockout counter. When trusted, the right-most X-Forwarded-For entry
+// is used, since that is the hop appended by the closest trusted proxy and is
+// not client-spoofable. X-Real-IP wins only when the admin enabled
+// trust_x_real_ip (T-1119).
 func (s *Server) rateLimitClientIP(r *http.Request) string {
 	ip, _ := s.resolvedClientIP(r)
 	return ip
@@ -2287,8 +2288,15 @@ func (s *Server) rateLimitClientIP(r *http.Request) string {
 func (s *Server) resolvedClientIP(r *http.Request) (ip string, viaTrustedProxy bool) {
 	peer := peerHost(r)
 	if s.peerIsTrustedProxy(net.ParseIP(peer)) {
-		if v := strings.TrimSpace(r.Header.Get("X-Real-Ip")); v != "" {
-			return v, true
+		// T-1119: X-Real-IP is believed only when the admin opts in. Caddy
+		// passes a client-sent X-Real-IP through untouched unless the CaddyUI
+		// site's route overwrites it, so by default a visitor could pick the
+		// address the admin allowlist and login limiter judge. The right-most
+		// X-Forwarded-For entry is always appended (or set) by Caddy itself.
+		if s.trustXRealIP() {
+			if v := strings.TrimSpace(r.Header.Get("X-Real-Ip")); v != "" {
+				return v, true
+			}
 		}
 		if v := r.Header.Get("X-Forwarded-For"); v != "" {
 			parts := strings.Split(v, ",")
@@ -4866,6 +4874,17 @@ const settingAutoSyncHours = "auto_sync_hours"
 // injects trusted_proxies into the Caddy HTTP server config so that the real
 // client IP is extracted from X-Forwarded-For.
 const settingTrustedProxies = "trusted_proxies"
+
+// settingTrustXRealIP ("1"/"0", default off) lets a trusted proxy's X-Real-IP
+// header decide CaddyUI's own client IP. Only safe when the proxy route in
+// front of CaddyUI always overwrites X-Real-IP. T-1119.
+const settingTrustXRealIP = "trust_x_real_ip"
+
+// trustXRealIP reports whether the admin opted in to settingTrustXRealIP.
+func (s *Server) trustXRealIP() bool {
+	v, _ := models.GetSetting(s.DB, settingTrustXRealIP)
+	return strings.TrimSpace(v) == "1"
+}
 
 // settingSiteTitle is the custom display name shown in the browser tab title
 // and the sidebar logo area. Falls back to "CaddyUI" when empty.

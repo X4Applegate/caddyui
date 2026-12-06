@@ -363,6 +363,8 @@
   "settings.security.policy.description": "Authentication requirements applied to all users.",
   "settings.security.trusted_proxies.label": "Trusted proxy IPs/CIDRs",
   "settings.security.trusted_proxies.help": "One per line or comma-separated. Used to extract real client IPs from X-Forwarded-For headers (e.g. Cloudflare, load balancers). IP allowlists and blocklists then check that real address. Only list proxies you control: anything listed here can claim any client address.",
+  "settings.security.trust_x_real_ip.label": "Trust X-Real-IP from trusted proxies",
+  "settings.security.trust_x_real_ip.help": "Off by default. CaddyUI then takes your address from the right-most X-Forwarded-For entry, which Caddy sets itself. Turn this on only if the route in front of CaddyUI always overwrites X-Real-IP (header_up X-Real-IP {remote_host}); otherwise a visitor can send any X-Real-IP and dodge the admin IP allowlist and the login limit.",
   "settings.security.client_headers.label": "Client IP headers",
   "settings.security.client_headers.help": "Checked in order after the direct peer matches Trusted proxy IPs/CIDRs. Caddy defaults to X-Forwarded-For; Cloudflare users can put CF-Connecting-IP first. When X-Forwarded-For is read, Caddy takes its rightmost address that is not a trusted proxy (the one your proxy added), so list every proxy in front of Caddy under Trusted proxy IPs/CIDRs.",
   "settings.security.certificate_roots.label": "Extra certificate directories",
