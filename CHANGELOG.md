@@ -7,6 +7,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+## [2.69.9] - 2026-12-05 - Non-admin per-request memory: response header and HTTP/2 window
+
+Security release. **`applegater/caddyui-caddy` is rebuilt**: the `caddyui_guarded` transport module (`caddymodules/guardedtransport`) changed, and its HTTP/2 limit below only takes effect with the 2.69.9 Caddy image. Update both images.
+
 ### Security
 
 - **A non-admin account's upstream can no longer make each request hold about 10 MB of Caddy's memory with a large response header, or 4 MB over HTTP/2.** Two per-request costs set by Go rather than by any limit above:
