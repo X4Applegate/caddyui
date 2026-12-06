@@ -161,7 +161,11 @@ echo "=== 4. outside a git checkout: revision unknown, NOT an error ==="
 # "revision unknown", and silence here would read as a clean tree.
 BARE="$WORK/not-a-repo"; mkdir -p "$BARE"
 write_dockerfile "$BARE/Dockerfile.caddy"
-J="$(run "$BARE/Dockerfile.caddy" "$FX")"
+# GIT_CEILING_DIRECTORIES stops git's upward search at $WORK. Without it,
+# a TMPDIR that itself sits inside a checkout (an agent workspace, a CI
+# runner that puts tmp under the repo) makes "not-a-repo" resolve to that
+# outer repo and this case reports clean/dirty instead of no-git (T-1113).
+J="$(GIT_CEILING_DIRECTORIES="$WORK" run "$BARE/Dockerfile.caddy" "$FX")"
 check "input_state=no-git" "no-git" "$(j .input_state "$J")"
 check "input_rev is empty, not a fake SHA" "" "$(j .input_rev "$J")"
 # rc is NOT asserted to be 0 here. An offline fixture cannot answer the
