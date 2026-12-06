@@ -7,6 +7,20 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+### Added
+
+- **Single sign-on accounts are linked to the provider's identity, not just an email address.** The first successful SSO sign-in links the account to the provider's issuer and subject (`sub`), and from then on the account signs in only as that identity. A person whose email changes at the provider still gets into their own account. Another identity that presents a linked account's email is refused (`login_fail_sso` in the Activity Log), even when the provider says the email is verified. Existing accounts start unlinked and are linked on their next SSO sign-in. For an account with TOTP, the link is made only after the code is accepted. **Users → Edit** shows the link (issuer, subject and, for Microsoft Entra ID, the object and tenant IDs), and an administrator can unlink it. Unlinks are recorded in the Activity Log. (#158)
+- **Configurable SSO email-verification policy, strict by default.** Under **Settings → Security → Single sign-on → Email verification policy**: (#158)
+  - **Require `email_verified: true`** is the default and does exactly what earlier releases did.
+  - **Treat a named claim as verification**: the administrator names a claim and the value it must have, instead of `email_verified`. A JSON string matches when it equals the value. A JSON boolean matches only `true` or `false`, so `true` accepts `true` and `"true"`. Numbers, arrays, objects, `null` and a missing claim never match.
+  - **Trust this provider's email for existing accounts only** is for providers such as Microsoft Entra ID that never send `email_verified`. An existing, unlinked account can be signed in to without it, and is linked on that sign-in. Creating an account still needs `email_verified: true`. The page warns that this lets anyone who can set an account's email at the provider sign in as that account, administrators included, unless it is already linked. Use it only where users cannot choose their own email address. The Entra guidance says to source the `email` claim from `user.mail`, and that `xms_edov` alone does not prove mailbox ownership.
+
+  Every policy change is written to the Activity Log with the old and new policy (`sso_policy_update`). Every OIDC sign-in log line now ends with the policy in effect.
+
+### Changed
+
+- The verified-email text on **Settings → Security** and in the README now names the policies that Microsoft Entra ID can use. The stale Chinese translation of that text was removed, so English is shown until it is translated again. (#158)
+
 ## [2.69.12] - 2026-12-06 - Health checks skip the per-account in-flight limit
 
 Bug-fix release. **`applegater/caddyui-caddy` is rebuilt** (the `caddyui_guarded` module in `caddymodules/` changed). Update **the Caddy image first, then CaddyUI**. The Go module set and the Caddy module list are identical to 2.69.11. Rollback: `applegater/caddyui:v2.69.11` + `applegater/caddyui-caddy:v2.69.11`.

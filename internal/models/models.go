@@ -6,7 +6,9 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -44,7 +46,23 @@ type User struct {
 	// later used with SSO shows as both.
 	SSOLastLogin sql.NullTime
 	SSOIssuer    string // issuer URL of the provider last used, e.g. https://accounts.google.com
+
+	// Issue #158: the identity-provider identity this account is linked to.
+	// SSOLinkKey is SSOLinkKey(issuer, subject) and is what sign-in matches
+	// on; the readable fields are for the Users page only. All empty when
+	// the account is not linked.
+	SSOLinkKey     string
+	SSOLinkIssuer  string
+	SSOLinkSubject string
+	SSOLinkOID     string // Microsoft Entra ID object ID, when the token carried one
+	SSOLinkTID     string // Microsoft Entra ID tenant ID, when the token carried one
+	SSOLinkedAt    sql.NullTime
 }
+
+// SSOLinked reports whether this account is linked to an identity at an
+// identity provider. A linked account signs in through SSO only as that
+// identity. Issue #158.
+func (u User) SSOLinked() bool { return u.SSOLinkKey != "" }
 
 // UsesSSO reports whether this account has ever signed in through SSO.
 func (u User) UsesSSO() bool { return u.SSOLastLogin.Valid }
@@ -1294,14 +1312,17 @@ const userCols = `id, email, password_hash, COALESCE(name,''), is_admin,
     COALESCE(role, CASE WHEN is_admin=1 THEN 'admin' ELSE 'view' END), created_at,
     COALESCE(totp_secret,''), COALESCE(totp_enabled,0), COALESCE(totp_backup_codes,''),
     COALESCE(color_theme,''), COALESCE(locale,''),
-    sso_last_login, COALESCE(sso_issuer,'')`
+    sso_last_login, COALESCE(sso_issuer,''),
+    COALESCE(sso_link_key,''), COALESCE(sso_link_issuer,''), COALESCE(sso_link_subject,''),
+    COALESCE(sso_link_oid,''), COALESCE(sso_link_tid,''), sso_linked_at`
 
 func scanUser(s interface {
 	Scan(dest ...any) error
 }) (*User, error) {
 	u := &User{}
 	var isAdmin, totpEnabled int
-	if err := s.Scan(&u.ID, &u.Email, &u.PasswordHash, &u.Name, &isAdmin, &u.Role, &u.CreatedAt, &u.TOTPSecret, &totpEnabled, &u.BackupCodes, &u.ColorTheme, &u.Locale, &u.SSOLastLogin, &u.SSOIssuer); err != nil {
+	if err := s.Scan(&u.ID, &u.Email, &u.PasswordHash, &u.Name, &isAdmin, &u.Role, &u.CreatedAt, &u.TOTPSecret, &totpEnabled, &u.BackupCodes, &u.ColorTheme, &u.Locale, &u.SSOLastLogin, &u.SSOIssuer,
+		&u.SSOLinkKey, &u.SSOLinkIssuer, &u.SSOLinkSubject, &u.SSOLinkOID, &u.SSOLinkTID, &u.SSOLinkedAt); err != nil {
 		return nil, err
 	}
 	u.IsAdmin = isAdmin == 1
@@ -1328,6 +1349,91 @@ func UpdateUserLocale(db *sql.DB, userID int64, locale string) error {
 func RecordSSOLogin(db *sql.DB, userID int64, issuer string) error {
 	_, err := db.Exec(`UPDATE users SET sso_last_login = ?, sso_issuer = ? WHERE id = ?`,
 		time.Now().UTC(), issuer, userID)
+	return err
+}
+
+// SSOLinkKey is the lookup key for one identity at one identity provider:
+// the lowercase hex SHA-256 of a versioned, JSON-encoded [issuer, subject]
+// pair. JSON encoding makes the pair unambiguous (no separator an issuer or
+// subject could contain), and both values are hashed byte-for-byte, so the
+// comparison is exact and case-sensitive on every database backend. An
+// empty issuer or subject has no key: such an identity can never be linked.
+// Issue #158.
+func SSOLinkKey(issuer, subject string) string {
+	if issuer == "" || subject == "" {
+		return ""
+	}
+	pair, _ := json.Marshal([2]string{issuer, subject})
+	sum := sha256.Sum256(append([]byte("caddyui-sso-link-v1\x00"), pair...))
+	return hex.EncodeToString(sum[:])
+}
+
+// SSOIdentity is the identity an ID token asserted, as recorded on a link.
+type SSOIdentity struct {
+	Issuer  string
+	Subject string
+	OID     string
+	TID     string
+}
+
+// ErrSSOLinkConflict means the link was not made because the account is
+// already linked to a different identity, or the identity is already linked
+// to a different account.
+var ErrSSOLinkConflict = errors.New("sso link conflict")
+
+// GetUserBySSOLink returns the account linked to this identity key, or
+// sql.ErrNoRows. An empty key never matches: it would otherwise find no row
+// only by accident of how NULL compares.
+func GetUserBySSOLink(db *sql.DB, key string) (*User, error) {
+	if key == "" {
+		return nil, sql.ErrNoRows
+	}
+	return scanUser(db.QueryRow(`SELECT `+userCols+` FROM users WHERE sso_link_key = ?`, key))
+}
+
+// LinkUserSSO links an unlinked account to id. It only ever fills an empty
+// link: an account linked to another identity is left alone and
+// ErrSSOLinkConflict returned, as it is when the identity is already linked
+// to another account (the unique index refuses the write). Linking the same
+// identity to the same account again is a no-op success, so two concurrent
+// first sign-ins by one person do not fail each other.
+func LinkUserSSO(db *sql.DB, userID int64, id SSOIdentity) error {
+	key := SSOLinkKey(id.Issuer, id.Subject)
+	if key == "" {
+		return fmt.Errorf("%w: no issuer or subject to link", ErrSSOLinkConflict)
+	}
+	res, err := db.Exec(`UPDATE users SET sso_link_key = ?, sso_link_issuer = ?, sso_link_subject = ?,
+		sso_link_oid = ?, sso_link_tid = ?, sso_linked_at = ?
+		WHERE id = ? AND (sso_link_key IS NULL OR sso_link_key = '')`,
+		key, id.Issuer, id.Subject, id.OID, id.TID, time.Now().UTC(), userID)
+	if err != nil {
+		// The only constraint this UPDATE can break is the unique link key:
+		// the identity is linked to another account.
+		if existing, lerr := GetUserBySSOLink(db, key); lerr == nil && existing.ID != userID {
+			return fmt.Errorf("%w: identity already linked to another account", ErrSSOLinkConflict)
+		}
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 1 {
+		return nil
+	}
+	u, err := GetUserByID(db, userID)
+	if err != nil {
+		return err
+	}
+	if u.SSOLinkKey == key {
+		return nil
+	}
+	return fmt.Errorf("%w: account already linked to another identity", ErrSSOLinkConflict)
+}
+
+// UnlinkUserSSO removes an account's identity-provider link, so its next
+// SSO sign-in is matched by email again under the verification policy in
+// effect, and linked to whichever identity that is. Administrator action
+// only. Issue #158.
+func UnlinkUserSSO(db *sql.DB, userID int64) error {
+	_, err := db.Exec(`UPDATE users SET sso_link_key = NULL, sso_link_issuer = '', sso_link_subject = '',
+		sso_link_oid = '', sso_link_tid = '', sso_linked_at = NULL WHERE id = ?`, userID)
 	return err
 }
 

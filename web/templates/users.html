@@ -108,6 +108,11 @@
                 <span class="w-1.5 h-1.5 rounded-full bg-brand-500"></span>{{ssoLabel .SSOIssuer}}
               </span>
             {{end}}
+            {{/* Issue #158: linked to one identity at the provider. */}}
+            {{if .SSOLinked}}
+              <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-brand-50 text-brand-700"
+                    data-sso-linked title="{{t $ "page.users.sso_linked_title"}}">{{t $ "page.users.sso_linked_badge"}}</span>
+            {{end}}
             {{if .CanPasswordLogin}}
               <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-ink-100 text-ink-600" title="Can sign in with an email and password">{{t $ "js.proxy_host_form.password"}}</span>
             {{else if .UsesSSO}}
