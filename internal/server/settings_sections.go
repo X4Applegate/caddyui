@@ -166,6 +166,9 @@ var settingsKeySection = map[string]string{
 	settingRecaptchaSiteKey:   "security",
 	settingRecaptchaSecretKey: "security",
 	settingRecaptchaMinScore:  "security",
+	// T-1127: both were written by postSettings with no owner page.
+	settingTOTPPolicyDismissed:  "security",
+	settingCertificateReadRoots: "security",
 
 	settingAnalyticsEnabled:        "analytics",
 	settingAnalyticsIngestTarget:   "analytics",
