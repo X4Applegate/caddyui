@@ -153,37 +153,6 @@ jobs:
           ref: ${{ inputs.version || github.ref }}
           fetch-depth: 0
 
-      # NO RELEASE WHILE MAIN HAS OPEN CODE-SCANNING ALERTS (T-1098).
-      # The PR CodeQL check only compares a PR against its base, so alerts
-      # already on main never fail anything; 25 piled up before v2.69.3's
-      # follow-up (#230). Every job below `needs: plan`, so failing here means
-      # nothing is built or tagged. Runs on every tag push and every dispatch
-      # with push=on; a build-only dispatch publishes nothing and skips it.
-      # Escape hatch, with reason and expiry: scripts/code-scanning-acks.txt.
-      # Fails closed if the API cannot be read.
-      #
-      # The gate first waits (up to 20 minutes) for CodeQL to finish analysing
-      # THIS commit on main in both languages, because at tag time the newest
-      # finished analysis is usually of the previous commit.
-      #
-      # The script and the ack file are taken from origin/main (fetch-depth: 0
-      # above), NOT from the ref being released: a dispatch with version=<a
-      # tag older than the gate> would otherwise exit 127 because that tag has
-      # no scripts/code-scanning-gate.sh.
-      - name: Refuse to release while main has open code-scanning alerts
-        if: github.event_name == 'push' || inputs.push
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          sha="$(git rev-parse HEAD^{commit})"
-          gate_dir="$RUNNER_TEMP/code-scanning-gate"
-          mkdir -p "$gate_dir"
-          git show origin/main:scripts/code-scanning-gate.sh > "$gate_dir/code-scanning-gate.sh"
-          git show origin/main:scripts/code-scanning-acks.txt > "$gate_dir/code-scanning-acks.txt"
-          bash "$gate_dir/code-scanning-gate.sh" --ref refs/heads/main --sha "$sha"
-
       - name: Work out version, tags and whether to push
         id: p
         env:
@@ -472,6 +441,49 @@ jobs:
 
           echo "version=$version kind=$kind push=$push caddy=$caddy caddy_changed=$caddy_changed"
           echo "caddy_reason=$caddy_reason"
+
+
+      # NO RELEASE WHILE MAIN HAS OPEN CODE-SCANNING ALERTS (T-1098).
+      # The PR CodeQL check only compares a PR against its base, so alerts
+      # already on main never fail anything; 25 piled up before v2.69.3's
+      # follow-up (#230). Every job below `needs: plan`, so failing here means
+      # nothing is built or tagged. Runs on every tag push and every dispatch
+      # with push=on; a build-only dispatch publishes nothing and skips it.
+      # Escape hatch, with reason and expiry: scripts/code-scanning-acks.txt.
+      # Fails closed if the API cannot be read.
+      #
+      # It runs AFTER step `p` and gates steps.p.outputs.ref - the exact ref
+      # every build job checks out (refs/tags/<version> on a release) - NOT
+      # this job's HEAD. The checkout above is unqualified, and
+      # actions/checkout prefers a BRANCH over a tag of the same name, so on a
+      # dispatch with version=vX.Y.Z while a branch vX.Y.Z exists, HEAD is the
+      # branch's commit while the build uses the tag (T-1128). Failing here
+      # still builds nothing: every build job `needs: plan`.
+      # Guarded by scripts/test-release-gate-built-sha.sh.
+      #
+      # The gate first waits (up to 20 minutes) for CodeQL to finish analysing
+      # THIS commit on main in both languages, because at tag time the newest
+      # finished analysis is usually of the previous commit.
+      #
+      # The script and the ack file are taken from origin/main (fetch-depth: 0
+      # above), NOT from the ref being released: a dispatch with version=<a
+      # tag older than the gate> would otherwise exit 127 because that tag has
+      # no scripts/code-scanning-gate.sh.
+      - name: Refuse to release while main has open code-scanning alerts
+        if: github.event_name == 'push' || inputs.push
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ steps.p.outputs.ref }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha="$(git rev-parse -q --verify "${REF:?plan step produced no ref}^{commit}")" \
+            || { echo "::error::cannot resolve ${REF} to a commit"; exit 1; }
+          gate_dir="$RUNNER_TEMP/code-scanning-gate"
+          mkdir -p "$gate_dir"
+          git show origin/main:scripts/code-scanning-gate.sh > "$gate_dir/code-scanning-gate.sh"
+          git show origin/main:scripts/code-scanning-acks.txt > "$gate_dir/code-scanning-acks.txt"
+          bash "$gate_dir/code-scanning-gate.sh" --ref refs/heads/main --sha "$sha"
 
   caddyui:
     name: applegater/caddyui
