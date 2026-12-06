@@ -3,6 +3,7 @@
 package server
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -56,16 +57,29 @@ func (s *Server) previewProxyHostValidate(serverID int64, p *models.ProxyHost) s
 	if !ok {
 		return ""
 	}
+	row := *p
 	replaced := false
 	for i := range proxies {
 		if p.ID != 0 && proxies[i].ID == p.ID {
-			proxies[i] = *p
+			row.OwnerID = previewOwner(row.OwnerID, proxies[i].OwnerID)
+			// T-1095: an edited row keeps its creation time, which orders
+			// it among the account's rows (planTenantRateBudget), as the
+			// sync after the save does; the form's row has none.
+			if row.CreatedAt.IsZero() {
+				row.CreatedAt = proxies[i].CreatedAt
+			}
+			proxies[i] = row
 			replaced = true
 			break
 		}
 	}
 	if !replaced {
-		proxies = append(proxies, *p)
+		if !row.OwnerID.Valid && row.ID != 0 {
+			if cur, err := models.GetProxyHost(s.DB, row.ID); err == nil && cur != nil {
+				row.OwnerID = cur.OwnerID
+			}
+		}
+		proxies = append(proxies, row)
 	}
 	return friendlyCaddyRejection(s.validateProposedConfig(serverID, proxies, redirs, raws, certs), certs)
 }
@@ -76,18 +90,64 @@ func (s *Server) previewRedirectValidate(serverID int64, rh *models.RedirectionH
 	if !ok {
 		return ""
 	}
+	row := *rh
 	replaced := false
 	for i := range redirs {
 		if rh.ID != 0 && redirs[i].ID == rh.ID {
-			redirs[i] = *rh
+			row.OwnerID = previewOwner(row.OwnerID, redirs[i].OwnerID)
+			if row.CreatedAt.IsZero() { // T-1095: see previewProxyHostValidate
+				row.CreatedAt = redirs[i].CreatedAt
+			}
+			redirs[i] = row
 			replaced = true
 			break
 		}
 	}
 	if !replaced {
-		redirs = append(redirs, *rh)
+		if !row.OwnerID.Valid && row.ID != 0 {
+			if cur, err := models.GetRedirectionHost(s.DB, row.ID); err == nil && cur != nil {
+				row.OwnerID = cur.OwnerID
+			}
+		}
+		redirs = append(redirs, row)
 	}
 	return friendlyCaddyRejection(s.validateProposedConfig(serverID, proxies, redirs, raws, certs), certs)
+}
+
+// previewOwner (T-1079 review H1) is the owner a previewed row is built
+// with. A form or API row carries no owner: ownership is not a field a
+// non-admin submits, and an administrator's new owner_id is written after
+// the save. A row without an owner is built as an administrator's is, on
+// the plain transport and without the sync-time non-admin checks, and an
+// accepted preview is live (T-0965). So a submitted row without an owner
+// takes the stored row's. The caller sets the owner when it knows better:
+// a new row's, or the owner an administrator assigns. An administrator
+// making a non-admin's row global therefore previews it as the stored
+// owner's (stricter, never looser); the save's sync builds it as global.
+func previewOwner(submitted, stored sql.NullInt64) sql.NullInt64 {
+	if submitted.Valid {
+		return submitted
+	}
+	return stored
+}
+
+// formOwnerChoice is the owner an administrator assigns in a form's
+// owner_id field: ok is false when the field is absent, blank or invalid
+// (ownership unchanged), and for a non-admin, whose owner_id is ignored.
+// "0" is global (no owner).
+func formOwnerChoice(r *http.Request, isAdmin bool) (owner sql.NullInt64, ok bool) {
+	if !isAdmin {
+		return sql.NullInt64{}, false
+	}
+	v := strings.TrimSpace(r.FormValue("owner_id"))
+	if v == "" {
+		return sql.NullInt64{}, false
+	}
+	parsed, err := strconv.ParseInt(v, 10, 64)
+	if err != nil || parsed < 0 {
+		return sql.NullInt64{}, false
+	}
+	return sql.NullInt64{Int64: parsed, Valid: parsed != 0}, true
 }
 
 // previewCertificateValidate is the same for a certificate: a file-path

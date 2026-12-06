@@ -56,6 +56,31 @@ var neutralisedPlaceholderRe = regexp.MustCompile(`(?i)\{(\s*)(env|file)(\s*)\.`
 
 func containsDangerousPlaceholder(s string) bool { return dangerousPlaceholderRe.MatchString(s) }
 
+// T-1045: {http.request.body} and {http.request.body_base64} copy the whole
+// request body into Caddy's memory, with no limit unless a request_body
+// max_size handler ran first (Caddy v2.11.9 modules/caddyhttp/replacer.go,
+// readRequestBodyForPlaceholder), and a route's matchers run before any of
+// its handlers. log_append's {http.response.body} and
+// {http.response.body_base64} buffer the whole response the same way
+// (logging/logappend.go). In a non-admin's route, any request to the
+// account's host could make the shared Caddy hold as much memory as the
+// client sends, so they are admin-only wherever Caddy could expand them:
+// any string or key of the route, and ph() in an expression. The match is
+// loose (any case, spaces, any name that starts so): a spelling Caddy does
+// not expand is refused too, which costs nothing.
+var bodyPlaceholderRe = regexp.MustCompile(`(?i)\{\s*http\.(?:request|response)\.body`)
+
+// tenantBodyPlaceholderReason names log_append's response-body value
+// without braces: it is not a placeholder Caddy's replacer knows (T-1090's
+// placeholder test scans string literals).
+const tenantBodyPlaceholderReason = "the {http.request.body} and {http.request.body_base64} placeholders, and log_append's http.response.body values, copy a whole request or response body into the Caddy server's memory and are admin-only"
+
+func containsBodyPlaceholder(s string) bool { return bodyPlaceholderRe.MatchString(s) }
+
+// bodyPlaceholderName reports whether a placeholder name (as in ph()) is
+// one of the body placeholders.
+func bodyPlaceholderName(name string) bool { return containsBodyPlaceholder("{" + name) }
+
 // forbiddenTenantHandlers are Caddy handlers a non-admin may never use, with
 // why: they read files from the Caddy container (file_server, templates), run
 // an ACME CA (acme_server), or serve data about the whole server (metrics).
@@ -66,6 +91,12 @@ var forbiddenTenantHandlers = map[string]string{
 	// metrics serves the Prometheus metrics of the whole Caddy process:
 	// every site's request counts and every upstream's address.
 	"metrics": "serves the metrics of every site on the Caddy server",
+	// T-1091: intercept reads a response one of its handle_response
+	// entries matches into memory, whole, with no limit (Caddy v2.11.9
+	// intercept.go ServeHTTP), and a non-admin's own upstream chooses the
+	// response: one 700 MiB response got Caddy killed in a 1 GiB scope.
+	// reverse_proxy's own handle_response streams and stays allowed.
+	"intercept": "keeps whole responses in the Caddy server's memory with no size limit",
 }
 
 // obscureIPHostRe matches host spellings that some resolvers read as an IPv4
@@ -231,6 +262,10 @@ func (s *Server) tenantRouteViolationG(g *tenantGuard, route any) string {
 					reason = "{env.…}, {file.…} and {$…} placeholders read the Caddy server's environment and files and are admin-only"
 					return
 				}
+				if containsBodyPlaceholder(k) { // T-1045
+					reason = tenantBodyPlaceholderReason
+					return
+				}
 				walk(child)
 			}
 		case []any:
@@ -244,6 +279,8 @@ func (s *Server) tenantRouteViolationG(g *tenantGuard, route any) string {
 		case string:
 			if containsDangerousPlaceholder(t) {
 				reason = "{env.…}, {file.…} and {$…} placeholders read the Caddy server's environment and files and are admin-only"
+			} else if containsBodyPlaceholder(t) { // T-1045
+				reason = tenantBodyPlaceholderReason
 			}
 		}
 	}
@@ -265,6 +302,10 @@ func (s *Server) tenantRouteViolationG(g *tenantGuard, route any) string {
 func reverseProxyViolation(h map[string]any, g *tenantGuard) string {
 	if _, ok := h["dynamic_upstreams"]; ok {
 		return "dynamic upstreams are admin-only"
+	}
+	// T-1091: how much of a body Caddy may hold in memory.
+	if why := reverseProxyBufferProblem(h); why != "" {
+		return why
 	}
 	check := dialCheck(g)
 	checkHost := hostHeaderCheck(g)
@@ -894,6 +935,9 @@ func (s *Server) sanitizeTenantRoute(g *tenantGuard, ref tenantRowRef, route any
 	out, ok, state, judged := s.sanitizeTenantRouteState(g, ref.owner, ref.what, route)
 	if judged && g.notes {
 		s.noteTenantRouteState(ref, state)
+	}
+	if judged && ok {
+		g.recordOutput(ref.kind, ref.id, out) // T-1079 review M1
 	}
 	return out, ok
 }
@@ -2031,7 +2075,7 @@ func (s *Server) validateRedirectionForUser(cu *models.User, rh *models.Redirect
 		return fmt.Sprintf("%s: \"%s\" is not an IP address or CIDR range Caddy accepts.", labels, values)
 	}
 	if isAdminUser(cu) {
-		return ""
+		return adminDomainListProblem(rh.DomainList()) // T-1061
 	}
 	if msg := s.certificateRefusal(cu, rh.CertificateID); msg != "" {
 		return msg
@@ -2058,10 +2102,18 @@ func (s *Server) validateRedirectionForUser(cu *models.User, rh *models.Redirect
 
 // validateRawRouteForUser is the save-time check for an Advanced route. For a
 // non-admin it covers the Caddyfile text (env/file placeholders, file imports)
-// and every route in the JSON that will be pushed to Caddy.
+// and every route in the JSON that will be pushed to Caddy. For every
+// account it holds the route's local_address values to Caddy's rule
+// (rawRouteLocalAddrProblem, T-1081).
 func (s *Server) validateRawRouteForUser(cu *models.User, rr *models.RawRoute) string {
-	if isAdminUser(cu) || rr == nil {
+	if rr == nil {
 		return ""
+	}
+	if isAdminUser(cu) {
+		if msg := adminRawRouteHostProblem(rr.JSONData); msg != "" { // T-1061
+			return msg
+		}
+		return rawRouteLocalAddrProblem(rr, false) // T-1081
 	}
 	if msg := s.certificateRefusal(cu, rr.CertificateID); msg != "" {
 		return msg
@@ -2092,7 +2144,7 @@ func (s *Server) validateRawRouteForUser(cu *models.User, rr *models.RawRoute) s
 			return msg
 		}
 	}
-	return ""
+	return rawRouteLocalAddrProblem(rr, true)
 }
 
 // certificateRefusal returns an error message when a NON-admin references a

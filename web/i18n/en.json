@@ -364,7 +364,7 @@
   "settings.security.trusted_proxies.label": "Trusted proxy IPs/CIDRs",
   "settings.security.trusted_proxies.help": "One per line or comma-separated. Used to extract real client IPs from X-Forwarded-For headers (e.g. Cloudflare, load balancers). IP allowlists and blocklists then check that real address. Only list proxies you control: anything listed here can claim any client address.",
   "settings.security.client_headers.label": "Client IP headers",
-  "settings.security.client_headers.help": "Checked in order after the direct peer matches Trusted proxy IPs/CIDRs. Caddy defaults to X-Forwarded-For; Cloudflare users can put CF-Connecting-IP first.",
+  "settings.security.client_headers.help": "Checked in order after the direct peer matches Trusted proxy IPs/CIDRs. Caddy defaults to X-Forwarded-For; Cloudflare users can put CF-Connecting-IP first. When X-Forwarded-For is read, Caddy takes its rightmost address that is not a trusted proxy (the one your proxy added), so list every proxy in front of Caddy under Trusted proxy IPs/CIDRs.",
   "settings.security.certificate_roots.label": "Extra certificate directories",
   "settings.security.certificate_roots.help": "One absolute path per line. CaddyUI only opens certificate and key files inside these directories — for the expiry column, Inspect, and fleet copy-by-value. Caddy loads certificates itself, so a file outside them still serves normally; it just shows as unreadable here. Add a directory only if your certificates are mounted somewhere unusual.",
   "settings.security.certificate_roots.allowed": "Allowed now:",

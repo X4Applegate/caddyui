@@ -707,7 +707,8 @@ func TestAdvancedConfigReverseProxyHintIsSurfaced(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, m := range []string{"data-advanced-reverse-proxy-hint", "flush_interval -1", "without</em> an upstream address"} {
+	for _, m := range []string{"data-advanced-reverse-proxy-hint", "flush_interval -1", "without</em> an upstream address",
+		"data-advanced-transport-replace-hint", "replaces this host's own transport whole"} { // T-1082 round 2
 		if !strings.Contains(string(body), m) {
 			t.Errorf("proxy_host_form.html missing %q", m)
 		}

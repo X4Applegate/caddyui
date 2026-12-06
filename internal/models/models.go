@@ -1689,6 +1689,37 @@ func DeleteUser(db *sql.DB, id int64) error {
 	return err
 }
 
+// OwnedTables are the tables whose rows have an owner (owner_id: a user id,
+// or NULL for a global, administrator-managed row).
+var OwnedTables = []string{"proxy_hosts", "redirection_hosts", "raw_routes", "certificates"}
+
+// DeleteUserGivingRowsTo deletes the user id and, in the same transaction,
+// makes newOwner the owner of every row it owns (OwnedTables), so none is
+// left with an owner that does not exist (T-1095). updated_at is left as it
+// is: the rows' content does not change. It returns how many rows changed
+// owner.
+func DeleteUserGivingRowsTo(db *sql.DB, id, newOwner int64) (int64, error) {
+	tx, err := db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var moved int64
+	for _, tbl := range OwnedTables {
+		res, err := tx.Exec(`UPDATE `+tbl+` SET owner_id=? WHERE owner_id=?`, newOwner, id)
+		if err != nil {
+			return 0, fmt.Errorf("%s: %w", tbl, err)
+		}
+		if n, err := res.RowsAffected(); err == nil {
+			moved += n
+		}
+	}
+	if _, err := tx.Exec(`DELETE FROM users WHERE id=?`, id); err != nil {
+		return 0, err
+	}
+	return moved, tx.Commit()
+}
+
 func CountAdmins(db *sql.DB) (int, error) {
 	var n int
 	err := db.QueryRow(`SELECT COUNT(*) FROM users WHERE COALESCE(role, CASE WHEN is_admin=1 THEN 'admin' ELSE 'view' END) = 'admin'`).Scan(&n)

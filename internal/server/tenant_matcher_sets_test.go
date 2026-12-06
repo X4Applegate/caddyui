@@ -212,7 +212,8 @@ var (
 
 // TestRequestMatcherSetFieldsMatchCaddySource reads the source of the
 // Caddy version and the http plugins Dockerfile.caddy builds (from the Go
-// module cache; skipped when they are not there) and checks that every
+// module cache: downloaded first with CADDYUI_FETCH_CADDY_SOURCES=1;
+// skipped when they are not there, except in CI, T-1089) and checks that every
 // struct field Caddy loads http.matchers into is in
 // requestMatcherSetFields, at the file and line given, or known to be out
 // of a route's reach — and that every field of the list is still there.
@@ -245,18 +246,27 @@ func TestRequestMatcherSetFieldsMatchCaddySource(t *testing.T) {
 	if len(mods) < 1+len(caddyImageHTTPModules) {
 		t.Errorf("Dockerfile.caddy no longer builds all of %v", caddyImageHTTPModules)
 	}
-	cache := os.Getenv("GOMODCACHE")
+	// T-1089: CADDYUI_CADDY_SOURCE_CACHE reads (and fetches) the sources
+	// from another module cache than the build's, to test this test.
+	cache := os.Getenv("CADDYUI_CADDY_SOURCE_CACHE")
+	if cache == "" {
+		cache = os.Getenv("GOMODCACHE")
+	}
 	if cache == "" {
 		if out, err := exec.Command("go", "env", "GOMODCACHE").Output(); err == nil {
 			cache = strings.TrimSpace(string(out))
 		}
 	}
+	fetch := os.Getenv("CADDYUI_FETCH_CADDY_SOURCES") == "1"
 	var missing []string
 	found := map[string]string{} // "module file Type.Field" -> "json-name line"
 	for _, mod := range append(mods, local...) {
 		dir := mod.dir
 		if dir == "" {
 			dir = filepath.Join(cache, escapeModulePath(mod.path)+"@"+mod.version)
+			if st, err := os.Stat(dir); fetch && (err != nil || !st.IsDir()) {
+				downloadModuleSource(t, cache, mod.path, mod.version)
+			}
 		}
 		if st, err := os.Stat(dir); err != nil || !st.IsDir() {
 			missing = append(missing, mod.path+"@"+mod.version)
@@ -339,8 +349,34 @@ func TestRequestMatcherSetFieldsMatchCaddySource(t *testing.T) {
 		t.Errorf("%s (JSON name, version, line: %s) holds request matcher sets and is not in requestMatcherSetFields: add it there (and a sample to matcherSetSamples), or to unreachableMatcherSetFields if a route cannot reach it", key, got)
 	}
 	if len(missing) > 0 {
-		t.Skipf("SKIPPED in part: not in the Go module cache (%s): %v", cache, missing)
+		caddySourcesMissing(t, cache, missing)
 	}
+}
+
+// downloadModuleSource puts path@version in the module cache with
+// `go mod download` (T-1089: CI runs the test once with
+// CADDYUI_FETCH_CADDY_SOURCES=1 before the test run, so the versions are
+// always the ones Dockerfile.caddy pins). It does not change go.mod.
+func downloadModuleSource(t *testing.T, cache, path, version string) {
+	t.Helper()
+	cmd := exec.Command("go", "mod", "download", path+"@"+version)
+	cmd.Env = append(os.Environ(), "GOMODCACHE="+cache)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("go mod download %s@%s: %v\n%s", path, version, err, out)
+	}
+}
+
+// caddySourcesMissing ends TestRequestMatcherSetFieldsMatchCaddySource when
+// sources are not in the module cache: a skip on a developer's machine, and
+// a failure in CI (CI=true, T-1089), where the workflow downloads them
+// first, so the check of the plugins never quietly stops running.
+func caddySourcesMissing(t testing.TB, cache string, missing []string) {
+	t.Helper()
+	if os.Getenv("CI") == "true" {
+		t.Fatalf("not in the Go module cache (%s): %v. CI must download them before the tests (go test -run '^TestRequestMatcherSetFieldsMatchCaddySource$' ./internal/server with CADDYUI_FETCH_CADDY_SOURCES=1)", cache, missing)
+		return
+	}
+	t.Skipf("SKIPPED in part: not in the Go module cache (%s): %v (set CADDYUI_FETCH_CADDY_SOURCES=1 to download them)", cache, missing)
 }
 
 // escapeModulePath is a module path as the module cache spells it: each

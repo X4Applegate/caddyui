@@ -161,7 +161,7 @@ func TestLocalAddrTenantNameCap(t *testing.T) {
 		t.Fatalf("tenant lookups = %d, want %d", n, localAddrOwnerNames)
 	}
 	last := fmt.Sprintf("t%d.src.test", localAddrOwnerNames+2)
-	if err := g.localAddrs().lookupErr(caddy.LocalAddrName{Host: last, IPNet: "ip"}); !errors.Is(err, errLocalAddrOwnerCap) {
+	if err := g.localAddrs().lookupErr(caddy.LocalAddrName{Host: last, IPNet: "ip"}, alice); !errors.Is(err, errLocalAddrOwnerCap) {
 		t.Fatalf("name over the owner's cap: %v, want the cap error", err)
 	}
 	if !strings.Contains(out, `"local_address":"t0.src.test"`) {

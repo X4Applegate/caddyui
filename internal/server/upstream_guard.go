@@ -196,11 +196,16 @@ func adminHostFromURL(adminURL string) string {
 // override) at a blocked internal address. Admins are unrestricted.
 func (s *Server) validateProxyUpstreamsForUser(cu *models.User, p *models.ProxyHost) string {
 	if cu != nil && cu.Role == models.RoleAdmin {
-		return ""
+		// T-1061: a name Caddy's host matcher refuses (admin_host_names.go).
+		return adminDomainListProblem(p.DomainList())
 	}
 	// T-1088 round 2: the per-host rate limit's size, with its own message
 	// (the route check below would refuse it as a zone).
 	if msg := tenantPerHostRateLimitProblem(p); msg != "" {
+		return msg
+	}
+	// T-1091: request and response buffering, with its own message too.
+	if msg := tenantProxyBufferProblem(p); msg != "" {
 		return msg
 	}
 	if msg := s.certificateRefusal(cu, p.CertificateID); msg != "" { // v2.57.1
@@ -233,7 +238,9 @@ func (s *Server) validateProxyUpstreamsForUser(cu *models.User, p *models.ProxyH
 	// fields that become upstreams or handlers indirectly — additional upstream
 	// rules, forward-proxy and forward-auth URLs, custom headers, advanced
 	// config — are held to the same rules.
-	if msg := s.validateTenantRouteG(g, caddy.BuildProxyRoute(*p, nil)); msg != "" {
+	// (Built with the buffers as a non-admin's host is deployed: "Buffer
+	// full response" with no size is deployed with 1 MiB, not refused.)
+	if msg := s.validateTenantRouteG(g, caddy.BuildProxyRoute(clampTenantProxyBuffers(*p), nil)); msg != "" {
 		return msg
 	}
 	return ""

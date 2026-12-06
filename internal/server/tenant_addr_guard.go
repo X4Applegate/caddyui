@@ -165,6 +165,11 @@ type guardShared struct {
 	// preview, so the budget and the route builders read one answer.
 	advMu sync.Mutex
 	adv   map[int64]advMemo
+	// outputs is, per non-admin row ("proxy:ID", "redirect:ID", "raw:ID"),
+	// what this run of the sync built for it (T-1079 review M1;
+	// sync_isolate.go). Reset at the start of each run.
+	outMu   sync.Mutex
+	outputs map[string]*rowOutput
 }
 
 // guardLookup is a guard's lookup of one name: the shared lookup and when

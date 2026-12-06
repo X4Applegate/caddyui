@@ -3,6 +3,7 @@
 package server
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -396,16 +397,26 @@ func (s *Server) previewRawRouteValidate(serverID int64, rr *models.RawRoute) st
 	if !ok {
 		return ""
 	}
+	row := *rr
 	replaced := false
 	for i, existing := range raws {
 		if existing.ID == rr.ID && rr.ID != 0 {
-			raws[i] = *rr
+			row.OwnerID = previewOwner(row.OwnerID, existing.OwnerID) // T-1079 review H1
+			if row.CreatedAt.IsZero() {                               // T-1095: see previewProxyHostValidate
+				row.CreatedAt = existing.CreatedAt
+			}
+			raws[i] = row
 			replaced = true
 			break
 		}
 	}
 	if !replaced {
-		raws = append(raws, *rr)
+		if !row.OwnerID.Valid && row.ID != 0 {
+			if cur, err := models.GetRawRoute(s.DB, row.ID); err == nil && cur != nil {
+				row.OwnerID = cur.OwnerID
+			}
+		}
+		raws = append(raws, row)
 	}
 	return s.validateProposedConfig(serverID, proxies, redirs, raws, certs)
 }
@@ -458,6 +469,7 @@ func (s *Server) validateProposedConfig(serverID int64, proxies []models.ProxyHo
 		// (T-1004 review round 3).
 		tg := s.newTenantGuard(false)
 		s.planTenantRateBudget(tg, proxies, raws) // T-1088 round 3, as a sync
+		tg.localAddrs().batchRaws(raws)           // T-1081, as a sync
 		previewRoutes := append(s.buildMergedRoutesG(tg, proxies, redirs, httpsRawRoutes(raws)), buildManagedCertificateRoutes(certs, s.fallbackRoute()["handle"].([]any))...)
 		previewRoutes = sortRoutesBySpecificity(previewRoutes) // v2.61.3 (issue #129): wildcard certificate routes after exact hosts
 		previewRoutes = s.withFallbackRoute(previewRoutes)     // v2.59.4 (issue #123)
@@ -539,6 +551,23 @@ func (s *Server) createRawRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.applyRawDNSFormSelection(rr)
+	cu := s.currentUser(r)
+	var rrOwnerID int64
+	if cu != nil && cu.Role != models.RoleAdmin {
+		rrOwnerID = cu.ID
+	} else if cu != nil && cu.Role == models.RoleAdmin {
+		// v2.7.3: admin can assign this raw route to a specific user at create
+		// time. Same pattern as proxy/redirect handlers.
+		if v := strings.TrimSpace(r.FormValue("owner_id")); v != "" {
+			if parsed, err := strconv.ParseInt(v, 10, 64); err == nil && parsed >= 0 {
+				rrOwnerID = parsed
+			}
+		}
+	}
+	// T-1079: the preview builds the new row as the sync will, as its
+	// owner's; without an owner it was built as an administrator's row,
+	// unguarded, and an accepted preview is live (T-0965).
+	rr.OwnerID = sql.NullInt64{Int64: rrOwnerID, Valid: rrOwnerID != 0}
 	if errMsg := s.previewMessageFor(r, s.previewRawRouteValidate(s.currentServerID(r), rr)); errMsg != "" {
 		s.renderRawRouteFormError(w, r, rr, errMsg)
 		return
@@ -557,19 +586,6 @@ func (s *Server) createRawRoute(w http.ResponseWriter, r *http.Request) {
 	if errMsg := s.validateManagedDNSRecordTarget(s.currentServerID(r), rr.DNSProvider, rr.DNSZoneID, rr.DNSSkipRecord); errMsg != "" && len(rawRouteHosts(*rr)) > 0 {
 		s.renderRawRouteFormError(w, r, rr, errMsg)
 		return
-	}
-	cu := s.currentUser(r)
-	var rrOwnerID int64
-	if cu != nil && cu.Role != models.RoleAdmin {
-		rrOwnerID = cu.ID
-	} else if cu != nil && cu.Role == models.RoleAdmin {
-		// v2.7.3: admin can assign this raw route to a specific user at create
-		// time. Same pattern as proxy/redirect handlers.
-		if v := strings.TrimSpace(r.FormValue("owner_id")); v != "" {
-			if parsed, err := strconv.ParseInt(v, 10, 64); err == nil && parsed >= 0 {
-				rrOwnerID = parsed
-			}
-		}
 	}
 	id, err := models.CreateRawRoute(s.DB, s.currentServerID(r), rrOwnerID, rr)
 	if err != nil {
@@ -763,6 +779,11 @@ func (s *Server) updateRawRoute(w http.ResponseWriter, r *http.Request) {
 	needCreate := rr.DNSProvider != "" && rr.DNSZoneID != "" && !rr.DNSSkipRecord && len(newHosts) > 0 &&
 		(rr.DNSRecordID == "" || providerChanged || profileChanged || zoneChanged || fqdnChanged || recordModeChanged)
 
+	// T-1079 review H1: the preview builds the row as its owner's: the
+	// stored owner (previewOwner), or the one an administrator assigns.
+	if o, ok := formOwnerChoice(r, isAdmin); ok {
+		rr.OwnerID = o
+	}
 	if errMsg := s.previewMessageFor(r, s.previewRawRouteValidate(s.currentServerID(r), rr)); errMsg != "" {
 		s.renderRawRouteFormError(w, r, rr, errMsg)
 		return
@@ -847,6 +868,7 @@ func (s *Server) deleteRawRoute(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	s.forgetRawLocalAddr(id) // T-1081
 	_ = models.LogActivity(s.DB, s.currentServerID(r), s.currentUserEmail(r), "raw_delete", fmt.Sprintf("raw:%d", id), "", true)
 	forceTLS := old != nil && old.CertificateID != 0
 	s.trySyncCaddyAfterDelete(s.currentServerID(r), forceTLS)
@@ -930,6 +952,7 @@ func (s *Server) postReclassifyRawRoutes(w http.ResponseWriter, r *http.Request)
 				continue
 			}
 			_ = models.DeleteRawRoute(s.DB, row.ID)
+			s.forgetRawLocalAddr(row.ID) // T-1081
 			nProxy++
 			continue
 		}
@@ -949,6 +972,7 @@ func (s *Server) postReclassifyRawRoutes(w http.ResponseWriter, r *http.Request)
 				continue
 			}
 			_ = models.DeleteRawRoute(s.DB, row.ID)
+			s.forgetRawLocalAddr(row.ID) // T-1081
 			nRedir++
 			continue
 		}
@@ -1422,12 +1446,19 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool, iso *
 	// T-1044 item 3: an isolation pass's trials and final run reuse the
 	// first run's guard, so their lookups are not repeated.
 	tg := iso.guardFor(s)
+	tg.resetOutputs() // T-1079 review M1: what this run builds, per row
 	// T-1088 round 3: the account rate-limit budget, over every row.
 	s.planTenantRateBudget(tg, proxies, raws)
+	// T-1081: every Advanced route's local_address names go in the first
+	// build's lookup batch, with the proxy hosts'.
+	tg.localAddrs().batchRaws(raws)
 	s.startFollowUpGuard(serverID, tg)
 	// Rows deployed unverified get one follow-up sync (round 6).
+	// T-1084: nor is a run whose config Caddy did not load (the first run
+	// of an isolation pass): it deployed nothing; the final run schedules
+	// the follow-up for what it deploys.
 	defer func() {
-		if !iso.isTrial() { // T-1032: a trial load is not the sync
+		if !iso.isTrial() && !iso.loadFailed() { // T-1032: a trial load is not the sync
 			s.scheduleTenantFollowUp(serverID, tg)
 		}
 	}()
@@ -1527,6 +1558,9 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool, iso *
 	// nothing (T-0965: it used to be called Validate, but Caddy ignores
 	// validate_only). The subtree writes below then repeat the same values.
 	if err := s.caddyClient().LoadConfig(proposed); err != nil {
+		if iso != nil {
+			iso.notLoaded = true // T-1084
+		}
 		if !iso.isTrial() {
 			_ = models.LogActivity(s.DB, serverID, "system", "sync_validation_failed", "", err.Error(), false)
 		}
@@ -1545,6 +1579,7 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool, iso *
 	if iso.isTrial() {
 		return nil // T-1032: the trial only asks whether Caddy accepts it
 	}
+	s.rememberAccepted(serverID, iso, tg) // T-1079: Caddy accepted these rows, as built
 	s.recordCertificateKeyTypeWritten(serverID, keyTypeOwned)
 
 	// Snapshot current state so we can roll back if anything goes wrong later.
@@ -1766,10 +1801,11 @@ func (s *Server) validateProxyAdvanced(caddyCl *caddy.Client, p *models.ProxyHos
 		// And the host's own reverse_proxy with the settings the text merges
 		// into it (MergeReverseProxyOverrides: health checks, transport,
 		// headers), as the sync builds it.
-		// (The per-host rate limit's size is refused with its own message
-		// by validateProxyUpstreamsForUser; here it is built as the sync
-		// would deploy it.)
-		merged := caddy.BuildProxyRoute(clampTenantPerHostRateLimit(*p), handlers)
+		// (The per-host rate limit's size and the buffering fields are
+		// refused with their own messages by validateProxyUpstreamsForUser;
+		// here they are built as the sync would deploy them. A buffer size
+		// the Advanced text sets is still checked here.)
+		merged := caddy.BuildProxyRoute(clampTenantProxyBuffers(clampTenantPerHostRateLimit(*p)), handlers)
 		caddy.MergeReverseProxyOverrides(merged, overrides)
 		if msg := s.validateTenantRoute(merged); msg != "" {
 			return msg
@@ -1803,8 +1839,34 @@ func advancedLocalAddrProblem(handlers []any, overrides map[string]any, tenant b
 		}
 		hs = append(hs, rp)
 	}
+	return localAddrRefsProblem(caddy.LocalAddrRefs(map[string]any{"handle": hs}), tenant, "Advanced config local_address")
+}
+
+// rawRouteLocalAddrProblem holds every local_address in an Advanced
+// route's JSON, at any depth and under any spelling Caddy reads, to the
+// same rule at save (T-1081), for every account: the save preview no
+// longer reports one, as the sync leaves it out (checkRawEntries), so
+// without this a value Caddy refuses would be saved and never deployed.
+func rawRouteLocalAddrProblem(rr *models.RawRoute, tenant bool) string {
+	var decoded any
+	if json.Unmarshal([]byte(rr.JSONData), &decoded) != nil {
+		return ""
+	}
+	var refs []caddy.LocalAddrRef
+	for _, route := range flattenToRouteMaps(decoded) {
+		refs = append(refs, caddy.LocalAddrRefs(route)...)
+	}
+	return localAddrRefsProblem(refs, tenant, "Advanced route local_address")
+}
+
+// localAddrRefsProblem is why Caddy would refuse one of refs, the
+// local_address values of an Advanced config or route (what names them in
+// the message), or "". Host names are looked up in parallel under one
+// deadline (lookupLocalAddrNames); a non-admin's may number at most
+// localAddrOwnerNames, the most a sync looks up for one owner.
+func localAddrRefsProblem(refs []caddy.LocalAddrRef, tenant bool, what string) string {
 	bad := func(v string) string {
-		return fmt.Sprintf("Advanced config local_address: %q is not a value Caddy accepts. Use an IP address (IPv4 under tcp4/, IPv6 under tcp6/), or a host name that resolves on this server to an address of that family, optionally with one port. Saving it would stop the whole server's config from loading.", localAddrShown(v))
+		return fmt.Sprintf("%s: %q is not a value Caddy accepts. Use an IP address (IPv4 under tcp4/, IPv6 under tcp6/), or a host name that resolves on this server to an address of that family, optionally with one port. Saving it would stop the whole server's config from loading.", what, localAddrShown(v))
 	}
 	type named struct {
 		name  caddy.LocalAddrName
@@ -1812,7 +1874,10 @@ func advancedLocalAddrProblem(handlers []any, overrides map[string]any, tenant b
 	}
 	var names []named
 	seen := map[caddy.LocalAddrName]bool{}
-	for _, ref := range caddy.LocalAddrRefs(map[string]any{"handle": hs}) {
+	for _, ref := range refs {
+		if !ref.HTTP {
+			return fmt.Sprintf("%s: %q is set on a reverse_proxy transport other than http, and only the http transport has a local_address. Saving it would stop the whole server's config from loading.", what, localAddrShown(ref.Value))
+		}
 		if ref.NotString || (ref.Value != "" && !caddy.LocalAddrOK(ref.Value)) {
 			return bad(ref.Value)
 		}
@@ -1822,7 +1887,7 @@ func advancedLocalAddrProblem(handlers []any, overrides map[string]any, tenant b
 		}
 	}
 	if tenant && len(names) > localAddrOwnerNames {
-		return fmt.Sprintf("Advanced config sets local_address to %d different host names; at most %d are allowed. Use IP addresses, or fewer names.", len(names), localAddrOwnerNames)
+		return fmt.Sprintf("%s: %d different host names are set; at most %d are allowed. Use IP addresses, or fewer names.", what, len(names), localAddrOwnerNames)
 	}
 	// T-1046 review round 2: all at once, under one deadline.
 	list := make([]caddy.LocalAddrName, len(names))

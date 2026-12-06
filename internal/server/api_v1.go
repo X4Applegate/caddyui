@@ -3,6 +3,7 @@
 package server
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -1026,12 +1027,22 @@ func (s *Server) apiV1CreateRawRoute(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, msg)
 		return
 	}
+	// T-1079: as the form does, a non-admin's route is tried on Caddy before
+	// it is stored, so a route Caddy refuses is refused here, not saved to
+	// fail (or be left out of) every later sync of the server.
+	resync, msg := s.apiRawRoutePreview(r, cu, serverID, rr)
+	if msg != "" {
+		writeJSONError(w, http.StatusBadRequest, msg)
+		return
+	}
+	defer resync.unlessSynced()
 	newID, err := models.CreateRawRoute(s.DB, serverID, ownerID, rr)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	_ = models.LogActivity(s.DB, serverID, cu.Email, "rawroute_create", fmt.Sprintf("rr:%d", newID), inp.Label, true)
+	resync.synced()
 	s.trySyncCaddy(serverID, false)
 	created, _ := models.GetRawRoute(s.DB, newID)
 	if created == nil {
@@ -1102,6 +1113,12 @@ func (s *Server) apiV1UpdateRawRoute(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, msg)
 		return
 	}
+	resync, msg := s.apiRawRoutePreview(r, s.currentUser(r), s.currentServerID(r), existing) // T-1079
+	if msg != "" {
+		writeJSONError(w, http.StatusBadRequest, msg)
+		return
+	}
+	defer resync.unlessSynced()
 	if err := models.UpdateRawRoute(s.DB, existing); err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -1112,6 +1129,7 @@ func (s *Server) apiV1UpdateRawRoute(w http.ResponseWriter, r *http.Request) {
 		s.rawRouteMigrationSaved(id)
 	}
 	_ = models.LogActivity(s.DB, s.currentServerID(r), s.currentUserEmail(r), "rawroute_update", fmt.Sprintf("rr:%d", id), existing.Label, true)
+	resync.synced()
 	s.trySyncCaddy(s.currentServerID(r), false)
 	updated, _ := models.GetRawRoute(s.DB, id)
 	if updated == nil {
@@ -1141,6 +1159,7 @@ func (s *Server) apiV1DeleteRawRoute(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusNotFound, "not found")
 		return
 	}
+	s.forgetRawLocalAddr(id) // T-1081
 	_ = models.LogActivity(s.DB, s.currentServerID(r), s.currentUserEmail(r), "rawroute_delete", fmt.Sprintf("rr:%d", id), "", true)
 	s.trySyncCaddyAfterDelete(s.currentServerID(r), false)
 	s.propagateNotedDeletion(s.currentUserEmail(r), note)
@@ -1411,6 +1430,28 @@ func (s *Server) apiV1DeleteCertificate(w http.ResponseWriter, r *http.Request) 
 	}
 	_ = models.LogActivity(s.DB, s.currentServerID(r), s.currentUserEmail(r), "cert_delete", fmt.Sprintf("cert:%d", id), "", true)
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": id})
+}
+
+// apiRawRoutePreview (T-1079) is the Caddy preview the raw-route form runs
+// before a save (previewRawRouteValidate), for the REST API's create and
+// update of a non-admin's route. An administrator's API save is not
+// previewed, as before: Caddy refusing it fails the sync, which is the
+// administrator's to fix. msg is the refusal as the caller may see it.
+// Otherwise the returned resync must be deferred (unlessSynced) and marked
+// synced before the save's own sync: an accepted preview is already live
+// (T-0965).
+func (s *Server) apiRawRoutePreview(r *http.Request, cu *models.User, serverID int64, rr *models.RawRoute) (*previewResync, string) {
+	if isAdminUser(cu) {
+		return &previewResync{done: true}, ""
+	}
+	if !rr.OwnerID.Valid && cu != nil {
+		// A new row is built as the sync builds it: as this account's.
+		rr.OwnerID = sql.NullInt64{Int64: cu.ID, Valid: true}
+	}
+	if msg := s.messageFor(r, s.previewRawRouteValidate(serverID, rr)); msg != "" {
+		return nil, msg
+	}
+	return s.resyncAfterPreview(serverID), ""
 }
 
 // deriveRawRouteJSON replaces rr.JSONData and rr.Listen with what Caddy

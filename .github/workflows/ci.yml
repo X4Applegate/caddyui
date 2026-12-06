@@ -33,6 +33,48 @@ jobs:
             exit 1
           fi
 
+      # T-1089: TestRequestMatcherSetFieldsMatchCaddySource compares
+      # CaddyUI's list of request-matcher fields with the source of Caddy and
+      # of the http plugins Dockerfile.caddy builds, read from the module
+      # cache. Nothing else puts the plugins there, so it used to skip here.
+      # This step runs it with CADDYUI_FETCH_CADDY_SOURCES=1: it reads the
+      # pins from Dockerfile.caddy and `go mod download`s exactly those
+      # versions (go.mod is not changed), so a pin bump needs no edit here.
+      # In the full run below (CI=true) the test fails instead of skipping
+      # when a source is missing.
+      - name: Download the Caddy image's plugin sources for the matcher drift test
+        env:
+          CADDYUI_FETCH_CADDY_SOURCES: "1"
+        run: go test ./internal/server -run '^TestRequestMatcherSetFieldsMatchCaddySource$' -count=1 -v
+      # T-1090 review (L3): the scratch-Caddy e2e tests in
+      # internal/caddy/placeholder_e2e_test.go (generated placeholders, the
+      # trailing-slash and strip-prefix redirects, the open-redirect probes)
+      # need a real Caddy. Under CI=true they FAIL without one instead of
+      # skipping, so this step must stay in front of "Run tests". The binary
+      # is the official v2.11.9 release tarball, checked against its SHA-256
+      # (the digest GitHub lists for the asset; the release's
+      # caddy_2.11.9_checksums.txt has the matching SHA-512). Only CADDY_BIN is
+      # set, not PATH, so tests that look for `caddy` on PATH keep skipping
+      # in CI as before.
+      - name: Fetch Caddy v2.11.9 for the e2e tests
+        env:
+          CADDY_VERSION: 2.11.9
+          CADDY_SHA256: 5b8cb7faf8726a2028ad96a66e54e6e81e8f361bc6175e5d22bbd997cc5177fb
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/caddy-e2e"
+          mkdir -p "$dir"
+          curl -fsSL --retry 3 -o "$dir/caddy.tar.gz" \
+            "https://github.com/caddyserver/caddy/releases/download/v${CADDY_VERSION}/caddy_${CADDY_VERSION}_linux_amd64.tar.gz"
+          echo "${CADDY_SHA256}  $dir/caddy.tar.gz" | sha256sum -c -
+          tar -xzf "$dir/caddy.tar.gz" -C "$dir" caddy
+          if ! "$dir/caddy" version | grep -q "^v${CADDY_VERSION} "; then
+            "$dir/caddy" version
+            echo "expected caddy v${CADDY_VERSION}"
+            exit 1
+          fi
+          echo "CADDY_BIN=$dir/caddy" >> "$GITHUB_ENV"
+
       - name: Run tests
         run: go test ./...
 

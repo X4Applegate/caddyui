@@ -153,6 +153,9 @@ func TestTenantSaveAllowsPlainRetryMatch(t *testing.T) {
 		`[{"expression":"{rp.status_code} == 503"}]`,
 	} {
 		for where := range round4Where("", "") {
+			if where == "intercept handle_response" {
+				continue // intercept itself is admin-only since T-1091
+			}
 			n++
 			js := round4Where("ok"+strconv.Itoa(n)+".alice.test", round4ProbeHandler("203.0.113.92:80", rm))[where]
 			rec := e.apiJSON(t, "alice", http.MethodPost, "/api/v1/raw-routes", map[string]any{"label": "ok" + strconv.Itoa(n), "json_data": js, "enabled": true})

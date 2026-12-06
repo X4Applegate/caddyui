@@ -58,6 +58,12 @@ var knownHTTPPlaceholders = map[string]bool{
 	"http.error.message": true, "http.error.trace": true, "http.error.id": true,
 	// authentication handler
 	"http.auth.user.id": true,
+	// log_append special values, not replacer placeholders: Caddy v2.11.9
+	// modules/caddyhttp/logging/logappend.go:166-167 (placeholderResponseBody,
+	// placeholderResponseBodyBase64). log_append buffers the response and
+	// logs its body when the value is exactly one of these. Used by the
+	// tenant body-logging snippets (#233, T-1045).
+	"http.response.body": true, "http.response.body_base64": true,
 }
 
 // knownHTTPPlaceholderPrefixes take a caller-chosen suffix.
