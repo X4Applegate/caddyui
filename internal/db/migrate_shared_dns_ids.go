@@ -30,6 +30,21 @@ func migrateSharedDNSRecordIDs(db *sql.DB) {
 	if done == "1" {
 		return
 	}
+	// A database with no host rows yet has nothing to fix, and every row
+	// it gets from here on is written by a fixed release. Don't mark it:
+	// a brand-new database stays empty, which the SQLite → MariaDB copy
+	// requires of its destination.
+	rowsAny := false
+	for _, table := range []string{"proxy_hosts", "redirection_hosts", "raw_routes"} {
+		var n int
+		if err := db.QueryRow(fmt.Sprintf(`SELECT COUNT(*) FROM %s`, table)).Scan(&n); err == nil && n > 0 {
+			rowsAny = true
+			break
+		}
+	}
+	if !rowsAny {
+		return
+	}
 	for _, table := range []string{"proxy_hosts", "redirection_hosts", "raw_routes"} {
 		if !columnExists2(db, table, "dns_record_id") || !columnExists2(db, table, "dns_zone_id") {
 			continue

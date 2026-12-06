@@ -277,3 +277,17 @@ func TestSharedDNSRecordIDsAreForgottenByCopiesOnce(t *testing.T) {
 		t.Errorf("the migration ran again: %q", got)
 	}
 }
+
+// A brand-new database gets no migration marker, so it stays empty (the
+// SQLite → MariaDB copy requires an empty destination).
+func TestSharedDNSRecordIDsMigrationLeavesANewDatabaseEmpty(t *testing.T) {
+	conn, err := appdb.Open(filepath.Join(t.TempDir(), "new.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	var n int
+	if err := conn.QueryRow(`SELECT COUNT(*) FROM settings`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("a new database has %d settings row(s) (%v)", n, err)
+	}
+}

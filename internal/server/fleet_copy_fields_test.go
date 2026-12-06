@@ -30,6 +30,7 @@ var fleetCopyPerTarget = map[string]bool{
 	// record bookkeeping are per-server DNS state like the fields above,
 	// written only by their own setters, never by Create/UpdateProxyHost.
 	"DNSRecordType": true, "DNSCNAMETarget": true, "DNSManagedType": true, "DNSManagedTarget": true,
+	"DNSRecordProblem": true,
 	// Filled from Settings at sync time, not stored on the row.
 	"GlobalStripHeaders": true,
 }
