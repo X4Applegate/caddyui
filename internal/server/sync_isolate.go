@@ -111,6 +111,9 @@ type syncIsolation struct {
 	// guard is the sync's tenant guard, made by the first run and reused by
 	// every isolation trial and the final run (T-1044 item 3).
 	guard *tenantGuard
+	// notLoaded: Caddy did not load this run's config, so the run deployed
+	// nothing and schedules no tenant follow-up sync (T-1084).
+	notLoaded bool
 }
 
 type isolationRow struct {
@@ -123,15 +126,28 @@ type isolationRow struct {
 // guardFor returns the tenant guard for this run of the sync: the first
 // run's, so isolation trials do not repeat its DNS checks and Upstream Local
 // Address lookups (T-1044 item 3). A nil iso (a plain sync) gets a new one.
+//
+// T-1084: a run that reuses the guard starts with an empty list of names
+// deployed unverified, so the list the final run hands to
+// scheduleTenantFollowUp holds only the names of the rows that run
+// deploys, not those of trial-only rows or of rows left out. The lookups
+// themselves stay shared.
 func (iso *syncIsolation) guardFor(s *Server) *tenantGuard {
 	if iso == nil {
 		return s.newTenantGuard(true)
 	}
 	if iso.guard == nil {
 		iso.guard = s.newTenantGuard(true)
+	} else {
+		iso.guard.mu.Lock()
+		iso.guard.unverified = nil
+		iso.guard.mu.Unlock()
 	}
 	return iso.guard
 }
+
+// loadFailed reports whether Caddy did not load this run's config.
+func (iso *syncIsolation) loadFailed() bool { return iso != nil && iso.notLoaded }
 
 func rowHash(v any) string {
 	b, _ := json.Marshal(v)

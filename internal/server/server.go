@@ -6941,11 +6941,28 @@ func (s *Server) deleteUser(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := models.DeleteUser(s.DB, id); err != nil {
+	// T-1095: an administrator's rows go to the administrator deleting the
+	// account. Left with an owner that no longer exists, they were read as
+	// a non-admin's (isTenantOwner: "we cannot tell"), held to the
+	// non-admin rules and the account rate-limit budget, and could stop
+	// being deployed. A non-admin's rows keep their owner and stay under
+	// those rules: giving them to an administrator would deploy, unchecked,
+	// whatever the non-admin rules hold back in them.
+	detail := ""
+	if isAdminUser(u) && me != nil {
+		moved, err := models.DeleteUserGivingRowsTo(s.DB, id, me.ID)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if moved > 0 {
+			detail = fmt.Sprintf("%d row(s) owned by the account now owned by %s", moved, me.Email)
+		}
+	} else if err := models.DeleteUser(s.DB, id); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	_ = models.LogActivity(s.DB, s.currentServerID(r), s.currentUserEmail(r), "user_delete", u.Email, "", true)
+	_ = models.LogActivity(s.DB, s.currentServerID(r), s.currentUserEmail(r), "user_delete", u.Email, detail, true)
 	http.Redirect(w, r, "/users", http.StatusSeeOther)
 }
 

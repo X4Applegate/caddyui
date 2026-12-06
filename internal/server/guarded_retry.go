@@ -28,6 +28,12 @@ import (
 // guardedRetryDelays is the wait before each retry; a variable for tests.
 var guardedRetryDelays = []time.Duration{30 * time.Second, 2 * time.Minute, 5 * time.Minute, 15 * time.Minute}
 
+// guardedRetryStopWait is how long StopGuardedRetries waits for a retry sync
+// that is already running (T-1084); a variable for tests. main gives the
+// HTTP server 5 s after it, so a container stop (10 s by default) still
+// ends cleanly.
+var guardedRetryStopWait = 4 * time.Second
+
 type guardedRetryState struct {
 	timer    *time.Timer
 	attempts int // retries already queued
@@ -40,6 +46,9 @@ type guardedRetries struct {
 	mu      sync.Mutex
 	stopped bool
 	by      map[int64]*guardedRetryState
+	// running counts retry syncs under way; Add only under mu while not
+	// stopped, so stopGuardedRetries can Wait once it has set stopped.
+	running sync.WaitGroup
 }
 
 // heldBackOnProbe reports whether skipped holds a route held back because the
@@ -102,11 +111,13 @@ func (s *Server) noteGuardedSyncResult(serverID int64, err error, skipped []guar
 		live := !r.stopped && cur == st && st.timer == t
 		if live {
 			st.timer = nil
+			r.running.Add(1)
 		}
 		r.mu.Unlock()
 		if !live {
 			return
 		}
+		defer r.running.Done()
 		if srv, err := models.GetCaddyServer(s.DB, serverID); err != nil || srv == nil {
 			if err == nil {
 				err = errors.New("server not found")
@@ -127,21 +138,40 @@ func (s *Server) noteGuardedSyncResult(serverID int64, err error, skipped []guar
 	st.timer = t
 }
 
-// StopGuardedRetries cancels every queued automatic retry sync and queues no
-// more. main calls it on shutdown, before the HTTP server stops (T-1042).
+// StopGuardedRetries cancels every queued automatic retry sync, queues no
+// more, and waits up to guardedRetryStopWait for one already running. main
+// calls it on shutdown, before the HTTP server stops (T-1042).
+//
+// T-1084: a retry sync stopped halfway, during the isolation checks of a
+// refused config, can leave Caddy on a trial config (the administrators'
+// routes and only some non-admin ones) until the next sync. Waiting lets
+// it load its final config. A retry still running after the wait is left
+// to the process exit, as before.
 func (s *Server) StopGuardedRetries() { s.stopGuardedRetries() }
 
-// stopGuardedRetries cancels every queued retry and queues no more (shutdown,
-// tests).
+// stopGuardedRetries cancels every queued retry, queues no more and waits
+// for a running one (shutdown, tests).
 func (s *Server) stopGuardedRetries() {
 	r := &s.guardedRetry
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	r.stopped = true
 	for id, st := range r.by {
 		if st.timer != nil {
 			st.timer.Stop()
 		}
 		delete(r.by, id)
+	}
+	r.mu.Unlock()
+	done := make(chan struct{})
+	go func() {
+		r.running.Wait()
+		close(done)
+	}()
+	t := time.NewTimer(guardedRetryStopWait)
+	defer t.Stop()
+	select {
+	case <-done:
+	case <-t.C:
+		log.Printf("caddy sync: an automatic retry sync was still running after %v; shutting down without it", guardedRetryStopWait)
 	}
 }
