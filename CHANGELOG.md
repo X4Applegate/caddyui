@@ -7,6 +7,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+### Security
+
+- **A password reset link is only mailed to the account's own address.** The forgot-password form looked the account up with the database's comparison rules, then mailed the link to the address that had been typed. On MariaDB, whose `utf8mb4_unicode_ci` collation folds case, accents and character width, a request for `admin@exämple.com` found the account `admin@example.com` and mailed its reset link to `admin@exämple.com`: anyone who registered such a look-alike domain could take over any account without signing in. The submitted address must now equal the account's stored address exactly, and the link always goes to the stored address. SQLite installs were not affected. Affects MariaDB installs on **v2.19.0 through v2.69.12**.
+
 ## [2.69.12] - 2026-12-06 - Health checks skip the per-account in-flight limit
 
 Bug-fix release. **`applegater/caddyui-caddy` is rebuilt** (the `caddyui_guarded` module in `caddymodules/` changed). Update **the Caddy image first, then CaddyUI**. The Go module set and the Caddy module list are identical to 2.69.11. Rollback: `applegater/caddyui:v2.69.11` + `applegater/caddyui-caddy:v2.69.11`.
