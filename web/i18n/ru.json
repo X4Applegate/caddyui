@@ -348,6 +348,8 @@
   "settings.security.policy.description": "Требования к аутентификации для всех пользователей.",
   "settings.security.trusted_proxies.label": "Доверенные IP-адреса и CIDR прокси",
   "settings.security.trusted_proxies.help": "По одному на строку или через запятую. Используется для определения реального IP-адреса клиента по заголовку X-Forwarded-For (например, от Cloudflare или балансировщика нагрузки). Списки разрешённых и заблокированных адресов проверяют именно этот IP. Указывайте только прокси, которыми управляете: любой прокси из списка может передать произвольный адрес клиента.",
+  "settings.security.trust_x_real_ip.label": "Доверять X-Real-IP от доверенных прокси",
+  "settings.security.trust_x_real_ip.help": "По умолчанию выключено. Тогда CaddyUI берёт ваш адрес из последней записи X-Forwarded-For, которую Caddy задаёт сам. Включайте, только если маршрут перед CaddyUI всегда перезаписывает X-Real-IP (header_up X-Real-IP {remote_host}); иначе посетитель может прислать любой X-Real-IP и обойти список IP администратора и лимит входа.",
   "settings.security.client_headers.label": "Заголовки с IP-адресом клиента",
   "settings.security.client_headers.help": "Проверяются по порядку, если адрес непосредственного отправителя входит в список доверенных прокси. По умолчанию Caddy использует X-Forwarded-For. При использовании Cloudflare можно поставить CF-Connecting-IP первым.",
   "settings.security.certificate_roots.label": "Дополнительные каталоги сертификатов",

@@ -1538,6 +1538,7 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 		}(),
 		// v2.10.0: trusted proxies + custom site title
 		"TrustedProxies": mustGetSetting(s.DB, settingTrustedProxies),
+		"TrustXRealIP":   mustGetSetting(s.DB, settingTrustXRealIP), // T-1119
 		"SiteTitle":      mustGetSetting(s.DB, settingSiteTitle),
 		// v2.53.0 (review finding #8): extra directories CaddyUI may read
 		// certificate files from, plus the full effective list so the page
@@ -1946,7 +1947,14 @@ func (s *Server) postSettings(w http.ResponseWriter, r *http.Request) {
 		settingAnalyticsRetentionDays:   strconv.Itoa(analyticsRetention), // v2.43.0
 		// v2.10.0: trusted proxies + custom site title
 		settingTrustedProxies: strings.TrimSpace(r.FormValue("trusted_proxies")),
-		settingSiteTitle:      strings.TrimSpace(r.FormValue("site_title")),
+		// T-1119: opt-in, checkbox → "1"/"0"
+		settingTrustXRealIP: func() string {
+			if r.FormValue("trust_x_real_ip") == "1" {
+				return "1"
+			}
+			return "0"
+		}(),
+		settingSiteTitle: strings.TrimSpace(r.FormValue("site_title")),
 		// v2.11.0: custom favicon + admin IP allowlist
 		settingFaviconURL:     strings.TrimSpace(r.FormValue("favicon_url")),
 		settingAdminAllowlist: strings.TrimSpace(r.FormValue("admin_allowlist")),

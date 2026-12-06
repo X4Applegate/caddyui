@@ -348,6 +348,8 @@
   "settings.security.policy.description": "应用于所有用户的身份验证要求。",
   "settings.security.trusted_proxies.label": "受信任代理 IP/CIDR",
   "settings.security.trusted_proxies.help": "每行一个或用逗号分隔。用于从 X-Forwarded-For 头中提取真实客户端 IP（例如 Cloudflare、负载均衡器）。IP 允许列表和屏蔽列表随后校验的就是这个真实地址。只列出你掌控的代理：列在这里的任何地址都可以声称自己是任意客户端地址。",
+  "settings.security.trust_x_real_ip.label": "信任来自受信代理的 X-Real-IP",
+  "settings.security.trust_x_real_ip.help": "默认关闭。此时 CaddyUI 从 X-Forwarded-For 最右侧的条目获取你的地址，该条目由 Caddy 自己设置。仅当 CaddyUI 前面的路由始终覆盖 X-Real-IP（header_up X-Real-IP {remote_host}）时才开启；否则访客可以发送任意 X-Real-IP，绕过管理员 IP 白名单和登录限制。",
   "settings.security.client_headers.label": "客户端 IP 头",
   "settings.security.client_headers.help": "当直连对端匹配「受信任代理 IP/CIDR」后，按顺序检查这些头。Caddy 默认使用 X-Forwarded-For；Cloudflare 用户可以把 CF-Connecting-IP 放在最前面。",
   "settings.security.certificate_roots.label": "额外证书目录",
