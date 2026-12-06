@@ -149,3 +149,38 @@ func TestHasGuardedTransportModule(t *testing.T) {
 		t.Error("nil client")
 	}
 }
+
+func TestApplyGuardedTransportOwnerLimit(t *testing.T) {
+	mk := func() map[string]any {
+		return map[string]any{"handle": []any{map[string]any{
+			"handler": "reverse_proxy",
+			"transport": map[string]any{
+				"protocol": GuardedTransportProtocol, "owner_key": "user:999", "max_inflight": 100000.0,
+			},
+		}}}
+	}
+	tr := func(r map[string]any) map[string]any {
+		return r["handle"].([]any)[0].(map[string]any)["transport"].(map[string]any)
+	}
+	r := mk()
+	if why := ApplyGuardedTransportOpts(r, GuardOptions{OwnerKey: "user:7", MaxInflight: 128}); why != "" {
+		t.Fatal(why)
+	}
+	if got := tr(r); got["owner_key"] != "user:7" || got["max_inflight"] != 128 {
+		t.Fatalf("tenant values survived: %v", got)
+	}
+	r = mk()
+	if why := ApplyGuardedTransport(r, nil); why != "" {
+		t.Fatal(why)
+	}
+	if got := tr(r); got["owner_key"] != nil || got["max_inflight"] != nil {
+		t.Fatalf("unset options left tenant values: %v", got)
+	}
+	r = mk()
+	if n := StripGuardedTransport(r); n != 1 {
+		t.Fatalf("strip: %d", n)
+	}
+	if got := tr(r); got["owner_key"] != nil || got["max_inflight"] != nil || got["protocol"] != "http" {
+		t.Fatalf("strip left guarded-only fields: %v", got)
+	}
+}

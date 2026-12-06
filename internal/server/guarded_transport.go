@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"net/netip"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -344,7 +345,12 @@ func (s *Server) applyGuardedTransport(owner sql.NullInt64, what string, route a
 	if !plan.active {
 		return route, true
 	}
-	if why := caddy.ApplyGuardedTransport(route, plan.denyCIDRs); why != "" {
+	opts := caddy.GuardOptions{DenyCIDRs: plan.denyCIDRs}
+	if owner.Valid {
+		opts.OwnerKey = "user:" + strconv.FormatInt(owner.Int64, 10)
+		opts.MaxInflight = tenantMaxInflight()
+	}
+	if why := caddy.ApplyGuardedTransportOpts(route, opts); why != "" {
 		log.Printf("caddy sync: %s: route skipped for a non-admin owner: %s", what, why)
 		plan.skip(owner, what, why)
 		return nil, false
@@ -464,4 +470,25 @@ func rebindingNotes(servers []models.CaddyServer) map[int64]string {
 		}
 	}
 	return out
+}
+
+// DefaultTenantMaxInflight is how many requests one non-admin account may
+// have in flight at once across all its guarded routes on one Caddy
+// (T-1143). With the per-request bounds of T-1124 (1 MiB header, 1 MiB
+// buffers, 256 KiB HTTP/2 window, about 2.3 MiB each) this caps one account
+// near 300 MiB in the worst case, far less in practice; a browser opens about
+// six connections per host, so 128 leaves real sites plenty. CADDYUI_TENANT_MAX_INFLIGHT overrides
+// it; 0 turns the limit off.
+const DefaultTenantMaxInflight = 128
+
+func tenantMaxInflight() int {
+	v := strings.TrimSpace(os.Getenv("CADDYUI_TENANT_MAX_INFLIGHT"))
+	if v == "" {
+		return DefaultTenantMaxInflight
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 0 {
+		return DefaultTenantMaxInflight
+	}
+	return n
 }
