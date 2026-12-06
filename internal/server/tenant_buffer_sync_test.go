@@ -28,7 +28,6 @@ func TestTenantBuffersAtSync(t *testing.T) {
 		"response 1GB": `"response_buffers":1000000000`,
 		"stream 64MiB": `"stream_buffer_size":67108864`,
 		"rbuf 1TiB":    `"transport":{"protocol":"http","read_buffer_size":1099511627776}`,
-		"hdr 1GiB":     `"transport":{"protocol":"http","max_response_header_size":1073741824}`,
 	} {
 		label := strings.ReplaceAll(what, " ", "-")
 		id, err := models.CreateRawRoute(e.db, 1, alice, &models.RawRoute{Label: label, Enabled: true,
@@ -37,6 +36,12 @@ func TestTenantBuffersAtSync(t *testing.T) {
 			t.Fatal(err)
 		}
 		held[label] = id
+	}
+	// T-1124: a header limit over 1 MiB is lowered, not held.
+	hdrRaw, err := models.CreateRawRoute(e.db, 1, alice, &models.RawRoute{Label: "hdr", Enabled: true,
+		JSONData: `{"match":[{"host":["hdr.alice.test"]}],"handle":[{"handler":"subroute","routes":[{"handle":[{"handler":"reverse_proxy","upstreams":[{"dial":"203.0.113.9:80"}],"transport":{"protocol":"http","max_response_header_size":1073741824}}]}]}]}`})
+	if err != nil {
+		t.Fatal(err)
 	}
 	okRaw, err := models.CreateRawRoute(e.db, 1, alice, &models.RawRoute{Label: "ok", Enabled: true,
 		JSONData: `{"match":[{"host":["ok.alice.test"]}],"handle":[{"handler":"reverse_proxy","upstreams":[{"dial":"203.0.113.9:80"}],"request_buffers":1048576,"response_buffers":1048576,"stream_buffer_size":65536,"headers":{"response":{"set":{"X-Probe":["raw-ok"]}}}}]}`})
@@ -79,7 +84,7 @@ func TestTenantBuffersAtSync(t *testing.T) {
 	for _, r := range routes {
 		b, _ := json.Marshal(r)
 		host := ""
-		for _, h := range []string{"ok.alice.test", "px.alice.test", "raw.example.test", "bfr.alice.test", "bfr.example.test", "tr.alice.test", "tr.example.test"} {
+		for _, h := range []string{"hdr.alice.test", "ok.alice.test", "px.alice.test", "raw.example.test", "bfr.alice.test", "bfr.example.test", "tr.alice.test", "tr.example.test"} {
 			if strings.Contains(string(b), `"`+h+`"`) {
 				host = h
 			}
@@ -106,13 +111,19 @@ func TestTenantBuffersAtSync(t *testing.T) {
 			}
 		})
 	}
-	if !slices.Equal(got["px.alice.test"], []float64{tenantBufferMaxBytes, tenantBufferMaxBytes}) {
+	// T-1124: every reverse_proxy of alice's is deployed with a 1 MiB
+	// response header limit (the last value), the administrator's with none.
+	const hdr = float64(tenantMaxResponseHeaderBytes)
+	if !slices.Equal(got["hdr.alice.test"], []float64{hdr}) {
+		t.Errorf("alice's route with a 1 GiB header limit: %v, want [%v]", got["hdr.alice.test"], hdr)
+	}
+	if !slices.Equal(got["px.alice.test"], []float64{tenantBufferMaxBytes, tenantBufferMaxBytes, hdr}) {
 		t.Errorf("alice's stored proxy host: buffers %v, want both at %d", got["px.alice.test"], tenantBufferMaxBytes)
 	}
-	if !slices.Equal(got["ok.alice.test"], []float64{tenantBufferMaxBytes, tenantBufferMaxBytes, tenantStreamBufferMaxBytes}) {
+	if !slices.Equal(got["ok.alice.test"], []float64{tenantBufferMaxBytes, tenantBufferMaxBytes, tenantStreamBufferMaxBytes, hdr}) {
 		t.Errorf("alice's route at the limits: %v", got["ok.alice.test"])
 	}
-	if !slices.Equal(got["bfr.alice.test"], []float64{tenantBufferMaxBytes}) {
+	if !slices.Equal(got["bfr.alice.test"], []float64{tenantBufferMaxBytes, hdr}) {
 		t.Errorf("alice's Buffer full response with no size: %v, want [%d]", got["bfr.alice.test"], tenantBufferMaxBytes)
 	}
 	if !slices.Equal(got["bfr.example.test"], []float64{16 << 20}) {
@@ -155,6 +166,12 @@ func TestTenantBuffersAtSync(t *testing.T) {
 		if !skipped["raw:"+strconv.FormatInt(id, 10)] {
 			t.Errorf("%s: no tenant_route_skipped entry", label)
 		}
+	}
+	if !altered["raw:"+strconv.FormatInt(hdrRaw, 10)] || skipped["raw:"+strconv.FormatInt(hdrRaw, 10)] {
+		t.Error("alice's route with a 1 GiB header limit: not noted as altered, or held")
+	}
+	if !strings.Contains(pushed, "hdr.alice.test") {
+		t.Error("alice's route with a 1 GiB header limit was not deployed")
 	}
 	for _, k := range []string{"raw:" + strconv.FormatInt(okRaw, 10), "proxy:" + strconv.FormatInt(pid, 10), "proxy:" + strconv.FormatInt(bfr, 10), "proxy:" + strconv.FormatInt(tpid, 10)} {
 		if skipped[k] || altered[k] {

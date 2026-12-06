@@ -50,11 +50,12 @@ func TestTenantBufferRefusals(t *testing.T) {
 		"transport write_buffer_size -1":           {`,"transport":{"protocol":"http","write_buffer_size":-1}`, true},
 		"transport read_buffer_size string":        {`,"transport":{"protocol":"http","read_buffer_size":"64KB"}`, true},
 		"transport max_response_header_size 1 GiB": {`,"transport":{"protocol":"http","max_response_header_size":1073741824}`, true},
-		"transport max_response_header_size over":  {`,"transport":{"protocol":"http","max_response_header_size":10485761}`, true},
+		"transport max_response_header_size over":  {`,"transport":{"protocol":"http","max_response_header_size":1048577}`, true},
+		"transport max_response_header 10 MiB":     {`,"transport":{"protocol":"http","max_response_header_size":10485760}`, true}, // T-1124
+		"transport max_response_header 1 MiB":      {`,"transport":{"protocol":"http","max_response_header_size":1048576}`, false},
 		"transport buffers in a nested subroute":   {`,"handle_response":[{"routes":[{"handle":[{"handler":"subroute","routes":[{"handle":[{"handler":"reverse_proxy","upstreams":[{"dial":"203.0.113.9:80"}],"transport":{"protocol":"http","read_buffer_size":1099511627776}}]}]}]}]}]`, true},
 		"transport with no protocol":               {`,"transport":{"read_buffer_size":1099511627776}`, true},
 		"transport read/write 64 KiB (limit)":      {`,"transport":{"protocol":"http","read_buffer_size":65536,"write_buffer_size":65536}`, false},
-		"transport max_response_header 10 MiB":     {`,"transport":{"protocol":"http","max_response_header_size":10485760}`, false},
 		"transport buffers 0":                      {`,"transport":{"protocol":"http","read_buffer_size":0,"write_buffer_size":0,"max_response_header_size":0}`, false},
 		"transport 4 KiB":                          {`,"transport":{"protocol":"http","read_buffer_size":4096,"write_buffer_size":4096}`, false},
 		"none":                                     {``, false},
@@ -99,13 +100,14 @@ func TestTenantBufferRefusals(t *testing.T) {
 func TestTenantProxyAdvancedBuffers(t *testing.T) {
 	for _, c := range []struct {
 		name, text, adapted, want string
+		clamped                   bool // T-1124: deployed with 1 MiB and noted, not held
 	}{
 		{"request_buffers unlimited", "reverse_proxy {\n\trequest_buffers unlimited\n}",
-			`[{"handler":"subroute","routes":[{"handle":[{"handler":"reverse_proxy","request_buffers":-1}]}]}]`, "request_buffers"},
+			`[{"handler":"subroute","routes":[{"handle":[{"handler":"reverse_proxy","request_buffers":-1}]}]}]`, "request_buffers", false},
 		{"transport read_buffer 1TiB", "reverse_proxy {\n\ttransport http {\n\t\tread_buffer 1TiB\n\t}\n}",
-			`[{"handler":"subroute","routes":[{"handle":[{"handler":"reverse_proxy","transport":{"protocol":"http","read_buffer_size":1099511627776}}]}]}]`, "read_buffer_size"},
+			`[{"handler":"subroute","routes":[{"handle":[{"handler":"reverse_proxy","transport":{"protocol":"http","read_buffer_size":1099511627776}}]}]}]`, "read_buffer_size", false},
 		{"transport max_response_header 1GiB", "reverse_proxy {\n\ttransport http {\n\t\tmax_response_header 1GiB\n\t}\n}",
-			`[{"handler":"subroute","routes":[{"handle":[{"handler":"reverse_proxy","transport":{"protocol":"http","max_response_header_size":1073741824}}]}]}]`, "max_response_header_size"},
+			`[{"handler":"subroute","routes":[{"handle":[{"handler":"reverse_proxy","transport":{"protocol":"http","max_response_header_size":1073741824}}]}]}]`, "max_response_header_size", true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			e := newSecEnv(t)
@@ -130,20 +132,34 @@ func TestTenantProxyAdvancedBuffers(t *testing.T) {
 				t.Fatal(err)
 			}
 			pushed := pushedRequests(t, e)
+			// Only alice's route: Caddy's JSON puts "handle" before
+			// "match", so it ends at its host; the administrator's
+			// adv.example.test (unrestricted) may follow it.
+			mine := routeAround(pushed, "stored.alice.test")
+			if k := strings.Index(mine, `"stored.alice.test"`); k > 0 {
+				mine = mine[:k]
+			}
 			for _, bad := range []string{`"request_buffers":-1`, `"read_buffer_size":1099511627776`, `"max_response_header_size":1073741824`} {
-				if strings.Contains(routeAround(pushed, "stored.alice.test"), bad) {
-					t.Errorf("alice's stored host was deployed with %s", bad)
+				if strings.Contains(mine, bad) {
+					t.Errorf("alice's stored host was deployed with %s: %s", bad, mine)
+				}
+			}
+			wantAction := "tenant_route_skipped"
+			if c.clamped {
+				wantAction = "tenant_route_altered"
+				if !strings.Contains(mine, `"max_response_header_size":1048576`) {
+					t.Error("alice's stored host was not deployed with a 1 MiB response header limit")
 				}
 			}
 			acts, _ := models.ListActivity(e.db, 1, 200)
 			noted := false
 			for _, a := range acts {
-				if a.Target == "proxy:"+strconv.FormatInt(id, 10) && a.Action == "tenant_route_skipped" {
+				if a.Target == "proxy:"+strconv.FormatInt(id, 10) && a.Action == wantAction {
 					noted = true
 				}
 			}
 			if !noted {
-				t.Error("alice's stored host: no tenant_route_skipped entry")
+				t.Errorf("alice's stored host: no %s entry", wantAction)
 			}
 		})
 	}
@@ -209,7 +225,7 @@ func TestTenantProxyBufferFields(t *testing.T) {
 		// review's value) and response header limit.
 		{"urb.alice.test", []string{"upstream_read_buffer_size_kb", "1073741824"}, "Upstream Read Buffer: a non-admin account may set at most 64 KB"},
 		{"uwb.alice.test", []string{"upstream_write_buffer_size_kb", "65"}, "Upstream Write Buffer: a non-admin account may set at most 64 KB"},
-		{"umh.alice.test", []string{"upstream_max_resp_header_kb", "10241"}, "Max Upstream Response Header: a non-admin account may set at most 10,240 KB"},
+		{"umh.alice.test", []string{"upstream_max_resp_header_kb", "1025"}, "Max Upstream Response Header: a non-admin account may set at most 1,024 KB"}, // T-1124
 	} {
 		rec := e.do(t, "alice", http.MethodPost, "/proxy-hosts", form(c.domain, c.kv...))
 		if !strings.Contains(rec.Body.String(), c.want) {
@@ -229,7 +245,7 @@ func TestTenantProxyBufferFields(t *testing.T) {
 		{"ok1.alice.test", []string{"request_buffers_kb", "1024", "response_buffers_kb", "1024"}},
 		{"ok2.alice.test", []string{"max_buffer_size_kb", "20000"}},
 		{"ok3.alice.test", []string{"buffer_responses", "on"}},
-		{"ok4.alice.test", []string{"upstream_read_buffer_size_kb", "64", "upstream_write_buffer_size_kb", "64", "upstream_max_resp_header_kb", "10240"}},
+		{"ok4.alice.test", []string{"upstream_read_buffer_size_kb", "64", "upstream_write_buffer_size_kb", "64", "upstream_max_resp_header_kb", "1024"}},
 	} {
 		e.do(t, "alice", http.MethodPost, "/proxy-hosts", form(c.domain, c.kv...))
 		if stored(c.domain) == nil {
@@ -248,7 +264,7 @@ func TestTenantProxyBufferFields(t *testing.T) {
 	for _, f := range []string{
 		`name="upstream_read_buffer_size_kb" min="0" max="64"`,
 		`name="upstream_write_buffer_size_kb" min="0" max="64"`,
-		`min="0" max="10240" placeholder="0 = default"`,
+		`min="0" max="1024" placeholder="0 = default"`,
 		`name="request_buffers_kb" min="0" max="1024"`,
 	} {
 		if !strings.Contains(aliceForm, f) {

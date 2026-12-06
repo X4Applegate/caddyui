@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 
+	"github.com/X4Applegate/caddyui/internal/caddy"
 	"github.com/X4Applegate/caddyui/internal/models"
 )
 
@@ -89,10 +90,20 @@ const tenantStreamBufferMaxBytes = 64 << 10
 const tenantTransportBufferMaxBytes = 64 << 10
 
 // tenantMaxResponseHeaderBytes is the largest max_response_header_size of
-// a non-admin's transport: 10 MiB, what Go (and Caddy) use when it is 0.
-// A lower limit would not lower what an account can make Caddy read, as
-// it can leave the setting at 0; a higher one would raise it.
-const tenantMaxResponseHeaderBytes = 10 << 20
+// a non-admin's transport: 1 MiB (T-1124). Unset (0) means 10 MiB to Go and
+// Caddy, so a non-admin's reverse_proxy is deployed with this value when it
+// sets none (applyTenantTransportDefaults). Go reads the header into a
+// buffer that grows by doubling, so one held request costs up to about
+// twice this.
+const tenantMaxResponseHeaderBytes = 1 << 20
+
+// tenantResponseHeaderTimeout is the response_header_timeout a non-admin's
+// reverse_proxy is deployed with when it sets none (T-1124): how long Caddy
+// waits for the upstream's whole response header, so an upstream that sends
+// part of one and stalls cannot hold the request (and its header buffer)
+// for ever. The proxy host form's Upstream Timeout or Response Header
+// Timeout, or the setting in an Advanced config, replaces it.
+const tenantResponseHeaderTimeout = "2m"
 
 // tenantTransportLimits are the transport fields a non-admin's reverse_proxy
 // is held to, with their limits and names in messages.
@@ -103,7 +114,7 @@ var tenantTransportLimits = []struct {
 }{
 	{"read_buffer_size", tenantTransportBufferMaxBytes, "64 KB"},
 	{"write_buffer_size", tenantTransportBufferMaxBytes, "64 KB"},
-	{"max_response_header_size", tenantMaxResponseHeaderBytes, "10 MB"},
+	{"max_response_header_size", tenantMaxResponseHeaderBytes, "1 MB"},
 }
 
 // tenantBufferFields are the reverse_proxy fields tenantBufferMaxBytes
@@ -137,7 +148,7 @@ func tenantProxyBufferProblem(p *models.ProxyHost) string {
 	}{
 		{"Upstream Read Buffer", p.UpstreamReadBufferSizeKB, tenantTransportBufferMaxBytes / 1024, "Caddy allocates it in full for every connection to the upstream"},
 		{"Upstream Write Buffer", p.UpstreamWriteBufferSizeKB, tenantTransportBufferMaxBytes / 1024, "Caddy allocates it in full for every connection to the upstream"},
-		{"Max Upstream Response Header", p.UpstreamMaxRespHeaderKB, tenantMaxResponseHeaderBytes / 1024, "Caddy keeps the upstream's response header in memory up to this size; 0 already allows 10 MB"},
+		{"Max Upstream Response Header", p.UpstreamMaxRespHeaderKB, tenantMaxResponseHeaderBytes / 1024, "Caddy keeps the upstream's response header in memory up to this size; 0 means 1 MB for a non-admin account"},
 	} {
 		if f.kb > f.maxKB {
 			return fmt.Sprintf("%s: a non-admin account may set at most %s KB (this host has %s KB): %s. Lower the value, or ask an administrator.",
@@ -210,4 +221,72 @@ func reverseProxyBufferProblem(h map[string]any) string {
 		}
 	}
 	return ""
+}
+
+// applyTenantTransportDefaults sets, at sync, the transport limits of every
+// reverse_proxy in a non-admin's route (a jsonRoundTrip value, changed in
+// place) that Go and Caddy would otherwise leave unbounded or large
+// (T-1124):
+//
+//   - max_response_header_size: unset or 0 (10 MiB to Go), or a number over
+//     tenantMaxResponseHeaderBytes, becomes tenantMaxResponseHeaderBytes.
+//     A number over the limit is clamped rather than held, so a row stored
+//     before the limit (10 MiB from 2.69.6's form, any value earlier) keeps
+//     working; saving it again is refused until it is lowered.
+//   - response_header_timeout: unset becomes tenantResponseHeaderTimeout.
+//
+// A reverse_proxy with no transport gets {"protocol": "http"} with these,
+// which is what Caddy uses when none is given. A transport of another
+// protocol (fastcgi) is left alone, as are values that are not numbers or
+// strings, which tenantRouteViolationG then refuses. clamped reports
+// whether a value the route set was lowered.
+func applyTenantTransportDefaults(route any) (clamped bool) {
+	const limit = float64(tenantMaxResponseHeaderBytes) // jsonRoundTrip numbers are float64
+	walkTenantReverseProxies(route, func(h map[string]any) {
+		raw, present := h["transport"]
+		tr, _ := raw.(map[string]any)
+		if tr == nil {
+			if present && raw != nil {
+				return // unreadable: left to the other checks
+			}
+			tr = map[string]any{"protocol": "http"}
+		}
+		if p, _ := tr["protocol"].(string); p != "http" && p != caddy.GuardedTransportProtocol {
+			return
+		}
+		switch v := tr["max_response_header_size"].(type) {
+		case nil:
+			tr["max_response_header_size"] = limit
+		case float64:
+			if v == 0 {
+				tr["max_response_header_size"] = limit
+			} else if v > limit {
+				tr["max_response_header_size"] = limit
+				clamped = true
+			}
+		}
+		if v, ok := tr["response_header_timeout"]; !ok || v == nil {
+			tr["response_header_timeout"] = tenantResponseHeaderTimeout
+		}
+		h["transport"] = tr
+	})
+	return clamped
+}
+
+// walkTenantReverseProxies calls fn for every reverse_proxy handler in v, at
+// any depth (subroutes, handle_response routes).
+func walkTenantReverseProxies(v any, fn func(map[string]any)) {
+	switch t := v.(type) {
+	case map[string]any:
+		if hn, _ := t["handler"].(string); hn == "reverse_proxy" {
+			fn(t)
+		}
+		for _, c := range t {
+			walkTenantReverseProxies(c, fn)
+		}
+	case []any:
+		for _, c := range t {
+			walkTenantReverseProxies(c, fn)
+		}
+	}
 }
