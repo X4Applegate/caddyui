@@ -24,6 +24,7 @@ package dns
 
 import (
 	"fmt"
+	"net"
 	"sort"
 	"strings"
 )
@@ -139,6 +140,117 @@ type Descriptor struct {
 	DocsAnchor  string
 	Credentials []CredentialField
 	Factory     Factory
+	// CNAME reports that CreateRecord can write a CNAME record below the
+	// zone apex (issue #179). A provider without it is refused cleanly at
+	// save time instead of failing at the API.
+	CNAME bool
+	// ApexCNAME reports that the provider accepts a CNAME at the zone apex.
+	// Plain DNS forbids it (the apex carries SOA and NS records); Cloudflare
+	// accepts it and answers with the target's addresses (CNAME flattening).
+	ApexCNAME bool
+}
+
+// Record types CaddyUI writes for a proxy host (issue #179). A is the
+// default and the only type before 2.70.
+const (
+	RecordTypeA     = "A"
+	RecordTypeCNAME = "CNAME"
+)
+
+// SupportsCNAME reports whether the provider can create CNAME records.
+func SupportsCNAME(id string) bool {
+	d, ok := Lookup(id)
+	return ok && d.CNAME
+}
+
+// SupportsApexCNAME reports whether the provider accepts a CNAME at the
+// zone apex (only Cloudflare, which flattens it).
+func SupportsApexCNAME(id string) bool {
+	d, ok := Lookup(id)
+	return ok && d.CNAME && d.ApexCNAME
+}
+
+// IsApex reports whether fqdn is the apex of the zone named zoneName.
+func IsApex(fqdn, zoneName string) bool {
+	return strings.TrimSpace(zoneName) != "" && SubdomainOf(fqdn, zoneName) == "@"
+}
+
+// NormalizeHostname lowercases s and strips surrounding space and one
+// trailing dot. It does not validate.
+func NormalizeHostname(s string) string {
+	return strings.TrimSuffix(strings.ToLower(strings.TrimSpace(s)), ".")
+}
+
+// ValidateCNAMETarget checks that target is usable as the content of a
+// CNAME record and returns it normalized (lowercase, no trailing dot).
+//
+// Accepted: an absolute host name of at least two labels, each 1-63
+// characters of a-z, 0-9 and '-', not starting or ending with '-', 253
+// characters at most, and a top-level label that is not all digits.
+// Refused: IP literals (a CNAME names a host, never an address), wildcards,
+// underscores, spaces, URLs, ports and non-ASCII (use the xn-- form).
+func ValidateCNAMETarget(target string) (string, error) {
+	t := NormalizeHostname(target)
+	if t == "" {
+		return "", fmt.Errorf("the CNAME target is empty")
+	}
+	if ip := net.ParseIP(strings.Trim(t, "[]")); ip != nil {
+		return "", fmt.Errorf("the CNAME target %q is an IP address; a CNAME must point at a host name (use record type A for an address)", target)
+	}
+	if len(t) > 253 {
+		return "", fmt.Errorf("the CNAME target is longer than 253 characters")
+	}
+	labels := strings.Split(t, ".")
+	if len(labels) < 2 {
+		return "", fmt.Errorf("the CNAME target %q is not a fully qualified host name (e.g. home.example.com)", target)
+	}
+	for _, l := range labels {
+		if l == "" || len(l) > 63 {
+			return "", fmt.Errorf("the CNAME target %q is not a valid host name", target)
+		}
+		if l[0] == '-' || l[len(l)-1] == '-' {
+			return "", fmt.Errorf("the CNAME target %q is not a valid host name", target)
+		}
+		for i := 0; i < len(l); i++ {
+			c := l[i]
+			if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') {
+				return "", fmt.Errorf("the CNAME target %q is not a valid host name (only letters, digits, '-' and '.'; write international names in their xn-- form)", target)
+			}
+		}
+	}
+	tld := labels[len(labels)-1]
+	allDigits := true
+	for i := 0; i < len(tld); i++ {
+		if tld[i] < '0' || tld[i] > '9' {
+			allDigits = false
+			break
+		}
+	}
+	if allDigits {
+		return "", fmt.Errorf("the CNAME target %q is not a valid host name", target)
+	}
+	return t, nil
+}
+
+// absoluteName returns name with exactly one trailing dot, the form zone-file
+// style APIs (DigitalOcean, Hetzner, Gandi, Namecheap) need for a CNAME
+// target: without the dot they read it as relative to the zone.
+func absoluteName(name string) string {
+	return NormalizeHostname(name) + "."
+}
+
+// recordContent returns content in the shape a provider stores for rtype.
+// Only CNAME targets change: absolute providers get a trailing dot, the
+// others none. A/AAAA content passes through untouched, so A records are
+// written exactly as before.
+func recordContent(rtype, content string, absolute bool) string {
+	if !strings.EqualFold(strings.TrimSpace(rtype), RecordTypeCNAME) {
+		return content
+	}
+	if absolute {
+		return absoluteName(content)
+	}
+	return NormalizeHostname(content)
 }
 
 var registry = map[string]Descriptor{}

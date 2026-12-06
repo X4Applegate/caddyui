@@ -31,6 +31,7 @@ func init() {
 		ID:          DigitalOcean,
 		DisplayName: "DigitalOcean",
 		DocsAnchor:  "digitalocean",
+		CNAME:       true, // issue #179; a CNAME at the apex is refused (ApexCNAME false)
 		Credentials: []CredentialField{
 			{
 				Key:         "do_api_token",
@@ -132,6 +133,9 @@ func (d *digitalOceanProvider) CreateRecord(zone Zone, fqdn, content, rtype stri
 		ttl = 3600
 	}
 	name := SubdomainOf(fqdn, zone.Name)
+	// A CNAME target must be absolute ("home.example.com.") or DigitalOcean
+	// rejects it / reads it relative to the zone (issue #179).
+	content = recordContent(rtype, content, true)
 	// DigitalOcean minimum TTL is 30, documented floor is 1800 on legacy
 	// plans — the API clamps anything lower, no need for client-side math.
 	payload := map[string]any{

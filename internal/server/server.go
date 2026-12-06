@@ -7975,6 +7975,9 @@ func (s *Server) importProxyHost(w http.ResponseWriter, r *http.Request) {
 	ph.DNSProvider, ph.DNSProfileID, ph.DNSZoneID, ph.DNSZoneName, ph.DNSRecordID = "", "", "", "", ""
 	ph.DNSSkipRecord = true
 	ph.CFDNSRecordID, ph.CFZoneID, ph.PBDNSRecordID, ph.PBDomain = "", "", "", ""
+	// Issue #179: a CNAME target is administrator-only and a managed-record
+	// description belongs to records CaddyUI wrote; neither comes from a file.
+	ph.DNSRecordType, ph.DNSCNAMETarget, ph.DNSManagedType, ph.DNSManagedTarget = "", "", "", ""
 	ph.CertificateID = 0
 	ph.OwnerID, ph.OwnerEmail = sql.NullInt64{}, ""
 	cu := s.currentUser(r)

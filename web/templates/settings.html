@@ -553,6 +553,7 @@
       <p class="text-xs text-ink-500">{{t $ "page.settings.every_caddy_server_can_have_its_own_wan_ip_when_a"}}</p>
     </div>
     {{if .Servers}}
+    <p class="text-xs text-ink-500">{{t $ "settings.dns.record_defaults_help"}}</p>
     <div class="space-y-2">
       {{range .Servers}}
       <div class="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
@@ -564,6 +565,27 @@
           <input name="server_ip_{{.ID}}" value="{{.PublicIP}}" type="text" placeholder="1.2.3.4 — WAN IP of {{.Name}}"
             class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition" />
         </div>
+      </div>
+      {{/* Issue #179: the record proxy hosts on this server get by default. */}}
+      <div id="server-dns-defaults-{{.ID}}" class="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end pb-3 border-b border-ink-100">
+        <input type="hidden" name="server_dns_defaults_{{.ID}}" value="1" />
+        <div class="sm:col-start-5 sm:col-span-3">
+          <label for="server-dns-record-type-{{.ID}}" class="block text-xs font-medium text-ink-700 mb-1">{{t $ "settings.dns.record_type"}}</label>
+          <select id="server-dns-record-type-{{.ID}}" name="server_dns_record_type_{{.ID}}"
+            class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition">
+            <option value="A" {{if ne .DNSRecordType "CNAME"}}selected{{end}}>{{t $ "settings.dns.record_type_a"}}</option>
+            <option value="CNAME" {{if eq .DNSRecordType "CNAME"}}selected{{end}}>{{t $ "settings.dns.record_type_cname"}}</option>
+          </select>
+        </div>
+        <div class="sm:col-span-5">
+          <label for="server-dns-cname-target-{{.ID}}" class="block text-xs font-medium text-ink-700 mb-1">{{t $ "settings.dns.cname_target"}}</label>
+          <input id="server-dns-cname-target-{{.ID}}" name="server_dns_cname_target_{{.ID}}" value="{{.DNSCNAMETarget}}" type="text" autocomplete="off" spellcheck="false" placeholder="home.example.com"
+            class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition" />
+        </div>
+        <label class="sm:col-start-5 sm:col-span-8 flex items-start gap-2 text-xs text-ink-700 cursor-pointer">
+          <input type="checkbox" name="server_dns_tenant_record_type_{{.ID}}" {{if .DNSTenantRecordType}}checked{{end}} class="mt-0.5 rounded border-ink-300 text-brand-600 focus:ring-brand-500" />
+          <span>{{t $ "settings.dns.tenant_record_type"}}</span>
+        </label>
       </div>
       {{end}}
     </div>

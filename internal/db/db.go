@@ -2543,6 +2543,29 @@ func migrate(db *sql.DB) error {
 	}
 	migrationStep(db, `CREATE UNIQUE INDEX IF NOT EXISTS idx_caddy_servers_log_source_id ON caddy_servers(log_source_id)`)
 
+	// Issue #179: managed CNAME records. Every default is the empty string or
+	// 0, which means "A record at the server's public IP" — what every
+	// existing server and proxy host did before — so an upgrade changes no
+	// record. caddy_servers carries the admin's per-server default (record
+	// type, CNAME target, whether non-admin accounts may pick the type);
+	// proxy_hosts carries the optional per-host override (dns_record_type,
+	// dns_cname_target) and what CaddyUI actually wrote for the record IDs in
+	// dns_record_id (dns_managed_type, dns_managed_target), which the update,
+	// IP-retarget and reconcile paths compare against.
+	for _, col := range []struct{ table, name, ddl string }{
+		{"caddy_servers", "dns_record_type", `ALTER TABLE caddy_servers ADD COLUMN dns_record_type TEXT NOT NULL DEFAULT ''`},
+		{"caddy_servers", "dns_cname_target", `ALTER TABLE caddy_servers ADD COLUMN dns_cname_target TEXT NOT NULL DEFAULT ''`},
+		{"caddy_servers", "dns_tenant_record_type", `ALTER TABLE caddy_servers ADD COLUMN dns_tenant_record_type INTEGER NOT NULL DEFAULT 0`},
+		{"proxy_hosts", "dns_record_type", `ALTER TABLE proxy_hosts ADD COLUMN dns_record_type TEXT NOT NULL DEFAULT ''`},
+		{"proxy_hosts", "dns_cname_target", `ALTER TABLE proxy_hosts ADD COLUMN dns_cname_target TEXT NOT NULL DEFAULT ''`},
+		{"proxy_hosts", "dns_managed_type", `ALTER TABLE proxy_hosts ADD COLUMN dns_managed_type TEXT NOT NULL DEFAULT ''`},
+		{"proxy_hosts", "dns_managed_target", `ALTER TABLE proxy_hosts ADD COLUMN dns_managed_target TEXT NOT NULL DEFAULT ''`},
+	} {
+		if !columnExists2(db, col.table, col.name) {
+			migrationStep(db, col.ddl)
+		}
+	}
+
 	// Issue #213: LAN / WAN class of each event's client address, backing the
 	// Analytics LAN / WAN / All filter. See access_lan.go.
 	if err := migrateAccessClientLAN(db); err != nil {

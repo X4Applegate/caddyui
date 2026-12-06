@@ -54,6 +54,7 @@ func init() {
 		ID:          Namecheap,
 		DisplayName: "Namecheap",
 		DocsAnchor:  "namecheap",
+		CNAME:       true, // issue #179; a CNAME at the apex is refused (ApexCNAME false)
 		Credentials: []CredentialField{
 			{
 				Key:         "nc_api_user",
@@ -299,6 +300,8 @@ func (n *namecheapProvider) CreateRecord(zone Zone, fqdn, content, rtype string,
 	}
 	name := SubdomainOf(fqdn, zone.Name)
 	rtype = strings.ToUpper(rtype)
+	// Namecheap stores CNAME targets absolute ("home.example.com.") (issue #179).
+	content = recordContent(rtype, content, true)
 
 	hosts, err := n.fetchHosts(sld, tld)
 	if err != nil {
@@ -349,7 +352,7 @@ func (n *namecheapProvider) DeleteRecord(zone Zone, recordID string) error {
 		if !dropped &&
 			strings.EqualFold(h.Type, wantType) &&
 			strings.EqualFold(h.Name, wantName) &&
-			strings.EqualFold(h.Address, wantAddr) {
+			namecheapAddrEqual(h.Address, wantAddr) {
 			dropped = true
 			continue
 		}
@@ -394,4 +397,12 @@ func (n *namecheapProvider) FindRecord(zone Zone, fqdn string) ([]Record, error)
 		})
 	}
 	return out, nil
+}
+
+// namecheapAddrEqual compares two record addresses the way Namecheap stores
+// them: case-insensitively and ignoring one trailing dot, so a CNAME created
+// as "home.example.com." is still found by its record ID (issue #179). An
+// IPv4/IPv6 address never ends in a dot, so A records match exactly as before.
+func namecheapAddrEqual(a, b string) bool {
+	return strings.EqualFold(strings.TrimSuffix(strings.TrimSpace(a), "."), strings.TrimSuffix(strings.TrimSpace(b), "."))
 }

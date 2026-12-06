@@ -113,29 +113,16 @@ func splitDNSRecordIDs(csv string) []string {
 // v2.5.9: previously only the first domain got a record — multi-domain hosts
 // (aliases + primary, or wildcard + apex) now get one record per hostname so
 // clients resolving any alias actually reach the origin.
-func (s *Server) dnsCreateRecord(serverID, hostID int64, p *models.ProxyHost) {
-	domains := p.DomainList()
-	if len(domains) == 0 {
+//
+// Issue #179: the record type follows the host's record spec (A at the
+// server IP by default, or a CNAME); see dnsCreateProxyRecords. owned names
+// the row's previous records (nil on create) so they are not mistaken for
+// someone else's when a CNAME's name is checked.
+func (s *Server) dnsCreateRecord(serverID, hostID int64, p *models.ProxyHost, owned *ownedDNSRecords) {
+	if len(p.DomainList()) == 0 {
 		return
 	}
-	var ids []string
-	var zname string
-	for _, fqdn := range domains {
-		recID, zn := s.dnsCreateRecordForFQDN(serverID, p.DNSProvider, p.DNSProfileID, p.DNSZoneID, p.DNSZoneName, fqdn)
-		if recID == "" {
-			continue
-		}
-		ids = append(ids, recID)
-		if zname == "" {
-			zname = zn
-		}
-	}
-	if len(ids) == 0 {
-		return
-	}
-	if err := models.UpdateProxyHostDNSRecord(s.DB, hostID, p.DNSProvider, p.DNSZoneID, zname, strings.Join(ids, ",")); err != nil {
-		log.Printf("DNS %s: store record IDs for host %d: %v", p.DNSProvider, hostID, err)
-	}
+	s.dnsCreateProxyRecords(serverID, hostID, p, owned)
 }
 
 // dnsCreateRecordForRedirection — v2.12.2: creates an A record per hostname
@@ -330,6 +317,11 @@ func (s *Server) dnsUpdateAllRecords(serverID int64, newIP string) {
 
 	for _, h := range hosts {
 		h := h
+		// Issue #179: a CNAME points at a host name, not at this IP — an
+		// IP change leaves it alone (its DDNS target follows the address).
+		if managedDNSRecordSpec(&h).Type == dns.RecordTypeCNAME {
+			continue
+		}
 		retarget("proxy", h.ID, h.DNSProvider, h.DNSProfileID, h.DNSZoneID, h.DNSZoneName, h.DNSRecordID,
 			h.DomainList(),
 			func(zoneID, zoneName, recordID string) {
@@ -472,9 +464,21 @@ func (s *Server) apiDNSCheckRecord(w http.ResponseWriter, r *http.Request) {
 	// cohabit with the web endpoint (email, SPF, cert issuance) and
 	// alarming on them would scare users into clicking Override — which
 	// used to wipe their mail records. See IsProxyConflictingType.
+	// Issue #179: a CNAME can't share its name with ANY record, so for a
+	// CNAME every record at the name is reported.
+	// For a non-admin account the contents of those other records (TXT
+	// verification tokens, mail routing) stay hidden: the type is what
+	// explains the conflict.
+	cname := strings.EqualFold(strings.TrimSpace(q.Get("type")), dns.RecordTypeCNAME)
+	admin := isDNSRecordAdmin(s.currentUser(r))
 	filtered := records[:0]
 	for _, rec := range records {
 		if dns.IsProxyConflictingType(rec.Type) {
+			filtered = append(filtered, rec)
+		} else if cname {
+			if !admin {
+				rec.Content = ""
+			}
 			filtered = append(filtered, rec)
 		}
 	}
@@ -541,9 +545,18 @@ func (s *Server) apiProxyHostDeployStatus(w http.ResponseWriter, r *http.Request
 	}
 	fqdn := dns.FirstDomain(host.Domains)
 	expectedIP := s.serverIPFor(host.ServerID)
+	// Issue #179: a managed CNAME resolves to whatever its target resolves
+	// to (a DDNS name), not necessarily the configured server IP.
+	cnameTarget := ""
+	if host.DNSRecordID != "" {
+		if applied := managedDNSRecordSpec(host); applied.Type == dns.RecordTypeCNAME {
+			cnameTarget, expectedIP = applied.Content, ""
+		}
+	}
 	resp := map[string]any{
 		"fqdn":         fqdn,
 		"expected_ip":  expectedIP,
+		"cname_target": cnameTarget,
 		"ssl_enabled":  host.SSLEnabled,
 		"proxied":      false,
 		"dns_ready":    false,
@@ -574,6 +587,13 @@ func (s *Server) apiProxyHostDeployStatus(w http.ResponseWriter, r *http.Request
 			resp["resolved_ips"] = ips
 			if resp["proxied"] == true {
 				resp["dns_ready"] = len(ips) > 0
+			} else if cnameTarget != "" {
+				// Ready once the name answers with the target's addresses
+				// (or with anything, if the target itself can't be read).
+				resp["dns_ready"] = len(ips) > 0
+				if want, err := s.resolveVerifyA(cnameTarget); err == nil && len(want) > 0 {
+					resp["dns_ready"] = sharesAddress(ips, want)
+				}
 			} else if expectedIP != "" {
 				for _, ip := range ips {
 					if ip == expectedIP {
@@ -599,6 +619,18 @@ func (s *Server) apiProxyHostDeployStatus(w http.ResponseWriter, r *http.Request
 		resp["cert_ready"] = s.tlsHandshakeOK(host.ServerID, fqdn, proxied, resolvedIPs)
 	}
 	_ = json.NewEncoder(w).Encode(resp)
+}
+
+// sharesAddress reports whether the two address lists have one in common.
+func sharesAddress(a, b []string) bool {
+	for _, x := range a {
+		for _, y := range b {
+			if strings.TrimSpace(x) == strings.TrimSpace(y) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // verifyResolverMode classifies the admin-configured verification resolver.
@@ -888,12 +920,19 @@ func (s *Server) proxyHostDeploying(w http.ResponseWriter, r *http.Request) {
 	if d, ok := dns.Lookup(host.DNSProvider); ok {
 		providerName = d.DisplayName
 	}
+	expectedIP, cnameTarget := s.serverIPFor(host.ServerID), ""
+	if host.DNSRecordID != "" {
+		if applied := managedDNSRecordSpec(host); applied.Type == dns.RecordTypeCNAME { // issue #179
+			expectedIP, cnameTarget = "", applied.Content
+		}
+	}
 	s.render(w, r, "proxy_host_deploying.html", map[string]any{
 		"User":         cu,
 		"Host":         host,
 		"FirstDomain":  dns.FirstDomain(host.Domains),
 		"ProviderName": providerName,
-		"ExpectedIP":   s.serverIPFor(host.ServerID),
+		"ExpectedIP":   expectedIP,
+		"CNAMETarget":  cnameTarget,
 		"Section":      "proxy",
 	})
 }
@@ -1293,7 +1332,8 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	hasAnyServerIP := strings.TrimSpace(serverIP) != ""
 	for _, sr := range caddyServers {
-		if strings.TrimSpace(sr.PublicIP) != "" {
+		// Issue #179: a server whose default is a CNAME needs no IP.
+		if strings.TrimSpace(sr.PublicIP) != "" || (strings.EqualFold(sr.DNSRecordType, dns.RecordTypeCNAME) && strings.TrimSpace(sr.DNSCNAMETarget) != "") {
 			hasAnyServerIP = true
 			break
 		}
@@ -2074,6 +2114,14 @@ func (s *Server) postSettings(w http.ResponseWriter, r *http.Request) {
 		fields := strings.FieldsFunc(r.FormValue("certificate_read_roots"), func(c rune) bool { return c == ',' || c == '\n' })
 		kv[settingCertificateReadRoots] = strings.Join(normalizeReadRoots(fields), "\n")
 	}
+	// Issue #179: per-server managed DNS record defaults. Parsed and
+	// validated before anything is written, so a bad CNAME target refuses
+	// the whole save instead of leaving it half-applied.
+	dnsDefaults, errMsg := s.parseServerDNSDefaultsForm(r)
+	if errMsg != "" {
+		http.Error(w, errMsg, http.StatusBadRequest)
+		return
+	}
 	if _, ok := r.PostForm["dns_profile_name"]; ok {
 		if err := s.saveDNSProfiles(s.parseDNSProfilesForm(r)); err != nil {
 			http.Error(w, "failed to save DNS profiles: "+err.Error(), http.StatusInternalServerError)
@@ -2170,6 +2218,9 @@ func (s *Server) postSettings(w http.ResponseWriter, r *http.Request) {
 	//
 	// We collect both the IDs whose IP changed and the new IP each maps to,
 	// then fan out one goroutine per server. No fan-out if nothing changed.
+	// Issue #179: store the per-server record defaults first; a server whose
+	// type or target changed has its inheriting hosts' records re-pointed.
+	reconcile := s.saveServerDNSDefaults(dnsDefaults)
 	if servers, err := models.ListCaddyServers(s.DB); err == nil {
 		type retarget struct {
 			serverID int64
@@ -2195,8 +2246,22 @@ func (s *Server) postSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		for _, t := range pending {
 			sid, ip := t.serverID, t.newIP
-			go s.dnsUpdateAllRecords(sid, ip)
+			// Reconcile first: hosts it turns into CNAMEs are then skipped
+			// by the retarget, and one goroutine per server keeps the two
+			// jobs from racing on the same records.
+			again := reconcile[sid]
+			delete(reconcile, sid)
+			runDNSBackground(func() {
+				if again {
+					s.dnsReconcileServerRecords(sid)
+				}
+				s.dnsUpdateAllRecords(sid, ip)
+			})
 		}
+	}
+	for sid := range reconcile {
+		sid := sid
+		runDNSBackground(func() { s.dnsReconcileServerRecords(sid) })
 	}
 
 	// Legacy global-IP fallback retarget: only fires when the per-server

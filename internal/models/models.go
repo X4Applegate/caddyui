@@ -105,6 +105,21 @@ type ProxyHost struct {
 	DNSRecordID   string // record ID returned by the provider after create
 	DNSProfileID  string // optional credential profile ID; empty uses legacy provider settings
 	DNSSkipRecord bool   // use provider for DNS-01 but do not create public A records
+	// Issue #179: per-host record override. DNSRecordType "" inherits the
+	// server's default (A unless an administrator chose CNAME); "A" or
+	// "CNAME" overrides it. DNSCNAMETarget "" inherits the server's CNAME
+	// target; only an administrator can set it. Neither is written by
+	// CreateProxyHost/UpdateProxyHost: SetProxyHostDNSRecordPrefs is the one
+	// writer, called by the form handlers after their role checks, so an
+	// import, clone, API or fleet copy can never carry a target in.
+	DNSRecordType  string
+	DNSCNAMETarget string
+	// What CaddyUI wrote for the record IDs in DNSRecordID: "" (rows from
+	// before issue #179) and "A" mean A records at the server IP, "CNAME"
+	// means CNAMEs pointing at DNSManagedTarget. Written together with the
+	// record IDs by UpdateProxyHostDNSManagedRecord.
+	DNSManagedType   string
+	DNSManagedTarget string
 	// Legacy CF/PB columns. Kept for rollback safety — the v2.3.0 migration
 	// copies these into the unified columns above. New writes only touch
 	// the unified columns, so these stay frozen at whatever the last v2.2.x
@@ -2061,7 +2076,9 @@ const proxyHostBaseCols = `ph.id, ph.server_id, ph.domains, ph.forward_scheme, p
     COALESCE(ph.rate_limit_events,0),
     COALESCE(ph.rate_limit_window_sec,0),
     COALESCE(ph.client_auth_mode,''),
-    COALESCE(ph.client_auth_ca_files,'')`
+    COALESCE(ph.client_auth_ca_files,''),
+    COALESCE(ph.dns_record_type,''), COALESCE(ph.dns_cname_target,''),
+    COALESCE(ph.dns_managed_type,''), COALESCE(ph.dns_managed_target,'')`
 
 // scanProxyHost pulls a single row into the struct. Centralises the
 // bool-int unpack so each query site doesn't repeat it.
@@ -2388,6 +2405,8 @@ func scanProxyHost(s interface {
 		&internalTLS,                                                 // v2.46.0
 		&rateLimitEnabled, &p.RateLimitEvents, &p.RateLimitWindowSec, // v2.51.0
 		&p.ClientAuthMode, &p.ClientAuthCAFiles, // v2.64.0 (discussion #137)
+		&p.DNSRecordType, &p.DNSCNAMETarget, // issue #179
+		&p.DNSManagedType, &p.DNSManagedTarget,
 	}
 	if ownerEmail != nil {
 		dst = append(dst, ownerEmail)
@@ -3658,6 +3677,30 @@ func UpdateProxyHostDNSRecord(db *sql.DB, id int64, provider, zoneID, zoneName, 
 	return err
 }
 
+// UpdateProxyHostDNSManagedRecord is UpdateProxyHostDNSRecord plus what the
+// record IDs hold (issue #179): managedType "A" or "CNAME", and for a CNAME
+// the target it points at. One statement, so the IDs and their description
+// can never disagree.
+func UpdateProxyHostDNSManagedRecord(db *sql.DB, id int64, provider, zoneID, zoneName, recordID, managedType, managedTarget string) error {
+	_, err := db.Exec(`UPDATE proxy_hosts
+		SET dns_provider=?, dns_zone_id=?, dns_zone_name=?, dns_record_id=?,
+		    dns_managed_type=?, dns_managed_target=?,
+		    updated_at=CURRENT_TIMESTAMP
+		WHERE id=?`,
+		provider, zoneID, zoneName, recordID, managedType, managedTarget, id)
+	return err
+}
+
+// SetProxyHostDNSRecordPrefs stores a host's record-type and CNAME-target
+// override (issue #179). Callers enforce who may set what: the target is
+// administrator-only, the type needs the server's tenant permission.
+func SetProxyHostDNSRecordPrefs(db *sql.DB, id int64, recordType, cnameTarget string) error {
+	_, err := db.Exec(`UPDATE proxy_hosts
+		SET dns_record_type=?, dns_cname_target=?, updated_at=CURRENT_TIMESTAMP
+		WHERE id=?`, strings.TrimSpace(recordType), strings.TrimSpace(cnameTarget), id)
+	return err
+}
+
 // UpdateProxyHostDNSProfile persists the credential profile selected for
 // managed DNS without touching the provider-returned record metadata.
 func UpdateProxyHostDNSProfile(db *sql.DB, id int64, profileID string) error {
@@ -3703,7 +3746,9 @@ func UpdateRedirectionHostIPBlocklist(db *sql.DB, id int64, blocklist string) er
 // Pass serverID > 0 to restrict to that Caddy server (for per-server IP
 // retargeting); 0 means "all servers".
 func ListProxyHostsWithDNSRecords(db *sql.DB, serverID int64) ([]ProxyHost, error) {
-	q := `SELECT id, server_id, domains, dns_provider, dns_zone_id, dns_zone_name, dns_record_id, COALESCE(dns_profile_id,'')
+	q := `SELECT id, server_id, domains, dns_provider, dns_zone_id, dns_zone_name, dns_record_id, COALESCE(dns_profile_id,''),
+		COALESCE(dns_skip_record,0), COALESCE(dns_record_type,''), COALESCE(dns_cname_target,''),
+		COALESCE(dns_managed_type,''), COALESCE(dns_managed_target,'')
 		FROM proxy_hosts
 		WHERE dns_provider != '' AND dns_record_id != ''`
 	args := []any{}
@@ -3720,9 +3765,12 @@ func ListProxyHostsWithDNSRecords(db *sql.DB, serverID int64) ([]ProxyHost, erro
 	var out []ProxyHost
 	for rows.Next() {
 		var p ProxyHost
-		if err := rows.Scan(&p.ID, &p.ServerID, &p.Domains, &p.DNSProvider, &p.DNSZoneID, &p.DNSZoneName, &p.DNSRecordID, &p.DNSProfileID); err != nil {
+		var skip int
+		if err := rows.Scan(&p.ID, &p.ServerID, &p.Domains, &p.DNSProvider, &p.DNSZoneID, &p.DNSZoneName, &p.DNSRecordID, &p.DNSProfileID,
+			&skip, &p.DNSRecordType, &p.DNSCNAMETarget, &p.DNSManagedType, &p.DNSManagedTarget); err != nil {
 			return nil, err
 		}
+		p.DNSSkipRecord = skip == 1
 		out = append(out, p)
 	}
 	return out, rows.Err()

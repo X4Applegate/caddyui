@@ -317,7 +317,11 @@ document.addEventListener('DOMContentLoaded', function() {
       Managed DNS
     </summary>
     <p class="text-xs text-ink-400 mt-3 mb-3">Choose credentials and the authoritative zone for Let's Encrypt's <strong>DNS-01</strong> challenge. Public A-record creation is optional, so internal or split-DNS services can use DNS-01 without publishing their server address.</p>
-    {{if .CurrentServerIP}}
+    {{/* Issue #179: the record a host gets is the server's default (A at the
+         public IP, or a CNAME to a DDNS name) unless the host overrides it. */}}
+    {{if eq .DNSDefaultRecordType "CNAME"}}
+    <p id="dns-default-cname-note" class="text-xs text-ink-500 mb-3">{{t $ "proxy.dns.default_cname_note"}} <span class="font-mono text-ink-700">{{.DNSDefaultCNAMETarget}}</span>. {{t $ "proxy.dns.default_cname_note_settings"}}</p>
+    {{else if .CurrentServerIP}}
     <p class="text-xs text-ink-500 mb-3">The A record will point at <span class="font-mono text-ink-700">{{.CurrentServerIP}}</span> (this server's public IP). Change per-server IPs under <a href="/settings" class="text-brand-600 hover:underline">Settings → DNS</a>.</p>
     {{else}}
     <p class="text-xs text-amber-700 mb-3">No public IP is configured. Set one under <a href="/settings" class="text-brand-600 hover:underline">Settings → DNS</a> to create A records, or turn that option off below for DNS-01 only.</p>
@@ -354,13 +358,48 @@ document.addEventListener('DOMContentLoaded', function() {
       </div>
     </div>
 
+    <div id="dns-record-type-wrap" class="mt-3 grid grid-cols-1 sm:grid-cols-12 gap-3 {{if eq $provider ""}}hidden{{end}}">
+      {{if .DNSRecordTypeChoice}}
+      <div class="sm:col-span-4">
+        <label for="dns-record-type" class="block text-sm font-medium text-ink-800 mb-1.5">{{t $ "proxy.dns.record_type"}}</label>
+        <select id="dns-record-type" name="dns_record_type" data-default-type="{{.DNSDefaultRecordType}}"
+          class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition">
+          <option value="" {{if eq .Host.DNSRecordType ""}}selected{{end}}>{{t $ "proxy.dns.record_type_default"}} ({{.DNSDefaultRecordType}})</option>
+          <option value="A" {{if eq .Host.DNSRecordType "A"}}selected{{end}}>{{t $ "proxy.dns.record_type_a"}}</option>
+          <option value="CNAME" {{if eq .Host.DNSRecordType "CNAME"}}selected{{end}}>{{t $ "proxy.dns.record_type_cname"}}</option>
+        </select>
+      </div>
+      {{else}}
+      <div class="sm:col-span-12">
+        <p id="dns-record-type-fixed" class="text-xs text-ink-500">{{t $ "proxy.dns.record_type"}}: <span class="font-mono text-ink-700">{{.DNSHostRecordType}}{{if eq .DNSHostRecordType "CNAME"}} → {{.DNSHostCNAMETarget}}{{end}}</span> &mdash; {{t $ "proxy.dns.record_type_set_by_admin"}}</p>
+      </div>
+      {{end}}
+      {{if .DNSCNAMETargetEditable}}
+      <div class="sm:col-span-8">
+        <label for="dns-cname-target" class="block text-sm font-medium text-ink-800 mb-1.5">{{t $ "proxy.dns.cname_target"}} <span class="text-ink-400 font-normal">{{t $ "proxy.dns.cname_target_optional"}}</span></label>
+        <input id="dns-cname-target" name="dns_cname_target" value="{{.Host.DNSCNAMETarget}}" type="text" autocomplete="off" spellcheck="false"
+          placeholder="{{if .DNSDefaultCNAMETarget}}{{.DNSDefaultCNAMETarget}}{{else}}home.example.com{{end}}"
+          class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition" />
+        <p class="text-xs text-ink-400 mt-1">{{t $ "proxy.dns.cname_target_help"}}</p>
+      </div>
+      {{else if and .DNSRecordTypeChoice .DNSHostCNAMETarget}}
+      <div class="sm:col-span-8 flex items-end">
+        <p class="text-xs text-ink-500">{{t $ "proxy.dns.cname_target"}}: <span class="font-mono text-ink-700">{{.DNSHostCNAMETarget}}</span> &mdash; {{t $ "proxy.dns.record_type_set_by_admin"}}</p>
+      </div>
+      {{end}}
+    </div>
+
     <label class="mt-3 flex items-start gap-2.5 text-sm text-ink-700 cursor-pointer">
       <input id="dns-create-record" type="checkbox" name="dns_create_record" data-config-default="checked" {{if not .Host.DNSSkipRecord}}checked{{end}} class="mt-0.5 rounded border-ink-300 text-brand-600 focus:ring-brand-500" />
-      <span>Create public A records<span class="block text-xs text-ink-500 mt-0.5 font-normal">Turn off for internal or split-DNS services. Route53 DNS-01 TXT records will still be created in the selected hosted zone.</span></span>
+      <span>{{t $ "proxy.dns.create_records"}}<span class="block text-xs text-ink-500 mt-0.5 font-normal">Turn off for internal or split-DNS services. Route53 DNS-01 TXT records will still be created in the selected hosted zone.</span></span>
     </label>
 
     {{if .Host.DNSRecordID}}
+    {{if eq .Host.DNSManagedType "CNAME"}}
+    <p class="text-xs text-green-600 mt-3">✓ {{t $ "proxy.dns.cname_active"}} <span class="font-mono">{{.Host.DNSManagedTarget}}</span> &mdash; record ID: <span class="font-mono break-all">{{.Host.DNSRecordID}}</span></p>
+    {{else}}
     <p class="text-xs text-green-600 mt-3">✓ DNS record active &mdash; record ID: <span class="font-mono break-all">{{.Host.DNSRecordID}}</span></p>
+    {{end}}
     {{end}}
     {{if and .Host.DNSProvider .Host.DNSSkipRecord}}
     <p class="text-xs text-blue-600 mt-3">DNS-01 only &mdash; public A-record creation is disabled.</p>
@@ -4419,6 +4458,8 @@ document.addEventListener('DOMContentLoaded', function() {
     function applyProvider(v) {
       syncProviderHidden();
       if (zoneWrap) zoneWrap.classList.toggle('hidden', !v);
+      var typeWrap = document.getElementById('dns-record-type-wrap'); // issue #179
+      if (typeWrap) typeWrap.classList.toggle('hidden', !v);
       if (zoneHint) {
         var h = hints[v];
         if (h) { zoneHint.textContent = h; zoneHint.classList.remove('hidden'); }
@@ -4444,6 +4485,14 @@ document.addEventListener('DOMContentLoaded', function() {
     var warnMsg    = document.getElementById('dns-record-warn-msg');
     var warnDetail = document.getElementById('dns-record-warn-detail');
     var createRecord = document.getElementById('dns-create-record');
+    // Issue #179: a CNAME can't share its name with ANY record, so the
+    // check asks for every type when the host will get a CNAME.
+    var recordTypeSel = document.getElementById('dns-record-type');
+    var fixedRecordType = {{.DNSHostRecordType}} || 'A';
+    function effectiveRecordType() {
+      if (!recordTypeSel) return fixedRecordType;
+      return recordTypeSel.value || recordTypeSel.getAttribute('data-default-type') || 'A';
+    }
 
     // v2.12.1: every comma-separated entry, not just the first. Backend
     // creates an A record per entry since v2.5.9; the form pre-flight
@@ -4477,7 +4526,7 @@ document.addEventListener('DOMContentLoaded', function() {
       if (allMissing) { hideWarn(); return; }
       warnBox.className = 'mt-3 rounded-lg border px-3 py-2 text-xs ' +
         (anyExisting ? 'bg-amber-50 border-amber-200 text-amber-800 dark:bg-amber-900/30 dark:border-amber-800 dark:text-amber-200' : 'bg-emerald-50 border-emerald-200 text-emerald-800');
-      warnMsg.textContent = 'Per-hostname A-record check on save:';
+      warnMsg.textContent = 'Per-hostname ' + effectiveRecordType() + '-record check on save:';
       warnDetail.innerHTML = rows.map(function(r) {
         if (r.exists) {
           var content = (r.records || []).map(function(rec) { return rec.type + '→' + (rec.content || ''); }).join(', ');
@@ -4495,6 +4544,7 @@ document.addEventListener('DOMContentLoaded', function() {
              (selectedProfileID() || '') + '|' +
              (zoneSel.value || '') + '|' +
              (createRecord && createRecord.checked ? 'create' : 'skip') + '|' +
+             effectiveRecordType() + '|' +
              allDomains().join(',');
     }
 
@@ -4519,6 +4569,7 @@ document.addEventListener('DOMContentLoaded', function() {
                '&profile=' + encodeURIComponent(profile) +
                '&zone=' + encodeURIComponent(zoneID) +
                '&zone_name=' + encodeURIComponent(zoneName) +
+               '&type=' + encodeURIComponent(effectiveRecordType()) +
                '&fqdn=' + encodeURIComponent(fqdn);
       };
       Promise.all(fqdns.map(function(fqdn) {

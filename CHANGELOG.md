@@ -7,6 +7,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+### Added
+
+- **Managed DNS can write CNAME records that point at a DDNS host name.** Under **Settings → DNS**, every Caddy server now has a default record type for its proxy hosts. **A** points each host's name at the server's public IP, as before, and stays the default. **CNAME** points each name at a host name instead, for example `home.example.com`, which an external DDNS client keeps current. A CNAME-only server needs no public IP. A proxy host can override the record type, and an administrator can set a different CNAME target for one host. CaddyUI creates, re-points and removes the CNAME with the proxy host. Switching a host between A and CNAME removes the old managed record and writes the new one. Changing a server's type or target re-points the records of the hosts that inherit it, and a public-IP change leaves CNAMEs alone. The ownership rules are unchanged: CaddyUI deletes only records it created, and it never writes a CNAME next to a record it did not create. Such a save is refused with the record types found. The target must be a real host name: IP addresses and the host's own name are refused. Every provider can write CNAMEs below the zone apex. At the apex only Cloudflare accepts one (it flattens it); with the other providers an apex host needs type A, and CaddyUI says so on save. Cloudflare's Proxied/DNS-only setting applies to CNAMEs too. DNS-01 issuance is unaffected, because its TXT records live at `_acme-challenge.<name>`. **Non-admin accounts** never choose a target. They may pick A or CNAME for their own hosts only where an administrator allows it per server, and the server enforces this, so forged form fields and imported host files are ignored. Existing installs keep their A records exactly as they are. (#179)
+
+### Fixed
+
+- **A cloned proxy host no longer shares its source's DNS record IDs.** Deleting or renaming the copy deleted the source's live A record. The copy now starts without records and gets its own on save. (#179)
+- **A proxy-host edit that is refused no longer deletes the host's DNS records first.** The old records are removed only after every check has passed, so a save turned away by the config preview leaves DNS as it was. (#179)
+
 ## [2.69.12] - 2026-12-06 - Health checks skip the per-account in-flight limit
 
 Bug-fix release. **`applegater/caddyui-caddy` is rebuilt** (the `caddyui_guarded` module in `caddymodules/` changed). Update **the Caddy image first, then CaddyUI**. The Go module set and the Caddy module list are identical to 2.69.11. Rollback: `applegater/caddyui:v2.69.11` + `applegater/caddyui-caddy:v2.69.11`.

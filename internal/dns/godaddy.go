@@ -41,6 +41,7 @@ func init() {
 		ID:          GoDaddy,
 		DisplayName: "GoDaddy",
 		DocsAnchor:  "godaddy",
+		CNAME:       true, // issue #179; a CNAME at the apex is refused (ApexCNAME false)
 		Credentials: []CredentialField{
 			{
 				Key:         "gd_api_key",
@@ -155,6 +156,7 @@ func (g *godaddyProvider) CreateRecord(zone Zone, fqdn, content, rtype string, t
 	}
 	name := SubdomainOf(fqdn, zone.Name)
 	rtype = strings.ToUpper(rtype)
+	content = recordContent(rtype, content, false) // issue #179: bare host name
 	payload := []map[string]any{{
 		"type": rtype,
 		"name": name,

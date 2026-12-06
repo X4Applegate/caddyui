@@ -37,6 +37,7 @@ func init() {
 		ID:          Gandi,
 		DisplayName: "Gandi",
 		DocsAnchor:  "gandi",
+		CNAME:       true, // issue #179; a CNAME at the apex is refused (ApexCNAME false)
 		Credentials: []CredentialField{
 			{
 				Key:         "gandi_api_token",
@@ -177,6 +178,8 @@ func (g *gandiProvider) CreateRecord(zone Zone, fqdn, content, rtype string, ttl
 		ttl = 300 // LiveDNS minimum
 	}
 	rtype = strings.ToUpper(rtype)
+	// LiveDNS wants an absolute CNAME value ("home.example.com.") (issue #179).
+	content = recordContent(rtype, content, true)
 	body := gandiRRSet{Name: name, Type: rtype, TTL: ttl, Values: []string{content}}
 	status, err := g.do("POST", "/domains/"+url.PathEscape(zone.ID)+"/records", body, nil)
 	if err != nil {

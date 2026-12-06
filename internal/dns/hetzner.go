@@ -33,6 +33,7 @@ func init() {
 		ID:          Hetzner,
 		DisplayName: "Hetzner",
 		DocsAnchor:  "hetzner",
+		CNAME:       true, // issue #179; a CNAME at the apex is refused (ApexCNAME false)
 		Credentials: []CredentialField{
 			{
 				Key:         "hetzner_api_token",
@@ -135,6 +136,9 @@ func (h *hetznerProvider) CreateRecord(zone Zone, fqdn, content, rtype string, t
 		ttl = 3600
 	}
 	name := SubdomainOf(fqdn, zone.Name)
+	// Zone-file semantics: a CNAME target without the trailing dot is
+	// relative to the zone (issue #179).
+	content = recordContent(rtype, content, true)
 	payload := map[string]any{
 		"zone_id": zone.ID,
 		"type":    rtype,
