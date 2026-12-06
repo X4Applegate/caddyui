@@ -381,6 +381,7 @@ func (s *Server) apiV1UpdateProxyHost(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
 		return
 	}
+	stored := *existing // issue #183: the row before this update
 	// Merge: any field not supplied keeps the existing value.
 	if inp.Domains != "" {
 		existing.Domains = inp.Domains
@@ -514,6 +515,11 @@ func (s *Server) apiV1UpdateProxyHost(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusConflict, msg)
 		return
 	}
+	// Issue #183: the API does not set the exclusion; a non-admin's update
+	// that changes the domains removes it (crowdSecSkipOnSave), before the
+	// preview, which is applied.
+	var skipDropped bool
+	existing.CrowdSecSkip, skipDropped = crowdSecSkipOnSave(cu, nil, stored.CrowdSecSkip, proxyCrowdSecScopeChanged(&stored, existing))
 	resync, msg := s.apiProxyHostPreview(r, cu, existing.ServerID, existing) // T-1103
 	if msg != "" {
 		writeJSONError(w, http.StatusBadRequest, msg)
@@ -524,6 +530,12 @@ func (s *Server) apiV1UpdateProxyHost(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if skipDropped {
+		if err := models.SetProxyHostCrowdSecSkip(s.DB, existing.ID, false); err != nil {
+			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
 	_ = models.LogActivity(s.DB, existing.ServerID, s.currentUserEmail(r), "proxy_update", fmt.Sprintf("proxy:%d", id), existing.Domains, true)
 	resync.synced()
 	s.trySyncCaddy(existing.ServerID, existing.CertificateID != 0)
@@ -531,7 +543,11 @@ func (s *Server) apiV1UpdateProxyHost(w http.ResponseWriter, r *http.Request) {
 	if updated == nil {
 		updated = existing
 	}
-	writeJSON(w, http.StatusOK, proxyHostToAPIMap(updated))
+	out := proxyHostToAPIMap(updated)
+	if skipDropped {
+		out["crowdsec_exclusion_removed"] = true
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // DELETE /api/v1/proxy-hosts/{id}
@@ -838,6 +854,7 @@ func (s *Server) apiV1UpdateRedirectionHost(w http.ResponseWriter, r *http.Reque
 		writeJSONError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
 		return
 	}
+	stored := *existing // issue #183: the row before this update
 	if inp.Domains != "" {
 		existing.Domains = inp.Domains
 	}
@@ -880,6 +897,9 @@ func (s *Server) apiV1UpdateRedirectionHost(w http.ResponseWriter, r *http.Reque
 		writeJSONError(w, http.StatusConflict, msg)
 		return
 	}
+	// Issue #183: see apiV1UpdateProxyHost.
+	var skipDropped bool
+	existing.CrowdSecSkip, skipDropped = crowdSecSkipOnSave(s.currentUser(r), nil, stored.CrowdSecSkip, redirectCrowdSecScopeChanged(&stored, existing))
 	resync, msg := s.apiRedirectPreview(r, s.currentUser(r), s.currentServerID(r), existing) // T-1103
 	if msg != "" {
 		writeJSONError(w, http.StatusBadRequest, msg)
@@ -890,6 +910,12 @@ func (s *Server) apiV1UpdateRedirectionHost(w http.ResponseWriter, r *http.Reque
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if skipDropped {
+		if err := models.SetRedirectionHostCrowdSecSkip(s.DB, existing.ID, false); err != nil {
+			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
 	_ = models.LogActivity(s.DB, s.currentServerID(r), s.currentUserEmail(r), "redirect_update", fmt.Sprintf("redir:%d", id), existing.Domains, true)
 	resync.synced()
 	s.trySyncCaddy(s.currentServerID(r), false)
@@ -897,7 +923,11 @@ func (s *Server) apiV1UpdateRedirectionHost(w http.ResponseWriter, r *http.Reque
 	if updated == nil {
 		updated = existing
 	}
-	writeJSON(w, http.StatusOK, redirectionHostToAPIMap(updated))
+	out := redirectionHostToAPIMap(updated)
+	if skipDropped {
+		out["crowdsec_exclusion_removed"] = true
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // DELETE /api/v1/redirection-hosts/{id}
@@ -1161,6 +1191,7 @@ func (s *Server) apiV1UpdateRawRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	storedJSON := existing.JSONData
+	stored := *existing // issue #183: the row before this update
 	if inp.Label != "" {
 		existing.Label = inp.Label
 	}
@@ -1192,6 +1223,9 @@ func (s *Server) apiV1UpdateRawRoute(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, msg)
 		return
 	}
+	// Issue #183: see apiV1UpdateProxyHost.
+	var skipDropped bool
+	existing.CrowdSecSkip, skipDropped = crowdSecSkipOnSave(s.currentUser(r), nil, stored.CrowdSecSkip, rawCrowdSecScopeChanged(&stored, existing))
 	resync, msg := s.apiRawRoutePreview(r, s.currentUser(r), s.currentServerID(r), existing) // T-1079
 	if msg != "" {
 		writeJSONError(w, http.StatusBadRequest, msg)
@@ -1201,6 +1235,12 @@ func (s *Server) apiV1UpdateRawRoute(w http.ResponseWriter, r *http.Request) {
 	if err := models.UpdateRawRoute(s.DB, existing); err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	if skipDropped {
+		if err := models.SetRawRouteCrowdSecSkip(s.DB, existing.ID, false); err != nil {
+			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
 	}
 	// Issue #184 round 12: text adapted by this save, or JSON other than
 	// what was stored, leaves the upgrade migration nothing to do.
@@ -1214,7 +1254,11 @@ func (s *Server) apiV1UpdateRawRoute(w http.ResponseWriter, r *http.Request) {
 	if updated == nil {
 		updated = existing
 	}
-	writeJSON(w, http.StatusOK, rawRouteToAPIMap(updated))
+	out := rawRouteToAPIMap(updated)
+	if skipDropped {
+		out["crowdsec_exclusion_removed"] = true
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // DELETE /api/v1/raw-routes/{id}

@@ -159,13 +159,20 @@ func TestCrowdSecAppWithAndWithoutAppSec(t *testing.T) {
 	if _, ok := app["appsec_fail_open"]; ok {
 		t.Fatal("appsec_fail_open set while off")
 	}
+	// Round 2: the limit is always sent, within 1 KiB..100 MiB, so the
+	// bouncer never reads whole bodies; a stored 0 or an over-limit value
+	// is clamped.
 	withAppSec.AppSecMaxBodyKB, withAppSec.AppSecTimeout, withAppSec.AppSecFailOpen = 0, "3s", true
 	app = withAppSec.app()
-	if _, ok := app["appsec_max_body_bytes"]; ok {
-		t.Fatal("a 0 body limit must leave the bouncer's default (no limit)")
+	if app["appsec_max_body_bytes"] != defaultAppSecMaxBodyKB*1024 {
+		t.Fatalf("a 0 body limit = %v, want the default", app["appsec_max_body_bytes"])
 	}
 	if app["appsec_timeout"] != "3s" || app["appsec_fail_open"] != true {
 		t.Fatalf("app = %v", app)
+	}
+	withAppSec.AppSecMaxBodyKB = 1 << 20
+	if got := withAppSec.app()["appsec_max_body_bytes"]; got != 102400*1024 {
+		t.Fatalf("a 1 GiB body limit = %v, want 100 MiB", got)
 	}
 	for _, bad := range []crowdSecConfig{
 		func() crowdSecConfig { c := base; c.AppSecURL = "crowdsec:7422"; return c }(),
@@ -183,8 +190,24 @@ func TestCrowdSecAppWithAndWithoutAppSec(t *testing.T) {
 			c.AppSecTimeout = "soon"
 			return c
 		}(),
-		func() crowdSecConfig { c := base; c.AppSecMaxBodyKB = -1; return c }(),
-		func() crowdSecConfig { c := base; c.AppSecMaxBodyKB = maxAppSecMaxBodyKB + 1; return c }(),
+		func() crowdSecConfig {
+			c := base
+			c.AppSecURL = "http://crowdsec:7422/"
+			c.AppSecMaxBodyKB = -1
+			return c
+		}(),
+		func() crowdSecConfig {
+			c := base
+			c.AppSecURL = "http://crowdsec:7422/"
+			c.AppSecMaxBodyKB = 0
+			return c
+		}(),
+		func() crowdSecConfig {
+			c := base
+			c.AppSecURL = "http://crowdsec:7422/"
+			c.AppSecMaxBodyKB = maxAppSecMaxBodyKB + 1
+			return c
+		}(),
 	} {
 		if err := validateCrowdSecConfig(bad); err == nil {
 			t.Errorf("accepted %+v", bad)

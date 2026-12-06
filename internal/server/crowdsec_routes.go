@@ -4,7 +4,9 @@ package server
 
 import (
 	"net/http"
+	"net/url"
 	"reflect"
+	"sort"
 	"strings"
 
 	"github.com/X4Applegate/caddyui/internal/models"
@@ -16,15 +18,18 @@ import (
 // guards every route on it (protectRoutesWithCrowdSec). Each proxy host,
 // redirection and Advanced route has two more choices:
 //
-//   - "Exclude this route from CrowdSec IP blocking" (crowdsec_skip) leaves that route without
-//     the crowdsec handler. It undoes protection the administrator turned
-//     on, so only an administrator sets it: the model's Create/Update never
-//     write the column (models.Set*CrowdSecSkip do), the form handlers call
-//     those only for an administrator (crowdSecSkipFromForm), and a value a
-//     non-admin submits is ignored, keeping what is stored.
-//   - "Inspect with AppSec" (appsec_enabled) puts the appsec handler after
-//     the crowdsec handler and before everything else the route does. It
-//     only adds a check, so every account may set it.
+//   - "Exclude this route from CrowdSec IP blocking" (crowdsec_skip)
+//     leaves that route without the crowdsec handler. It undoes protection
+//     the administrator turned on, so only an administrator sets it: the
+//     model's Create/Update never write the column (models.Set*CrowdSecSkip
+//     do), and a value a non-admin submits is ignored (crowdSecSkipOnSave).
+//     The exclusion covers the requests the route answered when the
+//     administrator granted it, so a non-admin save that changes which
+//     requests those are (domains, path matcher, routes, listen address)
+//     removes it (round 2 review).
+//   - "Enable AppSec inspection" (appsec_enabled) puts the appsec handler
+//     after the crowdsec handler and before everything else the route does.
+//     It only adds a check, so every account may set it.
 //
 // Both default to off, so every existing route keeps the server's CrowdSec
 // policy and nothing is sent to AppSec until someone ticks a box.
@@ -114,14 +119,122 @@ func (g *tenantGuard) resetCrowdSecPolicies() {
 	g.csMu.Unlock()
 }
 
-// crowdSecSkipFromForm is the "Exclude this route from CrowdSec IP blocking" value a save
-// stores: the submitted checkbox for an administrator, and for anyone else
-// the value already stored (false for a new row) whatever was submitted.
-func crowdSecSkipFromForm(r *http.Request, cu *models.User, stored bool) bool {
-	if !isAdminUser(cu) {
-		return stored
+// crowdSecSkipOnSave is the "Exclude this route from CrowdSec IP blocking"
+// value a save stores, and whether the save removed an exclusion.
+//
+//   - An administrator: the submitted value (submitted != nil, a form), or
+//     the stored one (the API, which does not set it).
+//   - Anyone else: the stored value (false for a new row), whatever was
+//     submitted, except that a save which changes which requests the route
+//     answers (scopeChanged) removes the exclusion: an administrator
+//     granted it for the route as it was.
+//
+// A non-admin's result is therefore always the stored value or false.
+func crowdSecSkipOnSave(cu *models.User, submitted *bool, stored, scopeChanged bool) (skip, dropped bool) {
+	if isAdminUser(cu) {
+		if submitted != nil {
+			return *submitted, false
+		}
+		return stored, false
 	}
-	return r.FormValue("crowdsec_skip") == "on"
+	if stored && scopeChanged {
+		return false, true
+	}
+	return stored, false
+}
+
+// crowdSecSkipFromForm is crowdSecSkipOnSave for a form save.
+func crowdSecSkipFromForm(r *http.Request, cu *models.User, stored, scopeChanged bool) (skip, dropped bool) {
+	submitted := r.FormValue("crowdsec_skip") == "on"
+	return crowdSecSkipOnSave(cu, &submitted, stored, scopeChanged)
+}
+
+// sortedHosts is a domain list as a set: normalized, sorted, no repeats.
+func sortedHosts(domains []string) string {
+	set := map[string]bool{}
+	for _, h := range models.NormalizeHostnames(domains) {
+		set[h] = true
+	}
+	out := make([]string, 0, len(set))
+	for h := range set {
+		out = append(out, h)
+	}
+	sort.Strings(out)
+	return strings.Join(out, ",")
+}
+
+// proxyCrowdSecScopeChanged reports whether a proxy host's new version
+// answers other requests than the old one: its domains or path matcher.
+func proxyCrowdSecScopeChanged(old, cur *models.ProxyHost) bool {
+	if old == nil || cur == nil {
+		return true
+	}
+	path := func(p *models.ProxyHost) string {
+		m := strings.TrimSpace(p.PathMatcher)
+		if m == "" {
+			return ""
+		}
+		t := strings.TrimSpace(p.PathMatcherType)
+		if t == "prefix" {
+			t = ""
+		}
+		return t + "\x00" + m
+	}
+	return sortedHosts(old.DomainList()) != sortedHosts(cur.DomainList()) || path(old) != path(cur)
+}
+
+// redirectCrowdSecScopeChanged is proxyCrowdSecScopeChanged for a
+// redirection: its domains.
+func redirectCrowdSecScopeChanged(old, cur *models.RedirectionHost) bool {
+	if old == nil || cur == nil {
+		return true
+	}
+	return sortedHosts(old.DomainList()) != sortedHosts(cur.DomainList())
+}
+
+// rawCrowdSecScopeChanged is proxyCrowdSecScopeChanged for an Advanced
+// route: its routes (JSON, or Caddyfile text when the save sent text), or
+// its listen addresses.
+func rawCrowdSecScopeChanged(old, cur *models.RawRoute) bool {
+	if old == nil || cur == nil {
+		return true
+	}
+	if !jsonEqual(old.JSONData, cur.JSONData) {
+		return true
+	}
+	if src := strings.TrimSpace(cur.CaddyfileSrc); src != "" && src != strings.TrimSpace(old.CaddyfileSrc) {
+		return true
+	}
+	listen := func(rr *models.RawRoute) string {
+		addrs := append([]string(nil), rr.ListenAddrs()...)
+		sort.Strings(addrs)
+		return strings.Join(addrs, ",")
+	}
+	return listen(old) != listen(cur)
+}
+
+// Notices a save or clone shows on the page it lands on, by code
+// (?crowdsec_notice=), so the text is always ours.
+const (
+	crowdSecNoticeRemoved   = "exclusion_removed"
+	crowdSecNoticeNotCopied = "exclusion_not_copied"
+)
+
+var crowdSecNoticeKeys = map[string]string{
+	crowdSecNoticeRemoved:   "notice.crowdsec.exclusion_removed",
+	crowdSecNoticeNotCopied: "notice.crowdsec.exclusion_not_copied",
+}
+
+// withCrowdSecNotice adds a notice code to a redirect target.
+func withCrowdSecNotice(target, code string) string {
+	if code == "" {
+		return target
+	}
+	sep := "?"
+	if strings.Contains(target, "?") {
+		sep = "&"
+	}
+	return target + sep + "crowdsec_notice=" + url.QueryEscape(code)
 }
 
 // crowdSecRouteForms are the templates that show the per-route options.
@@ -146,7 +259,7 @@ type crowdSecRouteView struct {
 
 // crowdSecRouteFormView builds the view for the request's current server.
 func (s *Server) crowdSecRouteFormView(r *http.Request) crowdSecRouteView {
-	crowd := loadCrowdSecConfig(s.DB)
+	crowd := s.crowdSecConfigForSync() // AppSec off when its URL is refused
 	sid := s.currentServerID(r)
 	return crowdSecRouteView{
 		CanSkip:    isAdminUser(s.currentUser(r)),
@@ -157,3 +270,50 @@ func (s *Server) crowdSecRouteFormView(r *http.Request) crowdSecRouteView {
 
 // isCrowdSecRouteForm reports whether name is one of the route forms.
 func isCrowdSecRouteForm(name string) bool { return crowdSecRouteForms[strings.TrimSpace(name)] }
+
+// hostSet is a set of normalized host names.
+type hostSet map[string]bool
+
+// covers reports whether a request for host d may be answered by a route
+// on one of the names: the same name, or a wildcard (*.example.com) whose
+// one label covers it.
+func (hs hostSet) covers(d string) bool {
+	d = models.NormalizeHostname(d)
+	if d == "" {
+		return false
+	}
+	if hs[d] {
+		return true
+	}
+	if i := strings.IndexByte(d, '.'); i > 0 && !strings.HasPrefix(d, "*.") {
+		return hs["*"+d[i:]]
+	}
+	return false
+}
+
+// crowdSecProtectedHosts is every host name an enabled row CrowdSec protects
+// (not excluded) answers for, on any port.
+func crowdSecProtectedHosts(proxies []models.ProxyHost, redirs []models.RedirectionHost, raws []models.RawRoute) hostSet {
+	hs := hostSet{}
+	add := func(domains []string) {
+		for _, d := range models.NormalizeHostnames(domains) {
+			hs[d] = true
+		}
+	}
+	for _, p := range proxies {
+		if p.Enabled && !p.CrowdSecSkip {
+			add(p.DomainList())
+		}
+	}
+	for _, rd := range redirs {
+		if rd.Enabled && !rd.CrowdSecSkip {
+			add(rd.DomainList())
+		}
+	}
+	for _, rr := range raws {
+		if rr.Enabled && !rr.CrowdSecSkip {
+			add(rawRouteHosts(rr))
+		}
+	}
+	return hs
+}

@@ -1399,6 +1399,13 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, name string, dat
 	if _, ok := data["CrowdSecRoute"]; !ok && r != nil && isCrowdSecRouteForm(name) {
 		data["CrowdSecRoute"] = s.crowdSecRouteFormView(r)
 	}
+	// Issue #183: a notice a save or clone left for the page it lands on, by
+	// code, so its text is always ours (crowdSecNoticeKeys).
+	if _, ok := data["CrowdSecNotice"]; !ok && r != nil {
+		if key, ok := crowdSecNoticeKeys[r.URL.Query().Get("crowdsec_notice")]; ok {
+			data["CrowdSecNotice"] = tFunc(data["Lang"], key)
+		}
+	}
 	tpl, ok := s.Templates[name]
 	if !ok {
 		http.Error(w, "template not found: "+name, http.StatusInternalServerError)
@@ -3374,7 +3381,7 @@ func (s *Server) createRedirectionHost(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	rh.CrowdSecSkip = crowdSecSkipFromForm(r, s.currentUser(r), false) // issue #183: an administrator's choice
+	rh.CrowdSecSkip, _ = crowdSecSkipFromForm(r, s.currentUser(r), false, false) // issue #183: an administrator's choice
 	s.applyRedirectionDNSFormSelection(rh)
 	if errMsg := validateSSLFlags(rh.SSLEnabled, rh.SSLForced, rh.CertificateID); errMsg != "" {
 		s.renderRedirectionHostFormError(w, r, rh, errMsg)
@@ -3503,11 +3510,15 @@ func (s *Server) updateRedirectionHost(w http.ResponseWriter, r *http.Request) {
 	rh.ID = id
 	// Issue #183: an administrator's choice; anyone else's save keeps what
 	// is stored.
+	// A non-admin's save that changes the domains removes the exclusion
+	// (crowdSecSkipOnSave).
 	storedSkip := false
+	var storedRow *models.RedirectionHost
 	if cur, err := models.GetRedirectionHost(s.DB, id); err == nil && cur != nil {
-		storedSkip = cur.CrowdSecSkip
+		storedSkip, storedRow = cur.CrowdSecSkip, cur
 	}
-	rh.CrowdSecSkip = crowdSecSkipFromForm(r, cu, storedSkip)
+	var skipDropped bool
+	rh.CrowdSecSkip, skipDropped = crowdSecSkipFromForm(r, cu, storedSkip, redirectCrowdSecScopeChanged(storedRow, rh))
 	s.applyRedirectionDNSFormSelection(rh)
 	if errMsg := validateSSLFlags(rh.SSLEnabled, rh.SSLForced, rh.CertificateID); errMsg != "" {
 		s.renderRedirectionHostFormError(w, r, rh, errMsg)
@@ -3566,8 +3577,8 @@ func (s *Server) updateRedirectionHost(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	// Issue #183: only an administrator's save writes crowdsec_skip.
-	if isAdminUser(cu) && rh.CrowdSecSkip != storedSkip {
+	// Issue #183: see updateProxyHost.
+	if rh.CrowdSecSkip != storedSkip {
 		if err := models.SetRedirectionHostCrowdSecSkip(s.DB, rh.ID, rh.CrowdSecSkip); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -3612,7 +3623,11 @@ func (s *Server) updateRedirectionHost(w http.ResponseWriter, r *http.Request) {
 	if len(deployTo) > 0 {
 		deployProblems = s.crossDeployRedirectionHost(s.currentUserEmail(r), s.currentServerID(r), rh, deployTo)
 	}
-	http.Redirect(w, r, withDeployProblems("/redirection-hosts", deployProblems), http.StatusSeeOther)
+	notice := ""
+	if skipDropped {
+		notice = crowdSecNoticeRemoved
+	}
+	http.Redirect(w, r, withDeployProblems(withCrowdSecNotice("/redirection-hosts", notice), deployProblems), http.StatusSeeOther)
 }
 
 func (s *Server) deleteRedirectionHost(w http.ResponseWriter, r *http.Request) {
@@ -3690,10 +3705,15 @@ func (s *Server) cloneRedirectionHost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Issue #183: see cloneProxyHost.
-	if isAdminUser(cu) && src.CrowdSecSkip {
-		_ = models.SetRedirectionHostCrowdSecSkip(s.DB, newID, true)
+	notice := ""
+	if src.CrowdSecSkip {
+		if isAdminUser(cu) {
+			_ = models.SetRedirectionHostCrowdSecSkip(s.DB, newID, true)
+		} else {
+			notice = crowdSecNoticeNotCopied
+		}
 	}
-	http.Redirect(w, r, fmt.Sprintf("/redirection-hosts/%d/edit", newID), http.StatusSeeOther)
+	http.Redirect(w, r, withCrowdSecNotice(fmt.Sprintf("/redirection-hosts/%d/edit", newID), notice), http.StatusSeeOther)
 }
 
 func (s *Server) reloadCaddy(w http.ResponseWriter, r *http.Request) {
@@ -6407,6 +6427,22 @@ func (s *Server) buildHTTPRoutesG(g *tenantGuard, proxies []models.ProxyHost, re
 		} else {
 			forced(rr.CrowdSecSkip, rawRouteHosts(rr)...)
 		}
+	}
+	// Round 2 review: the :80 redirect matches on the host name only, so an
+	// excluded row's redirect would answer for every row on that host. A
+	// host goes in the excluded redirect only when no protected row answers
+	// for it (crowdSecProtectedHosts).
+	if len(forcedSkipDomains) > 0 {
+		protected := crowdSecProtectedHosts(proxies, redirs, raws)
+		var skipOnly []string
+		for _, d := range forcedSkipDomains {
+			if protected.covers(d) {
+				forcedDomains = append(forcedDomains, d)
+			} else {
+				skipOnly = append(skipOnly, d)
+			}
+		}
+		forcedSkipDomains = skipOnly
 	}
 	routes := s.buildMergedRoutesG(g, httpProxies, httpRedirs, httpRaws)
 	if redirect := buildHTTPSRedirectRoute(forcedDomains); redirect != nil {

@@ -476,7 +476,7 @@ func (s *Server) validateProposedConfig(serverID int64, proxies []models.ProxyHo
 		previewRoutes = sortRoutesBySpecificity(previewRoutes) // v2.61.3 (issue #129): wildcard certificate routes after exact hosts
 		previewRoutes = s.withFallbackRoute(previewRoutes)     // v2.59.4 (issue #123)
 		httpRoutes := s.buildHTTPRoutesG(tg, proxies, redirs, raws)
-		crowdSecCfg := loadCrowdSecConfig(s.DB) // as syncCaddyInner (T-0966)
+		crowdSecCfg := s.crowdSecConfigForSync() // as syncCaddyInner (T-0966)
 		previewRoutes = protectRoutesWithCrowdSec(previewRoutes, crowdSecCfg, serverID, tg)
 		httpRoutes = protectRoutesWithCrowdSec(httpRoutes, crowdSecCfg, serverID, tg)
 		// issue #100: mirror the global blocklist prepend so preview validation
@@ -545,7 +545,7 @@ func (s *Server) createRawRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Issue #183: an administrator's choice.
-	rr.CrowdSecSkip = crowdSecSkipFromForm(r, s.currentUser(r), false)
+	rr.CrowdSecSkip, _ = crowdSecSkipFromForm(r, s.currentUser(r), false, false)
 	if errMsg := s.validateRawRouteForUser(s.currentUser(r), rr); errMsg != "" { // v2.57.1 — see tenant_guard.go
 		s.renderRawRouteFormError(w, r, rr, errMsg)
 		return
@@ -666,13 +666,13 @@ func (s *Server) renderRawRouteFormError(w http.ResponseWriter, r *http.Request,
 		s.applyRawDNSFormSelection(rr)
 		// Issue #183: what this save would store (the stored value for a
 		// non-admin).
-		stored := false
+		stored, changed := false, false
 		if id, _ := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64); id != 0 {
 			if cur, err := models.GetRawRoute(s.DB, id); err == nil && cur != nil {
-				stored = cur.CrowdSecSkip
+				stored, changed = cur.CrowdSecSkip, rawCrowdSecScopeChanged(cur, rr)
 			}
 		}
-		rr.CrowdSecSkip = crowdSecSkipFromForm(r, s.currentUser(r), stored)
+		rr.CrowdSecSkip, _ = crowdSecSkipFromForm(r, s.currentUser(r), stored, changed)
 	}
 	id, _ := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	if id != 0 {
@@ -735,11 +735,15 @@ func (s *Server) updateRawRoute(w http.ResponseWriter, r *http.Request) {
 	rr.ID = id
 	// Issue #183: an administrator's choice; anyone else's save keeps what
 	// is stored.
+	// A non-admin's save that changes the routes or listen addresses removes
+	// the exclusion (crowdSecSkipOnSave).
 	storedSkip := false
+	var storedRow *models.RawRoute
 	if cur, err := models.GetRawRoute(s.DB, id); err == nil && cur != nil {
-		storedSkip = cur.CrowdSecSkip
+		storedSkip, storedRow = cur.CrowdSecSkip, cur
 	}
-	rr.CrowdSecSkip = crowdSecSkipFromForm(r, cu, storedSkip)
+	var skipDropped bool
+	rr.CrowdSecSkip, skipDropped = crowdSecSkipFromForm(r, cu, storedSkip, rawCrowdSecScopeChanged(storedRow, rr))
 	if errMsg := s.validateRawRouteForUser(s.currentUser(r), rr); errMsg != "" { // v2.57.1 — see tenant_guard.go
 		s.renderRawRouteFormError(w, r, rr, errMsg)
 		return
@@ -822,8 +826,8 @@ func (s *Server) updateRawRoute(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	// Issue #183: only an administrator's save writes crowdsec_skip.
-	if isAdminUser(cu) && rr.CrowdSecSkip != storedSkip {
+	// Issue #183: see updateProxyHost.
+	if rr.CrowdSecSkip != storedSkip {
 		if err := models.SetRawRouteCrowdSecSkip(s.DB, rr.ID, rr.CrowdSecSkip); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -858,11 +862,15 @@ func (s *Server) updateRawRoute(w http.ResponseWriter, r *http.Request) {
 	// host matcher or the backing service is the same "did it come back
 	// up on HTTPS?" question the create flow asks. Routes without a host
 	// matcher skip the page as in create.
+	notice := ""
+	if skipDropped {
+		notice = crowdSecNoticeRemoved
+	}
 	if newFQDN != "" && !rawRouteHTTPOnly(rr) { // issue #121: an http:// route has no certificate to wait for
-		http.Redirect(w, r, withDeployProblems(fmt.Sprintf("/raw-routes/%d/deploying", id), deployProblems), http.StatusSeeOther)
+		http.Redirect(w, r, withDeployProblems(withCrowdSecNotice(fmt.Sprintf("/raw-routes/%d/deploying", id), notice), deployProblems), http.StatusSeeOther)
 		return
 	}
-	http.Redirect(w, r, withDeployProblems("/raw-routes", deployProblems), http.StatusSeeOther)
+	http.Redirect(w, r, withDeployProblems(withCrowdSecNotice("/raw-routes", notice), deployProblems), http.StatusSeeOther)
 }
 
 // jsonEqual reports whether two JSON strings encode the same value (whitespace-insensitive).
@@ -1475,7 +1483,7 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool, iso *
 	}
 
 	accessLogCfg := loadFleetAccessLogConfig(s.DB)
-	crowdSecCfg := loadCrowdSecConfig(s.DB)
+	crowdSecCfg := s.crowdSecConfigForSync() // issue #183: a refused AppSec URL never reaches Caddy
 	// One guard for the whole sync: one lookup per host name, one budget,
 	// and the Activity Log notes of non-admin rows (T-1004).
 	// T-1044 item 3: an isolation pass's trials and final run reuse the

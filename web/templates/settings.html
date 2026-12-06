@@ -1342,7 +1342,7 @@
         </div>
         <div>
           <label for="crowdsec_appsec_max_body_kb" class="block text-sm font-medium text-ink-800 mb-1.5">{{t $ "page.settings.appsec_max_body"}}</label>
-          <input id="crowdsec_appsec_max_body_kb" type="number" min="0" max="1048576" name="crowdsec_appsec_max_body_kb" value="{{.CrowdSecAppSecMaxBodyKB}}" class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white">
+          <input id="crowdsec_appsec_max_body_kb" type="number" min="1" max="102400" name="crowdsec_appsec_max_body_kb" value="{{.CrowdSecAppSecMaxBodyKB}}" class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white">
           <p class="text-xs text-ink-400 mt-1">{{t $ "page.settings.appsec_max_body_hint"}}</p>
         </div>
       </div>

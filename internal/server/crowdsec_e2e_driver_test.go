@@ -15,7 +15,7 @@ import (
 )
 
 // TestCrowdSecAppSecE2EDriver is the CaddyUI half of
-// scripts/crowdsec-appsec-e2e/run.sh (issue #183): it stores one row per
+// scripts/crowdsec-appsec-e2e.sh (issue #183): it stores one row per
 // per-route combination and syncs them, through CaddyUI's own sync, into
 // a real applegater/caddyui-caddy container whose CrowdSec app talks to a
 // real CrowdSec LAPI with AppSec. The script then sends requests from a
@@ -23,7 +23,7 @@ import (
 func TestCrowdSecAppSecE2EDriver(t *testing.T) {
 	admin := os.Getenv("CADDYUI_E2E_CADDY_ADMIN")
 	if admin == "" {
-		t.Skip("SKIPPED: run scripts/crowdsec-appsec-e2e/run.sh")
+		t.Skip("SKIPPED: run scripts/crowdsec-appsec-e2e.sh")
 	}
 	env := func(k string) string {
 		v := os.Getenv(k)

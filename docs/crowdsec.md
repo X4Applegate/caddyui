@@ -16,10 +16,17 @@ modules that `applegater/caddyui-caddy` ships with (v0.15.1: the `crowdsec` app,
   request (path, headers, body) with CrowdSec's virtual-patching rules and, if you install them,
   the OWASP Core Rule Set:
   - **AppSec URL**: the component's listen address, often `http://crowdsec:7422/`. Empty means
-    AppSec is off. It authenticates with the bouncer API key above.
-  - **Request body sent to AppSec (KiB)**: AppSec inspects this much of a request body; the rest
-    still reaches the upstream, uninspected. Default 10240 (10 MiB). `0` sends the whole body, which
-    Caddy then holds in memory for every request with a body on an AppSec route.
+    AppSec is off. It authenticates with the bouncer API key above. CaddyUI refuses a URL that
+    reaches a Caddy admin API (any server's admin address and port, or a loopback address on an
+    admin port or on Caddy's default `2019`), a link-local or cloud metadata address, and the admin
+    API paths `/load`, `/config`, `/adapt` and `/stop`: the bouncer POSTs each inspected request's
+    body to this URL.
+  - **Request body sent to AppSec (KiB)**: from 1 to 102400 (100 MiB), default 10240 (10 MiB).
+    AppSec inspects this much of a request body; the rest still reaches the upstream, uninspected.
+    The bouncer holds this much of every request with a body on an AppSec route in Caddy's memory
+    while it waits for the answer, and it runs before the route's own request body limit, so keep
+    it as low as your uploads allow. A value outside the range saved by an earlier build is
+    clamped when the config is built.
   - **AppSec timeout**: how long to wait for an answer, such as `2s`. Empty uses the bouncer's
     default (2s).
   - **Let requests through when AppSec is unavailable**: off by default, as in the bouncer. When
@@ -28,6 +35,14 @@ modules that `applegater/caddyui-caddy` ships with (v0.15.1: the `crowdsec` app,
   Saving checks, through Caddy's `/adapt` (nothing is applied), that each selected Caddy has
   `http.handlers.appsec` and the AppSec options used. A bouncer older than v0.15 is refused there
   instead of breaking the next sync.
+
+  > **Warning:** Caddy sends every request on an AppSec route to the AppSec URL with its body,
+  > cookies and `Authorization` header. Over plain `http://` that traffic is readable on the way.
+  > Keep `http://` for a CrowdSec on the same host or a private Docker network. When CrowdSec runs
+  > on another host, use `https://` or a private link such as WireGuard.
+  >
+  > The AppSec component is shared by every account whose routes opt in. With fail-open off (the
+  > default), requests on those routes are refused while it is unavailable.
 
 ## Per route: proxy hosts, redirections, Advanced routes
 
@@ -60,7 +75,7 @@ Generated handler order for a route with both boxes in their non-default state, 
 
 | | Administrator | Other accounts (user role) |
 | --- | --- | --- |
-| Exclude from CrowdSec IP blocking | yes | no: the box is shown disabled, and the server ignores a submitted value and keeps what is stored |
+| Exclude from CrowdSec IP blocking | yes | no: the box is shown disabled, and the server ignores a submitted value and keeps what is stored. A save that changes which requests the route answers removes the exclusion (see below) |
 | Enable AppSec inspection | yes | yes, on their own routes (it only adds a check) |
 
 Excluding a route undoes protection an administrator turned on, so only an administrator sets
@@ -70,6 +85,19 @@ a fleet sync takes the value from the stored source row, never from the request.
 each row's choices from the database and applies them to the route object it built for that
 row. Nothing inside a route's JSON can select them, so an Advanced route cannot claim to be
 excluded.
+
+An exclusion covers the requests the route answered when an administrator set it. When a
+non-admin saves the route with other domains, another path matcher, other Advanced routes (JSON
+or Caddyfile text) or another listen address, in the form or through the REST API, the exclusion
+is removed and CrowdSec protects the route again. The form warns about this beforehand, and the
+page after the save says it happened. The API answer has `"crowdsec_exclusion_removed": true`. A
+non-admin's clone of an excluded route is protected, and its page says so too. An administrator's
+saves and clones keep the exclusion.
+
+On port 80, the HTTP→HTTPS redirect of an excluded Force SSL row is left without the `crowdsec`
+handler only when no protected row answers for the same host name, or for a wildcard covering it.
+The redirect matches the host name only, so an excluded `/status` route must not take the
+redirect of the rest of the site with it.
 
 A non-admin's own Advanced route may still contain `crowdsec` or `appsec` handlers. CaddyUI did
 not refuse them before this change and does not now. They only add checks and cannot remove the

@@ -2084,7 +2084,7 @@ func (s *Server) createProxyHost(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	p.CrowdSecSkip = crowdSecSkipFromForm(r, s.currentUser(r), false) // issue #183: an administrator's choice
+	p.CrowdSecSkip, _ = crowdSecSkipFromForm(r, s.currentUser(r), false, false) // issue #183: an administrator's choice
 	// Issue #184 round 8: a non-admin's oversized Advanced config is a form
 	// error that keeps what was typed, before any adapt.
 	if errMsg := s.advancedConfigSizeRefusal(r); errMsg != "" {
@@ -2305,11 +2305,15 @@ func (s *Server) updateProxyHost(w http.ResponseWriter, r *http.Request) {
 	p.ID = id
 	// Issue #183: an administrator's choice; anyone else's save keeps what
 	// is stored.
+	// A non-admin's save that changes the host's domains or path removes
+	// the exclusion (crowdSecSkipOnSave).
 	storedSkip := false
+	var storedRow *models.ProxyHost
 	if cur, err := models.GetProxyHost(s.DB, id); err == nil && cur != nil {
-		storedSkip = cur.CrowdSecSkip
+		storedSkip, storedRow = cur.CrowdSecSkip, cur
 	}
-	p.CrowdSecSkip = crowdSecSkipFromForm(r, cu, storedSkip)
+	var skipDropped bool
+	p.CrowdSecSkip, skipDropped = crowdSecSkipFromForm(r, cu, storedSkip, proxyCrowdSecScopeChanged(storedRow, p))
 	// Issue #184 round 8: a non-admin's oversized Advanced config is a form
 	// error that keeps what was typed, before any adapt.
 	if errMsg := s.advancedConfigSizeRefusal(r); errMsg != "" {
@@ -2448,8 +2452,10 @@ func (s *Server) updateProxyHost(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	// Issue #183: only an administrator's save writes crowdsec_skip.
-	if isAdminUser(cu) && p.CrowdSecSkip != storedSkip {
+	// Issue #183: an administrator's choice, or a non-admin's save removing
+	// an exclusion (crowdSecSkipOnSave never returns true for a non-admin
+	// unless it is stored).
+	if p.CrowdSecSkip != storedSkip {
 		if err := models.SetProxyHostCrowdSecSkip(s.DB, p.ID, p.CrowdSecSkip); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -2499,11 +2505,15 @@ func (s *Server) updateProxyHost(w http.ResponseWriter, r *http.Request) {
 	// Managed DNS, or provider / zone / first-domain changed), show the
 	// deploying page so the user can watch DNS + cert come up. A plain
 	// edit that left DNS untouched goes back to the list as before.
+	notice := ""
+	if skipDropped {
+		notice = crowdSecNoticeRemoved
+	}
 	if needCreate {
-		http.Redirect(w, r, withDeployProblems(fmt.Sprintf("/proxy-hosts/%d/deploying", p.ID), deployProblems), http.StatusSeeOther)
+		http.Redirect(w, r, withDeployProblems(withCrowdSecNotice(fmt.Sprintf("/proxy-hosts/%d/deploying", p.ID), notice), deployProblems), http.StatusSeeOther)
 		return
 	}
-	http.Redirect(w, r, withDeployProblems("/proxy-hosts", deployProblems), http.StatusSeeOther)
+	http.Redirect(w, r, withDeployProblems(withCrowdSecNotice("/proxy-hosts", notice), deployProblems), http.StatusSeeOther)
 }
 
 func (s *Server) deleteProxyHost(w http.ResponseWriter, r *http.Request) {
@@ -2600,10 +2610,16 @@ func (s *Server) cloneProxyHost(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = models.UpdateProxyHostDNSProfile(s.DB, newID, clone.DNSProfileID)
 	_ = models.SetProxyHostProfile(s.DB, newID, models.ProxyHostProfileID(s.DB, src.ID)) // v2.60.0 (issue #124)
-	// Issue #183: an administrator's copy keeps "Exclude this route from CrowdSec IP blocking";
-	// anyone else's starts protected (CreateProxyHost never writes it).
-	if isAdminUser(cu) && src.CrowdSecSkip {
-		_ = models.SetProxyHostCrowdSecSkip(s.DB, newID, true)
+	// Issue #183: an administrator's copy keeps "Exclude this route from
+	// CrowdSec IP blocking"; anyone else's starts protected (CreateProxyHost
+	// never writes it), and the copy's page says so.
+	notice := ""
+	if src.CrowdSecSkip {
+		if isAdminUser(cu) {
+			_ = models.SetProxyHostCrowdSecSkip(s.DB, newID, true)
+		} else {
+			notice = crowdSecNoticeNotCopied
+		}
 	}
-	http.Redirect(w, r, fmt.Sprintf("/proxy-hosts/%d/edit", newID), http.StatusSeeOther)
+	http.Redirect(w, r, withCrowdSecNotice(fmt.Sprintf("/proxy-hosts/%d/edit", newID), notice), http.StatusSeeOther)
 }

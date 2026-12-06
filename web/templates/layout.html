@@ -760,6 +760,10 @@ if ('serviceWorker' in navigator) {
             <div class="text-xs mt-2 text-amber-800">This Caddy checks every upstream connection of a non-administrator route against internal addresses (DNS rebinding). PROXY protocol to the upstream, HTTP/3 to the upstream, an upstream TLS server name taken from the request, and transports other than <code>http</code> cannot be checked, so routes using them are left out. Remove that setting and save, or ask an administrator. This notice clears once a sync deploys every route. · {{fmtIn .At "2006-01-02 15:04:05"}}</div>
           </div>
           {{end}}
+          {{/* Issue #183: what a save or clone did to a route's CrowdSec exclusion. */}}
+          {{with .CrowdSecNotice}}
+          <div class="mb-4 rounded-xl border border-amber-300 bg-amber-50 px-5 py-3 text-sm text-amber-900" role="status" data-crowdsec-notice>{{.}}</div>
+          {{end}}
           {{block "content" .}}{{end}}
         </div>
       </main>
@@ -1070,8 +1074,10 @@ if ('serviceWorker' in navigator) {
      (dict "V" $.CrowdSecRoute "Skip" <row>.CrowdSecSkip "AppSec" <row>.AppSecEnabled "Lang" $.Lang).
      Both boxes are unchecked by default: the route keeps the server's
      CrowdSec policy and is not sent to AppSec. Only an administrator may
-     change the first one; for anyone else it is shown, disabled, and the
-     server ignores a submitted value. */}}
+     change "Exclude this route from CrowdSec IP blocking"; for anyone else
+     it is shown, disabled, and the server ignores a submitted value, and a
+     save that changes which requests the route answers removes it
+     (crowdSecSkipOnSave). */}}
 {{define "crowdsecRouteOptions"}}
 <div id="route-crowdsec" class="rounded-xl border border-ink-200 bg-white p-4" data-crowdsec-route-options>
   <div class="text-sm font-semibold text-ink-900">{{t $ "route.crowdsec.title"}}</div>
@@ -1081,6 +1087,7 @@ if ('serviceWorker' in navigator) {
     <span>
       <span class="text-sm font-medium text-ink-800">{{t $ "route.crowdsec.skip"}}</span>
       <span class="block text-xs text-ink-500 mt-0.5">{{t $ "route.crowdsec.skip_hint"}}{{if not .V.CanSkip}} {{t $ "route.crowdsec.skip_admin_only"}}{{end}}</span>
+      {{if and .Skip (not .V.CanSkip)}}<span class="block text-xs text-amber-700 mt-0.5" data-crowdsec-scope-hint>{{t $ "route.crowdsec.skip_scope_hint"}}</span>{{end}}
     </span>
   </label>
   <label class="mt-3 pt-3 border-t border-ink-100 flex items-start gap-2.5 cursor-pointer">
@@ -1088,6 +1095,7 @@ if ('serviceWorker' in navigator) {
     <span>
       <span class="text-sm font-medium text-ink-800">{{t $ "route.crowdsec.appsec"}}</span>
       <span class="block text-xs text-ink-500 mt-0.5">{{t $ "route.crowdsec.appsec_hint"}}</span>
+      <span class="block text-xs text-ink-500 mt-0.5" data-appsec-down-hint>{{t $ "route.crowdsec.appsec_down_hint"}}</span>
       {{if and .V.CrowdSecOn (not .V.AppSecOn)}}<span class="block text-xs text-amber-700 mt-0.5" data-appsec-off>{{t $ "route.crowdsec.appsec_off_note"}}</span>{{end}}
     </span>
   </label>

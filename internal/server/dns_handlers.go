@@ -1627,6 +1627,11 @@ func (s *Server) postSettings(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
+		// Issue #183: the AppSec URL may not reach a Caddy admin API.
+		if why := s.appSecURLProblem(crowdSecFormCfg.AppSecURL); why != "" {
+			http.Error(w, why, http.StatusBadRequest)
+			return
+		}
 		previousMetrics := metricsFormCfg
 		metricsFormCfg, err = prometheusMetricsConfigFromForm(r)
 		if err != nil {
