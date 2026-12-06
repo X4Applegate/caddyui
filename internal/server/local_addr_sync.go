@@ -121,6 +121,9 @@ type localAddrSync struct {
 	// another account that names the same name within its own limit still
 	// has it looked up.
 	capped map[localAddrOwnerName]bool
+	// g is the guard this sync belongs to (nil outside one): rawNames asks
+	// it whether a non-admin's Advanced route is held (T-1114 item 4).
+	g *tenantGuard
 	// raws is every Advanced route of the sync (batchRaws), whose names
 	// the next batch looks up too.
 	raws []models.RawRoute
@@ -144,7 +147,10 @@ func (s *Server) newLocalAddrSync(notes bool) *localAddrSync {
 
 // localAddrs is the guard's localAddrSync, made on first use.
 func (g *tenantGuard) localAddrs() *localAddrSync {
-	g.laOnce.Do(func() { g.la = g.s.newLocalAddrSync(g.notes) })
+	g.laOnce.Do(func() {
+		g.la = g.s.newLocalAddrSync(g.notes)
+		g.la.g = g
+	})
 	return g.la
 }
 
@@ -514,8 +520,18 @@ func (l *localAddrSync) rawNames(raws []models.RawRoute) []localAddrName {
 	var out []localAddrName
 	for i := range raws {
 		rr := &raws[i]
-		if !rr.Enabled || (len(rr.JSONData) > maxTenantRawJSONBytes && l.s.isTenantOwner(rr.OwnerID)) {
+		if !rr.Enabled {
 			continue
+		}
+		// T-1114 item 4: a non-admin's route held as a whole (rate budget,
+		// Caddyfile rules, migration, size, names) deploys no entry, so its
+		// names are neither looked up nor counted, as for a proxy host
+		// answering 503.
+		if l.s.isTenantOwner(rr.OwnerID) {
+			ref := tenantRowRef{models.FleetResourceRawRoute, rr.ID, "advanced route " + rr.Label, rr.OwnerID}
+			if _, hold := l.s.tenantRawHold(l.g, *rr, ref); hold != tenantRawNotHeld {
+				continue
+			}
 		}
 		var decoded any
 		if json.Unmarshal([]byte(rr.JSONData), &decoded) != nil {
@@ -523,6 +539,8 @@ func (l *localAddrSync) rawNames(raws []models.RawRoute) []localAddrName {
 		}
 		for _, route := range flattenToRouteMaps(decoded) {
 			for _, ref := range caddy.LocalAddrRefs(route) {
+				// A value under a non-http transport, or not a string, is
+				// left out whatever DNS says (refProblem), so not looked up.
 				if !ref.HTTP || ref.NotString {
 					continue
 				}
@@ -609,6 +627,13 @@ func (l *localAddrSync) noteRawEntries(rr *models.RawRoute, outs []localAddrOutc
 // whose entries are all deployed, noted.
 func (l *localAddrSync) checkAdminRawEntries(rr *models.RawRoute, entries []any) []any {
 	out, outs := l.checkRawEntries(rr, entries)
+	if len(entries) == 0 {
+		// #235 round-2 review: invalid JSON, [] or a scalar deploys
+		// nothing, so the route has no local-address state now; clear any
+		// earlier one rather than leave a stray "restored" note later.
+		l.noteRaw(rr, localAddrOutcome{})
+		return out
+	}
 	all := make([]bool, len(outs))
 	for i := range all {
 		all[i] = true

@@ -5852,41 +5852,25 @@ func (s *Server) tenantSafeRawEntries(g *tenantGuard, rr models.RawRoute) []any 
 
 // tenantRawEntries is tenantSafeRawEntries for a non-admin's row.
 func (s *Server) tenantRawEntries(g *tenantGuard, rr models.RawRoute) []any {
-	// Issue #184 round 8: a route whose Caddyfile breaks the tenant text
-	// rules is not deployed. Its stored JSON was adapted from that text, so
-	// a file the text imported may be baked into it (as header names, for
-	// one); the Caddyfile export leaves the same route out. Round 10: the
-	// rules count imports at their expanded size, so an over-budget row is
-	// not deployed either.
+	// A row held as a whole (tenantRawHold) is noted and not deployed.
 	ref := tenantRowRef{models.FleetResourceRawRoute, rr.ID, "advanced route " + rr.Label, rr.OwnerID}
-	// T-1088 round 3: held for its account's rate-limit budget.
-	if g.rateBudgetHeld(ref) {
+	entries, hold := s.tenantRawHold(g, rr, ref)
+	switch hold {
+	case tenantRawHeldRateBudget:
 		s.noteTenantRouteStateIf(g, ref, tenantStateRateBudget)
 		return nil
-	}
-	if strings.TrimSpace(rr.CaddyfileSrc) != "" && s.tenantOwnTextViolation(rr.CaddyfileSrc) != "" {
+	case tenantRawHeldCaddyfile:
 		log.Printf("caddy sync: advanced route id=%d skipped, its Caddyfile is not allowed for a non-admin owner", rr.ID)
 		s.noteTenantRouteStateIf(g, ref, tenantStateSkipped)
 		return nil
-	}
-	// Issue #184 round 11: a row the one-time upgrade migration has not
-	// adapted again yet is not deployed (tenant_raw_migration.go): its
-	// stored JSON may hold a file an `import` read up to v2.68.16.
-	// Round 13: or one whose copy here may predate the migration's write
-	// (rawRouteMigrationBlocks).
-	if s.rawRouteMigrationBlocks(rr) {
+	case tenantRawHeldMigration:
 		log.Printf("caddy sync: advanced route id=%d skipped until it is adapted again under the current rules (upgrade migration)", rr.ID)
 		return nil
-	}
-	if len(rr.JSONData) > maxTenantRawJSONBytes {
+	case tenantRawHeldTooLarge:
 		log.Printf("caddy sync: advanced route id=%d skipped, its stored routes are larger than a non-admin's may be", rr.ID)
 		s.noteTenantRouteStateIf(g, ref, tenantStateSkipped)
 		return nil
-	}
-	entries := rawRouteEntries(rr)
-	// T-1004 review round 3: the row's host names are counted across all of
-	// its routes.
-	if v, err := jsonRoundTrip(entries); err != nil || tenantNamesProblem(len(tenantRouteNames(v))) != "" {
+	case tenantRawHeldTooManyNames:
 		log.Printf("caddy sync: advanced route id=%d skipped, it names more host names than a non-admin's row may", rr.ID)
 		s.noteTenantRouteStateIf(g, ref, tenantStateSkipped)
 		return nil
@@ -5918,6 +5902,59 @@ func (s *Server) tenantRawEntries(g *tenantGuard, rr models.RawRoute) []any {
 		s.noteTenantRouteStateIf(g, ref, strings.Join(state, ", "))
 	}
 	return out
+}
+
+// tenantRawHeldWhy is why a non-admin's Advanced route is held as a whole,
+// before any of its entries is judged (tenantRawHold).
+type tenantRawHeldWhy int
+
+const (
+	tenantRawNotHeld tenantRawHeldWhy = iota
+	tenantRawHeldRateBudget
+	tenantRawHeldCaddyfile
+	tenantRawHeldMigration
+	tenantRawHeldTooLarge
+	tenantRawHeldTooManyNames
+)
+
+// tenantRawHold decides, without noting or logging anything, whether a
+// non-admin's Advanced route rr is held as a whole, and returns its entries
+// when it is not. tenantRawEntries acts on the answer; the local-address
+// prefetch (localAddrSync.rawNames) asks it too, so a held route's names are
+// not looked up and do not count toward its owner's names (T-1114 item 4),
+// as a proxy host answering 503 has none looked up.
+func (s *Server) tenantRawHold(g *tenantGuard, rr models.RawRoute, ref tenantRowRef) ([]any, tenantRawHeldWhy) {
+	// Issue #184 round 8: a route whose Caddyfile breaks the tenant text
+	// rules is not deployed. Its stored JSON was adapted from that text, so
+	// a file the text imported may be baked into it (as header names, for
+	// one); the Caddyfile export leaves the same route out. Round 10: the
+	// rules count imports at their expanded size, so an over-budget row is
+	// not deployed either.
+	// T-1088 round 3: held for its account's rate-limit budget.
+	if g.rateBudgetHeld(ref) {
+		return nil, tenantRawHeldRateBudget
+	}
+	if strings.TrimSpace(rr.CaddyfileSrc) != "" && s.tenantOwnTextViolation(rr.CaddyfileSrc) != "" {
+		return nil, tenantRawHeldCaddyfile
+	}
+	// Issue #184 round 11: a row the one-time upgrade migration has not
+	// adapted again yet is not deployed (tenant_raw_migration.go): its
+	// stored JSON may hold a file an `import` read up to v2.68.16.
+	// Round 13: or one whose copy here may predate the migration's write
+	// (rawRouteMigrationBlocks).
+	if s.rawRouteMigrationBlocks(rr) {
+		return nil, tenantRawHeldMigration
+	}
+	if len(rr.JSONData) > maxTenantRawJSONBytes {
+		return nil, tenantRawHeldTooLarge
+	}
+	entries := rawRouteEntries(rr)
+	// T-1004 review round 3: the row's host names are counted across all of
+	// its routes.
+	if v, err := jsonRoundTrip(entries); err != nil || tenantNamesProblem(len(tenantRouteNames(v))) != "" {
+		return nil, tenantRawHeldTooManyNames
+	}
+	return entries, tenantRawNotHeld
 }
 
 func rawRouteEntries(rr models.RawRoute) []any {
