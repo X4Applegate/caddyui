@@ -3,12 +3,15 @@
 package guardedtransport
 
 import (
+	"context"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+
+	"github.com/caddyserver/caddy/v2/modules/caddyhttp"
 )
 
 // limitedTransport provisions a guarded transport with owner_key/max_inflight
@@ -24,9 +27,12 @@ func limitedTransport(t *testing.T, owner string, max int) *Transport {
 	return tr
 }
 
+// get sends a request the way reverse_proxy sends proxied traffic: its
+// context carries caddyhttp.VarsCtxKey, as Server.ServeHTTP sets it.
 func get(t *testing.T, tr http.RoundTripper, url string) *http.Response {
 	t.Helper()
-	req, _ := http.NewRequest(http.MethodGet, url, nil)
+	ctx := context.WithValue(context.Background(), caddyhttp.VarsCtxKey, map[string]any{})
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	res, err := tr.RoundTrip(req)
 	if err != nil {
 		t.Fatal(err)
@@ -160,4 +166,36 @@ func TestWrapBodyKeepsCloseWrite(t *testing.T) {
 	if err := cw.CloseWrite(); err != nil {
 		t.Fatalf("CloseWrite: %v", err)
 	}
+}
+
+// TestOwnerInflightHealthCheckExempt: an account at its limit still gets real
+// answers to its active health checks (no VarsCtxKey), so its upstreams are
+// not marked down by its own 503s (T-1156).
+func TestOwnerInflightHealthCheckExempt(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(200)
+	}))
+	defer up.Close()
+
+	tr := limitedTransport(t, "test-owner-hc-1", 1)
+	r1 := get(t, tr, up.URL) // holds the only slot
+	if r1.StatusCode != 200 {
+		t.Fatalf("first: %d", r1.StatusCode)
+	}
+	if r := get(t, tr, up.URL); r.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("proxied over limit: %d, want 503", r.StatusCode)
+	}
+	hc, _ := http.NewRequest(http.MethodGet, up.URL, nil)
+	res, err := tr.RoundTrip(hc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != 200 {
+		t.Fatalf("health check at limit: %d, want 200", res.StatusCode)
+	}
+	res.Body.Close()
+	if n := tr.inflight.Load(); n != 1 {
+		t.Fatalf("in-flight after health check: %d, want 1 (not counted)", n)
+	}
+	r1.Body.Close()
 }
