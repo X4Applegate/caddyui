@@ -328,7 +328,7 @@ github.com/go-jose/go-jose/v4	v4.1.9
 github.com/aws/aws-sdk-go-v2/service/route53	v1.59.4
 github.com/caddy-dns/route53	v1.6.2
 go.opentelemetry.io/otel/sdk/log	v1.48.0
-golang.org/x/crypto	v0.59.0
+golang.org/x/crypto	v0.60.0
 github.com/corazawaf/libinjection-go	v0.3.7
 github.com/go-openapi/jsonpointer	v1.0.3
 github.com/go-openapi/jsonreference	v1.0.3
@@ -424,7 +424,7 @@ github.com/go-jose/go-jose/v4	v4.1.9
 github.com/aws/aws-sdk-go-v2/service/route53	v1.59.4
 github.com/caddy-dns/route53	v1.6.2
 go.opentelemetry.io/otel/sdk/log	v1.48.0
-golang.org/x/crypto	v0.59.0
+golang.org/x/crypto	v0.60.0
 github.com/corazawaf/libinjection-go	$2
 github.com/go-openapi/jsonpointer	$3
 github.com/go-openapi/jsonreference	$4
@@ -487,7 +487,7 @@ github.com/go-jose/go-jose/v4	v4.1.9
 github.com/aws/aws-sdk-go-v2/service/route53	v1.59.4
 github.com/caddy-dns/route53	v1.6.2
 go.opentelemetry.io/otel/sdk/log	v1.48.0
-golang.org/x/crypto	v0.59.0
+golang.org/x/crypto	v0.60.0
 github.com/corazawaf/libinjection-go	v0.3.7
 github.com/go-openapi/jsonpointer	v1.0.3
 github.com/go-openapi/jsonreference	v1.0.3
