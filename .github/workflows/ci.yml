@@ -91,6 +91,13 @@ jobs:
           PY
           shellcheck -S warning /tmp/plan-step.sh
 
+      # T-1100: the Docker Hub overview job writes to Hub, so it must be gated
+      # on push=true, publish only for a stable release, and read the docs
+      # from the released tag. Placed before the next step rather than after
+      # it so it does not collide with #232's step there.
+      - name: Docker Hub overviews publish only on a pushed stable release, from its tag
+        run: ./scripts/test-release-overview-push-gate.sh
+
       - name: Only release TAGS may publish, and the built ref must be that tag
         run: ./scripts/test-release-plan-version-input.sh
 
