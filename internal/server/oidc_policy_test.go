@@ -60,6 +60,21 @@ func TestOIDCClaimMatchesBooleanVersusString(t *testing.T) {
 	}
 }
 
+// claimVerified looks the claim up by its exact name only. (The callback
+// also refuses tokens with case variants of the claim; this is the second
+// line of defence.)
+func TestOIDCClaimVerifiedUsesTheExactClaimName(t *testing.T) {
+	pol := oidcVerificationPolicy{Mode: oidcPolicyClaim, Claim: "mailbox_verified", Value: "true"}
+	for _, key := range []string{"MAILBOX_VERIFIED", "Mailbox_Verified", "mailbox_verifieD"} {
+		if ok, _ := pol.claimVerified(map[string]json.RawMessage{key: json.RawMessage(`true`)}); ok {
+			t.Errorf("claim %q accepted for %q", key, pol.Claim)
+		}
+	}
+	if ok, why := pol.claimVerified(map[string]json.RawMessage{"mailbox_verified": json.RawMessage(`true`)}); !ok {
+		t.Errorf("exact claim refused: %s", why)
+	}
+}
+
 func TestOIDCClaimMismatchExplainsTypeAndQuotesShortStringsOnly(t *testing.T) {
 	_, why := oidcClaimMatches("xms_edov", json.RawMessage(`"True"`), "true")
 	if !strings.Contains(why, `claim "xms_edov" is the JSON string "True", not "true"`) {
