@@ -798,6 +798,10 @@ func TestCNAMEFormsRender(t *testing.T) {
 			t.Errorf("admin form is missing %q", want)
 		}
 	}
+	// The guided workflow (the default for a new host) renders the same section.
+	if guided := c.do(t, "admin", http.MethodGet, "/proxy-hosts/new", nil).Body.String(); !strings.Contains(guided, `name="dns_record_type"`) || !strings.Contains(guided, `name="dns_cname_target"`) {
+		t.Error("guided new-host form is missing the record controls")
+	}
 	alice := c.do(t, "alice", http.MethodGet, "/proxy-hosts/new?mode=advanced", nil).Body.String()
 	if strings.Contains(alice, `name="dns_cname_target"`) || strings.Contains(alice, `name="dns_record_type"`) {
 		t.Error("a tenant without the permission sees record controls")

@@ -26,6 +26,10 @@ var fleetCopyPerTarget = map[string]bool{
 	"DNSProvider": true, "DNSZoneID": true, "DNSZoneName": true, "DNSRecordID": true,
 	"DNSProfileID": true, "DNSSkipRecord": true, "CFDNSRecordID": true, "CFZoneID": true,
 	"PBDNSRecordID": true, "PBDomain": true,
+	// Issue #179: the record type/CNAME target override and the managed
+	// record bookkeeping are per-server DNS state like the fields above,
+	// written only by their own setters, never by Create/UpdateProxyHost.
+	"DNSRecordType": true, "DNSCNAMETarget": true, "DNSManagedType": true, "DNSManagedTarget": true,
 	// Filled from Settings at sync time, not stored on the row.
 	"GlobalStripHeaders": true,
 }
