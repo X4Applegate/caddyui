@@ -809,6 +809,10 @@ func TestAPICreateAppliesDefaultsToMissingFields(t *testing.T) {
 	if h2, _ := models.GetProxyHost(e.db, h.ID); h2.SecurityHeadersEnabled || h2.RobotsTxtDisallowAll {
 		t.Errorf("an API update applied the defaults")
 	}
+	// The API reference says so.
+	if page := e.do(t, "admin", http.MethodGet, "/api/docs", nil).Body.String(); !strings.Contains(page, "data-api-proxy-defaults") || !strings.Contains(page, "apply_defaults") {
+		t.Errorf("the API docs do not describe the defaults")
+	}
 }
 
 // With no defaults the API creates exactly the host it did before.

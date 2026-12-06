@@ -2044,5 +2044,6 @@
   "proxy_defaults.apply.back": "Back to proxy hosts",
   "page.proxy_hosts.defaults": "Defaults",
   "page.proxy_hosts.defaults_hint": "The values a new proxy host starts with",
-  "page.proxy_hosts.apply_defaults": "Apply defaults"
+  "page.proxy_hosts.apply_defaults": "Apply defaults",
+  "page.api_docs.proxy_defaults": "Fields the request leaves out get the proxy host defaults, if an administrator has set any (Proxy Hosts → Defaults); every field you send keeps your value, even false or empty. To create the host from the request alone, send"
 }
