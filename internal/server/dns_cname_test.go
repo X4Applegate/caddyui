@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/X4Applegate/caddyui/internal/dns"
 	"github.com/X4Applegate/caddyui/internal/models"
@@ -30,6 +31,7 @@ const (
 	fakeDNSCNAME   = "fakecname"   // writes CNAMEs below the apex only (most providers)
 	fakeDNSApex    = "fakeapex"    // also flattens an apex CNAME (Cloudflare's behaviour)
 	fakeDNSNoCNAME = "fakenocname" // a provider that cannot write CNAMEs
+	fakeDNSScoped  = "fakescoped"  // GoDaddy-style: IDs "TYPE|name" name a whole record set
 	fakeZoneID     = "zone-example"
 	fakeZoneName   = "example.com"
 )
@@ -46,6 +48,14 @@ type fakeDNSProvider struct {
 	// differ from the ones create returned (as Route 53 / Namecheap can).
 	findErr        error
 	lookupIDPrefix string
+	// Review round 2: deleteErr fails every delete; createErrFor fails the
+	// create for those names; inflight/overlap detect two calls at once in
+	// one zone.
+	deleteErr    error
+	createErrFor map[string]bool
+	inflight     int
+	overlap      bool
+	slow         bool
 }
 
 var fakeDNSByToken sync.Map // fake_token credential -> *fakeDNSProvider
@@ -54,8 +64,8 @@ func init() {
 	for _, d := range []struct {
 		id          string
 		cname, apex bool
-	}{{fakeDNSCNAME, true, false}, {fakeDNSApex, true, true}, {fakeDNSNoCNAME, false, false}} {
-		dns.Register(dns.Descriptor{
+	}{{fakeDNSCNAME, true, false}, {fakeDNSApex, true, true}, {fakeDNSNoCNAME, false, false}, {fakeDNSScoped, true, false}} {
+		desc := dns.Descriptor{
 			ID: d.id, DisplayName: "Fake " + d.id, CNAME: d.cname, ApexCNAME: d.apex,
 			Credentials: []dns.CredentialField{{Key: "fake_token", Secret: true}},
 			Factory: func(creds map[string]string) dns.Provider {
@@ -64,8 +74,43 @@ func init() {
 				}
 				return nil
 			},
-		})
+		}
+		if d.id == fakeDNSScoped {
+			desc.NameScopedIDs = true
+			desc.RecordSet = func(recordID, zoneName string) (string, string, bool) {
+				parts := strings.SplitN(recordID, "|", 2)
+				if len(parts) != 2 {
+					return "", "", false
+				}
+				if parts[1] == "@" {
+					return dns.NormalizeHostname(zoneName), parts[0], true
+				}
+				return parts[1] + "." + dns.NormalizeHostname(zoneName), parts[0], true
+			}
+		}
+		dns.Register(desc)
 	}
+}
+
+// enter/leave flag two provider calls running at once (review round 2:
+// calls are serialized per provider+zone).
+func (f *fakeDNSProvider) enter() {
+	f.mu.Lock()
+	f.inflight++
+	if f.inflight > 1 {
+		f.overlap = true
+	}
+	slow := f.slow
+	f.mu.Unlock()
+	if slow {
+		time.Sleep(2 * time.Millisecond)
+	}
+}
+
+func (f *fakeDNSProvider) leave() {
+	f.mu.Lock()
+	f.inflight--
+	f.mu.Unlock()
 }
 
 func (f *fakeDNSProvider) ID() string            { return f.id }
@@ -76,35 +121,55 @@ func (f *fakeDNSProvider) ListZones() ([]dns.Zone, error) {
 }
 
 func (f *fakeDNSProvider) CreateRecord(zone dns.Zone, fqdn, content, rtype string, ttl int) (*dns.Record, error) {
+	f.enter()
+	defer f.leave()
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	fqdn = dns.NormalizeHostname(fqdn)
 	f.calls = append(f.calls, fmt.Sprintf("create %s %s %s", rtype, fqdn, content))
+	if f.createErrFor[fqdn] {
+		return nil, errors.New("fake provider: refused (token=SHOULD-NOT-LEAK)")
+	}
 	for _, r := range f.recs {
 		if r.Name == fqdn && (rtype == "CNAME" || r.Type == "CNAME") {
 			return nil, errors.New("fake provider: a CNAME cannot share its name with another record")
 		}
 	}
 	f.nextID++
-	rec := dns.Record{ID: "r" + strconv.Itoa(f.nextID), Name: fqdn, Type: rtype, Content: content}
+	id := "r" + strconv.Itoa(f.nextID)
+	if f.id == fakeDNSScoped { // GoDaddy-style: the ID names the type+name set, values append
+		id = rtype + "|" + dns.SubdomainOf(fqdn, zone.Name)
+	}
+	rec := dns.Record{ID: id, Name: fqdn, Type: rtype, Content: content}
 	f.recs = append(f.recs, rec)
 	return &rec, nil
 }
 
 func (f *fakeDNSProvider) DeleteRecord(zone dns.Zone, recordID string) error {
+	f.enter()
+	defer f.leave()
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, "delete "+recordID)
-	for i, r := range f.recs {
-		if r.ID == recordID {
-			f.recs = append(f.recs[:i], f.recs[i+1:]...)
-			break
-		}
+	if f.deleteErr != nil {
+		return f.deleteErr
 	}
+	kept := f.recs[:0]
+	removed := false
+	for _, r := range f.recs {
+		if r.ID == recordID && (f.id == fakeDNSScoped || !removed) {
+			removed = true
+			continue // a scoped ID removes the whole set
+		}
+		kept = append(kept, r)
+	}
+	f.recs = kept
 	return nil
 }
 
 func (f *fakeDNSProvider) FindRecord(zone dns.Zone, fqdn string) ([]dns.Record, error) {
+	f.enter()
+	defer f.leave()
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	fqdn = dns.NormalizeHostname(fqdn)
@@ -128,6 +193,9 @@ func (f *fakeDNSProvider) seed(name, rtype, content string) string {
 	defer f.mu.Unlock()
 	f.nextID++
 	id := "foreign" + strconv.Itoa(f.nextID)
+	if f.id == fakeDNSScoped {
+		id = rtype + "|" + dns.SubdomainOf(name, fakeZoneName)
+	}
 	f.recs = append(f.recs, dns.Record{ID: id, Name: name, Type: rtype, Content: content})
 	return id
 }
@@ -412,7 +480,7 @@ func TestCNAMERespectsRecordOwnership(t *testing.T) {
 		t.Fatal("a CNAME was saved next to a foreign TXT record")
 	}
 	msg := refusal(rec)
-	if !strings.Contains(msg, "already has a TXT record that CaddyUI did not create") || strings.Contains(msg, "google-site-verification") {
+	if !strings.Contains(msg, "already has a TXT record that CaddyUI doesn't recognise") || strings.Contains(msg, "google-site-verification") {
 		t.Errorf("refusal should name the record type and not its content: %q", msg)
 	}
 	wantWrites(t, c.dns, "foreign TXT")
@@ -454,7 +522,7 @@ func TestCNAMERespectsRecordOwnership(t *testing.T) {
 	foreignA := c.dns.seed("shared.example.com", "A", "198.51.100.7")
 	h2 = c.host(t, h2.ID)
 	rec = c.update(t, "admin", h2.ID, c.hostForm("shared.example.com", url.Values{"dns_record_type": {"CNAME"}}))
-	if msg := refusal(rec); !strings.Contains(msg, "already has an A record that CaddyUI did not create") {
+	if msg := refusal(rec); !strings.Contains(msg, "already has an A record that CaddyUI doesn't recognise") {
 		t.Fatalf("conversion next to a foreign A: %d %q", rec.Code, msg)
 	}
 	wantWrites(t, c.dns, "refused conversion")
@@ -781,7 +849,7 @@ func TestCNAMEUpgradeKeepsLegacyARecords(t *testing.T) {
 	if got := c.host(t, id).DNSRecordID; got != rec.ID {
 		t.Fatalf("legacy record IDs changed: %q", got)
 	}
-	c.s.dnsUpdateAllRecords(1, "203.0.113.30")
+	c.s.dnsUpdateAllRecords(1, "203.0.113.10", "203.0.113.30")
 	wantWrites(t, c.dns, "legacy retarget", "delete "+rec.ID, "create A legacy.example.com 203.0.113.30")
 }
 
@@ -930,10 +998,8 @@ func TestCNAMETenantCannotTouchTheTargetName(t *testing.T) {
 		}
 		for _, r := range recs {
 			switch {
-			case r.Type == "TXT" && who == "alice" && r.Content != "":
-				t.Errorf("a tenant sees the TXT content %q", r.Content)
-			case r.Type == "TXT" && who == "admin" && r.Content == "":
-				t.Error("the administrator lost the TXT content")
+			case r.Type == "TXT" && r.Content != "":
+				t.Errorf("%s sees the TXT content %q (review round 2: free-text record contents are never sent)", who, r.Content)
 			case r.Type == "A" && r.Content != "198.51.100.1":
 				t.Errorf("%s: A content = %q (unchanged behaviour expected)", who, r.Content)
 			}

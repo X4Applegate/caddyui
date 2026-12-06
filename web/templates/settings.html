@@ -554,6 +554,7 @@
     </div>
     {{if .Servers}}
     <p class="text-xs text-ink-500">{{t $ "settings.dns.record_defaults_help"}}</p>
+    {{if .DNSRepointStarted}}<p id="dns-repoint-started" class="text-xs text-brand-700">{{t $ "settings.dns.repoint_started"}}</p>{{end}}
     <div class="space-y-2">
       {{range .Servers}}
       <div class="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
@@ -586,6 +587,22 @@
           <input type="checkbox" name="server_dns_tenant_record_type_{{.ID}}" {{if .DNSTenantRecordType}}checked{{end}} class="mt-0.5 rounded border-ink-300 text-brand-600 focus:ring-brand-500" />
           <span>{{t $ "settings.dns.tenant_record_type"}}</span>
         </label>
+        {{/* Issue #179 review: hosts whose records were not re-pointed or are incomplete. */}}
+        {{$sid := .ID}}
+        {{with index $.DNSRecordProblems .ID}}
+        <div id="server-dns-problems-{{$sid}}" class="sm:col-start-5 sm:col-span-8 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+          <div class="font-medium mb-1">{{t $ "settings.dns.problems_heading"}}</div>
+          <ul class="space-y-1">
+            {{range .}}<li><a href="/proxy-hosts/{{.ID}}/edit" class="font-mono text-amber-900 hover:underline">{{.Domains}}</a> — {{.Problem}}</li>{{end}}
+          </ul>
+        </div>
+        {{end}}
+        {{if index $.DNSRecordProblems .ID}}
+        <div class="sm:col-start-5 sm:col-span-8">
+          <button type="submit" formaction="/settings/dns/repoint" name="repoint_server_id" value="{{.ID}}"
+            class="inline-flex items-center text-xs font-medium border border-amber-300 text-amber-800 bg-white hover:bg-amber-50 px-3 py-1.5 rounded-lg transition">{{t $ "settings.dns.retry_repoint"}}</button>
+        </div>
+        {{end}}
       </div>
       {{end}}
     </div>

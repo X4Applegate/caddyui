@@ -587,6 +587,11 @@ func (s *Server) createRawRoute(w http.ResponseWriter, r *http.Request) {
 		s.renderRawRouteFormError(w, r, rr, errMsg)
 		return
 	}
+	// Issue #179 review: no managed record for a non-admin at a DDNS target name.
+	if errMsg := s.tenantDDNSNameProblem(s.currentUser(r), rawRouteHosts(*rr), rr.DNSProvider != "" && rr.DNSZoneID != "" && !rr.DNSSkipRecord, ""); errMsg != "" {
+		s.renderRawRouteFormError(w, r, rr, errMsg)
+		return
+	}
 	id, err := models.CreateRawRoute(s.DB, s.currentServerID(r), rrOwnerID, rr)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -731,6 +736,11 @@ func (s *Server) updateRawRoute(w http.ResponseWriter, r *http.Request) {
 		s.renderRawRouteFormError(w, r, rr, errMsg)
 		return
 	}
+	// Issue #179 review: no managed record for a non-admin at a DDNS target name.
+	if errMsg := s.tenantDDNSNameProblem(s.currentUser(r), rawRouteHosts(*rr), rr.DNSProvider != "" && rr.DNSZoneID != "" && !rr.DNSSkipRecord, ""); errMsg != "" {
+		s.renderRawRouteFormError(w, r, rr, errMsg)
+		return
+	}
 	// Preserve the Caddyfile source on JSON-only edits: when the form didn't
 	// submit caddyfile_src (textarea was hidden because the row had none, or
 	// user cleared it), keep the existing snippet as long as the JSON matches
@@ -768,7 +778,9 @@ func (s *Server) updateRawRoute(w http.ResponseWriter, r *http.Request) {
 	needDelete := old != nil && old.DNSRecordID != "" &&
 		(rr.DNSProvider == "" || rr.DNSSkipRecord || providerChanged || profileChanged || zoneChanged || fqdnChanged || recordModeChanged)
 	if needDelete {
-		s.dnsDeleteRecord(old.DNSProvider, old.DNSProfileID, old.DNSZoneID, old.DNSZoneName, old.DNSRecordID)
+		// Issue #179 review: the records themselves go only after the
+		// preview below accepts the change (before, a refused edit deleted
+		// them first: v2.42.1–v2.69.12).
 		rr.DNSRecordID = ""
 	} else if old != nil {
 		// Preserve existing record ID when nothing routing-relevant
@@ -790,6 +802,17 @@ func (s *Server) updateRawRoute(w http.ResponseWriter, r *http.Request) {
 	}
 	resync := s.resyncAfterPreview(s.currentServerID(r)) // T-0965: an accepted preview is already live
 	defer resync.unlessSynced()
+	if needDelete {
+		rawServer, _ := s.claimServerID(claimRaw, id, s.currentServerID(r))
+		kept, problem := s.dnsDeleteRecords(old.DNSProvider, old.DNSProfileID, old.DNSZoneID, old.DNSZoneName, old.DNSRecordID, s.serverIPFor(rawServer))
+		if len(kept) > 0 && rr.DNSProvider != "" && old.DNSProvider == rr.DNSProvider && old.DNSProfileID == rr.DNSProfileID && old.DNSZoneID == rr.DNSZoneID {
+			rr.DNSRecordID = strings.Join(kept, ",") // still CaddyUI's: retried when the route changes again
+			needCreate = false
+		} else if len(kept) > 0 {
+			problem = joinProblems(problem, fmt.Sprintf("%d DNS record(s) CaddyUI created for this route are still at the provider; remove them by hand in the provider's console.", len(kept)))
+		}
+		s.logDNSProblem(rawServer, s.currentUserEmail(r), fmt.Sprintf("raw:%d", id), rr.Label, problem)
+	}
 	if err := models.UpdateRawRoute(s.DB, rr); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -858,7 +881,9 @@ func (s *Server) deleteRawRoute(w http.ResponseWriter, r *http.Request) {
 	// v2.5.6: remove the managed DNS record before deleting the row so we
 	// don't orphan it at the provider. No-op when the route has none.
 	if old != nil && old.DNSRecordID != "" {
-		s.dnsDeleteRecord(old.DNSProvider, old.DNSProfileID, old.DNSZoneID, old.DNSZoneName, old.DNSRecordID)
+		sid, _ := s.claimServerID(claimRaw, id, s.currentServerID(r))
+		s.dnsDeleteRecordsOfRow(sid, s.currentUserEmail(r), fmt.Sprintf("raw:%d", id), old.Label,
+			old.DNSProvider, old.DNSProfileID, old.DNSZoneID, old.DNSZoneName, old.DNSRecordID, s.serverIPFor(sid))
 	}
 	note := s.noteFleetDeletion(models.FleetResourceRawRoute, id, "")
 	if old != nil {
@@ -1975,7 +2000,11 @@ func (s *Server) renderProxyHostFormError(w http.ResponseWriter, r *http.Request
 	if r.Method != http.MethodPost && p != nil {
 		selectedProfile = models.ProxyHostProfileID(s.DB, p.ID)
 	}
-	s.render(w, r, "proxy_host_form.html", s.withProfileViewData(s.applyDNSViewData(s.currentServerID(r), map[string]any{
+	viewServer := s.currentServerID(r)
+	if p != nil && p.ServerID > 0 { // issue #179 review: an edit shows the host's own server's DNS defaults
+		viewServer = p.ServerID
+	}
+	s.render(w, r, "proxy_host_form.html", s.withProfileViewData(s.applyDNSViewData(viewServer, map[string]any{
 		"User":         s.currentUser(r),
 		"Host":         p,
 		"Certificates": certs,

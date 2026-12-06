@@ -118,11 +118,14 @@ func splitDNSRecordIDs(csv string) []string {
 // server IP by default, or a CNAME); see dnsCreateProxyRecords. owned names
 // the row's previous records (nil on create) so they are not mistaken for
 // someone else's when a CNAME's name is checked.
-func (s *Server) dnsCreateRecord(serverID, hostID int64, p *models.ProxyHost, owned *ownedDNSRecords) {
+//
+// It returns the problem stored on the host ("" when every name got its
+// record).
+func (s *Server) dnsCreateRecord(serverID, hostID int64, p *models.ProxyHost, owned *ownedDNSRecords) string {
 	if len(p.DomainList()) == 0 {
-		return
+		return ""
 	}
-	s.dnsCreateProxyRecords(serverID, hostID, p, owned)
+	return s.dnsCreateProxyRecords(serverID, hostID, p, owned)
 }
 
 // dnsCreateRecordForRedirection — v2.12.2: creates an A record per hostname
@@ -187,38 +190,17 @@ func (s *Server) dnsCreateRecordForRaw(serverID, routeID int64, rr *models.RawRo
 	}
 }
 
-// dnsDeleteRecord removes previously-created records for the given row.
-// v2.5.9: recordIDs may be a single ID ("abc123") or a comma-separated list
-// ("abc123,def456") — loops internally so callers can keep passing the raw
-// DNSRecordID column value regardless of how many records are behind it.
-// Best-effort: errors are logged, not returned (the row is being deleted
-// anyway; a leftover record is a minor annoyance, not a correctness issue).
-func (s *Server) dnsDeleteRecord(providerID, profileID, zoneID, zoneName, recordIDs string) {
-	if providerID == "" || recordIDs == "" {
-		return
+// dnsDeleteRecordsOfRow removes the managed records of a row that is being
+// deleted (or whose DNS is being moved away). Records it can't remove are
+// put in the Activity log, since the row that knew them is going away.
+// expect is what the records hold (see dnsDeleteRecords). v2.5.9: recordIDs
+// may be a single ID or the comma-separated DNSRecordID value.
+func (s *Server) dnsDeleteRecordsOfRow(serverID int64, actor, target, label, providerID, profileID, zoneID, zoneName, recordIDs, expect string) {
+	kept, problem := s.dnsDeleteRecords(providerID, profileID, zoneID, zoneName, recordIDs, expect)
+	if len(kept) > 0 {
+		problem = joinProblems(problem, fmt.Sprintf("%d DNS record(s) CaddyUI created for this entry are still at the provider; remove them by hand in the provider's console.", len(kept)))
 	}
-	client := s.dnsClientFor(providerID, profileID)
-	if client == nil {
-		return
-	}
-	zone := dns.Zone{ID: zoneID, Name: zoneName}
-	if zone.Name == "" {
-		zone.Name = zoneID
-	}
-	// v2.4.7: refuse to delete records in zones the allow-list excludes.
-	// Intentionally symmetric with dnsCreateRecord — "touching a record"
-	// in an excluded zone is exactly what the allow-list is meant to
-	// prevent, even when the touch is a cleanup. Leaves the record in
-	// place; the user can remove it by hand via the provider's console.
-	if !s.zoneAllowedFor(providerID, profileID, zone.Name) {
-		log.Printf("DNS %s: zone %q not in allow-list — leaving records %s in place", providerID, zone.Name, recordIDs)
-		return
-	}
-	for _, recordID := range splitDNSRecordIDs(recordIDs) {
-		if err := client.DeleteRecord(zone, recordID); err != nil {
-			log.Printf("DNS %s: delete record %s: %v", providerID, recordID, err)
-		}
-	}
+	s.logDNSProblem(serverID, actor, target, label, problem)
 }
 
 // dnsUpdateAllRecords retargets managed DNS records at newIP. Pass
@@ -232,7 +214,15 @@ func (s *Server) dnsDeleteRecord(providerID, profileID, zoneID, zoneName, record
 // cleared, so partial credential removal doesn't destroy working records.
 //
 // v2.5.6: also retargets raw-route records alongside proxy-host records.
-func (s *Server) dnsUpdateAllRecords(serverID int64, newIP string) {
+//
+// Issue #179 review: oldIP is what the records held before. GoDaddy's and
+// Gandi's record IDs name a whole type+name set, so their old record is only
+// deleted when it still holds oldIP alone. A record that can't be removed
+// stays on the row, and the new one is not written next to it. Background
+// DNS jobs run one at a time.
+func (s *Server) dnsUpdateAllRecords(serverID int64, oldIP, newIP string) {
+	dnsJobMu.Lock()
+	defer dnsJobMu.Unlock()
 	hosts, err := models.ListProxyHostsWithDNSRecords(s.DB, serverID)
 	if err != nil {
 		log.Printf("DNS: list managed hosts for IP update: %v", err)
@@ -293,10 +283,10 @@ func (s *Server) dnsUpdateAllRecords(serverID int64, newIP string) {
 		// whole provider set, even if a tiny window exists where the
 		// record is absent. Users are already dealing with a live IP
 		// change when this runs; a few seconds of DNS flutter is noise.
-		for _, recordID := range splitDNSRecordIDs(recordIDs) {
-			if err := client.DeleteRecord(zone, recordID); err != nil {
-				log.Printf("DNS %s: delete old record %s: %v", provider, recordID, err)
-			}
+		if kept, problem := s.dnsDeleteRecords(provider, profileID, zoneID, zoneName, recordIDs, oldIP); len(kept) > 0 {
+			log.Printf("DNS %s: %s %d keeps its old record(s) at the previous IP: %s", provider, kind, rowID, problem)
+			persist(zone.ID, zone.Name, strings.Join(kept, ","))
+			return
 		}
 		var newIDs []string
 		for _, fqdn := range fqdns {
@@ -466,19 +456,17 @@ func (s *Server) apiDNSCheckRecord(w http.ResponseWriter, r *http.Request) {
 	// used to wipe their mail records. See IsProxyConflictingType.
 	// Issue #179: a CNAME can't share its name with ANY record, so for a
 	// CNAME every record at the name is reported.
-	// For a non-admin account the contents of those other records (TXT
-	// verification tokens, mail routing) stay hidden: the type is what
-	// explains the conflict.
+	// Review round 2 (XSS): the contents of those other records (TXT
+	// verification tokens, mail routing) are free text anyone with DNS-edit
+	// on the zone can plant, so they are never sent, to anyone: the type is
+	// what explains the conflict.
 	cname := strings.EqualFold(strings.TrimSpace(q.Get("type")), dns.RecordTypeCNAME)
-	admin := isDNSRecordAdmin(s.currentUser(r))
 	filtered := records[:0]
 	for _, rec := range records {
 		if dns.IsProxyConflictingType(rec.Type) {
 			filtered = append(filtered, rec)
 		} else if cname {
-			if !admin {
-				rec.Content = ""
-			}
+			rec.Content = ""
 			filtered = append(filtered, rec)
 		}
 	}
@@ -557,6 +545,7 @@ func (s *Server) apiProxyHostDeployStatus(w http.ResponseWriter, r *http.Request
 		"fqdn":         fqdn,
 		"expected_ip":  expectedIP,
 		"cname_target": cnameTarget,
+		"dns_problem":  host.DNSRecordProblem, // issue #179 review: what the last DNS write left undone
 		"ssl_enabled":  host.SSLEnabled,
 		"proxied":      false,
 		"dns_ready":    false,
@@ -933,6 +922,7 @@ func (s *Server) proxyHostDeploying(w http.ResponseWriter, r *http.Request) {
 		"ProviderName": providerName,
 		"ExpectedIP":   expectedIP,
 		"CNAMETarget":  cnameTarget,
+		"DNSProblem":   host.DNSRecordProblem,
 		"Section":      "proxy",
 	})
 }
@@ -1489,6 +1479,8 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 		"TimezoneOptions":       commonTimezones,
 		"ServerIP":              serverIP,
 		"Servers":               caddyServers,
+		"DNSRecordProblems":     s.dnsRecordProblemsByServer(),       // issue #179 review
+		"DNSRepointStarted":     r.URL.Query().Get("repoint") == "1", // issue #179 review
 		"DNSProviders":          providers,
 		"DNSCredentialProfiles": s.dnsProfileViews(),
 		// Back-compat aliases for any embed that still references the old
@@ -2221,9 +2213,11 @@ func (s *Server) postSettings(w http.ResponseWriter, r *http.Request) {
 	// Issue #179: store the per-server record defaults first; a server whose
 	// type or target changed has its inheriting hosts' records re-pointed.
 	reconcile := s.saveServerDNSDefaults(dnsDefaults)
+	actor := s.currentUserEmail(r)
 	if servers, err := models.ListCaddyServers(s.DB); err == nil {
 		type retarget struct {
 			serverID int64
+			oldIP    string
 			newIP    string
 		}
 		var pending []retarget
@@ -2241,7 +2235,7 @@ func (s *Server) postSettings(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			if newIP != "" && newIP != strings.TrimSpace(old) {
-				pending = append(pending, retarget{serverID: sr.ID, newIP: newIP})
+				pending = append(pending, retarget{serverID: sr.ID, oldIP: strings.TrimSpace(old), newIP: newIP})
 			}
 		}
 		for _, t := range pending {
@@ -2251,17 +2245,18 @@ func (s *Server) postSettings(w http.ResponseWriter, r *http.Request) {
 			// jobs from racing on the same records.
 			again := reconcile[sid]
 			delete(reconcile, sid)
+			oldIP := t.oldIP
 			runDNSBackground(func() {
 				if again {
-					s.dnsReconcileServerRecords(sid)
+					s.dnsReconcileServerRecords(sid, actor)
 				}
-				s.dnsUpdateAllRecords(sid, ip)
+				s.dnsUpdateAllRecords(sid, oldIP, ip)
 			})
 		}
 	}
 	for sid := range reconcile {
 		sid := sid
-		runDNSBackground(func() { s.dnsReconcileServerRecords(sid) })
+		runDNSBackground(func() { s.dnsReconcileServerRecords(sid, actor) })
 	}
 
 	// Legacy global-IP fallback retarget: only fires when the per-server
@@ -2269,7 +2264,7 @@ func (s *Server) postSettings(w http.ResponseWriter, r *http.Request) {
 	// the new per-server column). Passing serverID=0 walks every managed
 	// host so pre-v2.4.0 behaviour still works.
 	if newServerIP != "" && newServerIP != oldServerIP {
-		go s.dnsUpdateAllRecords(0, newServerIP)
+		go s.dnsUpdateAllRecords(0, oldServerIP, newServerIP)
 	}
 
 	// v2.12.18: auto-sync Caddy after a settings save so changes that

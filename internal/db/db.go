@@ -2560,11 +2560,18 @@ func migrate(db *sql.DB) error {
 		{"proxy_hosts", "dns_cname_target", `ALTER TABLE proxy_hosts ADD COLUMN dns_cname_target TEXT NOT NULL DEFAULT ''`},
 		{"proxy_hosts", "dns_managed_type", `ALTER TABLE proxy_hosts ADD COLUMN dns_managed_type TEXT NOT NULL DEFAULT ''`},
 		{"proxy_hosts", "dns_managed_target", `ALTER TABLE proxy_hosts ADD COLUMN dns_managed_target TEXT NOT NULL DEFAULT ''`},
+		// Review round 2: why the managed records are incomplete ("" = fine).
+		{"proxy_hosts", "dns_record_problem", `ALTER TABLE proxy_hosts ADD COLUMN dns_record_problem TEXT NOT NULL DEFAULT ''`},
 	} {
 		if !columnExists2(db, col.table, col.name) {
 			migrationStep(db, col.ddl)
 		}
 	}
+	// Issue #179 review: copies made by Clone (proxy hosts v2.10.0–v2.69.12,
+	// redirections v2.12.2–v2.69.12) carry their source's DNS record IDs, so
+	// deleting the copy deleted the source's live record. Once, the copies
+	// forget those IDs; see migrateSharedDNSRecordIDs.
+	migrateSharedDNSRecordIDs(db)
 
 	// Issue #213: LAN / WAN class of each event's client address, backing the
 	// Analytics LAN / WAN / All filter. See access_lan.go.

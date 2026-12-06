@@ -4,6 +4,7 @@ package dns
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -156,5 +157,123 @@ func TestGandiCNAMERecord(t *testing.T) {
 	found, err := p.FindRecord(zone, "app.example.com")
 	if err != nil || len(found) != 1 || found[0].ID != rec.ID {
 		t.Fatalf("find = %+v, %v", found, err)
+	}
+}
+
+// pagedTransport answers a zone listing page by page (review round 2).
+type pagedTransport struct {
+	pages func(page int) string
+	calls int
+}
+
+func (p *pagedTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	p.calls++
+	page := 1
+	if v := r.URL.Query().Get("page"); v != "" {
+		fmt.Sscan(v, &page)
+	}
+	return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}},
+		Body: io.NopCloser(strings.NewReader(p.pages(page))), Request: r}, nil
+}
+
+// A name on a later page of the zone listing is found, not reported free.
+func TestRecordLookupReadsEveryPage(t *testing.T) {
+	zone := Zone{ID: "example.com", Name: "example.com"}
+	filler := func(n int, field string) string {
+		var b strings.Builder
+		for i := 0; i < n; i++ {
+			if i > 0 {
+				b.WriteString(",")
+			}
+			fmt.Fprintf(&b, `{"id":%q,"type":"A","name":"h%d","%s":"192.0.2.1","ttl":300}`, fmt.Sprint(i+1), i, field)
+		}
+		return b.String()
+	}
+	// DigitalOcean: 200 per page, the name sits on page 2.
+	do := &pagedTransport{pages: func(page int) string {
+		if page == 1 {
+			return `{"domain_records":[` + doRecords(200) + `],"meta":{"total":201}}`
+		}
+		return `{"domain_records":[{"id":999,"type":"TXT","name":"app","data":"v=spf1","ttl":300}],"meta":{"total":201}}`
+	}}
+	dop := &digitalOceanProvider{token: "x", httpClient: &http.Client{Transport: do}}
+	recs, err := dop.FindRecord(zone, "app.example.com")
+	if err != nil || len(recs) != 1 || recs[0].Type != "TXT" || do.calls != 2 {
+		t.Fatalf("digitalocean: %+v, %v after %d calls", recs, err, do.calls)
+	}
+	// Hetzner: 100 per page, the name on page 3 of 3.
+	hz := &pagedTransport{pages: func(page int) string {
+		if page < 3 {
+			return `{"records":[` + filler(100, "value") + `],"meta":{"pagination":{"page":` + fmt.Sprint(page) + `,"last_page":3}}}`
+		}
+		return `{"records":[{"id":"x","type":"MX","name":"app","value":"10 mail","ttl":300}],"meta":{"pagination":{"page":3,"last_page":3}}}`
+	}}
+	hzp := &hetznerProvider{token: "x", httpClient: &http.Client{Transport: hz}}
+	recs, err = hzp.FindRecord(Zone{ID: "zid", Name: "example.com"}, "app.example.com")
+	if err != nil || len(recs) != 1 || recs[0].Type != "MX" || hz.calls != 3 {
+		t.Fatalf("hetzner: %+v, %v after %d calls", recs, err, hz.calls)
+	}
+	// A zone too large to check is refused, never half-checked.
+	huge := &pagedTransport{pages: func(page int) string {
+		return `{"records":[` + filler(100, "value") + `],"meta":{"pagination":{"page":` + fmt.Sprint(page) + `,"last_page":0}}}`
+	}}
+	hzp = &hetznerProvider{token: "x", httpClient: &http.Client{Transport: huge}}
+	if _, err := hzp.FindRecord(Zone{ID: "zid", Name: "example.com"}, "app.example.com"); err == nil || !strings.Contains(err.Error(), "too many records") {
+		t.Fatalf("a huge Hetzner zone: %v", err)
+	}
+	// GoDaddy returns at most one page: a full page is refused.
+	gd := &pagedTransport{pages: func(int) string {
+		var b strings.Builder
+		b.WriteString("[")
+		for i := 0; i < godaddyLookupLimit; i++ {
+			if i > 0 {
+				b.WriteString(",")
+			}
+			fmt.Fprintf(&b, `{"type":"A","name":"h%d","data":"192.0.2.1","ttl":600}`, i)
+		}
+		b.WriteString("]")
+		return b.String()
+	}}
+	gdp := &godaddyProvider{apiKey: "k", apiSecret: "s", httpClient: &http.Client{Transport: gd}}
+	if _, err := gdp.FindRecord(zone, "app.example.com"); err == nil || !strings.Contains(err.Error(), "too many records") {
+		t.Fatalf("a full GoDaddy listing: %v", err)
+	}
+}
+
+func doRecords(n int) string {
+	var b strings.Builder
+	for i := 0; i < n; i++ {
+		if i > 0 {
+			b.WriteString(",")
+		}
+		fmt.Fprintf(&b, `{"id":%d,"type":"A","name":"h%d","data":"192.0.2.1","ttl":300}`, i+1, i)
+	}
+	return b.String()
+}
+
+// GoDaddy and Gandi IDs name a type+name set; RecordSetOf decodes them.
+func TestNameScopedRecordIDs(t *testing.T) {
+	if !IsNameScoped(GoDaddy) || !IsNameScoped(Gandi) || IsNameScoped(Cloudflare) || IsNameScoped(Route53) {
+		t.Fatal("only GoDaddy and Gandi have name-scoped record IDs")
+	}
+	for _, c := range []struct{ provider, id, fqdn, rtype string }{
+		{GoDaddy, "CNAME|app", "app.example.com", "CNAME"},
+		{GoDaddy, "A|@", "example.com", "A"},
+		{Gandi, "app/CNAME", "app.example.com", "CNAME"},
+		{Gandi, "@/A", "example.com", "A"},
+	} {
+		fqdn, rtype, ok := RecordSetOf(c.provider, c.id, "Example.com.")
+		if !ok || fqdn != c.fqdn || rtype != c.rtype {
+			t.Errorf("RecordSetOf(%s, %s) = %q %q %v", c.provider, c.id, fqdn, rtype, ok)
+		}
+	}
+	if _, _, ok := RecordSetOf(GoDaddy, "malformed", "example.com"); ok {
+		t.Error("a malformed ID decoded")
+	}
+	if _, _, ok := RecordSetOf(Cloudflare, "abc", "example.com"); ok {
+		t.Error("a per-record ID decoded as a set")
+	}
+	if !SameContent("Home.Example.com.", "home.example.com") || SameContent("a.example.com", "b.example.com") {
+		t.Error("SameContent is wrong")
 	}
 }

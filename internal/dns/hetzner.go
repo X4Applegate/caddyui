@@ -173,35 +173,52 @@ func (h *hetznerProvider) DeleteRecord(zone Zone, recordID string) error {
 
 // FindRecord returns every record in the zone whose name matches the
 // subdomain derived from fqdn. Hetzner's /records endpoint supports a
-// zone_id filter but not a name filter, so we scan client-side. Per_page
-// max is 100 — zones with more than that would need pagination, but any
-// single hostname still lands on the first page of its group.
+// zone_id filter but not a name filter, so we scan client-side.
+//
+// Issue #179 review: per_page is capped at 100, so every page is read (a
+// name on page 2 must not be reported as free); a zone larger than
+// lookupMaxRecords is refused rather than checked partially.
 func (h *hetznerProvider) FindRecord(zone Zone, fqdn string) ([]Record, error) {
-	var resp struct {
-		Records []struct {
-			ID    string `json:"id"`
-			Type  string `json:"type"`
-			Name  string `json:"name"`
-			Value string `json:"value"`
-			TTL   int    `json:"ttl"`
-		} `json:"records"`
-	}
-	if err := h.do("GET", "/records?zone_id="+url.QueryEscape(zone.ID)+"&per_page=100", nil, &resp); err != nil {
-		return nil, err
-	}
 	want := SubdomainOf(fqdn, zone.Name)
 	out := []Record{}
-	for _, r := range resp.Records {
-		if !strings.EqualFold(r.Name, want) {
-			continue
+	const perPage = 100
+	for page, seen := 1, 0; ; page++ {
+		var resp struct {
+			Records []struct {
+				ID    string `json:"id"`
+				Type  string `json:"type"`
+				Name  string `json:"name"`
+				Value string `json:"value"`
+				TTL   int    `json:"ttl"`
+			} `json:"records"`
+			Meta struct {
+				Pagination struct {
+					LastPage int `json:"last_page"`
+				} `json:"pagination"`
+			} `json:"meta"`
 		}
-		out = append(out, Record{
-			ID:      r.ID,
-			Name:    fqdn,
-			Type:    r.Type,
-			Content: r.Value,
-			TTL:     r.TTL,
-		})
+		if err := h.do("GET", fmt.Sprintf("/records?zone_id=%s&per_page=%d&page=%d", url.QueryEscape(zone.ID), perPage, page), nil, &resp); err != nil {
+			return nil, err
+		}
+		for _, r := range resp.Records {
+			if !strings.EqualFold(r.Name, want) {
+				continue
+			}
+			out = append(out, Record{
+				ID:      r.ID,
+				Name:    fqdn,
+				Type:    r.Type,
+				Content: r.Value,
+				TTL:     r.TTL,
+			})
+		}
+		seen += len(resp.Records)
+		last := resp.Meta.Pagination.LastPage
+		if len(resp.Records) < perPage || (last > 0 && page >= last) {
+			return out, nil
+		}
+		if seen >= lookupMaxRecords {
+			return nil, errZoneTooLarge("hetzner", zone.Name)
+		}
 	}
-	return out, nil
 }

@@ -578,13 +578,24 @@
     warnBox.className = 'mt-3 rounded-lg border px-3 py-2 text-xs ' +
       (anyExisting ? 'bg-amber-50 border-amber-200 text-amber-800 dark:bg-amber-900/30 dark:border-amber-800 dark:text-amber-200' : 'bg-emerald-50 border-emerald-200 text-emerald-800');
     warnMsg.textContent = 'Per-hostname A-record check on save:';
-    warnDetail.innerHTML = rows.map(function(r) {
+    // Issue #179 review: DNS data and typed names are text, never markup.
+    while (warnDetail.firstChild) warnDetail.removeChild(warnDetail.firstChild);
+    rows.forEach(function(r) {
+      var line = document.createElement('div');
+      var name = document.createElement('strong');
+      name.textContent = r.fqdn;
       if (r.exists) {
-        var content = (r.records || []).map(function(rec) { return rec.type + '→' + (rec.content || ''); }).join(', ');
-        return '<div>⚠ <strong>' + r.fqdn + '</strong> — already exists (' + content + '), CaddyUI will skip</div>';
+        var content = (r.records || []).map(function(rec) { return rec.type + (rec.content ? '→' + rec.content : ''); }).join(', ');
+        line.appendChild(document.createTextNode('⚠ '));
+        line.appendChild(name);
+        line.appendChild(document.createTextNode(' — already exists (' + content + '), CaddyUI will skip'));
+      } else {
+        line.appendChild(document.createTextNode('✓ '));
+        line.appendChild(name);
+        line.appendChild(document.createTextNode(' — will be created'));
       }
-      return '<div>✓ <strong>' + r.fqdn + '</strong> — will be created</div>';
-    }).join('');
+      warnDetail.appendChild(line);
+    });
   }
 
   var lastCheck = { key: '', rows: null };

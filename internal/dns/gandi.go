@@ -38,6 +38,16 @@ func init() {
 		DisplayName: "Gandi",
 		DocsAnchor:  "gandi",
 		CNAME:       true, // issue #179; a CNAME at the apex is refused (ApexCNAME false)
+		// Record IDs name a type+name set (issue #179 review).
+		NameScopedIDs: true,
+		RecordSet: func(recordID, zoneName string) (string, string, bool) {
+			name, rtype, ok := gandiSplitRecordID(recordID) // "name/TYPE"
+			if !ok {
+				return "", "", false
+			}
+			fqdn, ok := recordSetName(name, zoneName)
+			return fqdn, strings.ToUpper(rtype), ok
+		},
 		Credentials: []CredentialField{
 			{
 				Key:         "gandi_api_token",

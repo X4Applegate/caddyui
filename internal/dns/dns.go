@@ -148,6 +148,60 @@ type Descriptor struct {
 	// Plain DNS forbids it (the apex carries SOA and NS records); Cloudflare
 	// accepts it and answers with the target's addresses (CNAME flattening).
 	ApexCNAME bool
+	// NameScopedIDs reports that the record IDs CreateRecord returns name a
+	// whole type+name record set (GoDaddy "TYPE|name", Gandi "name/TYPE"),
+	// not one record. The same ID then also names records someone else put
+	// at that name, so ownership needs a content match as well, and a
+	// delete must first check that the set holds only what CaddyUI wrote.
+	NameScopedIDs bool
+	// RecordSet decodes a name-scoped record ID into the record name (FQDN)
+	// and type it names. Required when NameScopedIDs is set.
+	RecordSet func(recordID, zoneName string) (fqdn, rtype string, ok bool)
+}
+
+// lookupMaxRecords caps how many records a paginated FindRecord reads
+// before it refuses (issue #179 review): a partial listing could report a
+// taken name as free.
+const lookupMaxRecords = 10000
+
+func errZoneTooLarge(provider, zone string) error {
+	return fmt.Errorf("%s: the zone %s has too many records for CaddyUI to check a name completely", provider, zone)
+}
+
+// IsNameScoped reports whether the provider's record IDs name a type+name
+// set rather than one record (see Descriptor.NameScopedIDs).
+func IsNameScoped(id string) bool {
+	d, ok := Lookup(id)
+	return ok && d.NameScopedIDs
+}
+
+// RecordSetOf returns the record name (FQDN) and type a name-scoped record
+// ID refers to (see Descriptor.RecordSet).
+func RecordSetOf(providerID, recordID, zoneName string) (fqdn, rtype string, ok bool) {
+	d, found := Lookup(providerID)
+	if !found || !d.NameScopedIDs || d.RecordSet == nil {
+		return "", "", false
+	}
+	return d.RecordSet(recordID, zoneName)
+}
+
+// recordSetName joins a provider's short record name and the zone into an
+// FQDN ("@" or "" is the apex).
+func recordSetName(sub, zoneName string) (string, bool) {
+	zone := NormalizeHostname(zoneName)
+	if zone == "" {
+		return "", false
+	}
+	if sub == "@" || sub == "" {
+		return zone, true
+	}
+	return NormalizeHostname(sub + "." + zone), true
+}
+
+// SameContent compares record contents the way providers store them:
+// case-insensitive, ignoring surrounding space and one trailing dot.
+func SameContent(a, b string) bool {
+	return NormalizeHostname(a) == NormalizeHostname(b)
 }
 
 // Record types CaddyUI writes for a proxy host (issue #179). A is the

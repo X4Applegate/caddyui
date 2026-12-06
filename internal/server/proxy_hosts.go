@@ -9,7 +9,6 @@ import (
 	"log"
 	"net/http"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -2063,7 +2062,7 @@ func (s *Server) applyDNSViewData(serverID int64, m map[string]any) map[string]a
 	m["DNSDefaultCNAMETarget"] = defTarget
 	m["DNSRecordTypeChoice"] = isDNSRecordAdmin(u) || tenantChoice
 	m["DNSCNAMETargetEditable"] = isDNSRecordAdmin(u)
-	hostType, hostTarget := defType, defTarget
+	hostType, hostTarget, hostNote := defType, defTarget, ""
 	if h, ok := m["Host"].(*models.ProxyHost); ok && h != nil {
 		if t, ok := normalizeDNSRecordType(h.DNSRecordType); ok && t != "" {
 			hostType = t
@@ -2071,9 +2070,19 @@ func (s *Server) applyDNSViewData(serverID int64, m map[string]any) map[string]a
 		if t := dns.NormalizeHostname(h.DNSCNAMETarget); t != "" {
 			hostTarget = t
 		}
+		if h.DNSProvider != "" && h.DNSZoneID != "" {
+			// Review round 2: the record the host really gets, including
+			// the apex fallback to A, and why.
+			spec := s.proxyDNSRecordSpec(serverID, h)
+			hostType, hostNote = spec.Type, spec.Note
+			if spec.Type == dns.RecordTypeCNAME {
+				hostTarget = spec.Content
+			}
+		}
 	}
 	m["DNSHostRecordType"] = hostType // what this host gets with the form as stored
 	m["DNSHostCNAMETarget"] = hostTarget
+	m["DNSHostRecordNote"] = hostNote
 	return m
 }
 
@@ -2167,7 +2176,7 @@ func (s *Server) createProxyHost(w http.ResponseWriter, r *http.Request) {
 		s.renderProxyHostFormError(w, r, p, errMsg)
 		return
 	}
-	if errMsg := s.tenantCNAMETargetProblem(s.currentUser(r), p); errMsg != "" { // issue #179
+	if errMsg := s.tenantDDNSNameProblem(s.currentUser(r), p.DomainList(), p.DNSProvider != "" && p.DNSZoneID != "" && !p.DNSSkipRecord, p.DNSCNAMETarget); errMsg != "" { // issue #179
 		s.renderProxyHostFormError(w, r, p, errMsg)
 		return
 	}
@@ -2260,7 +2269,9 @@ func (s *Server) createProxyHost(w http.ResponseWriter, r *http.Request) {
 	// any chance of wiping an unrelated service's A record here.
 	dnsWorkflow := p.DNSProvider != "" && p.DNSZoneID != ""
 	if dnsWorkflow && !p.DNSSkipRecord {
-		s.dnsCreateRecord(s.currentServerID(r), id, p, nil)
+		if problem := s.dnsCreateRecord(s.currentServerID(r), id, p, nil); problem != "" {
+			s.logDNSProblem(s.currentServerID(r), s.currentUserEmail(r), fmt.Sprintf("proxy:%d", id), p.Domains, problem)
+		}
 	}
 	_ = models.LogActivity(s.DB, s.currentServerID(r), s.currentUserEmail(r), "proxy_create", fmt.Sprintf("proxy:%d", id), p.Domains, true)
 	resync.synced()
@@ -2307,7 +2318,7 @@ func (s *Server) editProxyHost(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	certs, _ := s.certListForRequest(r)
-	s.render(w, r, "proxy_host_form.html", s.withProfileViewData(s.applyDNSViewData(s.currentServerID(r), map[string]any{
+	s.render(w, r, "proxy_host_form.html", s.withProfileViewData(s.applyDNSViewData(p.ServerID, map[string]any{ // issue #179 review: the host's own server
 		"User":         s.currentUser(r),
 		"Host":         p,
 		"Certificates": certs,
@@ -2345,9 +2356,16 @@ func (s *Server) updateProxyHost(w http.ResponseWriter, r *http.Request) {
 	}
 	s.applyDNSFormSelection(p)
 	old, _ := models.GetProxyHost(s.DB, id)
+	// Issue #179 review: the DNS defaults, IP and tenant policy are the
+	// host's own server's, never the server selected in the UI (a cookie).
+	hostServer := s.currentServerID(r)
+	if old != nil {
+		hostServer = old.ServerID
+	}
+	p.ServerID = hostServer
 	// Issue #179: record type / CNAME target, under the admin/tenant rules;
 	// what the requester may not change keeps its stored value.
-	if errMsg := s.applyDNSRecordPrefsForm(r, cu, s.currentServerID(r), old, p); errMsg != "" {
+	if errMsg := s.applyDNSRecordPrefsForm(r, cu, hostServer, old, p); errMsg != "" {
 		s.renderProxyHostFormError(w, r, p, errMsg)
 		return
 	}
@@ -2396,11 +2414,8 @@ func (s *Server) updateProxyHost(w http.ResponseWriter, r *http.Request) {
 		s.renderProxyHostFormError(w, r, p, errMsg)
 		return
 	}
-	if errMsg := s.validateProxyDNSRecord(s.currentServerID(r), p); errMsg != "" { // issue #179: A needs the server IP, CNAME a target
-		s.renderProxyHostFormError(w, r, p, errMsg)
-		return
-	}
-	if errMsg := s.tenantCNAMETargetProblem(cu, p); errMsg != "" { // issue #179
+	// Issue #179: no managed record for a non-admin at a DDNS target name.
+	if errMsg := s.tenantDDNSNameProblem(cu, p.DomainList(), p.DNSProvider != "" && p.DNSZoneID != "" && !p.DNSSkipRecord, p.DNSCNAMETarget); errMsg != "" {
 		s.renderProxyHostFormError(w, r, p, errMsg)
 		return
 	}
@@ -2432,59 +2447,15 @@ func (s *Server) updateProxyHost(w http.ResponseWriter, r *http.Request) {
 	}
 	deployTo := s.effectiveDeployTargets(s.currentServerID(r), parseDeployTo(r))
 
-	// Unified DNS lifecycle. A record needs replacing when:
-	//   1. The user switched provider or cleared DNS entirely
-	//   2. The user picked a different zone on the same provider
-	//   3. The Domains list changed in any way — added alias, removed
-	//      alias, renamed primary, or reordered
-	// In any of those cases we delete every old record and create a
-	// fresh record per current hostname after the DB save succeeds.
-	// v2.5.10: comparison widened from FirstDomain to the full list
-	// so adding/removing an alias actually provisions/removes the
-	// matching A record — pre-v2.5.10 only the first-domain change
-	// triggered this path, leaving aliases with no DNS.
-	var oldDomains []string
-	if old != nil {
-		oldDomains = old.DomainList()
-	}
-	newDomains := p.DomainList()
-	domainChanged := !slices.Equal(oldDomains, newDomains)
-
-	providerChanged := old != nil && old.DNSProvider != p.DNSProvider
-	profileChanged := old != nil && old.DNSProfileID != p.DNSProfileID
-	zoneChanged := old != nil && old.DNSZoneID != p.DNSZoneID
-	recordModeChanged := old != nil && old.DNSSkipRecord != p.DNSSkipRecord
-	// Issue #179: switching A ↔ CNAME, or re-pointing a CNAME, replaces the
-	// managed records too: delete the ones this row created, write the new
-	// type. A → A is never a change here (address changes stay with the
-	// IP-retarget job), so A-record hosts behave exactly as before.
-	desiredRecord := s.proxyDNSRecordSpec(s.currentServerID(r), p)
-	recordSpecChanged := old != nil && old.DNSRecordID != "" && p.DNSProvider != "" && !p.DNSSkipRecord &&
-		dnsRecordSpecChanged(managedDNSRecordSpec(old), desiredRecord)
-	needDelete := old != nil && old.DNSRecordID != "" &&
-		(p.DNSProvider == "" || p.DNSSkipRecord || providerChanged || profileChanged || zoneChanged || domainChanged || recordModeChanged || recordSpecChanged)
-	if needDelete {
-		p.DNSRecordID = "" // the records themselves go once every check below has passed
-	} else if old != nil {
-		// Preserve existing record + zone metadata when nothing routing-
-		// relevant changed. The form doesn't resubmit record IDs, so
-		// without this the DB save would clear it.
-		p.DNSRecordID = old.DNSRecordID
-	}
-	needCreate := p.DNSProvider != "" && p.DNSZoneID != "" && !p.DNSSkipRecord &&
-		(p.DNSRecordID == "" || providerChanged || profileChanged || zoneChanged || domainChanged || recordModeChanged || recordSpecChanged)
-	// The records this row holds in the zone the new ones go to: deleted
-	// before the create, and never mistaken for someone else's by the
-	// CNAME name check.
-	var ownedRecords *ownedDNSRecords
-	if sameDNSZone(old, p) {
-		ownedRecords = s.ownedDNSRecordsOf(old, s.currentServerID(r))
-	}
-	if needCreate && desiredRecord.Type == dns.RecordTypeCNAME {
-		if errMsg := s.cnameConflictProblem(p, ownedRecords); errMsg != "" {
-			s.renderProxyHostFormError(w, r, p, errMsg)
-			return
-		}
+	// Unified DNS lifecycle (issue #179 review: planProxyDNSUpdate). The
+	// records are replaced when the provider, profile, zone, record mode or
+	// any name changes, when the record type or CNAME target changes, or when
+	// the last attempt left them incomplete. Every check runs first; the old
+	// records are deleted only once the save will go through.
+	dnsPlan, errMsg := s.planProxyDNSUpdate(hostServer, old, p)
+	if errMsg != "" {
+		s.renderProxyHostFormError(w, r, p, errMsg)
+		return
 	}
 
 	// T-1079 review H1: the preview builds the row as its owner's: the
@@ -2499,10 +2470,9 @@ func (s *Server) updateProxyHost(w http.ResponseWriter, r *http.Request) {
 	resync := s.resyncAfterPreview(s.currentServerID(r)) // T-0965: an accepted preview is already live
 	defer resync.unlessSynced()
 	// Issue #179 (review): the old records are deleted only now, after every
-	// refusal above, so a save that is turned away leaves DNS as it was.
-	if needDelete {
-		s.dnsDeleteRecord(old.DNSProvider, old.DNSProfileID, old.DNSZoneID, old.DNSZoneName, old.DNSRecordID)
-	}
+	// refusal above, so a save that is turned away leaves DNS as it was. A
+	// record that can't be removed stays on the row and is retried.
+	dnsDeleteProblem := s.proxyDNSDeleteOld(dnsPlan, p)
 	if err := models.UpdateProxyHost(s.DB, p); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -2529,12 +2499,10 @@ func (s *Server) updateProxyHost(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if needCreate {
-		// v2.5.6: the override path is gone — same rationale as
-		// createProxyHost above. If a record exists at this FQDN the
-		// create call fails and the user clears it manually.
-		s.dnsCreateRecord(s.currentServerID(r), p.ID, p, ownedRecords)
-	}
+	// v2.5.6: the override path is gone — CaddyUI never overwrites a record
+	// it didn't create. Issue #179 review: what failed is stored on the host,
+	// shown on the deploying page and logged in the Activity log.
+	dnsProblem := s.proxyDNSFinish(dnsPlan, p, s.currentUserEmail(r), dnsDeleteProblem)
 	_ = models.LogActivity(s.DB, s.currentServerID(r), s.currentUserEmail(r), "proxy_update", fmt.Sprintf("proxy:%d", id), p.Domains, true)
 	forceTLS := old != nil && old.CertificateID != p.CertificateID
 	resync.synced()
@@ -2555,7 +2523,7 @@ func (s *Server) updateProxyHost(w http.ResponseWriter, r *http.Request) {
 	// Managed DNS, or provider / zone / first-domain changed), show the
 	// deploying page so the user can watch DNS + cert come up. A plain
 	// edit that left DNS untouched goes back to the list as before.
-	if needCreate {
+	if dnsPlan.needCreate || dnsProblem != "" {
 		http.Redirect(w, r, withDeployProblems(fmt.Sprintf("/proxy-hosts/%d/deploying", p.ID), deployProblems), http.StatusSeeOther)
 		return
 	}
@@ -2580,7 +2548,8 @@ func (s *Server) deleteProxyHost(w http.ResponseWriter, r *http.Request) {
 	// Unified DNS: delete any managed record before removing the host.
 	// No-op when the host has no DNS-managed record.
 	if old != nil && old.DNSRecordID != "" {
-		s.dnsDeleteRecord(old.DNSProvider, old.DNSProfileID, old.DNSZoneID, old.DNSZoneName, old.DNSRecordID)
+		s.dnsDeleteRecordsOfRow(old.ServerID, s.currentUserEmail(r), fmt.Sprintf("proxy:%d", id), old.Domains,
+			old.DNSProvider, old.DNSProfileID, old.DNSZoneID, old.DNSZoneName, old.DNSRecordID, s.managedDNSContentOf(old, old.ServerID))
 	}
 	if err := models.DeleteProxyHost(s.DB, id); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)

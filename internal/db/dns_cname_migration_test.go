@@ -26,6 +26,7 @@ var cnameColumns = []struct{ table, column string }{
 	{"proxy_hosts", "dns_cname_target"},
 	{"proxy_hosts", "dns_managed_type"},
 	{"proxy_hosts", "dns_managed_target"},
+	{"proxy_hosts", "dns_record_problem"}, // review round 2
 }
 
 // seedPreCNAME stores a server and a host with an A record, then removes the
@@ -64,7 +65,7 @@ func checkCNAMEUpgrade(t *testing.T, conn *sql.DB, serverID, hostID int64) {
 	if err != nil {
 		t.Fatalf("read upgraded host: %v", err)
 	}
-	if h.DNSRecordType != "" || h.DNSCNAMETarget != "" || h.DNSManagedType != "" || h.DNSManagedTarget != "" || h.DNSRecordID != "rec-a-1" || h.DNSProvider != "cloudflare" {
+	if h.DNSRecordType != "" || h.DNSCNAMETarget != "" || h.DNSManagedType != "" || h.DNSManagedTarget != "" || h.DNSRecordProblem != "" || h.DNSRecordID != "rec-a-1" || h.DNSProvider != "cloudflare" {
 		t.Fatalf("upgraded host = %q %q %q %q records %q provider %q; want empty new fields and the A record kept",
 			h.DNSRecordType, h.DNSCNAMETarget, h.DNSManagedType, h.DNSManagedTarget, h.DNSRecordID, h.DNSProvider)
 	}
@@ -86,7 +87,7 @@ func checkCNAMEUpgrade(t *testing.T, conn *sql.DB, serverID, hostID int64) {
 	if err := models.SetProxyHostDNSRecordPrefs(conn, hostID, "CNAME", "ddns.example.net"); err != nil {
 		t.Fatal(err)
 	}
-	if err := models.UpdateProxyHostDNSManagedRecord(conn, hostID, "cloudflare", "zone-1", "example.com", "rec-c-1", "CNAME", "ddns.example.net"); err != nil {
+	if err := models.UpdateProxyHostDNSManagedRecord(conn, hostID, "cloudflare", "zone-1", "example.com", "rec-c-1", "CNAME", "ddns.example.net", "No CNAME record for www.example.com: test."); err != nil {
 		t.Fatal(err)
 	}
 	// The generic UPDATE (API, fleet sync) leaves the per-host fields alone.
@@ -99,7 +100,7 @@ func checkCNAMEUpgrade(t *testing.T, conn *sql.DB, serverID, hostID int64) {
 	if err != nil || len(listed) != 1 {
 		t.Fatalf("list managed hosts = %v, %v", listed, err)
 	}
-	if l := listed[0]; l.DNSRecordType != "CNAME" || l.DNSCNAMETarget != "ddns.example.net" || l.DNSManagedType != "CNAME" || l.DNSManagedTarget != "ddns.example.net" || l.DNSRecordID != "rec-c-1" {
+	if l := listed[0]; l.DNSRecordType != "CNAME" || l.DNSCNAMETarget != "ddns.example.net" || l.DNSManagedType != "CNAME" || l.DNSManagedTarget != "ddns.example.net" || l.DNSRecordID != "rec-c-1" || l.DNSRecordProblem != "No CNAME record for www.example.com: test." {
 		t.Fatalf("managed host row = %+v", l)
 	}
 }
@@ -170,7 +171,7 @@ func TestMariaDBUpgradesForManagedCNAMERecords(t *testing.T) {
 	if err := models.SetProxyHostDNSRecordPrefs(source, hid, "CNAME", "ddns.example.net"); err != nil {
 		t.Fatal(err)
 	}
-	if err := models.UpdateProxyHostDNSManagedRecord(source, hid, "cloudflare", "zone-1", "example.com", "rec-1", "CNAME", "ddns.example.net"); err != nil {
+	if err := models.UpdateProxyHostDNSManagedRecord(source, hid, "cloudflare", "zone-1", "example.com", "rec-1", "CNAME", "ddns.example.net", ""); err != nil {
 		t.Fatal(err)
 	}
 	source.Close()
@@ -184,5 +185,95 @@ func TestMariaDBUpgradesForManagedCNAMERecords(t *testing.T) {
 	h, err := models.GetProxyHost(conn, hid)
 	if err != nil || h.DNSRecordType != "CNAME" || h.DNSCNAMETarget != "ddns.example.net" || h.DNSManagedType != "CNAME" || h.DNSManagedTarget != "ddns.example.net" {
 		t.Fatalf("copied host = %+v, %v", h, err)
+	}
+}
+
+// Review round 2: copies made by Clone before the fix share their source's
+// DNS record IDs. A one-time migration keeps each shared ID on the lowest
+// row (the original) and clears it on the copies, per table, only within the
+// same provider and zone, deleting nothing at the provider.
+func TestSharedDNSRecordIDsAreForgottenByCopiesOnce(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "clones.db")
+	conn, err := appdb.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sid, err := models.CreateCaddyServer(conn, &models.CaddyServer{Name: "Edge", AdminURL: "http://edge:2019"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mk := func(domains, provider, zone, records string) int64 {
+		id, err := models.CreateProxyHost(conn, sid, 0, &models.ProxyHost{Domains: domains, ForwardScheme: "http", ForwardHost: "10.0.0.5", ForwardPort: 80, Enabled: true,
+			DNSProvider: provider, DNSZoneID: zone, DNSZoneName: "example.com", DNSRecordID: records})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	orig := mk("app.example.com", "cloudflare", "z1", "r1,r2")
+	clone := mk("app.example.com (copy)", "cloudflare", "z1", "r1,r2")
+	partial := mk("other.example.com", "cloudflare", "z1", "r2,r3")
+	otherZone := mk("x.example.org", "cloudflare", "z2", "r1")
+	if err := models.UpdateProxyHostDNSManagedRecord(conn, clone, "cloudflare", "z1", "example.com", "r1,r2", "CNAME", "home.example.com", ""); err != nil {
+		t.Fatal(err)
+	}
+	rh, err := models.CreateRedirectionHost(conn, sid, 0, &models.RedirectionHost{Domains: "old.example.com", ForwardScheme: "https", ForwardDomain: "new.example.com", ForwardHTTPCode: 301, Enabled: true,
+		DNSProvider: "cloudflare", DNSZoneID: "z1", DNSZoneName: "example.com", DNSRecordID: "q1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rhCopy, err := models.CreateRedirectionHost(conn, sid, 0, &models.RedirectionHost{Domains: "old.example.com (copy)", ForwardScheme: "https", ForwardDomain: "new.example.com", ForwardHTTPCode: 301,
+		DNSProvider: "cloudflare", DNSZoneID: "z1", DNSZoneName: "example.com", DNSRecordID: "q1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Make the database look like one from before the fix: not migrated yet.
+	if _, err := conn.Exec("DELETE FROM settings WHERE `key` = 'migration_dns_shared_record_ids_v1'"); err != nil {
+		t.Fatal(err)
+	}
+	conn.Close()
+
+	conn, err = appdb.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := func(table string, id int64) string {
+		var v string
+		if err := conn.QueryRow(`SELECT dns_record_id FROM `+table+` WHERE id = ?`, id).Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	for _, c := range []struct {
+		name, table string
+		id          int64
+		want        string
+	}{
+		{"original", "proxy_hosts", orig, "r1,r2"},
+		{"clone", "proxy_hosts", clone, ""},
+		{"partly shared", "proxy_hosts", partial, "r3"},
+		{"same ID, other zone", "proxy_hosts", otherZone, "r1"},
+		{"redirect original", "redirection_hosts", rh, "q1"},
+		{"redirect clone", "redirection_hosts", rhCopy, ""},
+	} {
+		if got := ids(c.table, c.id); got != c.want {
+			t.Errorf("%s: dns_record_id = %q, want %q", c.name, got, c.want)
+		}
+	}
+	if h, _ := models.GetProxyHost(conn, clone); h.DNSManagedType != "" || h.DNSManagedTarget != "" {
+		t.Errorf("the clone still describes records it no longer has: %q %q", h.DNSManagedType, h.DNSManagedTarget)
+	}
+	// Once only: a later legitimate share is left alone on the next start.
+	if _, err := conn.Exec(`UPDATE proxy_hosts SET dns_record_id = 'r1,r2' WHERE id = ?`, clone); err != nil {
+		t.Fatal(err)
+	}
+	conn.Close()
+	conn, err = appdb.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if got := ids("proxy_hosts", clone); got != "r1,r2" {
+		t.Errorf("the migration ran again: %q", got)
 	}
 }

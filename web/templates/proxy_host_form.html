@@ -394,6 +394,12 @@ document.addEventListener('DOMContentLoaded', function() {
       <span>{{t $ "proxy.dns.create_records"}}<span class="block text-xs text-ink-500 mt-0.5 font-normal">Turn off for internal or split-DNS services. Route53 DNS-01 TXT records will still be created in the selected hosted zone.</span></span>
     </label>
 
+    {{if .DNSHostRecordNote}}
+    <p id="dns-record-note" class="text-xs text-amber-700 mt-3">{{.DNSHostRecordNote}}</p>
+    {{end}}
+    {{if .Host.DNSRecordProblem}}
+    <p id="dns-record-problem" class="text-xs text-amber-700 mt-3">⚠ {{.Host.DNSRecordProblem}}</p>
+    {{end}}
     {{if .Host.DNSRecordID}}
     {{if eq .Host.DNSManagedType "CNAME"}}
     <p class="text-xs text-green-600 mt-3">✓ {{t $ "proxy.dns.cname_active"}} <span class="font-mono">{{.Host.DNSManagedTarget}}</span> &mdash; record ID: <span class="font-mono break-all">{{.Host.DNSRecordID}}</span></p>
@@ -4518,6 +4524,29 @@ document.addEventListener('DOMContentLoaded', function() {
       warnBox.className = 'hidden mt-3 rounded-lg border px-3 py-2 text-xs';
     }
 
+    // Issue #179 review: builds the per-hostname rows with the DOM API only
+    // (textContent), so neither a record's content nor a typed name can
+    // become markup. Shared with raw_route_form (same function there).
+    function renderDNSCheckRows(box, rows) {
+      while (box.firstChild) box.removeChild(box.firstChild);
+      rows.forEach(function(r) {
+        var line = document.createElement('div');
+        var name = document.createElement('strong');
+        name.textContent = r.fqdn;
+        if (r.exists) {
+          var content = (r.records || []).map(function(rec) { return rec.type + (rec.content ? '→' + rec.content : ''); }).join(', ');
+          line.appendChild(document.createTextNode('⚠ '));
+          line.appendChild(name);
+          line.appendChild(document.createTextNode(' — already exists (' + content + '), CaddyUI will skip'));
+        } else {
+          line.appendChild(document.createTextNode('✓ '));
+          line.appendChild(name);
+          line.appendChild(document.createTextNode(' — will be created'));
+        }
+        box.appendChild(line);
+      });
+    }
+
     // v2.12.1: per-hostname status — see raw_route_form for the matching version.
     function renderMultiStatus(rows) {
       if (!warnBox) return;
@@ -4527,13 +4556,9 @@ document.addEventListener('DOMContentLoaded', function() {
       warnBox.className = 'mt-3 rounded-lg border px-3 py-2 text-xs ' +
         (anyExisting ? 'bg-amber-50 border-amber-200 text-amber-800 dark:bg-amber-900/30 dark:border-amber-800 dark:text-amber-200' : 'bg-emerald-50 border-emerald-200 text-emerald-800');
       warnMsg.textContent = 'Per-hostname ' + effectiveRecordType() + '-record check on save:';
-      warnDetail.innerHTML = rows.map(function(r) {
-        if (r.exists) {
-          var content = (r.records || []).map(function(rec) { return rec.type + '→' + (rec.content || ''); }).join(', ');
-          return '<div>⚠ <strong>' + r.fqdn + '</strong> — already exists (' + content + '), CaddyUI will skip</div>';
-        }
-        return '<div>✓ <strong>' + r.fqdn + '</strong> — will be created</div>';
-      }).join('');
+      // Issue #179 review: DNS data and typed names are text, never markup —
+      // a TXT record's content is free text anyone with DNS-edit can plant.
+      renderDNSCheckRows(warnDetail, rows);
     }
 
     var lastCheck = { key: '', rows: null };
@@ -4633,6 +4658,8 @@ document.addEventListener('DOMContentLoaded', function() {
       scheduleCheck();
     });
     if (createRecord) createRecord.addEventListener('change', scheduleCheck);
+    // Issue #179 review: A and CNAME count different records as conflicts.
+    if (recordTypeSel) recordTypeSel.addEventListener('change', scheduleCheck);
 
     syncProviderHidden();
     applyProvider(selectedProviderID());

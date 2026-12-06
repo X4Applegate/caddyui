@@ -9,12 +9,47 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ### Added
 
-- **Managed DNS can write CNAME records that point at a DDNS host name.** Under **Settings → DNS**, every Caddy server now has a default record type for its proxy hosts. **A** points each host's name at the server's public IP, as before, and stays the default. **CNAME** points each name at a host name instead, for example `home.example.com`, which an external DDNS client keeps current. A CNAME-only server needs no public IP. A proxy host can override the record type, and an administrator can set a different CNAME target for one host. CaddyUI creates, re-points and removes the CNAME with the proxy host. Switching a host between A and CNAME removes the old managed record and writes the new one. Changing a server's type or target re-points the records of the hosts that inherit it, and a public-IP change leaves CNAMEs alone. The ownership rules are unchanged: CaddyUI deletes only records it created, and it never writes a CNAME next to a record it did not create. Such a save is refused with the record types found. The target must be a real host name: IP addresses and the host's own name are refused. Every provider can write CNAMEs below the zone apex. At the apex only Cloudflare accepts one (it flattens it); with the other providers an apex host needs type A, and CaddyUI says so on save. Cloudflare's Proxied/DNS-only setting applies to CNAMEs too. DNS-01 issuance is unaffected, because its TXT records live at `_acme-challenge.<name>`. **Non-admin accounts** never choose a target. They may pick A or CNAME for their own hosts only where an administrator allows it per server, and the server enforces this, so forged form fields and imported host files are ignored. Existing installs keep their A records exactly as they are. (#179)
+- **Managed DNS can write CNAME records that point at a DDNS host name.**
+  - **Server default:** under **Settings → DNS**, every Caddy server now has a default record type for its proxy hosts.
+    - **A** points each host's name at the server's public IP, as before, and stays the default.
+    - **CNAME** points each name at a host name instead, for example `home.example.com`, which an external DDNS client keeps current. A CNAME-only server needs no public IP.
+  - **Per host:** a proxy host can override the record type, and an administrator can set a different CNAME target for one host.
+  - **Lifecycle:** CaddyUI creates, re-points and removes the CNAME with the proxy host.
+    - Switching a host between A and CNAME removes the old managed record and writes the new one.
+    - Changing a server's type or target re-points the records of the hosts that inherit it. Each host's outcome goes to the Activity log.
+    - A host that can't be re-pointed keeps its records and is listed under Settings → DNS with a **Retry re-point** button.
+    - A public-IP change leaves CNAMEs alone.
+  - **Ownership:** unchanged. CaddyUI deletes only records it created, and it never writes a CNAME next to a record it doesn't recognise; such a save is refused, naming the record types found.
+  - **Validation:** the target must be a real host name. IP addresses and the host's own name are refused.
+  - **Zone apex:**
+    - Every provider can write CNAMEs below the zone apex.
+    - At the apex, a host that follows the CNAME default gets an A record at the server's IP, and the form says so. An explicit apex CNAME is refused, except on Cloudflare, which flattens it.
+    - Even on Cloudflare, an apex CNAME isn't written next to the apex's MX/TXT records.
+  - **Proxied:** Cloudflare's Proxied/DNS-only setting applies to CNAMEs too.
+  - **DNS-01:** issuance is unaffected, because its TXT records live at `_acme-challenge.<name>`.
+  - **Non-admin accounts:**
+    - They never choose a target.
+    - They may pick A or CNAME for their own hosts only where an administrator allows it per server, judged by the host's own server.
+    - They can't put a managed record at a name other hosts use as their CNAME target.
+    - The server enforces all of this, so forged form fields and imported host files are ignored.
+  - **Upgrade:** existing installs keep their A records exactly as they are.
+  - (#179)
+- **Managed DNS problems are visible and retried.**
+  - When a DNS record can't be created or removed, the host keeps the record IDs CaddyUI still owns, instead of forgetting them.
+  - The problem is shown on the proxy-host form and the deploying page, logged in the Activity log, and retried on the next save.
+  - (#179)
 
 ### Fixed
 
-- **A cloned proxy host no longer shares its source's DNS record IDs.** Deleting or renaming the copy deleted the source's live A record. The copy now starts without records and gets its own on save. (#179)
-- **A proxy-host edit that is refused no longer deletes the host's DNS records first.** The old records are removed only after every check has passed, so a save turned away by the config preview leaves DNS as it was. (#179)
+- **Cloning a proxy host or a redirection no longer shares the source's DNS records.** The copy carried the source's record IDs, so deleting or renaming the copy deleted the source's live record. This affected proxy hosts in v2.10.0–v2.69.12 and redirections in v2.12.2–v2.69.12.
+  - A copy now starts without records.
+  - A one-time migration makes copies made earlier forget the IDs they share with their source. The lowest row keeps them, and nothing is deleted at the provider.
+  - (#179)
+- **A refused edit no longer deletes DNS records first.** A proxy-host edit (v2.42.1–v2.69.12) or an Advanced-route edit turned away by the config preview had already removed the managed records. For Advanced routes this dates from v2.42.1–v2.69.12; the delete had come before the checks since v2.5.6. The records are now removed only after every check has passed. (#179)
+- **GoDaddy and Gandi: CaddyUI no longer deletes a record set that also holds someone else's value.** Their record IDs name a whole type+name set, so a set is now deleted only when it holds nothing but CaddyUI's value, and is otherwise kept and reported. (#179)
+- **Hetzner, DigitalOcean and GoDaddy record lookups read the whole zone.** Before, only the first page was read, so a record on a later page went unseen. A zone too large to check completely is now refused instead. (#179)
+- **Namecheap: two managed-DNS changes at once no longer lose one.** Namecheap rewrites the whole zone on every change; provider calls now run one at a time per zone, and background DNS jobs one at a time. (#179)
+- **The deploying page's "still verifying" link no longer wraps the domain in quotes.** (#179)
 
 ## [2.69.12] - 2026-12-06 - Health checks skip the per-account in-flight limit
 

@@ -174,32 +174,48 @@ func (d *digitalOceanProvider) DeleteRecord(zone Zone, recordID string) error {
 // a ?name= filter but it matches against the short name as stored — we
 // filter client-side to stay consistent with the other adapters and avoid
 // surprises around apex ("@").
+//
+// Issue #179 review: the listing is paginated (200 per page). Every page is
+// read, so a name on page 2 is not reported as free; a zone larger than
+// lookupMaxRecords is refused rather than checked partially.
 func (d *digitalOceanProvider) FindRecord(zone Zone, fqdn string) ([]Record, error) {
-	var resp struct {
-		Records []struct {
-			ID   int64  `json:"id"`
-			Type string `json:"type"`
-			Name string `json:"name"`
-			Data string `json:"data"`
-			TTL  int    `json:"ttl"`
-		} `json:"domain_records"`
-	}
-	if err := d.do("GET", "/domains/"+url.PathEscape(zone.ID)+"/records?per_page=200", nil, &resp); err != nil {
-		return nil, err
-	}
 	want := SubdomainOf(fqdn, zone.Name)
 	out := []Record{}
-	for _, r := range resp.Records {
-		if !strings.EqualFold(r.Name, want) {
-			continue
+	const perPage = 200
+	for page, seen := 1, 0; ; page++ {
+		var resp struct {
+			Records []struct {
+				ID   int64  `json:"id"`
+				Type string `json:"type"`
+				Name string `json:"name"`
+				Data string `json:"data"`
+				TTL  int    `json:"ttl"`
+			} `json:"domain_records"`
+			Meta struct {
+				Total int `json:"total"`
+			} `json:"meta"`
 		}
-		out = append(out, Record{
-			ID:      fmt.Sprintf("%d", r.ID),
-			Name:    fqdn,
-			Type:    r.Type,
-			Content: r.Data,
-			TTL:     r.TTL,
-		})
+		if err := d.do("GET", fmt.Sprintf("/domains/%s/records?per_page=%d&page=%d", url.PathEscape(zone.ID), perPage, page), nil, &resp); err != nil {
+			return nil, err
+		}
+		for _, r := range resp.Records {
+			if !strings.EqualFold(r.Name, want) {
+				continue
+			}
+			out = append(out, Record{
+				ID:      fmt.Sprintf("%d", r.ID),
+				Name:    fqdn,
+				Type:    r.Type,
+				Content: r.Data,
+				TTL:     r.TTL,
+			})
+		}
+		seen += len(resp.Records)
+		if len(resp.Records) < perPage || (resp.Meta.Total > 0 && seen >= resp.Meta.Total) {
+			return out, nil
+		}
+		if seen >= lookupMaxRecords {
+			return nil, errZoneTooLarge("digitalocean", zone.Name)
+		}
 	}
-	return out, nil
 }
