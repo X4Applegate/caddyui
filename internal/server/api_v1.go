@@ -627,15 +627,32 @@ func (s *Server) apiV1ToggleMaintenanceProxyHost(w http.ResponseWriter, r *http.
 		Maintenance *bool `json:"maintenance"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&body)
+	want := !ph.MaintenanceMode
 	if body.Maintenance != nil {
-		ph.MaintenanceMode = *body.Maintenance
-	} else {
-		ph.MaintenanceMode = !ph.MaintenanceMode
+		want = *body.Maintenance
 	}
+	// T-1115: a non-admin's change is tried on Caddy first, as an enable is
+	// (T-1103). Both directions change what the host serves: switching off
+	// restores the host's own routes, switching on adds the 503 handler with
+	// its custom headers. A disabled host or an unchanged flag deploys
+	// nothing new and is not previewed.
+	resync := &previewResync{done: true}
+	if ph.Enabled && want != ph.MaintenanceMode {
+		next := *ph
+		next.MaintenanceMode = want
+		var msg string
+		if resync, msg = s.apiProxyHostPreview(r, s.currentUser(r), ph.ServerID, &next); msg != "" {
+			writeJSONError(w, http.StatusBadRequest, msg)
+			return
+		}
+	}
+	defer resync.unlessSynced()
+	ph.MaintenanceMode = want
 	if err := models.UpdateProxyHost(s.DB, ph); err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	resync.synced()
 	s.trySyncCaddy(ph.ServerID, false)
 	writeJSON(w, http.StatusOK, map[string]any{"id": id, "maintenance_mode": ph.MaintenanceMode})
 }
@@ -1235,12 +1252,29 @@ func (s *Server) apiV1ToggleRawRoute(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusForbidden, "forbidden")
 		return
 	}
+	resync := &previewResync{done: true}
+	if !existing.Enabled {
+		// T-1115: switching a non-admin's Advanced route on is tried on
+		// Caddy first, as the proxy and redirect toggles are (T-1103), so
+		// a route Caddy refuses answers 400 and stays off instead of 200
+		// and then being left out by the changed-rows check (T-1079).
+		// Switching off only removes routes and is not previewed.
+		on := *existing
+		on.Enabled = true
+		var msg string
+		if resync, msg = s.apiRawRoutePreview(r, s.currentUser(r), s.currentServerID(r), &on); msg != "" {
+			writeJSONError(w, http.StatusBadRequest, msg)
+			return
+		}
+	}
+	defer resync.unlessSynced()
 	enabled, err := models.ToggleRawRoute(s.DB, id)
 	if err != nil {
 		writeJSONError(w, http.StatusNotFound, "not found or error: "+err.Error())
 		return
 	}
 	rr, _ := models.GetRawRoute(s.DB, id)
+	resync.synced()
 	if rr != nil {
 		s.syncCaddy(s.currentServerID(r), false)
 	}
