@@ -17,6 +17,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
   Every policy change is written to the Activity Log with the old and new policy (`sso_policy_update`). Every OIDC sign-in log line now ends with the policy in effect.
 
+  Upgrading: existing accounts start unlinked, and the policy starts as the default. Downgrading to an earlier release ignores the policy (back to `email_verified`) and the links, so a linked account is matched by email again until you upgrade. If you change the issuer URL, every account linked to the old provider is refused until an administrator unlinks it under **Users → Edit**.
+
 ### Changed
 
 - The verified-email text on **Settings → Security** and in the README now names the policies that Microsoft Entra ID can use. The stale Chinese translation of that text was removed, so English is shown until it is translated again. (#158)

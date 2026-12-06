@@ -847,10 +847,18 @@ func (s *Server) resolveOIDCAccount(r *http.Request, cfg oidcConfig, id *oidcIde
 	}
 	if u != nil {
 		if u.SSOLinked() {
-			logf("oidc: rejecting sign-in for %s: the account is linked to a different identity (subject %q at %s) and this token is subject %q at %s; if the person's identity really changed, an administrator can unlink the account under Users",
-				u.Email, u.SSOLinkSubject, u.SSOLinkIssuer, id.Subject, id.Issuer)
-			_ = models.LogActivity(s.DB, 0, u.Email, "login_fail_sso", "ip:"+clientIPFromRequest(r),
-				"single sign-on identity does not match the identity linked to this account", false)
+			detail := "single sign-on identity does not match the identity linked to this account"
+			hint := "if the person's identity really changed, an administrator can unlink the account under Users"
+			if u.SSOLinkIssuer != id.Issuer {
+				// Every account linked before an issuer change fails this
+				// way, so say so rather than leave it to look like one
+				// account's problem.
+				detail += "; the account is linked at another issuer (" + u.SSOLinkIssuer + ")"
+				hint = "the account was linked at a different issuer, so the configured issuer has changed since: every account linked to the old issuer is refused until an administrator unlinks it under Users"
+			}
+			logf("oidc: rejecting sign-in for %s: the account is linked to a different identity (subject %q at %s) and this token is subject %q at %s; %s",
+				u.Email, u.SSOLinkSubject, u.SSOLinkIssuer, id.Subject, id.Issuer, hint)
+			_ = models.LogActivity(s.DB, 0, u.Email, "login_fail_sso", "ip:"+clientIPFromRequest(r), detail, false)
 			return nil, nil, "sso_linked"
 		}
 		how := ""

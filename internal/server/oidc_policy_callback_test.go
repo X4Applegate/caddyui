@@ -776,3 +776,24 @@ func TestResolveOIDCAccountBackstopRefusesUnverifiedEmail(t *testing.T) {
 		t.Error("an account was created from an unverified email")
 	}
 }
+
+// After the configured issuer changes, accounts linked at the old one fail
+// closed, and the log and Activity Log say the issuer is why.
+func TestOIDCIssuerChangeFailsClosedAndSaysWhy(t *testing.T) {
+	p := newFakeIdP(t)
+	s := oidcCallbackTestServer(t, p.srv.URL)
+	u := mustCreateUser(t, s, "u@example.com")
+	if err := models.LinkUserSSO(s.DB, u.ID, models.SSOIdentity{Issuer: "https://old-idp.example", Subject: "s1"}); err != nil {
+		t.Fatal(err)
+	}
+	p.claims = map[string]any{"email": "u@example.com", "email_verified": true, "sub": "s1"}
+	res := ssoSignIn(t, s, p)
+	expectRefused(t, s, res, "/login?error=sso_linked")
+	if !strings.Contains(res.log, "the configured issuer has changed since") {
+		t.Errorf("log does not explain the issuer change:\n%s", res.log)
+	}
+	var detail string
+	if err := s.DB.QueryRow(`SELECT detail FROM activity_log WHERE action = 'login_fail_sso'`).Scan(&detail); err != nil || !strings.Contains(detail, "linked at another issuer (https://old-idp.example)") {
+		t.Errorf("Activity Log detail = %q (%v)", detail, err)
+	}
+}
