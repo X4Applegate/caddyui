@@ -891,6 +891,7 @@ func (s *Server) bulkDeleteRawRoutes(w http.ResponseWriter, r *http.Request) {
 			log.Printf("bulk-delete raw route %d: %v", id, err)
 			continue
 		}
+		s.forgetRawLocalAddr(id) // T-1081
 		deleted++
 		notes = append(notes, note)
 		_ = models.LogActivity(s.DB, sid, cu.Email, "raw_route_delete", "id", strconv.FormatInt(id, 10), true)

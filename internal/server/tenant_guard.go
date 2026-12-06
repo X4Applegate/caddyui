@@ -2092,10 +2092,15 @@ func (s *Server) validateRedirectionForUser(cu *models.User, rh *models.Redirect
 
 // validateRawRouteForUser is the save-time check for an Advanced route. For a
 // non-admin it covers the Caddyfile text (env/file placeholders, file imports)
-// and every route in the JSON that will be pushed to Caddy.
+// and every route in the JSON that will be pushed to Caddy. For every
+// account it holds the route's local_address values to Caddy's rule
+// (rawRouteLocalAddrProblem, T-1081).
 func (s *Server) validateRawRouteForUser(cu *models.User, rr *models.RawRoute) string {
-	if isAdminUser(cu) || rr == nil {
+	if rr == nil {
 		return ""
+	}
+	if isAdminUser(cu) {
+		return rawRouteLocalAddrProblem(rr, false)
 	}
 	if msg := s.certificateRefusal(cu, rr.CertificateID); msg != "" {
 		return msg
@@ -2126,7 +2131,7 @@ func (s *Server) validateRawRouteForUser(cu *models.User, rr *models.RawRoute) s
 			return msg
 		}
 	}
-	return ""
+	return rawRouteLocalAddrProblem(rr, true)
 }
 
 // certificateRefusal returns an error message when a NON-admin references a

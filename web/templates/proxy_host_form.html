@@ -3983,6 +3983,11 @@ document.addEventListener('DOMContentLoaded', function() {
         <code class="font-mono bg-ink-100 px-1 rounded">transport http { … }</code>, <code class="font-mono bg-ink-100 px-1 rounded">lb_policy</code>, health checks…) are merged into
         this host's own reverse_proxy, where your Forward host / port and the options above still apply. Typed bare, those lines are not site directives and Caddy rejects them.
       </p>
+      <p class="text-xs text-ink-500 mt-1.5" data-advanced-transport-replace-hint>
+        A <code class="font-mono bg-ink-100 px-1 rounded">transport</code> other than <code class="font-mono bg-ink-100 px-1 rounded">http</code> in that block
+        (<code class="font-mono bg-ink-100 px-1 rounded">transport fastcgi { … }</code>, for one) replaces this host's own transport whole: the Upstream settings
+        CaddyUI writes into it (timeouts, upstream TLS, Upstream Local Address, keep-alive, HTTP versions) then do not apply. Set what that transport supports inside its block.
+      </p>
     </div>
   </details>
 
