@@ -7,9 +7,19 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+## [2.69.11] - 2026-12-05 - Per-account in-flight request limit
+
+Security release. **`applegater/caddyui-caddy` is rebuilt** (the `caddyui_guarded` module in `caddymodules/` changed). Update **the Caddy image first, then CaddyUI**: a Caddy image older than 2.69.11 refuses a config that carries the new `owner_key`/`max_inflight` fields. The Go module set and the Caddy module list are identical to 2.69.10. Rollback: `applegater/caddyui:v2.69.10` + `applegater/caddyui-caddy:v2.69.10` (roll CaddyUI back first).
+
 ### Security
 
 - **One account can no longer run unlimited requests at once.** Earlier releases bound each request's memory but not how many requests a non-admin account could have open, so one account could still push Caddy toward its memory limit. Every `caddyui_guarded` transport CaddyUI emits now carries the account (`owner_key`) and a limit (`max_inflight`, default 128). All routes and sites of one account share one counter in the Caddy process, and the counter survives config reloads. A request counts until its response is finished, so slow streams and websockets keep their slot. Above the limit Caddy answers `503` with `Retry-After: 1` at once, without contacting the upstream and without queueing. Other accounts and admin routes are not affected. Set `CADDYUI_TENANT_MAX_INFLIGHT` on the CaddyUI container to change the limit, or set it to `0` to turn it off. A tenant cannot set these fields itself: CaddyUI rewrites them on every sync. Measured on Caddy 2.11.9 with 200 requests held by an upstream that stalls after a 960 KB header: 258 MB peak before, 70 MB with a limit of 16. Limits: this needs a `caddyui-caddy` image built from this release, and it applies only on servers with **Use the guarded transport** on. It counts `reverse_proxy` requests, not static files or other handlers. Active health checks through the transport count too. [[T-1143]]
+
+### Fixed
+
+- **Login limiter and admin IP allowlist read the visitor IP like Caddy's strict mode.** With two or more trusted proxies in a row, the visitor IP is now the right-most `X-Forwarded-For` entry outside `trusted_proxies` (only when the TCP peer is trusted). The captcha `remoteip` hint uses the same address instead of the client-chosen left-most entry. [[T-1136]] (#253)
+- **The administrator's save-time host-name check reads more matchers:** `host()` with string arguments in expression matchers of Advanced routes, and `host` / `not host` / `expression` / backtick named matchers in a proxy host's Advanced config. Imported snippets and `host()` with non-literal arguments are still left to the save preview. [[T-1137]] (#254)
+- **Websocket half-close works through the in-flight counter** (found in review): an upgraded connection keeps `CloseWrite`, so one side finishing no longer cuts off data still coming from the other. [[T-1153]]
 
 ## [2.69.10] - 2026-12-05 - CrowdSec bouncer v0.15.1: lowercase decision scopes enforced
 
