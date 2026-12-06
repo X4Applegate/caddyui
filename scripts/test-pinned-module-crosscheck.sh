@@ -123,7 +123,7 @@ OLDJQ
 # so a case asserts on a set rather than on jq traversal order.
 matches() { # $1=predicate-file $2=fixture $3=module
   jq -j --arg mod "$3" -f "$1" "$2" 2>/dev/null \
-    | tr '\0' '\n' | awk -F'\x1f' 'NF {print $1}' | sort | paste -sd' ' - | sed 's/ *$//'
+    | tr '\0' '\n' | awk -F'\x1f' 'NF {print $1}' | LC_ALL=C sort | paste -sd' ' - | sed 's/ *$//'
 }
 
 # ---------------------------------------------------------------------------
@@ -219,11 +219,11 @@ check "v4 pin matches only its own entries" \
 check "the matched entry for v4 is the v4 range, not v3 'all'" \
   "< 4.0.1|<= v4.1.6" \
   "$(jq -j --arg mod github.com/go-jose/go-jose/v4 -f "$PRED" "$WORK/go-jose.json" 2>/dev/null \
-     | tr '\0' '\n' | awk -F'\x1f' 'NF {print $4}' | sort -u | paste -sd'|' -)"
+     | tr '\0' '\n' | awk -F'\x1f' 'NF {print $4}' | LC_ALL=C sort -u | paste -sd'|' -)"
 # And the demonstration that this case is a real regression guard: the old
 # predicate ALSO returns the v3 `all` range, which is the false advisory.
 OLD_RANGES="$(jq -j --arg mod github.com/go-jose/go-jose/v4 -f "$OLD_PRED" "$WORK/go-jose.json" 2>/dev/null \
-  | tr '\0' '\n' | awk -F'\x1f' 'NF {print $4}' | sort -u | paste -sd'|' -)"
+  | tr '\0' '\n' | awk -F'\x1f' 'NF {print $4}' | LC_ALL=C sort -u | paste -sd'|' -)"
 case "$OLD_RANGES" in
   *all*) check "case 1 FAILS on the pre-T-0666 predicate (so it guards something)" y y ;;
   *)     check "case 1 FAILS on the pre-T-0666 predicate (so it guards something)" y n ;;
