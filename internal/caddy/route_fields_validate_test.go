@@ -110,6 +110,10 @@ var routeFieldNoRoute = map[string]string{
 	"ProxyRedirectRules": "importer/exporter only", "AdditionalUpstreamRules": "built by the sync",
 	"StripResponseHeaders": "merged into the global list by the sync", "StripRequestHeaders": "merged by the sync",
 	"UpstreamTLSClientKeyFile": "paired with UpstreamTLSClientCertFile",
+	// Issue #183: the sync's CrowdSec wrapper (protectRoutesWithCrowdSec)
+	// adds or leaves out the crowdsec/appsec handlers; caddy validate covers
+	// them in internal/server (TestCrowdSecConfigsValidateWithBouncerCaddy).
+	"CrowdSecSkip": "CrowdSec wrapper in the sync", "AppSecEnabled": "CrowdSec wrapper in the sync",
 	// No Caddy equivalent (T-0975, T-0980): kept in the DB, marked "no effect" in the form.
 	"UpstreamKeepaliveProbes": "no Caddy field", "UpstreamKeepaliveMaxLifetimeSec": "no Caddy field",
 	"RequestBodyReadTimeoutSec": "no Caddy field", "MaxConnDurationSec": "no Caddy field",
