@@ -1930,6 +1930,9 @@ func tenantSnippetSetShared(defs []caddy.CaddyfileSnippet, shared func(string) b
 		case containsDangerousPlaceholder(sn.Text):
 			withhold(name, "it reads the Caddy server's environment or files ({env.…}, {file.…} or {$…})")
 			continue
+		case containsBodyPlaceholder(sn.Text): // T-1105: as at a non-admin's save (T-1045)
+			withhold(name, "it copies a whole request or response body into the Caddy server's memory ({http.request.body…} or {http.response.body…})")
+			continue
 		case sn.BlockUses > 1:
 			withhold(name, "it puts the importer's block ({block} / {blocks.…}) in more than once")
 			continue
