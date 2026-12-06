@@ -7,6 +7,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+## [2.69.10] - 2026-12-05 - CrowdSec bouncer v0.15.1: lowercase decision scopes enforced
+
+Security release. **`applegater/caddyui-caddy` is rebuilt** (`Dockerfile.caddy` changed). The CaddyUI image is unchanged apart from its version; update the Caddy image and recreate the Caddy containers.
+
+### Security
+
+- **The CrowdSec bouncer now blocks decisions whose scope is written in lowercase (`ip`, `range`).** caddy-crowdsec-bouncer v0.15.0 matched the scope exactly against `Ip` and `Range`. A decision with any other spelling was logged as `unhandled scope` and ignored, so the address was **not blocked**. Some sources send lowercase scopes, for example the CrowdSec Console blocklist integration endpoint (upstream issue hslatman/caddy-crowdsec-bouncer#156). v0.15.1 normalises the scope before storing or deleting a decision (#157). Measured in streaming mode against a LAPI that returns `ip` and `range` decisions: the 2.69.9 image answered 200 to both banned clients, and the 2.69.10 image answers 403. Decisions spelled `Ip`/`Range`, which a local CrowdSec LAPI sends, were already enforced and behave the same. [[T-1112]]
+- **`golang.org/x/crypto` floor raised from v0.59.0 to v0.60.0.** This is a hygiene pin only. Neither version has an OSV advisory, and the vulnerable `openpgp` packages are not compiled in. [[T-1112]]
+
+No other Go module changes (`go version -m` against 2.69.9 differs only in these two), and the Caddy module list is unchanged apart from the bouncer version. Rollback: `applegater/caddyui-caddy:v2.69.9`.
+
 ## [2.69.9] - 2026-12-05 - Non-admin per-request memory: response header and HTTP/2 window
 
 Security release. **`applegater/caddyui-caddy` is rebuilt**: the `caddyui_guarded` transport module (`caddymodules/guardedtransport`) changed, and its HTTP/2 limit below only takes effect with the 2.69.9 Caddy image. Update both images.
