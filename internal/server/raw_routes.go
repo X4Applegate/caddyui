@@ -438,11 +438,18 @@ func (s *Server) previewRawRouteValidate(serverID int64, rr *models.RawRoute) st
 // v2.42.1 (issue #74): shared by the proxy host, redirection and certificate
 // forms as well as Advanced routes.
 func (s *Server) validateProposedConfig(serverID int64, proxies []models.ProxyHost, redirs []models.RedirectionHost, raws []models.RawRoute, certs []models.Certificate) string {
+	return s.validateProposedConfigProfiles(serverID, proxies, redirs, raws, certs, nil)
+}
+
+// validateProposedConfigProfiles is validateProposedConfig with the hosts in
+// profiles (host ID -> middleware profile ID, 0 for none) built with that
+// profile instead of their stored one (T-1162: "apply defaults").
+func (s *Server) validateProposedConfigProfiles(serverID int64, proxies []models.ProxyHost, redirs []models.RedirectionHost, raws []models.RawRoute, certs []models.Certificate, profiles map[int64]int64) string {
 	if s.syncHoldFor(serverID) != nil {
 		return ""
 	}
 	caddyCl := s.caddyForServer(serverID)
-	proxies = s.applyMiddlewareProfiles(proxies)                                 // v2.60.0 (issue #124)
+	proxies = s.applyMiddlewareProfilesWith(proxies, profiles)                   // v2.60.0 (issue #124)
 	proxies, redirs, raws = s.withoutForeignHostClaims(0, proxies, redirs, raws) // as syncCaddyInner
 	s.syncMu.Lock()
 	defer s.syncMu.Unlock()
