@@ -7,6 +7,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+## [2.74.2] - 2026-12-07 - Body-copying snippets withheld from non-admins
+
+Patch release (security hardening). **CaddyUI only:** `applegater/caddyui-caddy` is unchanged and stays at v2.69.12. No schema change and no setting change. Rollback: `applegater/caddyui:v2.74.1`.
+
 ### Security
 
 - **Shared snippets that copy a request or response body are no longer offered to non-admin users.** An administrator's snippet that uses `{http.request.body}`, `{http.request.body_base64}` or log_append's `http.response.body` is now withheld from non-admins, like snippets that read the environment or files, and so is any snippet that imports it, or one where the importer's arguments complete an `{http.…}` placeholder name (such as `{http.request.{args[0]}}`). A non-admin could already not type these placeholders directly (T-1045); importing an admin snippet was a way around that. No effect on installs without non-admin accounts. (T-1105, #244)
