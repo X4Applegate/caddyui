@@ -7,6 +7,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+## [2.74.3] - 2026-12-07 - French catalog and dependency updates
+
+Patch release. **CaddyUI only:** `applegater/caddyui-caddy` is unchanged and stays at v2.69.12. No schema change and no setting change. Rollback: `applegater/caddyui:v2.74.2`.
+
 ### Changed
 - **French:** the French catalog is filled in for the onboarding page and more of the UI. Text added in v2.70–v2.74 that has no French yet still shows in English. Thanks to @Thibault-MTZ (#258).
 - **Dependencies:** Go module updates from Dependabot: `cel.dev/cel-go` 0.32.0 → 0.33.4, `go-sql-driver/mysql` 1.10.2 → 1.11.0, `aws-sdk-go-v2` 1.48.0 → 1.48.2 (with `credentials` 1.21.5 and `service/route53` 1.73.2). No change in behaviour: CaddyUI only uses CEL's parser, and mysql's new options are off by default. MariaDB 11.4, the version CaddyUI is tested with, is supported. `applegater/caddyui-caddy` is not affected. (#267)
