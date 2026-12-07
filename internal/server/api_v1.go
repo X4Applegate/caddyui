@@ -419,9 +419,14 @@ func (s *Server) apiV1CreateProxyHost(w http.ResponseWriter, r *http.Request) {
 	}
 	ph.ID = newID
 	ph.ServerID = serverID
+	profileAttached := false
 	if profileID > 0 {
 		if err := models.SetProxyHostProfile(s.DB, newID, profileID); err != nil {
+			// The host exists; report it without the profile rather than claim one.
 			log.Printf("api create proxy host %d: middleware profile: %v", newID, err)
+			defaulted = removeString(defaulted, "middleware_profile_id")
+		} else {
+			profileAttached = true
 		}
 	}
 	_ = models.LogActivity(s.DB, serverID, cu.Email, "proxy_create", fmt.Sprintf("proxy:%d", newID), ph.Domains, true)
@@ -432,7 +437,7 @@ func (s *Server) apiV1CreateProxyHost(w http.ResponseWriter, r *http.Request) {
 		created = ph
 	}
 	out := proxyHostToAPIMap(created)
-	if profileID > 0 {
+	if profileAttached {
 		out["middleware_profile_id"] = profileID
 	}
 	if len(defaulted) > 0 {
@@ -1736,4 +1741,15 @@ func (s *Server) deriveRawRouteJSON(r *http.Request, rr *models.RawRoute) string
 	rr.JSONData = jsonData
 	rr.Listen = listen
 	return ""
+}
+
+// removeString returns list without v.
+func removeString(list []string, v string) []string {
+	var out []string
+	for _, x := range list {
+		if x != v {
+			out = append(out, x)
+		}
+	}
+	return out
 }

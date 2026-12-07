@@ -2151,5 +2151,6 @@
   "proxy_defaults.profile_none": "None",
   "proxy_defaults.error.profile_missing": "That middleware profile no longer exists. Choose another one, or None.",
   "proxy_defaults.skip.profile_missing": "The default middleware profile was deleted while the defaults were being applied, so this host was left as it is.",
-  "page.api_docs.proxy_defaults_applied": "When the defaults filled any field, a validation error names those fields and the 201 response lists them in"
+  "page.api_docs.proxy_defaults_applied": "When the defaults filled any field, a validation error names those fields and the 201 response lists them in",
+  "page.api_docs.middleware_profile_id": "(create only): the ID of a middleware profile to attach; 0 means none, and an unknown or negative ID is refused with 400. Left out, the default middleware profile is attached unless the request sends \"apply_defaults\": false. A profile that turns the WAF on needs the Coraza module on the server's Caddy."
 }
