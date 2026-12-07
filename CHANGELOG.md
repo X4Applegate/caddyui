@@ -7,6 +7,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+### Fixed
+- A new proxy host is now checked against Caddy with the middleware profile it is saved with (picked on the form, or the default profile on API create). Before, the new host had no ID yet, so the check ran without its profile and a profile Caddy refuses could still be saved. Editing a host likewise checks the profile picked on the form instead of the stored one.
+
 ## [2.71.0] - 2026-12-07 - Default middleware profile
 
 Small feature release: the proxy host defaults page (v2.70.0, #209) can now pick a default middleware profile for new hosts and for **Apply defaults** (T-1162). **CaddyUI only:** `applegater/caddyui-caddy` is unchanged and stays at v2.69.12. No database schema change; nothing changes until an administrator picks a default profile. Rollback: `applegater/caddyui:v2.70.0`.

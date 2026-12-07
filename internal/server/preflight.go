@@ -53,11 +53,32 @@ func (s *Server) serverResources(serverID int64) (proxies []models.ProxyHost, re
 // message only when Caddy rejects it. An accepted preview is already live
 // (T-0965); see validateProposedConfig and previewResync.
 func (s *Server) previewProxyHostValidate(serverID int64, p *models.ProxyHost) string {
+	return s.previewProxyHostValidateProfile(serverID, p, -1)
+}
+
+// previewNewHostID (T-1181) stands in for a new host's ID in a preview. A
+// new row has no ID until it is saved, and a middleware profile is attached
+// by host ID, so without one the new host was previewed without its profile.
+// Real IDs are positive, so it cannot collide with a stored row.
+const previewNewHostID int64 = -1
+
+// previewProxyHostValidateProfile is previewProxyHostValidate with the host
+// built with middleware profile profileID (0 for none) instead of its stored
+// attachment, as the save will attach it (T-1181). profileID < 0 keeps the
+// stored attachment.
+func (s *Server) previewProxyHostValidateProfile(serverID int64, p *models.ProxyHost, profileID int64) string {
 	proxies, redirs, raws, certs, ok := s.serverResources(serverID)
 	if !ok {
 		return ""
 	}
 	row := *p
+	var profiles map[int64]int64
+	if profileID >= 0 {
+		if row.ID == 0 {
+			row.ID = previewNewHostID
+		}
+		profiles = map[int64]int64{row.ID: profileID}
+	}
 	replaced := false
 	for i := range proxies {
 		if p.ID != 0 && proxies[i].ID == p.ID {
@@ -74,14 +95,14 @@ func (s *Server) previewProxyHostValidate(serverID int64, p *models.ProxyHost) s
 		}
 	}
 	if !replaced {
-		if !row.OwnerID.Valid && row.ID != 0 {
+		if !row.OwnerID.Valid && row.ID > 0 {
 			if cur, err := models.GetProxyHost(s.DB, row.ID); err == nil && cur != nil {
 				row.OwnerID = cur.OwnerID
 			}
 		}
 		proxies = append(proxies, row)
 	}
-	return friendlyCaddyRejection(s.validateProposedConfig(serverID, proxies, redirs, raws, certs), certs)
+	return friendlyCaddyRejection(s.validateProposedConfigProfiles(serverID, proxies, redirs, raws, certs, profiles), certs)
 }
 
 // previewRedirectValidate is previewProxyHostValidate for a redirection.

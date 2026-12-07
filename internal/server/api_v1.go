@@ -406,7 +406,7 @@ func (s *Server) apiV1CreateProxyHost(w http.ResponseWriter, r *http.Request) {
 	}
 	// T-1103: as the form does (and the raw-route API since T-1079), a
 	// non-admin's host is tried on Caddy before it is stored.
-	resync, msg := s.apiProxyHostPreview(r, cu, serverID, ph)
+	resync, msg := s.apiProxyHostPreviewProfile(r, cu, serverID, ph, profileID) // T-1181: with its profile
 	if msg != "" {
 		writeJSONError(w, http.StatusBadRequest, apiDefaultsHint(msg, defaulted))
 		return
@@ -1685,6 +1685,13 @@ func (s *Server) apiRawRoutePreview(r *http.Request, cu *models.User, serverID i
 // form's Caddy preview (previewProxyHostValidate), run for a non-admin's
 // REST save or enable. An administrator's API call is not previewed.
 func (s *Server) apiProxyHostPreview(r *http.Request, cu *models.User, serverID int64, ph *models.ProxyHost) (*previewResync, string) {
+	return s.apiProxyHostPreviewProfile(r, cu, serverID, ph, -1)
+}
+
+// apiProxyHostPreviewProfile is apiProxyHostPreview with the host built with
+// middleware profile profileID (0 for none; < 0 keeps the stored one), as
+// the save will attach it (T-1181).
+func (s *Server) apiProxyHostPreviewProfile(r *http.Request, cu *models.User, serverID int64, ph *models.ProxyHost, profileID int64) (*previewResync, string) {
 	if isAdminUser(cu) {
 		return &previewResync{done: true}, ""
 	}
@@ -1693,7 +1700,7 @@ func (s *Server) apiProxyHostPreview(r *http.Request, cu *models.User, serverID 
 		// A new row is built as the sync builds it: as this account's.
 		row.OwnerID = sql.NullInt64{Int64: cu.ID, Valid: true}
 	}
-	if msg := s.messageFor(r, s.previewProxyHostValidate(serverID, &row)); msg != "" {
+	if msg := s.messageFor(r, s.previewProxyHostValidateProfile(serverID, &row, profileID)); msg != "" {
 		return nil, msg
 	}
 	return s.resyncAfterPreview(serverID), ""
