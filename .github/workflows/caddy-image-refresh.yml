@@ -1351,7 +1351,8 @@ jobs:
           set -euo pipefail
           reasons=()
           nz() { [ -n "$1" ] && [ "$1" != 0 ]; }
-          [ "$RESULT" = failure ] && reasons+=("build-and-scan job failed: nothing was compared and nothing can publish")
+          [ "$RESULT" != success ] && reasons+=("build-and-scan job did not succeed (result: ${RESULT:-none}): nothing was compared and nothing can publish")
+          case "$VERDICT" in unchanged|improved|blocked) ;; *) reasons+=("the image gate produced no recognised verdict (${VERDICT:-none})") ;; esac
           [ "$VERDICT" = blocked ] && reasons+=("image gate blocked publish (new finding, or the Caddy module set changed)")
           [ "$PIN_VERDICT" = advisory ] && reasons+=("a published advisory matches a pinned plugin version (not covered by a pin-watch accept directive)")
           nz "$ADV_UNKNOWN" && reasons+=("advisory status could not be established for ${ADV_UNKNOWN} pin(s)")

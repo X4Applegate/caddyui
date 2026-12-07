@@ -115,7 +115,7 @@
 # read and judged not to apply is declared the same way, and may sit beside
 # that pin's floor/security directive (T-1196):
 #
-#   # pin-watch: accept advisory=CVE-2026-122132 pin=v5.5.0 range=262b2e4c1a51 fixed=none ref=T-1196 reason=<why>
+#   # pin-watch: accept advisory=CVE-2026-122132 pin=v5.5.0 range=01a5ba6b0c5c fixed=none ref=T-1196 reason=<why>
 #   --with github.com/go-chi/chi/v5@v5.5.0 \
 #
 # It takes exactly that advisory off exactly that pin's count (so it cannot by
@@ -450,7 +450,8 @@ die() {
 accept_fingerprint_of() {
   jq -e 'type == "object" and (.affected | type) == "array"' "$1" >/dev/null 2>&1 || return 1
   jq -S -c '[.affected[]? | {package: (.package // null),
-              ranges: [(.ranges // [])[] | {type, repo: (.repo // null), events}]}]' "$1" 2>/dev/null \
+              ranges: [(.ranges // [])[] | {type, repo: (.repo // null), events}],
+              imports: (.ecosystem_specific.imports // null)}]' "$1" 2>/dev/null \
     | sha256sum | cut -c1-12
 }
 
@@ -1092,7 +1093,9 @@ fi
 #              time: the first 12 hex chars of sha256 over
 #                jq -S -c '[.affected[]? | {package: (.package // null),
 #                  ranges: [(.ranges // [])[] | {type, repo: (.repo // null),
-#                  events}]}]'
+#                  events}], imports: (.ecosystem_specific.imports // null)}]'
+#              (`imports` = the Go affected packages/symbols: an accept rests
+#              on "that package is not linked", so a change there re-arms it)
 #              applied to https://api.osv.dev/v1/vulns/<id>. `versions` and
 #              `database_specific` are deliberately left out: OSV re-derives
 #              them on its own schedule, and a fingerprint that moved with them
