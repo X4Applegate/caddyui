@@ -313,6 +313,14 @@ while IFS= read -r raw; do
               # that pin, and asserting its single linked version twice would
               # double-count it in the totals.
               pending="$body"; pending_line="$lineno" ;;
+            # `accept` (T-1196) records that one ADVISORY on the pin was read
+            # and judged not to apply. It is the watcher's business only and
+            # asserts nothing about the artefact, so it is skipped here --
+            # explicitly, and WITHOUT touching `pending`: it stacks beside the
+            # pin's floor/security directive, and replacing that pending
+            # directive would silently drop the pin from the assertion and
+            # from the --min-floors count.
+            accept|accept' '*|accept$'\t'*) ;;
             # AN UNKNOWN KIND IS A PARSE ERROR, NOT A SKIP. This arm used to be
             # `*) ;;` with a note that the watcher makes it a loud error, which
             # is true and is the wrong place for it: the watcher runs weekly and
@@ -327,7 +335,7 @@ while IFS= read -r raw; do
             # already promises an unread directive is reported rather than
             # skipped.
             *)
-              echo "ERROR: unknown \`# pin-watch:\` kind at line $lineno of $DOCKERFILE: $(printf '%s' "$body" | cut -c1-40) (expected \`floor\` or \`security\`)" >&2
+              echo "ERROR: unknown \`# pin-watch:\` kind at line $lineno of $DOCKERFILE: $(printf '%s' "$body" | cut -c1-40) (expected \`floor\`, \`security\` or \`accept\`)" >&2
               parse_errors=$(( parse_errors + 1 )) ;;
           esac ;;
       esac

@@ -7,6 +7,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+## [2.74.4] - 2026-12-07 - Caddy image plugin updates and a quieter weekly pin watch
+
+Patch release. **Both images:** `applegater/caddyui-caddy` is rebuilt (first change since v2.69.12) and `applegater/caddyui` gets one indirect dependency bump. Caddy stays at 2.11.9 and the list of Caddy modules is unchanged. No schema change and no setting change. Rollback: `applegater/caddyui:v2.74.3` and `applegater/caddyui-caddy:v2.69.12`.
+
+### Changed
+- **Caddy image: CrowdSec library 1.8.1 → 1.8.3.** This clears GHSA-g9hc-g4w6-4mfx (low; TLS checks turned off in CrowdSec's Splunk notification plugin). That plugin is not built into this image, so the image was not affected. The update stops the weekly image check from listing it. It also updates some indirect dependencies (AWS SDK config/credentials, Prometheus `common`, and the new `pandatix/go-abnf`, which Prometheus uses for its OpenMetrics parser). The CrowdSec bouncer, WAF, rate limiting and h2c proxying were tested on the old and new image and behave the same. (T-1196, #272)
+- **Caddy image: `go-openapi/jsonpointer` and `go-openapi/validate` 1.0.3 → 1.0.4** (bug fixes only, with patch updates to related go-openapi modules). Kept at upstream's latest. (T-1196, #272)
+- **CaddyUI: `klauspost/compress` 1.19.2 → 1.20.5** (indirect). The MySQL driver 1.11.0 from v2.74.3 brought in 1.19.2, which is in the range of GHSA-fpmh-frq8-7rj8 (zstd crash). Only the driver's tests use that package, and the CaddyUI binary does not include it. The update removes the warning. (T-1196)
+- **The weekly Caddy image check no longer opens the same issue every week.** Two advisories that were reviewed and found not to apply to this image (chi CVE-2026-122132, which is in chi's `middleware` package; this image does not include it. AWS CVE-2026-89090, which is in the AWS SDK's `eventstream` package; this image does not include that either. See #212) now carry an accept note next to their pin in `Dockerfile.caddy` (`# pin-watch: accept`). An accepted advisory still shows in the report as `accepted` but does not open the issue. It counts again by itself if the pin changes, if the advisory's affected versions change, or (when no fix existed) if upstream releases a new version. The check also no longer matches CaddyUI's own advisories against the in-repo Caddy module, and it follows GitHub's redirect for a renamed dependency repository instead of reporting that module as not checked. (T-1196, #272)
+
 ## [2.74.3] - 2026-12-07 - French catalog and dependency updates
 
 Patch release. **CaddyUI only:** `applegater/caddyui-caddy` is unchanged and stays at v2.69.12. No schema change and no setting change. Rollback: `applegater/caddyui:v2.74.2`.
