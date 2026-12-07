@@ -7,6 +7,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+### Changed
+- **French:** the French catalog is filled in for the onboarding page and more of the UI. Text added in v2.70–v2.74 that has no French yet still shows in English. Thanks to @Thibault-MTZ (#258).
+
+### Fixed
+- **Getting Started:** the progress banner counted against a fixed 4 steps, so it could never reach 100% now that 3 foundations are required. It now uses the real required count, and its remaining English text is translatable. Thanks to @Thibault-MTZ (#258).
+
 ## [2.74.2] - 2026-12-07 - Body-copying snippets withheld from non-admins
 
 Patch release (security hardening). **CaddyUI only:** `applegater/caddyui-caddy` is unchanged and stays at v2.69.12. No schema change and no setting change. Rollback: `applegater/caddyui:v2.74.1`.
