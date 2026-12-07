@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"sync"
 	"sync/atomic"
+
+	"github.com/caddyserver/caddy/v2/modules/caddyhttp"
 )
 
 // Per-account in-flight limit (T-1143, from T-1131 / T-1124).
@@ -30,7 +32,20 @@ import (
 // value applies to new requests at once.
 //
 // Scope: only routes on this transport (reverse_proxy), not static files or
-// other handlers. Active health checks made through the transport count too.
+// other handlers.
+//
+// Active health checks are exempt (T-1156). Otherwise an account at its limit
+// would get the synthetic 503 on its own health checks, and with 503 in
+// unhealthy_status its upstreams would be marked down until load dropped: a
+// self-inflicted, flapping outage. The marker is caddyhttp.VarsCtxKey: only
+// Caddy's Server.ServeHTTP (prepareRequest) puts it in a request context, so
+// every proxied request carries it, while reverse_proxy builds health-check
+// requests from the module's own provisioning context, which never has it.
+// (ServerCtxKey is no marker: caddyhttp's App also puts it in the
+// provisioning context, so health checks carry it too.) A context value
+// cannot be set by a client, so traffic cannot use this to skip the limit.
+// Health checks are few (one per upstream per interval) and bounded by their
+// own timeout, so leaving them out of the count costs no real memory.
 
 // ownerCounters maps owner_key to its in-flight counter. Entries are never
 // removed: there is one per account that ever had a guarded route, a few
@@ -58,7 +73,7 @@ func acquire(c *atomic.Int64, max int64) bool {
 // in-flight limit (when owner_key and max_inflight are set).
 func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	c := t.inflight
-	if c == nil {
+	if c == nil || isActiveHealthCheck(req) {
 		return t.HTTPTransport.RoundTrip(req)
 	}
 	if !acquire(c, int64(t.MaxInflight)) {
@@ -76,6 +91,12 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	res.Body = wrapBody(res.Body, release)
 	return res, nil
+}
+
+// isActiveHealthCheck reports whether req did not come through a Caddy HTTP
+// server, i.e. it is reverse_proxy's own active health check.
+func isActiveHealthCheck(req *http.Request) bool {
+	return req.Context().Value(caddyhttp.VarsCtxKey) == nil
 }
 
 func limitResponse(req *http.Request) *http.Response {

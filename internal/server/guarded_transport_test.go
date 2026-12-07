@@ -125,6 +125,13 @@ func newGuardedFixture(t *testing.T, modulePresent bool) *guardedFixture {
 		}
 	}))
 	t.Cleanup(fake.Close)
+	// The probe cache is process-wide and keyed by endpoint. Another test's
+	// fake Caddy that had this ephemeral port earlier may have left an entry,
+	// and a stale hit makes the probe count read 0. Start this fixture clean.
+	guardedProbeMu.Lock()
+	delete(guardedProbeCache, fake.URL)
+	delete(guardedProbeOdd, fake.URL)
+	guardedProbeMu.Unlock()
 	t.Cleanup(func() {
 		guardedProbeMu.Lock()
 		delete(guardedProbeCache, fake.URL)

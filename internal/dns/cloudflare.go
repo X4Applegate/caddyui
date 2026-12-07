@@ -21,6 +21,9 @@ func init() {
 		ID:          Cloudflare,
 		DisplayName: "Cloudflare",
 		DocsAnchor:  "cloudflare",
+		CNAME:       true,
+		// Cloudflare accepts a CNAME at the zone apex and flattens it (issue #179).
+		ApexCNAME: true,
 		Credentials: []CredentialField{
 			{
 				Key:         "cf_api_token",
@@ -82,6 +85,7 @@ func (c *cloudflareProvider) CreateRecord(zone Zone, fqdn, content, rtype string
 	if ttl == 0 {
 		ttl = 1 // CF auto
 	}
+	content = recordContent(rtype, content, false)
 	rec, err := c.client.CreateRecord(zone.ID, rtype, fqdn, content, c.proxied, ttl)
 	if err != nil {
 		return nil, err

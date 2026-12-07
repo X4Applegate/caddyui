@@ -44,6 +44,7 @@ func init() {
 		ID:          Route53,
 		DisplayName: "Amazon Route 53",
 		DocsAnchor:  "route53",
+		CNAME:       true, // issue #179; a CNAME at the apex is refused (ApexCNAME false)
 		Credentials: []CredentialField{
 			{
 				Key:         "route53_access_key_id",
@@ -146,6 +147,7 @@ func (r *route53Provider) CreateRecord(zone Zone, fqdn, content, rtype string, t
 	if ttl <= 0 {
 		ttl = 300
 	}
+	content = recordContent(rtype, content, false) // issue #179: Route 53 accepts either form
 	set := types.ResourceRecordSet{
 		Name: aws.String(normalizeRoute53Name(fqdn)),
 		Type: types.RRType(strings.ToUpper(strings.TrimSpace(rtype))),

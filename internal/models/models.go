@@ -6,7 +6,9 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -44,7 +46,39 @@ type User struct {
 	// later used with SSO shows as both.
 	SSOLastLogin sql.NullTime
 	SSOIssuer    string // issuer URL of the provider last used, e.g. https://accounts.google.com
+
+	// Issue #158: the identity-provider identity this account is linked to.
+	// SSOLinkKey is SSOLinkKey(issuer, subject) and is what sign-in matches
+	// on; the readable fields are for the Users page only. All empty when
+	// the account is not linked.
+	SSOLinkKey     string
+	SSOLinkIssuer  string
+	SSOLinkSubject string
+	SSOLinkOID     string // Microsoft Entra ID object ID, when the token carried one
+	SSOLinkTID     string // Microsoft Entra ID tenant ID, when the token carried one
+	SSOLinkedAt    sql.NullTime
+	// SSOLinkHow records what established the email when the link was made:
+	// one of the SSOLinkHow* constants. An administrator needs to tell a link
+	// made from an unverified email (SSOLinkHowExistingTrust) from the rest,
+	// because switching the policy back does not undo it.
+	SSOLinkHow string
 }
+
+// What established the email when an account was linked. Issue #158.
+const (
+	SSOLinkHowVerifiedEmail = "verified_email" // email_verified was the JSON boolean true
+	SSOLinkHowClaim         = "claim"          // the administrator's verification claim matched
+	SSOLinkHowExistingTrust = "existing_trust" // an unverified email, trusted for an existing account
+)
+
+// SSOLinkFromUnverifiedEmail reports whether the link was made on the
+// provider's word alone, under the existing-accounts policy.
+func (u User) SSOLinkFromUnverifiedEmail() bool { return u.SSOLinkHow == SSOLinkHowExistingTrust }
+
+// SSOLinked reports whether this account is linked to an identity at an
+// identity provider. A linked account signs in through SSO only as that
+// identity. Issue #158.
+func (u User) SSOLinked() bool { return u.SSOLinkKey != "" }
 
 // UsesSSO reports whether this account has ever signed in through SSO.
 func (u User) UsesSSO() bool { return u.SSOLastLogin.Valid }
@@ -105,6 +139,29 @@ type ProxyHost struct {
 	DNSRecordID   string // record ID returned by the provider after create
 	DNSProfileID  string // optional credential profile ID; empty uses legacy provider settings
 	DNSSkipRecord bool   // use provider for DNS-01 but do not create public A records
+	// Issue #179: per-host record override. DNSRecordType "" inherits the
+	// server's default (A unless an administrator chose CNAME); "A" or
+	// "CNAME" overrides it. DNSCNAMETarget "" inherits the server's CNAME
+	// target; only an administrator can set it. Neither is written by
+	// CreateProxyHost/UpdateProxyHost: SetProxyHostDNSRecordPrefs is the one
+	// writer, called by the form handlers after their role checks, so an
+	// import, clone, API or fleet copy can never carry a target in.
+	DNSRecordType  string
+	DNSCNAMETarget string
+	// What CaddyUI wrote for the record IDs in DNSRecordID: "" (rows from
+	// before issue #179) and "A" mean A records at the server IP, "CNAME"
+	// means CNAMEs pointing at DNSManagedTarget. Written together with the
+	// record IDs by UpdateProxyHostDNSManagedRecord.
+	DNSManagedType   string
+	DNSManagedTarget string
+	// DNSRecordProblem (issue #179 review) is why the managed records are
+	// not what they should be: a name with no record after a failed create,
+	// an old record that could not be removed, or a re-point that was kept
+	// back. Empty when the records are complete. A host with a problem is
+	// redone on its next save, by the re-point job and by "Retry re-point";
+	// the text is shown on the form, the deploying page and Settings → DNS.
+	// It never carries a provider's raw error (those go to the server log).
+	DNSRecordProblem string
 	// Legacy CF/PB columns. Kept for rollback safety — the v2.3.0 migration
 	// copies these into the unified columns above. New writes only touch
 	// the unified columns, so these stay frozen at whatever the last v2.2.x
@@ -731,9 +788,30 @@ type ProxyHost struct {
 	// fields, which are Caddy presenting a certificate *to the backend*.
 	ClientAuthMode    string // "" (off) | request | require | verify_if_given | require_and_verify
 	ClientAuthCAFiles string // newline-separated PEM paths holding the trusted CA(s)
-	CreatedAt         time.Time
-	UpdatedAt         time.Time
+	// Issue #183: per-route CrowdSec choices. Both only matter on a Caddy
+	// server CrowdSec is enabled for (Settings → Integrations).
+	//
+	// CrowdSecSkip leaves this route out of the server's CrowdSec IP
+	// blocking. Only an administrator sets it: CreateProxyHost and
+	// UpdateProxyHost never write it, SetProxyHostCrowdSecSkip does, so a
+	// save path that forgets about it leaves the route protected.
+	//
+	// AppSecEnabled sends the route's requests to the CrowdSec AppSec
+	// component first (when an AppSec URL is set). It only adds a check, so
+	// every account may set it.
+	CrowdSecSkip  bool
+	AppSecEnabled bool
+	// RowVersion (T-1168) goes up by one on every edit of the row. A save
+	// only writes the row when the stored version is still the one it read,
+	// so an edit that lands in between is never silently overwritten.
+	RowVersion int64
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
 }
+
+// ErrProxyHostChanged is returned by UpdateProxyHost when the row was edited
+// after it was read (T-1168): the caller reloads and tries again.
+var ErrProxyHostChanged = errors.New("this proxy host was changed by someone else since it was loaded; reload it and try again")
 
 // ClientAuthCAFileList splits ClientAuthCAFiles into individual PEM paths,
 // accepting newline- or comma-separated input and dropping blanks.
@@ -1140,6 +1218,16 @@ type RedirectionHost struct {
 	DNSRecordID   string
 	DNSProfileID  string
 	DNSSkipRecord bool // use provider for DNS-01 but do not create public A records
+	// Issue #179 follow-up (T-1167): the managed-record type and CNAME
+	// target, exactly as on ProxyHost (see ProxyHost.DNSRecordType …
+	// DNSRecordProblem). Written by SetDNSRecordPrefs / UpdateDNSManagedRecord
+	// only, never by the generic create/update, so imports and fleet copies
+	// carry none of it.
+	DNSRecordType    string
+	DNSCNAMETarget   string
+	DNSManagedType   string
+	DNSManagedTarget string
+	DNSRecordProblem string
 	// v2.9.13: access control + maintenance mode (parity with proxy hosts)
 	AccessList      string // comma/newline-separated CIDR allowlist (empty = allow all)
 	MaintenanceMode bool   // when true, respond 503 before redirecting
@@ -1180,9 +1268,12 @@ type RedirectionHost struct {
 	RedirectWildcardSubdomain bool
 	// v2.9.232: sunset_at — ISO-8601 date (YYYY-MM-DD) after which this
 	// redirect returns 410 Gone instead of redirecting. Empty = no sunset.
-	SunsetAt  string
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	SunsetAt string
+	// Issue #183: see ProxyHost.CrowdSecSkip and ProxyHost.AppSecEnabled.
+	CrowdSecSkip  bool
+	AppSecEnabled bool
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
 }
 
 // ProxyRedirectRuleList parses the JSON-encoded ProxyRedirectRules column
@@ -1294,14 +1385,17 @@ const userCols = `id, email, password_hash, COALESCE(name,''), is_admin,
     COALESCE(role, CASE WHEN is_admin=1 THEN 'admin' ELSE 'view' END), created_at,
     COALESCE(totp_secret,''), COALESCE(totp_enabled,0), COALESCE(totp_backup_codes,''),
     COALESCE(color_theme,''), COALESCE(locale,''),
-    sso_last_login, COALESCE(sso_issuer,'')`
+    sso_last_login, COALESCE(sso_issuer,''),
+    COALESCE(sso_link_key,''), COALESCE(sso_link_issuer,''), COALESCE(sso_link_subject,''),
+    COALESCE(sso_link_oid,''), COALESCE(sso_link_tid,''), sso_linked_at, COALESCE(sso_link_how,'')`
 
 func scanUser(s interface {
 	Scan(dest ...any) error
 }) (*User, error) {
 	u := &User{}
 	var isAdmin, totpEnabled int
-	if err := s.Scan(&u.ID, &u.Email, &u.PasswordHash, &u.Name, &isAdmin, &u.Role, &u.CreatedAt, &u.TOTPSecret, &totpEnabled, &u.BackupCodes, &u.ColorTheme, &u.Locale, &u.SSOLastLogin, &u.SSOIssuer); err != nil {
+	if err := s.Scan(&u.ID, &u.Email, &u.PasswordHash, &u.Name, &isAdmin, &u.Role, &u.CreatedAt, &u.TOTPSecret, &totpEnabled, &u.BackupCodes, &u.ColorTheme, &u.Locale, &u.SSOLastLogin, &u.SSOIssuer,
+		&u.SSOLinkKey, &u.SSOLinkIssuer, &u.SSOLinkSubject, &u.SSOLinkOID, &u.SSOLinkTID, &u.SSOLinkedAt, &u.SSOLinkHow); err != nil {
 		return nil, err
 	}
 	u.IsAdmin = isAdmin == 1
@@ -1329,6 +1423,134 @@ func RecordSSOLogin(db *sql.DB, userID int64, issuer string) error {
 	_, err := db.Exec(`UPDATE users SET sso_last_login = ?, sso_issuer = ? WHERE id = ?`,
 		time.Now().UTC(), issuer, userID)
 	return err
+}
+
+// SSOLinkKey is the lookup key for one identity at one identity provider:
+// the lowercase hex SHA-256 of a versioned, JSON-encoded [issuer, subject]
+// pair. JSON encoding makes the pair unambiguous (no separator an issuer or
+// subject could contain), and both values are hashed byte-for-byte, so the
+// comparison is exact and case-sensitive on every database backend. An
+// empty issuer or subject has no key: such an identity can never be linked.
+// Issue #158.
+func SSOLinkKey(issuer, subject string) string {
+	if issuer == "" || subject == "" {
+		return ""
+	}
+	pair, _ := json.Marshal([2]string{issuer, subject})
+	sum := sha256.Sum256(append([]byte("caddyui-sso-link-v1\x00"), pair...))
+	return hex.EncodeToString(sum[:])
+}
+
+// SSOIdentity is the identity an ID token asserted, as recorded on a link.
+type SSOIdentity struct {
+	Issuer  string
+	Subject string
+	OID     string
+	TID     string
+}
+
+// ErrSSOLinkConflict means the link was not made because the account is
+// already linked to a different identity, or the identity is already linked
+// to a different account.
+var ErrSSOLinkConflict = errors.New("sso link conflict")
+
+// ErrSSOLinkAdmin means a link from an unverified email
+// (SSOLinkHowExistingTrust) was not made because the account is an
+// administrator's. Issue #158.
+var ErrSSOLinkAdmin = errors.New("an administrator account is never linked from an unverified email")
+
+// GetUserBySSOLink returns the account linked to this identity key, or
+// sql.ErrNoRows. An empty key never matches: it would otherwise find no row
+// only by accident of how NULL compares.
+func GetUserBySSOLink(db *sql.DB, key string) (*User, error) {
+	if key == "" {
+		return nil, sql.ErrNoRows
+	}
+	return scanUser(db.QueryRow(`SELECT `+userCols+` FROM users WHERE sso_link_key = ?`, key))
+}
+
+// LinkUserSSO links an unlinked account to id. It only ever fills an empty
+// link: an account linked to another identity is left alone and
+// ErrSSOLinkConflict returned, as it is when the identity is already linked
+// to another account (the unique index refuses the write). Linking the same
+// identity to the same account again is a no-op success, so two concurrent
+// first sign-ins by one person do not fail each other.
+func LinkUserSSO(db *sql.DB, userID int64, id SSOIdentity, how string) error {
+	key := SSOLinkKey(id.Issuer, id.Subject)
+	if key == "" {
+		return fmt.Errorf("%w: no issuer or subject to link", ErrSSOLinkConflict)
+	}
+	switch how {
+	case SSOLinkHowVerifiedEmail, SSOLinkHowClaim, SSOLinkHowExistingTrust:
+	default:
+		return fmt.Errorf("sso link: unknown link origin %q", how)
+	}
+	// A link from an unverified email never lands on an administrator's
+	// account. Callers check the role first; repeating it in the UPDATE
+	// closes the window in which the account could be promoted between
+	// that check and this write. "Administrator" is read the way scanUser
+	// reads it: is_admin, or a role of admin (a NULL role on an old row
+	// falls back to is_admin).
+	notAdmin := ""
+	if how == SSOLinkHowExistingTrust {
+		notAdmin = ` AND COALESCE(is_admin, 0) = 0 AND COALESCE(role, 'view') <> 'admin'`
+	}
+	res, err := db.Exec(`UPDATE users SET sso_link_key = ?, sso_link_issuer = ?, sso_link_subject = ?,
+		sso_link_oid = ?, sso_link_tid = ?, sso_linked_at = ?, sso_link_how = ?
+		WHERE id = ? AND (sso_link_key IS NULL OR sso_link_key = '')`+notAdmin,
+		key, id.Issuer, id.Subject, id.OID, id.TID, time.Now().UTC(), how, userID)
+	if err != nil {
+		// The only constraint this UPDATE can break is the unique link key:
+		// the identity is linked to another account.
+		if existing, lerr := GetUserBySSOLink(db, key); lerr == nil && existing.ID != userID {
+			return fmt.Errorf("%w: identity already linked to another account", ErrSSOLinkConflict)
+		}
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 1 {
+		return nil
+	}
+	u, err := GetUserByID(db, userID)
+	if err != nil {
+		return err
+	}
+	if u.SSOLinkKey == key {
+		return nil
+	}
+	if u.SSOLinkKey == "" && how == SSOLinkHowExistingTrust {
+		// Unlinked, yet nothing was written: the administrator guard
+		// above refused it.
+		return ErrSSOLinkAdmin
+	}
+	return fmt.Errorf("%w: account already linked to another identity", ErrSSOLinkConflict)
+}
+
+// UnlinkUserSSO removes an account's identity-provider link, so its next
+// SSO sign-in is matched by email again under the verification policy in
+// effect, and linked to whichever identity that is. Administrator action
+// only. Issue #158.
+func UnlinkUserSSO(db *sql.DB, userID int64) error {
+	_, err := db.Exec(`UPDATE users SET sso_link_key = NULL, sso_link_issuer = '', sso_link_subject = '',
+		sso_link_oid = '', sso_link_tid = '', sso_linked_at = NULL, sso_link_how = '' WHERE id = ?`, userID)
+	return err
+}
+
+// UnlinkUserSSOIfLinkedTo removes an account's identity-provider link only
+// if the account is still linked to the identity with this key. The bulk
+// unlink (T-1163) uses it so an account that re-linked, or was unlinked and
+// linked to another identity, between the preview and the confirmation is
+// left alone. It reports whether a row changed.
+func UnlinkUserSSOIfLinkedTo(db *sql.DB, userID int64, key string) (bool, error) {
+	if key == "" {
+		return false, nil
+	}
+	res, err := db.Exec(`UPDATE users SET sso_link_key = NULL, sso_link_issuer = '', sso_link_subject = '',
+		sso_link_oid = '', sso_link_tid = '', sso_linked_at = NULL, sso_link_how = '' WHERE id = ? AND sso_link_key = ?`, userID, key)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n == 1, nil
 }
 
 // UpdateUserColorTheme stores the user's preferred color theme so it
@@ -1408,6 +1630,34 @@ func GetUser(db *sql.DB, userID int64) (*User, error) {
 
 func GetUserByEmail(db *sql.DB, email string) (*User, error) {
 	return scanUser(db.QueryRow(`SELECT `+userCols+` FROM users WHERE email = ?`, strings.ToLower(email)))
+}
+
+// ErrEmailOnlyFoldMatch means an account's stored email equals the address
+// looked up only under the database's comparison rules, not byte for byte.
+var ErrEmailOnlyFoldMatch = errors.New("the stored email matches only under case or accent folding")
+
+// GetUserByExactEmail returns the account whose stored email is exactly
+// email, byte for byte, or sql.ErrNoRows.
+//
+// Issue #158: GetUserByEmail compares with the database's rules. MariaDB's
+// utf8mb4_unicode_ci collation treats admin@exämple.com, ádmin@…, the
+// full-width ａdmin@… and ADMİN@… as equal to admin@example.com, and
+// GetUserByEmail's strings.ToLower maps U+0130 (İ) to i and the Kelvin sign
+// to k on every backend. Where the address comes from someone other than
+// the account's owner (an identity provider's token), that folding is an
+// impersonation path. Callers pass an address already normalised the way it
+// is stored; if the row found is not that exact address the result is
+// ErrEmailOnlyFoldMatch, which callers must treat as "no such account" or
+// refuse outright, never as a match.
+func GetUserByExactEmail(db *sql.DB, email string) (*User, error) {
+	u, err := scanUser(db.QueryRow(`SELECT `+userCols+` FROM users WHERE email = ?`, email))
+	if err != nil {
+		return nil, err
+	}
+	if u.Email != email {
+		return nil, ErrEmailOnlyFoldMatch
+	}
+	return u, nil
 }
 
 func GetUserByID(db *sql.DB, id int64) (*User, error) {
@@ -2061,7 +2311,12 @@ const proxyHostBaseCols = `ph.id, ph.server_id, ph.domains, ph.forward_scheme, p
     COALESCE(ph.rate_limit_events,0),
     COALESCE(ph.rate_limit_window_sec,0),
     COALESCE(ph.client_auth_mode,''),
-    COALESCE(ph.client_auth_ca_files,'')`
+    COALESCE(ph.client_auth_ca_files,''),
+    COALESCE(ph.dns_record_type,''), COALESCE(ph.dns_cname_target,''),
+    COALESCE(ph.dns_managed_type,''), COALESCE(ph.dns_managed_target,''),
+    COALESCE(ph.dns_record_problem,''),
+    COALESCE(ph.crowdsec_skip,0), COALESCE(ph.appsec_enabled,0),
+    COALESCE(ph.row_version,0)`
 
 // scanProxyHost pulls a single row into the struct. Centralises the
 // bool-int unpack so each query site doesn't repeat it.
@@ -2069,6 +2324,7 @@ func scanProxyHost(s interface {
 	Scan(dest ...any) error
 }, p *ProxyHost, ownerEmail *string) error {
 	var ws, bce, ssl, sslf, h2, en, bae, dnsSkipRecord, nodeLocal, internalTLS, rateLimitEnabled int
+	var crowdSecSkip, appSec int // issue #183
 	var ownerID int64
 	var compr, sechdrs, maint, sticky, cors, disableAccessLog, addReqID, hstsPreload, forceHTTP1, h2c, flushImm, bufResp, denyDot, corsCredentials, sslVerify, blockUA, hstsSubdomains, hcFollowRedirects, stripPfx, fwdClientIP, stripQS, decompResp, comprPrefGzip, grpcWeb, kaDisabled, corsPrivNet, robotsDisallowAll, canonicalLink, fwdHeader, blockPrivIP, brotli, stripEtag, injectReqTimestamp, stripAcceptEnc, addUpstreamTiming, stripSrvHdr, addNosniff, stripAuthHdr, addXFwdPort, addXFwdHost, addCacheCtrlNoStore, denyRefEmpty, lbCookieHTTPOnly, lbCookieSecure, tlsEarlyData, addVia, addExpectCT, stripXPoweredBy, addCacheCtrlPublic, addXReqStart, addXFwdScheme, addReqIDToResp, addXRealIP, stripIncomingXFwdFor, hcTLSSkipVerify, addCORSVary, addSrvTiming, addXDNSPrefetch, addAcceptRanges, tlsSNIFromHost, addXDlOpts, addPragmaNC, addXReqPath, addAgeZero, addXReqMethod, addXReqQuery, addXRealScheme, addOAC, addXReqReferer, addXReqOrigin, addXFwdURI, addXNoArch, addXReqHost, addXXSSDis, addXReqRemotePort, addXReqProto, addSaveDataVary, addXTraceID, addXSessionID, addXRespTraceID, addXReqLocalAddr, addXReqLocalPort, addXReqPathInfo, addXFwdPath, addXRealSSLProto, addXRealSSLCipher, addXReqUA, addXReqByteCount, addXReqReceivedAt, addXFwdMethod, addXReqOrigHost, addXReqDNT, addXReqSecure, addXReqQueryCount, addXReqIDHdrResp, addXRobotsNoindex, blockBotUA, blockAdminPaths, addXCSPDis, addXMethodOverride, disableUpstreamCompression int
 	dst := []any{
@@ -2388,6 +2644,11 @@ func scanProxyHost(s interface {
 		&internalTLS,                                                 // v2.46.0
 		&rateLimitEnabled, &p.RateLimitEvents, &p.RateLimitWindowSec, // v2.51.0
 		&p.ClientAuthMode, &p.ClientAuthCAFiles, // v2.64.0 (discussion #137)
+		&p.DNSRecordType, &p.DNSCNAMETarget, // issue #179
+		&p.DNSManagedType, &p.DNSManagedTarget,
+		&p.DNSRecordProblem,
+		&crowdSecSkip, &appSec, // issue #183
+		&p.RowVersion, // T-1168
 	}
 	if ownerEmail != nil {
 		dst = append(dst, ownerEmail)
@@ -2507,6 +2768,8 @@ func scanProxyHost(s interface {
 	p.NodeLocal = nodeLocal == 1               // v2.33.0
 	p.InternalTLS = internalTLS == 1           // v2.46.0
 	p.RateLimitEnabled = rateLimitEnabled == 1 // v2.51.0
+	p.CrowdSecSkip = crowdSecSkip == 1         // issue #183
+	p.AppSecEnabled = appSec == 1
 	if ownerID != 0 {
 		p.OwnerID = sql.NullInt64{Int64: ownerID, Valid: true}
 	}
@@ -2843,8 +3106,8 @@ func CreateProxyHost(db *sql.DB, serverID int64, ownerID int64, p *ProxyHost) (i
             monitor_mode, monitor_path, monitor_method, monitor_expect_status,
             monitor_interval_sec, monitor_timeout_sec, node_local, internal_tls,
             rate_limit_enabled, rate_limit_events, rate_limit_window_sec,
-            client_auth_mode, client_auth_ca_files)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            client_auth_mode, client_auth_ca_files, appsec_enabled)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		serverID,
 		p.Domains, p.ForwardScheme, p.ForwardHost, p.ForwardPort,
 		boolInt(p.WebsocketSupport), boolInt(p.BlockCommonExploits),
@@ -2973,6 +3236,7 @@ func CreateProxyHost(db *sql.DB, serverID int64, ownerID int64, p *ProxyHost) (i
 		boolInt(p.InternalTLS),                                               // v2.46.0
 		boolInt(p.RateLimitEnabled), p.RateLimitEvents, p.RateLimitWindowSec, // v2.51.0
 		p.ClientAuthMode, p.ClientAuthCAFiles, // v2.64.0 (discussion #137)
+		boolInt(p.AppSecEnabled), // issue #183; crowdsec_skip: SetProxyHostCrowdSecSkip
 	)
 	if err != nil {
 		return 0, err
@@ -3009,7 +3273,7 @@ func UpdateProxyHost(db *sql.DB, p *ProxyHost) error {
 	if p.URLRewrites == "" {
 		p.URLRewrites = "[]"
 	}
-	_, err := db.Exec(`
+	res, err := db.Exec(`
         UPDATE proxy_hosts SET domains=?, forward_scheme=?, forward_host=?, forward_port=?,
             websocket_support=?, block_common_exploits=?, ssl_enabled=?, ssl_forced=?,
             http2_support=?, advanced_config=?, enabled=?, certificate_id=?,
@@ -3313,8 +3577,10 @@ func UpdateProxyHost(db *sql.DB, p *ProxyHost) error {
             internal_tls=?,
             rate_limit_enabled=?, rate_limit_events=?, rate_limit_window_sec=?,
             client_auth_mode=?, client_auth_ca_files=?,
+            appsec_enabled=?,
+            row_version=row_version+1,
             updated_at=CURRENT_TIMESTAMP
-        WHERE id = ?`,
+        WHERE id = ? AND row_version = ?`,
 		p.Domains, p.ForwardScheme, p.ForwardHost, p.ForwardPort,
 		boolInt(p.WebsocketSupport), boolInt(p.BlockCommonExploits),
 		boolInt(p.SSLEnabled), boolInt(p.SSLForced), boolInt(p.HTTP2Support),
@@ -3623,11 +3889,24 @@ func UpdateProxyHost(db *sql.DB, p *ProxyHost) error {
 		boolInt(p.InternalTLS),                                               // v2.46.0
 		boolInt(p.RateLimitEnabled), p.RateLimitEvents, p.RateLimitWindowSec, // v2.51.0
 		p.ClientAuthMode, p.ClientAuthCAFiles, // v2.64.0 (discussion #137)
-		p.ID,
+		boolInt(p.AppSecEnabled), // issue #183; crowdsec_skip: SetProxyHostCrowdSecSkip
+		p.ID, p.RowVersion,       // T-1168: only the version this save read
 	)
 	if err != nil {
 		return err
 	}
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n == 0 {
+		// No row matched: the host is gone, or another edit committed
+		// after this one read it (T-1168).
+		var one int
+		if err := db.QueryRow(`SELECT 1 FROM proxy_hosts WHERE id = ?`, p.ID).Scan(&one); err != nil {
+			return err
+		}
+		return ErrProxyHostChanged
+	}
+	p.RowVersion++
 	return UpdateProxyHostDNSSkipRecord(db, p.ID, p.DNSSkipRecord)
 }
 
@@ -3638,8 +3917,29 @@ func UpdateProxyHost(db *sql.DB, p *ProxyHost) error {
 // edit path — which is callable by a user-role account — can never alter
 // ownership. Handler enforces the role gate before calling this.
 func SetProxyHostOwner(db *sql.DB, id int64, ownerID int64) error {
-	_, err := db.Exec(`UPDATE proxy_hosts SET owner_id=?, updated_at=CURRENT_TIMESTAMP WHERE id=?`,
+	_, err := db.Exec(`UPDATE proxy_hosts SET owner_id=?, row_version=row_version+1, updated_at=CURRENT_TIMESTAMP WHERE id=?`,
 		nilIfZero(ownerID), id)
+	return err
+}
+
+// SetProxyHostCrowdSecSkip sets whether the proxy host is left out of the
+// server's CrowdSec IP blocking (issue #183). Kept out of CreateProxyHost and
+// UpdateProxyHost for the reason SetProxyHostOwner is: those run on every
+// account's save, and this is an administrator's decision, so only the
+// administrator's paths call it (the handlers enforce the role).
+func SetProxyHostCrowdSecSkip(db *sql.DB, id int64, skip bool) error {
+	return setCrowdSecSkip(db, "proxy_hosts", id, skip)
+}
+
+// setCrowdSecSkip writes crowdsec_skip on one row of a route table. table is
+// always one of the three constants above, never input.
+func setCrowdSecSkip(db *sql.DB, table string, id int64, skip bool) error {
+	switch table {
+	case "proxy_hosts", "redirection_hosts", "raw_routes":
+	default:
+		return fmt.Errorf("setCrowdSecSkip: unknown table %q", table)
+	}
+	_, err := db.Exec(`UPDATE `+table+` SET crowdsec_skip=?, updated_at=CURRENT_TIMESTAMP WHERE id=?`, boolInt(skip), id)
 	return err
 }
 
@@ -3655,6 +3955,174 @@ func UpdateProxyHostDNSRecord(db *sql.DB, id int64, provider, zoneID, zoneName, 
 		    updated_at=CURRENT_TIMESTAMP
 		WHERE id=?`,
 		provider, zoneID, zoneName, recordID, id)
+	return err
+}
+
+// UpdateProxyHostDNSManagedRecord is UpdateProxyHostDNSRecord plus what the
+// record IDs hold (issue #179): managedType "A" or "CNAME", and for a CNAME
+// the target it points at. One statement, so the IDs and their description
+// can never disagree.
+//
+// problem is the host's DNSRecordProblem after this write ("" = complete).
+func UpdateProxyHostDNSManagedRecord(db *sql.DB, id int64, provider, zoneID, zoneName, recordID, managedType, managedTarget, problem string) error {
+	return UpdateDNSManagedRecord(db, DNSTableProxy, id, provider, zoneID, zoneName, recordID, managedType, managedTarget, problem)
+}
+
+// The tables whose rows carry managed DNS records (issue #179 follow-up,
+// T-1167). The generic writers below accept these names only.
+const (
+	DNSTableProxy    = "proxy_hosts"
+	DNSTableRedirect = "redirection_hosts"
+	DNSTableRaw      = "raw_routes"
+)
+
+func dnsTable(table string) (string, error) {
+	switch table {
+	case DNSTableProxy, DNSTableRedirect, DNSTableRaw:
+		return table, nil
+	}
+	return "", fmt.Errorf("managed DNS: unknown table %q", table)
+}
+
+// UpdateDNSManagedRecord is UpdateProxyHostDNSManagedRecord for any of the
+// three managed-DNS tables.
+func UpdateDNSManagedRecord(db *sql.DB, table string, id int64, provider, zoneID, zoneName, recordID, managedType, managedTarget, problem string) error {
+	t, err := dnsTable(table)
+	if err != nil {
+		return err
+	}
+	_, err = db.Exec(`UPDATE `+t+`
+		SET dns_provider=?, dns_zone_id=?, dns_zone_name=?, dns_record_id=?,
+		    dns_managed_type=?, dns_managed_target=?, dns_record_problem=?,
+		    updated_at=CURRENT_TIMESTAMP
+		WHERE id=?`,
+		provider, zoneID, zoneName, recordID, managedType, managedTarget, problem, id)
+	return err
+}
+
+// DNSRowState is a proxy host's managed-record columns as a background DNS
+// job read them (issue #179 review round 3). The job writes back only while
+// the row still holds exactly this, so a save that ran meanwhile wins.
+type DNSRowState struct {
+	Provider, ZoneID, RecordID, ManagedType, ManagedTarget, Problem string
+}
+
+// DNSState returns p's managed-record columns.
+func (p *ProxyHost) DNSState() DNSRowState {
+	return DNSRowState{Provider: p.DNSProvider, ZoneID: p.DNSZoneID, RecordID: p.DNSRecordID,
+		ManagedType: p.DNSManagedType, ManagedTarget: p.DNSManagedTarget, Problem: p.DNSRecordProblem}
+}
+
+// DNSState returns r's managed-record columns.
+func (r *RedirectionHost) DNSState() DNSRowState {
+	return DNSRowState{Provider: r.DNSProvider, ZoneID: r.DNSZoneID, RecordID: r.DNSRecordID,
+		ManagedType: r.DNSManagedType, ManagedTarget: r.DNSManagedTarget, Problem: r.DNSRecordProblem}
+}
+
+// DNSState returns r's managed-record columns.
+func (r *RawRoute) DNSState() DNSRowState {
+	return DNSRowState{Provider: r.DNSProvider, ZoneID: r.DNSZoneID, RecordID: r.DNSRecordID,
+		ManagedType: r.DNSManagedType, ManagedTarget: r.DNSManagedTarget, Problem: r.DNSRecordProblem}
+}
+
+// UpdateProxyHostDNSManagedRecordIf is UpdateProxyHostDNSManagedRecord for
+// background jobs: it writes only while the row still holds expect, and
+// reports whether the row now holds the new values. false means a save
+// changed the host's DNS records meanwhile; the row is left as the save set it.
+func UpdateProxyHostDNSManagedRecordIf(db *sql.DB, id int64, expect DNSRowState, provider, zoneID, zoneName, recordID, managedType, managedTarget, problem string) (bool, error) {
+	return UpdateDNSManagedRecordIf(db, DNSTableProxy, id, expect, provider, zoneID, zoneName, recordID, managedType, managedTarget, problem)
+}
+
+// UpdateDNSManagedRecordIf is UpdateProxyHostDNSManagedRecordIf for any of
+// the three managed-DNS tables.
+func UpdateDNSManagedRecordIf(db *sql.DB, table string, id int64, expect DNSRowState, provider, zoneID, zoneName, recordID, managedType, managedTarget, problem string) (bool, error) {
+	t, err := dnsTable(table)
+	if err != nil {
+		return false, err
+	}
+	res, err := db.Exec(`UPDATE `+t+`
+		SET dns_provider=?, dns_zone_id=?, dns_zone_name=?, dns_record_id=?,
+		    dns_managed_type=?, dns_managed_target=?, dns_record_problem=?,
+		    updated_at=CURRENT_TIMESTAMP
+		WHERE id=? AND COALESCE(dns_provider,'')=? AND COALESCE(dns_zone_id,'')=? AND COALESCE(dns_record_id,'')=?
+		  AND COALESCE(dns_managed_type,'')=? AND COALESCE(dns_managed_target,'')=? AND COALESCE(dns_record_problem,'')=?`,
+		provider, zoneID, zoneName, recordID, managedType, managedTarget, problem, id,
+		expect.Provider, expect.ZoneID, expect.RecordID, expect.ManagedType, expect.ManagedTarget, expect.Problem)
+	if err != nil {
+		return false, err
+	}
+	if n, err := res.RowsAffected(); err == nil && n > 0 {
+		return true, nil
+	}
+	// MariaDB counts changed rows, not matched ones: an UPDATE that wrote
+	// the values the row already had reports 0. Compare to tell that apart
+	// from a row a save changed.
+	var got DNSRowState
+	if err := db.QueryRow(`SELECT COALESCE(dns_provider,''), COALESCE(dns_zone_id,''), COALESCE(dns_record_id,''),
+		COALESCE(dns_managed_type,''), COALESCE(dns_managed_target,''), COALESCE(dns_record_problem,'')
+		FROM `+t+` WHERE id=?`, id).Scan(&got.Provider, &got.ZoneID, &got.RecordID, &got.ManagedType, &got.ManagedTarget, &got.Problem); err != nil {
+		return false, nil
+	}
+	return got == DNSRowState{Provider: provider, ZoneID: zoneID, RecordID: recordID, ManagedType: managedType, ManagedTarget: managedTarget, Problem: problem}, nil
+}
+
+// SetProxyHostDNSRecordProblem records why a host's managed records are
+// incomplete or were kept back ("" clears it), without touching the records.
+func SetProxyHostDNSRecordProblem(db *sql.DB, id int64, problem string) error {
+	return SetDNSRecordProblem(db, DNSTableProxy, id, problem)
+}
+
+// SetDNSRecordProblem is SetProxyHostDNSRecordProblem for any of the three
+// managed-DNS tables.
+func SetDNSRecordProblem(db *sql.DB, table string, id int64, problem string) error {
+	t, err := dnsTable(table)
+	if err != nil {
+		return err
+	}
+	_, err = db.Exec(`UPDATE `+t+` SET dns_record_problem=? WHERE id=?`, problem, id)
+	return err
+}
+
+// ListProxyHostCNAMETargets returns every per-host CNAME target override
+// (issue #179 review): names hosts point at, which a non-admin account must
+// not take over.
+func ListProxyHostCNAMETargets(db *sql.DB) ([]string, error) {
+	// T-1167: redirections and Advanced routes carry targets too.
+	rows, err := db.Query(`SELECT dns_cname_target FROM proxy_hosts WHERE COALESCE(dns_cname_target,'') != ''
+		UNION SELECT dns_cname_target FROM redirection_hosts WHERE COALESCE(dns_cname_target,'') != ''
+		UNION SELECT dns_cname_target FROM raw_routes WHERE COALESCE(dns_cname_target,'') != ''`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var t string
+		if err := rows.Scan(&t); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+// SetProxyHostDNSRecordPrefs stores a host's record-type and CNAME-target
+// override (issue #179). Callers enforce who may set what: the target is
+// administrator-only, the type needs the server's tenant permission.
+func SetProxyHostDNSRecordPrefs(db *sql.DB, id int64, recordType, cnameTarget string) error {
+	return SetDNSRecordPrefs(db, DNSTableProxy, id, recordType, cnameTarget)
+}
+
+// SetDNSRecordPrefs is SetProxyHostDNSRecordPrefs for any of the three
+// managed-DNS tables.
+func SetDNSRecordPrefs(db *sql.DB, table string, id int64, recordType, cnameTarget string) error {
+	t, err := dnsTable(table)
+	if err != nil {
+		return err
+	}
+	_, err = db.Exec(`UPDATE `+t+`
+		SET dns_record_type=?, dns_cname_target=?, updated_at=CURRENT_TIMESTAMP
+		WHERE id=?`, strings.TrimSpace(recordType), strings.TrimSpace(cnameTarget), id)
 	return err
 }
 
@@ -3681,7 +4149,7 @@ func UpdateProxyHostDNSSkipRecord(db *sql.DB, id int64, skip bool) error {
 // CIDRs). Used by the one-click "block from analytics" action (issue #100).
 func UpdateProxyHostIPBlocklist(db *sql.DB, id int64, blocklist string) error {
 	_, err := db.Exec(`UPDATE proxy_hosts
-		SET ip_blocklist=?, updated_at=CURRENT_TIMESTAMP
+		SET ip_blocklist=?, row_version=row_version+1, updated_at=CURRENT_TIMESTAMP
 		WHERE id=?`, blocklist, id)
 	return err
 }
@@ -3703,9 +4171,22 @@ func UpdateRedirectionHostIPBlocklist(db *sql.DB, id int64, blocklist string) er
 // Pass serverID > 0 to restrict to that Caddy server (for per-server IP
 // retargeting); 0 means "all servers".
 func ListProxyHostsWithDNSRecords(db *sql.DB, serverID int64) ([]ProxyHost, error) {
-	q := `SELECT id, server_id, domains, dns_provider, dns_zone_id, dns_zone_name, dns_record_id, COALESCE(dns_profile_id,'')
+	return listProxyHostsDNS(db, serverID, `dns_provider != '' AND dns_record_id != ''`)
+}
+
+// ListProxyHostsDNSState is ListProxyHostsWithDNSRecords plus the hosts
+// whose managed records are incomplete (issue #179 review): the re-point
+// job and Settings → DNS work on both.
+func ListProxyHostsDNSState(db *sql.DB, serverID int64) ([]ProxyHost, error) {
+	return listProxyHostsDNS(db, serverID, `dns_provider != '' AND (dns_record_id != '' OR COALESCE(dns_record_problem,'') != '')`)
+}
+
+func listProxyHostsDNS(db *sql.DB, serverID int64, where string) ([]ProxyHost, error) {
+	q := `SELECT id, server_id, domains, dns_provider, dns_zone_id, dns_zone_name, dns_record_id, COALESCE(dns_profile_id,''),
+		COALESCE(dns_skip_record,0), COALESCE(dns_record_type,''), COALESCE(dns_cname_target,''),
+		COALESCE(dns_managed_type,''), COALESCE(dns_managed_target,''), COALESCE(dns_record_problem,'')
 		FROM proxy_hosts
-		WHERE dns_provider != '' AND dns_record_id != ''`
+		WHERE ` + where
 	args := []any{}
 	if serverID > 0 {
 		q += ` AND server_id = ?`
@@ -3720,17 +4201,100 @@ func ListProxyHostsWithDNSRecords(db *sql.DB, serverID int64) ([]ProxyHost, erro
 	var out []ProxyHost
 	for rows.Next() {
 		var p ProxyHost
-		if err := rows.Scan(&p.ID, &p.ServerID, &p.Domains, &p.DNSProvider, &p.DNSZoneID, &p.DNSZoneName, &p.DNSRecordID, &p.DNSProfileID); err != nil {
+		var skip int
+		if err := rows.Scan(&p.ID, &p.ServerID, &p.Domains, &p.DNSProvider, &p.DNSZoneID, &p.DNSZoneName, &p.DNSRecordID, &p.DNSProfileID,
+			&skip, &p.DNSRecordType, &p.DNSCNAMETarget, &p.DNSManagedType, &p.DNSManagedTarget, &p.DNSRecordProblem); err != nil {
 			return nil, err
 		}
+		p.DNSSkipRecord = skip == 1
 		out = append(out, p)
 	}
 	return out, rows.Err()
 }
 
+// ListRedirectionHostsDNSState lists the redirections with managed records
+// or a stored problem (T-1167), with only their DNS columns, ServerID-free
+// rows paired with their server. serverID 0 means every server; withProblems
+// false lists rows with record IDs only (the IP-retarget job).
+func ListRedirectionHostsDNSState(db *sql.DB, serverID int64, withProblems bool) ([]RedirectionHost, []int64, error) {
+	where := `dns_provider != '' AND dns_record_id != ''`
+	if withProblems {
+		where = `dns_provider != '' AND (dns_record_id != '' OR COALESCE(dns_record_problem,'') != '')`
+	}
+	q := `SELECT id, server_id, domains, dns_provider, dns_zone_id, dns_zone_name, dns_record_id, COALESCE(dns_profile_id,''),
+		COALESCE(dns_skip_record,0), COALESCE(dns_record_type,''), COALESCE(dns_cname_target,''),
+		COALESCE(dns_managed_type,''), COALESCE(dns_managed_target,''), COALESCE(dns_record_problem,'')
+		FROM redirection_hosts WHERE ` + where
+	args := []any{}
+	if serverID > 0 {
+		q += ` AND server_id = ?`
+		args = append(args, serverID)
+	}
+	q += ` ORDER BY id ASC`
+	rows, err := db.Query(q, args...)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	var out []RedirectionHost
+	var servers []int64
+	for rows.Next() {
+		var r RedirectionHost
+		var sid int64
+		var skip int
+		if err := rows.Scan(&r.ID, &sid, &r.Domains, &r.DNSProvider, &r.DNSZoneID, &r.DNSZoneName, &r.DNSRecordID, &r.DNSProfileID,
+			&skip, &r.DNSRecordType, &r.DNSCNAMETarget, &r.DNSManagedType, &r.DNSManagedTarget, &r.DNSRecordProblem); err != nil {
+			return nil, nil, err
+		}
+		r.DNSSkipRecord = skip == 1
+		out = append(out, r)
+		servers = append(servers, sid)
+	}
+	return out, servers, rows.Err()
+}
+
+// ListRawRoutesDNSState is ListRedirectionHostsDNSState for Advanced routes
+// (with json_data, which holds their host names).
+func ListRawRoutesDNSState(db *sql.DB, serverID int64, withProblems bool) ([]RawRoute, []int64, error) {
+	where := `dns_provider != '' AND dns_record_id != ''`
+	if withProblems {
+		where = `dns_provider != '' AND (dns_record_id != '' OR COALESCE(dns_record_problem,'') != '')`
+	}
+	q := `SELECT id, server_id, label, json_data, dns_provider, dns_zone_id, dns_zone_name, dns_record_id, COALESCE(dns_profile_id,''),
+		COALESCE(dns_skip_record,0), COALESCE(dns_record_type,''), COALESCE(dns_cname_target,''),
+		COALESCE(dns_managed_type,''), COALESCE(dns_managed_target,''), COALESCE(dns_record_problem,'')
+		FROM raw_routes WHERE ` + where
+	args := []any{}
+	if serverID > 0 {
+		q += ` AND server_id = ?`
+		args = append(args, serverID)
+	}
+	q += ` ORDER BY id ASC`
+	rows, err := db.Query(q, args...)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	var out []RawRoute
+	var servers []int64
+	for rows.Next() {
+		var r RawRoute
+		var sid int64
+		var skip int
+		if err := rows.Scan(&r.ID, &sid, &r.Label, &r.JSONData, &r.DNSProvider, &r.DNSZoneID, &r.DNSZoneName, &r.DNSRecordID, &r.DNSProfileID,
+			&skip, &r.DNSRecordType, &r.DNSCNAMETarget, &r.DNSManagedType, &r.DNSManagedTarget, &r.DNSRecordProblem); err != nil {
+			return nil, nil, err
+		}
+		r.DNSSkipRecord = skip == 1
+		out = append(out, r)
+		servers = append(servers, sid)
+	}
+	return out, servers, rows.Err()
+}
+
 // ToggleProxyHost flips the enabled flag on a proxy host and returns the new state.
 func ToggleProxyHost(db *sql.DB, id int64) (bool, error) {
-	if _, err := db.Exec(`UPDATE proxy_hosts SET enabled = 1 - enabled, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, id); err != nil {
+	if _, err := db.Exec(`UPDATE proxy_hosts SET enabled = 1 - enabled, row_version = row_version + 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, id); err != nil {
 		return false, err
 	}
 	var en int
@@ -3801,7 +4365,10 @@ func ListRedirectionHosts(db *sql.DB, serverID int64, viewerID int64, isAdmin bo
                COALESCE(rh.sunset_at,''),
                COALESCE(rh.dns_provider,''), COALESCE(rh.dns_zone_id,''),
                COALESCE(rh.dns_zone_name,''), COALESCE(rh.dns_record_id,''),
-               COALESCE(rh.dns_profile_id,''), COALESCE(rh.dns_skip_record,0)
+               COALESCE(rh.dns_profile_id,''), COALESCE(rh.dns_skip_record,0),
+               COALESCE(rh.crowdsec_skip,0), COALESCE(rh.appsec_enabled,0),
+               COALESCE(rh.dns_record_type,''), COALESCE(rh.dns_cname_target,''),
+               COALESCE(rh.dns_managed_type,''), COALESCE(rh.dns_managed_target,''), COALESCE(rh.dns_record_problem,'')
         FROM redirection_hosts rh
         LEFT JOIN users u ON u.id = rh.owner_id
         WHERE rh.server_id = ? ORDER BY rh.sort_order ASC, rh.id DESC`, serverID)
@@ -3828,7 +4395,10 @@ func ListRedirectionHosts(db *sql.DB, serverID int64, viewerID int64, isAdmin bo
                COALESCE(rh.sunset_at,''),
                COALESCE(rh.dns_provider,''), COALESCE(rh.dns_zone_id,''),
                COALESCE(rh.dns_zone_name,''), COALESCE(rh.dns_record_id,''),
-               COALESCE(rh.dns_profile_id,''), COALESCE(rh.dns_skip_record,0)
+               COALESCE(rh.dns_profile_id,''), COALESCE(rh.dns_skip_record,0),
+               COALESCE(rh.crowdsec_skip,0), COALESCE(rh.appsec_enabled,0),
+               COALESCE(rh.dns_record_type,''), COALESCE(rh.dns_cname_target,''),
+               COALESCE(rh.dns_managed_type,''), COALESCE(rh.dns_managed_target,''), COALESCE(rh.dns_record_problem,'')
         FROM redirection_hosts rh
         LEFT JOIN users u ON u.id = rh.owner_id
         WHERE rh.server_id = ?
@@ -3844,7 +4414,7 @@ func ListRedirectionHosts(db *sql.DB, serverID int64, viewerID int64, isAdmin bo
 		var r RedirectionHost
 		var pp, ssl, sslf, en, maintMode int
 		var ownerID int64
-		var hstsSubdomains, hstsPreload, wildcardSub, dnsSkipRecord int
+		var hstsSubdomains, hstsPreload, wildcardSub, dnsSkipRecord, crowdSecSkip, appSec int
 		if err := rows.Scan(&r.ID, &r.Domains, &r.ForwardScheme, &r.ForwardDomain,
 			&r.ForwardHTTPCode, &pp, &ssl, &sslf, &en, &r.CertificateID,
 			&r.CreatedAt, &r.UpdatedAt, &ownerID, &r.OwnerEmail,
@@ -3855,9 +4425,13 @@ func ListRedirectionHosts(db *sql.DB, serverID int64, viewerID int64, isAdmin bo
 			&r.AdvancedConfig, &r.Color,
 			&r.MaintenanceStatusCode, &r.SortOrder, &r.RedirectRules,
 			&r.RedirectStripPathPrefix, &wildcardSub, &r.SunsetAt,
-			&r.DNSProvider, &r.DNSZoneID, &r.DNSZoneName, &r.DNSRecordID, &r.DNSProfileID, &dnsSkipRecord); err != nil {
+			&r.DNSProvider, &r.DNSZoneID, &r.DNSZoneName, &r.DNSRecordID, &r.DNSProfileID, &dnsSkipRecord,
+			&crowdSecSkip, &appSec,
+			&r.DNSRecordType, &r.DNSCNAMETarget, &r.DNSManagedType, &r.DNSManagedTarget, &r.DNSRecordProblem); err != nil {
 			return nil, err
 		}
+		r.CrowdSecSkip = crowdSecSkip == 1 // issue #183
+		r.AppSecEnabled = appSec == 1
 		r.PreservePath = pp == 1
 		r.SSLEnabled = ssl == 1
 		r.SSLForced = sslf == 1
@@ -3879,7 +4453,7 @@ func GetRedirectionHost(db *sql.DB, id int64) (*RedirectionHost, error) {
 	var r RedirectionHost
 	var pp, ssl, sslf, en, maintMode int
 	var ownerID int64
-	var hstsSubdomains, hstsPreload, wildcardSub, dnsSkipRecord int
+	var hstsSubdomains, hstsPreload, wildcardSub, dnsSkipRecord, crowdSecSkip, appSec int
 	err := db.QueryRow(`
         SELECT id, domains, forward_scheme, forward_domain, forward_http_code,
                preserve_path, ssl_enabled, ssl_forced, enabled,
@@ -3900,7 +4474,10 @@ func GetRedirectionHost(db *sql.DB, id int64) (*RedirectionHost, error) {
                COALESCE(sunset_at,''),
                COALESCE(dns_provider,''), COALESCE(dns_zone_id,''),
                COALESCE(dns_zone_name,''), COALESCE(dns_record_id,''),
-               COALESCE(dns_profile_id,''), COALESCE(dns_skip_record,0)
+               COALESCE(dns_profile_id,''), COALESCE(dns_skip_record,0),
+               COALESCE(crowdsec_skip,0), COALESCE(appsec_enabled,0),
+               COALESCE(dns_record_type,''), COALESCE(dns_cname_target,''),
+               COALESCE(dns_managed_type,''), COALESCE(dns_managed_target,''), COALESCE(dns_record_problem,'')
         FROM redirection_hosts WHERE id = ?`, id).Scan(
 		&r.ID, &r.Domains, &r.ForwardScheme, &r.ForwardDomain, &r.ForwardHTTPCode,
 		&pp, &ssl, &sslf, &en, &r.CertificateID, &r.CreatedAt, &r.UpdatedAt,
@@ -3912,10 +4489,14 @@ func GetRedirectionHost(db *sql.DB, id int64) (*RedirectionHost, error) {
 		&r.MaintenanceStatusCode, &r.SortOrder, &r.RedirectRules,
 		&r.RedirectStripPathPrefix, &wildcardSub, &r.SunsetAt,
 		&r.DNSProvider, &r.DNSZoneID, &r.DNSZoneName, &r.DNSRecordID, &r.DNSProfileID, &dnsSkipRecord,
+		&crowdSecSkip, &appSec,
+		&r.DNSRecordType, &r.DNSCNAMETarget, &r.DNSManagedType, &r.DNSManagedTarget, &r.DNSRecordProblem,
 	)
 	if err != nil {
 		return nil, err
 	}
+	r.CrowdSecSkip = crowdSecSkip == 1 // issue #183
+	r.AppSecEnabled = appSec == 1
 	r.PreservePath = pp == 1
 	r.SSLEnabled = ssl == 1
 	r.SSLForced = sslf == 1
@@ -3952,8 +4533,9 @@ func CreateRedirectionHost(db *sql.DB, serverID int64, ownerID int64, r *Redirec
             hsts_max_age_sec, hsts_include_subdomains, hsts_preload, advanced_config, color,
             maintenance_status_code, sort_order, redirect_rules,
             redirect_strip_path_prefix, redirect_wildcard_subdomain, sunset_at,
-            dns_provider, dns_zone_id, dns_zone_name, dns_record_id, dns_profile_id, dns_skip_record)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            dns_provider, dns_zone_id, dns_zone_name, dns_record_id, dns_profile_id, dns_skip_record,
+            appsec_enabled)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		serverID,
 		r.Domains, r.ForwardScheme, r.ForwardDomain, r.ForwardHTTPCode,
 		boolInt(r.PreservePath), boolInt(r.SSLEnabled), boolInt(r.SSLForced),
@@ -3966,6 +4548,7 @@ func CreateRedirectionHost(db *sql.DB, serverID int64, ownerID int64, r *Redirec
 		r.MaintenanceStatusCode, r.SortOrder, r.RedirectRules,
 		r.RedirectStripPathPrefix, boolInt(r.RedirectWildcardSubdomain), r.SunsetAt,
 		r.DNSProvider, r.DNSZoneID, r.DNSZoneName, r.DNSRecordID, r.DNSProfileID, boolInt(r.DNSSkipRecord),
+		boolInt(r.AppSecEnabled), // issue #183; crowdsec_skip: SetRedirectionHostCrowdSecSkip
 	)
 	if err != nil {
 		return 0, err
@@ -3994,6 +4577,7 @@ func UpdateRedirectionHost(db *sql.DB, r *RedirectionHost) error {
             maintenance_status_code=?, sort_order=?, redirect_rules=?,
             redirect_strip_path_prefix=?, redirect_wildcard_subdomain=?, sunset_at=?,
             dns_provider=?, dns_zone_id=?, dns_zone_name=?, dns_record_id=?, dns_profile_id=?, dns_skip_record=?,
+            appsec_enabled=?,
             updated_at=CURRENT_TIMESTAMP WHERE id = ?`,
 		r.Domains, r.ForwardScheme, r.ForwardDomain, r.ForwardHTTPCode,
 		boolInt(r.PreservePath), boolInt(r.SSLEnabled), boolInt(r.SSLForced),
@@ -4005,6 +4589,7 @@ func UpdateRedirectionHost(db *sql.DB, r *RedirectionHost) error {
 		r.MaintenanceStatusCode, r.SortOrder, r.RedirectRules,
 		r.RedirectStripPathPrefix, boolInt(r.RedirectWildcardSubdomain), r.SunsetAt,
 		r.DNSProvider, r.DNSZoneID, r.DNSZoneName, r.DNSRecordID, r.DNSProfileID, boolInt(r.DNSSkipRecord),
+		boolInt(r.AppSecEnabled), // issue #183; crowdsec_skip: SetRedirectionHostCrowdSecSkip
 		r.ID,
 	)
 	return err
@@ -4041,6 +4626,13 @@ func SetRedirectionHostOwner(db *sql.DB, id int64, ownerID int64) error {
 	return err
 }
 
+// SetRedirectionHostCrowdSecSkip sets whether the redirection is left out
+// of the server's CrowdSec IP blocking (issue #183). See
+// SetProxyHostCrowdSecSkip.
+func SetRedirectionHostCrowdSecSkip(db *sql.DB, id int64, skip bool) error {
+	return setCrowdSecSkip(db, "redirection_hosts", id, skip)
+}
+
 type RawRoute struct {
 	ID                  int64
 	Label               string
@@ -4060,6 +4652,16 @@ type RawRoute struct {
 	DNSRecordID   string
 	DNSProfileID  string
 	DNSSkipRecord bool // use provider for DNS-01 but do not create public A records
+	// Issue #179 follow-up (T-1167): the managed-record type and CNAME
+	// target, exactly as on ProxyHost (see ProxyHost.DNSRecordType …
+	// DNSRecordProblem). Written by SetDNSRecordPrefs / UpdateDNSManagedRecord
+	// only, never by the generic create/update, so imports and fleet copies
+	// carry none of it.
+	DNSRecordType    string
+	DNSCNAMETarget   string
+	DNSManagedType   string
+	DNSManagedTarget string
+	DNSRecordProblem string
 	// v2.33.0: exclude from fleet sync — see ProxyHost.NodeLocal.
 	NodeLocal bool
 	// v2.36.1 (issue #64): JSON-encoded list of listen addresses this route's
@@ -4069,11 +4671,14 @@ type RawRoute struct {
 	// emitted as their own apps.http.servers entry, grouped by identical listen
 	// set (see server.buildRawListenServers). Read via ListenAddrs / ListenDisplay,
 	// write via NormalizeRawRouteListen.
-	Listen     string
-	OwnerID    sql.NullInt64
-	OwnerEmail string // populated via JOIN for display
-	CreatedAt  time.Time
-	UpdatedAt  time.Time
+	Listen string
+	// Issue #183: see ProxyHost.CrowdSecSkip and ProxyHost.AppSecEnabled.
+	CrowdSecSkip  bool
+	AppSecEnabled bool
+	OwnerID       sql.NullInt64
+	OwnerEmail    string // populated via JOIN for display
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
 }
 
 // ListenAddrs decodes Listen. Nil when the route lives on the default servers.
@@ -4176,20 +4781,27 @@ const rawRouteCols = `id, label, json_data, COALESCE(caddyfile_src, ''), enabled
     COALESCE(dns_zone_name,''), COALESCE(dns_record_id,''),
     COALESCE(dns_profile_id,''), COALESCE(dns_skip_record,0),
     COALESCE(node_local,0), COALESCE(listen,''),
-    created_at, updated_at, COALESCE(owner_id, 0)`
+    created_at, updated_at, COALESCE(owner_id, 0),
+    COALESCE(crowdsec_skip,0), COALESCE(appsec_enabled,0),
+    COALESCE(dns_record_type,''), COALESCE(dns_cname_target,''),
+    COALESCE(dns_managed_type,''), COALESCE(dns_managed_target,''), COALESCE(dns_record_problem,'')`
 
 func scanRawRoute(s interface {
 	Scan(dest ...any) error
 }) (RawRoute, error) {
 	var r RawRoute
-	var en, force, block, dnsSkipRecord, nodeLocal int
+	var en, force, block, dnsSkipRecord, nodeLocal, crowdSecSkip, appSec int
 	var ownerID int64
 	err := s.Scan(&r.ID, &r.Label, &r.JSONData, &r.CaddyfileSrc, &en,
 		&r.CertificateID, &force, &block,
 		&r.DNSProvider, &r.DNSZoneID, &r.DNSZoneName, &r.DNSRecordID, &r.DNSProfileID, &dnsSkipRecord,
 		&nodeLocal, &r.Listen,
-		&r.CreatedAt, &r.UpdatedAt, &ownerID)
+		&r.CreatedAt, &r.UpdatedAt, &ownerID,
+		&crowdSecSkip, &appSec,
+		&r.DNSRecordType, &r.DNSCNAMETarget, &r.DNSManagedType, &r.DNSManagedTarget, &r.DNSRecordProblem)
 	if err == nil {
+		r.CrowdSecSkip = crowdSecSkip == 1 // issue #183
+		r.AppSecEnabled = appSec == 1
 		r.Enabled = en == 1
 		r.ForceSSL = force == 1
 		r.BlockCommonExploits = block == 1
@@ -4217,7 +4829,10 @@ func ListRawRoutes(db *sql.DB, serverID int64, viewerID int64, isAdmin bool, pee
                COALESCE(rr.dns_zone_name,''), COALESCE(rr.dns_record_id,''),
                COALESCE(rr.dns_profile_id,''), COALESCE(rr.dns_skip_record,0),
                COALESCE(rr.node_local,0), COALESCE(rr.listen,''),
-               rr.created_at, rr.updated_at, COALESCE(rr.owner_id, 0), COALESCE(u.email, '')
+               rr.created_at, rr.updated_at, COALESCE(rr.owner_id, 0), COALESCE(u.email, ''),
+               COALESCE(rr.crowdsec_skip,0), COALESCE(rr.appsec_enabled,0),
+               COALESCE(rr.dns_record_type,''), COALESCE(rr.dns_cname_target,''),
+               COALESCE(rr.dns_managed_type,''), COALESCE(rr.dns_managed_target,''), COALESCE(rr.dns_record_problem,'')
         FROM raw_routes rr
         LEFT JOIN users u ON u.id = rr.owner_id
         WHERE rr.server_id = ? ORDER BY rr.id ASC`, serverID)
@@ -4231,7 +4846,10 @@ func ListRawRoutes(db *sql.DB, serverID int64, viewerID int64, isAdmin bool, pee
                COALESCE(rr.dns_zone_name,''), COALESCE(rr.dns_record_id,''),
                COALESCE(rr.dns_profile_id,''), COALESCE(rr.dns_skip_record,0),
                COALESCE(rr.node_local,0), COALESCE(rr.listen,''),
-               rr.created_at, rr.updated_at, COALESCE(rr.owner_id, 0), COALESCE(u.email, '')
+               rr.created_at, rr.updated_at, COALESCE(rr.owner_id, 0), COALESCE(u.email, ''),
+               COALESCE(rr.crowdsec_skip,0), COALESCE(rr.appsec_enabled,0),
+               COALESCE(rr.dns_record_type,''), COALESCE(rr.dns_cname_target,''),
+               COALESCE(rr.dns_managed_type,''), COALESCE(rr.dns_managed_target,''), COALESCE(rr.dns_record_problem,'')
         FROM raw_routes rr
         LEFT JOIN users u ON u.id = rr.owner_id
         WHERE rr.server_id = ?
@@ -4245,15 +4863,19 @@ func ListRawRoutes(db *sql.DB, serverID int64, viewerID int64, isAdmin bool, pee
 	var out []RawRoute
 	for rows.Next() {
 		var r RawRoute
-		var en, force, block, dnsSkipRecord, nodeLocal int
+		var en, force, block, dnsSkipRecord, nodeLocal, crowdSecSkip, appSec int
 		var ownerID int64
 		if err := rows.Scan(&r.ID, &r.Label, &r.JSONData, &r.CaddyfileSrc, &en,
 			&r.CertificateID, &force, &block,
 			&r.DNSProvider, &r.DNSZoneID, &r.DNSZoneName, &r.DNSRecordID, &r.DNSProfileID, &dnsSkipRecord,
 			&nodeLocal, &r.Listen,
-			&r.CreatedAt, &r.UpdatedAt, &ownerID, &r.OwnerEmail); err != nil {
+			&r.CreatedAt, &r.UpdatedAt, &ownerID, &r.OwnerEmail,
+			&crowdSecSkip, &appSec,
+			&r.DNSRecordType, &r.DNSCNAMETarget, &r.DNSManagedType, &r.DNSManagedTarget, &r.DNSRecordProblem); err != nil {
 			return nil, err
 		}
+		r.CrowdSecSkip = crowdSecSkip == 1 // issue #183
+		r.AppSecEnabled = appSec == 1
 		r.Enabled = en == 1
 		r.ForceSSL = force == 1
 		r.BlockCommonExploits = block == 1
@@ -4272,14 +4894,15 @@ func CreateRawRoute(db *sql.DB, serverID int64, ownerID int64, r *RawRoute) (int
 	res, err := db.Exec(`INSERT INTO raw_routes (server_id, label, json_data, caddyfile_src, enabled,
             certificate_id, force_ssl, block_common_exploits,
             dns_provider, dns_zone_id, dns_zone_name, dns_record_id, dns_profile_id, dns_skip_record,
-            node_local, listen, owner_id, rules_184)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+            node_local, listen, owner_id, rules_184, appsec_enabled)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
 		serverID, r.Label, r.JSONData, r.CaddyfileSrc, boolInt(r.Enabled),
 		nilIfZero(r.CertificateID), boolInt(r.ForceSSL), boolInt(r.BlockCommonExploits),
 		r.DNSProvider, r.DNSZoneID, r.DNSZoneName, r.DNSRecordID, r.DNSProfileID, boolInt(r.DNSSkipRecord),
 		boolInt(r.NodeLocal), // v2.33.0
 		r.Listen,             // v2.36.1 (issue #64)
-		nilIfZero(ownerID))
+		nilIfZero(ownerID),
+		boolInt(r.AppSecEnabled)) // issue #183; crowdsec_skip: SetRawRouteCrowdSecSkip
 	if err != nil {
 		return 0, err
 	}
@@ -4331,13 +4954,15 @@ func UpdateRawRoute(db *sql.DB, r *RawRoute) error {
 	_, err := db.Exec(`UPDATE raw_routes SET label=?, json_data=?, caddyfile_src=?, enabled=?,
             certificate_id=?, force_ssl=?, block_common_exploits=?,
             dns_provider=?, dns_zone_id=?, dns_zone_name=?, dns_record_id=?, dns_profile_id=?, dns_skip_record=?,
-            node_local=?, listen=?,
+            node_local=?, listen=?, appsec_enabled=?,
             updated_at=CURRENT_TIMESTAMP WHERE id=?`,
 		r.Label, r.JSONData, r.CaddyfileSrc, boolInt(r.Enabled),
 		nilIfZero(r.CertificateID), boolInt(r.ForceSSL), boolInt(r.BlockCommonExploits),
 		r.DNSProvider, r.DNSZoneID, r.DNSZoneName, r.DNSRecordID, r.DNSProfileID, boolInt(r.DNSSkipRecord),
 		boolInt(r.NodeLocal), // v2.33.0
 		r.Listen,             // v2.36.1 (issue #64)
+		// Issue #183; crowdsec_skip is written by SetRawRouteCrowdSecSkip only.
+		boolInt(r.AppSecEnabled),
 		r.ID)
 	return err
 }
@@ -4348,6 +4973,12 @@ func SetRawRouteOwner(db *sql.DB, id int64, ownerID int64) error {
 	_, err := db.Exec(`UPDATE raw_routes SET owner_id=?, updated_at=CURRENT_TIMESTAMP WHERE id=?`,
 		nilIfZero(ownerID), id)
 	return err
+}
+
+// SetRawRouteCrowdSecSkip sets whether the Advanced route is left out of the
+// server's CrowdSec IP blocking (issue #183). See SetProxyHostCrowdSecSkip.
+func SetRawRouteCrowdSecSkip(db *sql.DB, id int64, skip bool) error {
+	return setCrowdSecSkip(db, "raw_routes", id, skip)
 }
 
 // UpdateRawRouteDNSRecord persists the record ID + zone identifier after
@@ -4362,6 +4993,29 @@ func UpdateRawRouteDNSRecord(db *sql.DB, id int64, provider, zoneID, zoneName, r
         WHERE id=?`,
 		provider, zoneID, zoneName, recordID, id)
 	return err
+}
+
+// UpdateRawRouteDNSRecordIf is UpdateRawRouteDNSRecord for the IP-retarget
+// job (issue #179 review round 3): it writes only while the row still holds
+// expectProvider/expectZoneID/expectRecordID, and reports whether the row
+// now holds the new values.
+func UpdateRawRouteDNSRecordIf(db *sql.DB, id int64, expectProvider, expectZoneID, expectRecordID, provider, zoneID, zoneName, recordID string) (bool, error) {
+	res, err := db.Exec(`UPDATE raw_routes
+        SET dns_provider=?, dns_zone_id=?, dns_zone_name=?, dns_record_id=?,
+            updated_at=CURRENT_TIMESTAMP
+        WHERE id=? AND COALESCE(dns_provider,'')=? AND COALESCE(dns_zone_id,'')=? AND COALESCE(dns_record_id,'')=?`,
+		provider, zoneID, zoneName, recordID, id, expectProvider, expectZoneID, expectRecordID)
+	if err != nil {
+		return false, err
+	}
+	if n, err := res.RowsAffected(); err == nil && n > 0 {
+		return true, nil
+	}
+	var gp, gz, gr string
+	if err := db.QueryRow(`SELECT COALESCE(dns_provider,''), COALESCE(dns_zone_id,''), COALESCE(dns_record_id,'') FROM raw_routes WHERE id=?`, id).Scan(&gp, &gz, &gr); err != nil {
+		return false, nil
+	}
+	return gp == provider && gz == zoneID && gr == recordID, nil
 }
 
 func UpdateRawRouteDNSProfile(db *sql.DB, id int64, profileID string) error {

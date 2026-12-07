@@ -7,6 +7,164 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+## [2.74.2] - 2026-12-07 - Body-copying snippets withheld from non-admins
+
+Patch release (security hardening). **CaddyUI only:** `applegater/caddyui-caddy` is unchanged and stays at v2.69.12. No schema change and no setting change. Rollback: `applegater/caddyui:v2.74.1`.
+
+### Security
+
+- **Shared snippets that copy a request or response body are no longer offered to non-admin users.** An administrator's snippet that uses `{http.request.body}`, `{http.request.body_base64}` or log_append's `http.response.body` is now withheld from non-admins, like snippets that read the environment or files, and so is any snippet that imports it, or one where the importer's arguments complete an `{http.…}` placeholder name (such as `{http.request.{args[0]}}`). A non-admin could already not type these placeholders directly (T-1045); importing an admin snippet was a way around that. No effect on installs without non-admin accounts. (T-1105, #244)
+
+## [2.74.1] - 2026-12-07 - Password resets in the Activity Log
+
+Patch release. **CaddyUI only:** `applegater/caddyui-caddy` is unchanged and stays at v2.69.12. No schema change and no setting change. Rollback: `applegater/caddyui:v2.74.0`.
+
+### Changed
+
+- **Password resets now show in the Activity Log.** Every forgot-password request adds a `password_reset_request` row with the client IP (trusted-proxy aware): "reset link mailed" for a known account, "no matching account" for an unknown address (the typed value is capped in length). Setting a new password from a reset link adds a `password_reset` row. (T-1186)
+- **The forgot-password form answers in the same time for known and unknown addresses.** Storing the reset token and sending the mail now happen in the background (at most 4 at a time) instead of during the request. Before, a known address answered noticeably slower, which showed whether an account existed. (T-1186)
+
+## [2.74.0] - 2026-12-07 - Bulk unlink of stale SSO links
+
+Small feature release. **CaddyUI only:** `applegater/caddyui-caddy` is unchanged and stays at v2.69.12. No schema change and no setting change. Rollback: `applegater/caddyui:v2.73.0`.
+
+### Added
+
+- **Users: administrators can unlink SSO accounts in bulk.** A new **Bulk unlink SSO** page on the Users screen lists accounts whose SSO link came from another issuer than the one now configured, or was made from an unverified email address. The administrator sees the count and the list before confirming; only the accounts shown, and only if their link is unchanged since, are unlinked. Each unlink writes its own Activity Log entry. There is no "unlink all": the other-issuer filter is refused while no issuer is configured. Unlinked users sign in with their password or link again on next SSO sign-in. Admin-only and CSRF-protected. (T-1163, follow-up to #158 / #260, #269)
+
+### Changed
+
+- **CrowdSec: the server's excluded-hosts list no longer exempts a non-admin's Advanced route.** CaddyUI decided whether a route skips the CrowdSec handler by matching the server's **excluded hosts** against the host names in the route's JSON. A non-administrator writes their own Advanced route JSON, so naming an excluded host took their whole route out of IP blocking. A non-administrator's Advanced routes now always get the CrowdSec handler, whatever hosts their JSON names. **Behaviour change on upgrade:** a tenant's Advanced route that relied on the excluded-hosts list to skip CrowdSec is checked by CrowdSec again. To keep it out, an administrator ticks that route's own **Exclude this route from CrowdSec IP blocking** option (added in v2.70.0, #183). Administrator-owned Advanced routes and the proxy and redirect routes CaddyUI builds follow the excluded-hosts list as before. (#266)
+
+### Fixed
+- A new proxy host is now checked against Caddy with the middleware profile it is saved with (picked on the form, or the default profile on API create). Before, the new host had no ID yet, so the check ran without its profile and a profile Caddy refuses could still be saved. Editing a host likewise checks the profile picked on the form instead of the stored one. (T-1181, #268)
+
+## [2.73.0] - 2026-12-07 - Proxy host saves never overwrite a concurrent edit
+
+Small feature release. **CaddyUI only:** `applegater/caddyui-caddy` is unchanged and stays at v2.69.12. One new database column (`proxy_hosts.row_version`, default 0) is added on start (SQLite and MariaDB); existing rows are unaffected. Rollback: `applegater/caddyui:v2.72.1` (the extra column is ignored by older versions).
+
+### Changed
+
+- **A proxy host save no longer silently overwrites someone else's edit.** Every proxy host now carries an edit counter. A save (edit form, API, on/off and maintenance switches, bulk actions, apply defaults, fleet sync) only writes the row if nobody changed it since it was read. On the edit form a clash returns **409** and shows the form again with your typed values and the message that the host was changed by someone else, so reload it first. If old DNS records were already removed when a late clash is detected, the host is flagged with a DNS problem and its records are recreated on its next save. (T-1168, #265)
+- **API: proxy hosts expose `row_version`.** `GET` returns it; `PUT /api/v1/proxy-hosts/{id}` accepts an optional `row_version` and answers **409** if the host was edited since. Clients that don't send it keep working as before. (T-1168, #265)
+- **API: proxy host update bodies are capped at 1 MiB.** Larger requests get **413**. (T-1168, #265)
+
+## [2.72.1] - 2026-12-07 - Security: password reset mails only the account's own address
+
+Security release. It fixes an account takeover through the forgot-password form on MariaDB installs (see Security). SQLite installs are not affected, but upgrading is still recommended. Nothing else changes from v2.72.0: no schema change, no setting change, and `applegater/caddyui-caddy` is unchanged since v2.69.12, so keep the current `:stable` image.
+
+### Security
+
+- **A password reset link is only mailed to the account's own address.** The forgot-password form looked the account up with the database's comparison rules, then mailed the link to the address that had been typed. On MariaDB, whose `utf8mb4_unicode_ci` collation folds case, accents and character width, a request for `admin@exämple.com` found the account `admin@example.com` and mailed its reset link to `admin@exämple.com`: anyone who registered such a look-alike domain could take over any account without signing in. The submitted address must now equal the account's stored address exactly, and the link always goes to the stored address. SQLite installs were not affected. Affects MariaDB installs on **v2.19.0 through v2.72.0**.
+
+### Changed
+
+- **CI runs the MariaDB server tests.** The MariaDB job now also runs the `internal/server` tests that need a real MariaDB (names ending in `MariaDB`), so collation-dependent account lookups are tested against MariaDB on every pull request.
+
+## [2.72.0] - 2026-12-07 - CNAME default for redirections and Advanced routes
+
+Small feature release: redirections and Advanced routes now follow a server's **Settings → DNS** record default (A or CNAME), like proxy hosts since v2.70.0 (#179, #264). **CaddyUI only:** `applegater/caddyui-caddy` is unchanged and stays at v2.69.12. Five new database columns are added on start (SQLite and MariaDB) and default to empty, so existing rows keep their A records. Rollback: `applegater/caddyui:v2.71.0`.
+
+### Changed
+
+- **Redirections and Advanced routes follow the server's DNS record default, like proxy hosts.** Until now only proxy hosts used a server's **Settings → DNS** default (A at the public IP, or a CNAME to a DDNS name). Redirections and Advanced routes always wrote A records, and on a CNAME-only server (no public IP) they got no managed record at all. They now get the same record type and CNAME target as proxy hosts, through the same code: the same per-row override (an administrator sets type and target; anyone else picks the type only where the server allows it, never the target), the same apex rules (an inherited CNAME at a zone apex falls back to A where the provider can't flatten it, Cloudflare can), the same refusal while a name holds a record CaddyUI didn't create, and the same lifecycle (switching A ↔ CNAME deletes only the row's own records, a refused edit deletes nothing, a record that can't be removed stays on the row and is retried, a change of the server default re-points the rows that inherit it, an IP change leaves CNAMEs alone). Problems show on the form, on the Advanced-route deploying page, under **Settings → DNS** and in the Activity Log. Existing rows keep their A records exactly as they are; new database columns are added on start (SQLite and MariaDB). Clones, imports and fleet copies carry none of it. (#179)
+- **Redirections' managed A records now follow a server IP change**, as proxy hosts' and Advanced routes' always did. (#179)
+
+## [2.71.0] - 2026-12-07 - Default middleware profile
+
+Small feature release: the proxy host defaults page (v2.70.0, #209) can now pick a default middleware profile for new hosts and for **Apply defaults** (T-1162). **CaddyUI only:** `applegater/caddyui-caddy` is unchanged and stays at v2.69.12. No database schema change; nothing changes until an administrator picks a default profile. Rollback: `applegater/caddyui:v2.70.0`.
+
+### Added
+
+- **Default middleware profile** (T-1162, refs #209, #263). The defaults page also picks a middleware profile that new hosts start with: the create form and the guided workflow preselect it, and `POST /api/v1/proxy-hosts` attaches it when the request has no `middleware_profile_id` (unless `"apply_defaults": false`) and lists `middleware_profile_id` in `defaults_applied`. Imports do not use it. Saving checks that the profile exists; a default profile deleted later counts as none everywhere, and the defaults page says so. **Apply defaults** includes it like any other default: the preview shows the old and new profile by name, you can untick it, and the confirmation is invalidated when the default profile is changed or edited after the preview. Caddy checks each host with the new profile applied. A host whose server's Caddy lacks the Coraza module is skipped with the reason when the profile turns the WAF on, and the rest of the batch is applied. The Activity Log names the profile change. Middleware profiles are global and any account can already attach one on the host form, so non-admin accounts' hosts get the default on the same terms: the profile must exist, and the WAF check must pass.
+
+## [2.70.0] - 2026-12-06 - Proxy host defaults, Entra ID sign-in, CNAME records, per-route CrowdSec and AppSec
+
+Feature release covering four GitHub issues: proxy host defaults (#209), an SSO email-verification policy with identity linking for Microsoft Entra ID (#158), managed CNAME records for a DDNS host name (#179), and per-route CrowdSec exclusion and AppSec inspection (#183, design by @Thibault-MTZ). It also fixes two SSO sign-in weaknesses in earlier releases (see Security). **CaddyUI only:** `Dockerfile.caddy` and `caddymodules/` are unchanged, so `applegater/caddyui-caddy` stays at v2.69.12, which already has the CrowdSec AppSec handler. New database columns are added on start (SQLite and MariaDB), and every new setting starts off or at the previous behaviour. Read **Changed** and the SSO upgrade note before upgrading: API creates now take the proxy host defaults, OIDC log lines carry the verification policy, and SSO users whose provider email is not plain ASCII must sign in with their password. Rollback: `applegater/caddyui:v2.69.12`.
+
+### Security
+
+- **SSO no longer matches an account by a look-alike email address.** Accounts were looked up with the database's own comparison and Go's `strings.ToLower`. On MariaDB, whose `utf8mb4_unicode_ci` collation folds case, accents and character width and ignores trailing spaces, an ID token for `admin@exämple.com`, `ádmin@example.com` or `ａdmin@example.com` signed in to `admin@example.com`. On every backend, `strings.ToLower` turned `İ` (U+0130) into `i` and the Kelvin sign into `k`, so an address spelled with them reached the plain-ASCII account. If an identity provider reported such a look-alike address as verified, its owner could sign in to the other person's account, under the default `email_verified` policy too. SSO now accepts only email addresses made of printable ASCII, lowercases ASCII letters only, and requires the account's stored address to equal the token's byte for byte. Affects every release with SSO, **v2.52.0 through v2.69.12**; the accent, width and trailing-space variants affect MariaDB installs only. (#158)
+- **SSO refuses an ID token whose claim names differ only by letter case.** The token library decodes claims with Go's `encoding/json`, which matches names case-insensitively, folds Unicode (`ſub` with U+017F is `sub`), and lets a later duplicate win. A token carrying `EMAIL` or `Email_Verified` next to `email` and `email_verified` could replace the standard claim with one the provider fills from other data. A token in which any claim that CaddyUI or the token library reads (`sub`, `email`, `email_verified`, `name`, `iss`, `aud`, `nonce`, …, and a configured verification claim) appears twice, or with only a case difference, is now refused, and those claims are read by their exact name. Affects **v2.52.0 through v2.69.12** for `email` and `email_verified`. (#158)
+
+### Added
+
+- **Single sign-on accounts are linked to the provider's identity, not just an email address.** The first successful SSO sign-in links the account to the provider's issuer and subject (`sub`), and from then on the account signs in only as that identity. When a linked person's email changes at the provider, the account follows their `sub`: they still get into their own account (the CaddyUI email is not changed), and the new address is checked against **Allowed email domains** as before. Another identity that presents a linked account's email is refused (`login_fail_sso` in the Activity Log), even when the provider says the email is verified. Existing accounts start unlinked and are linked on their next SSO sign-in. For an account with TOTP, the link is made only after the code is accepted, and only in the browser that completed single sign-on: the TOTP page shows which identity will be linked. If the code is entered in another browser, for example by someone who was sent a `/login/totp` link, that person is signed in without linking. **Users → Edit** shows the link: the issuer, the subject, the Microsoft Entra ID object and tenant IDs when present, and what established the email when the link was made. Links made from an unverified email are marked. An administrator can unlink an account, and unlinks are recorded in the Activity Log. Linking is refused while the database's unique index on the link is missing, so one identity can never be linked to two accounts. (#158)
+- **Configurable SSO email-verification policy, strict by default.** Under **Settings → Security → Single sign-on → Email verification policy**: (#158)
+  - **Require `email_verified: true`** is the default and decides exactly as earlier releases did, apart from the two security fixes above.
+  - **Treat a named claim as verification**: the administrator names a claim and the value it must have, instead of `email_verified`. A JSON string matches when it equals the value. A JSON boolean matches only the value `true`, so `true` accepts `true` and `"true"`. Numbers, arrays, objects, `null` and a missing claim never match. The value cannot be `false`. Standard identity claims (OpenID Connect Core §5.1 apart from `email_verified`, the ID-token claims, `upn`, `unique_name`, `oid`, `tid`, `groups`, `roles`) and Entra's `xms_edov` cannot be chosen, in any letter case.
+  - **Trust this provider's email for existing accounts only** is for providers such as Microsoft Entra ID that never send `email_verified`. An existing, unlinked, non-administrator account can be signed in to without it, and is linked on that sign-in. **Administrator accounts, including pending administrator invitations, are never matched this way**: administrators keep signing in with their password. Creating an account still needs `email_verified: true`. The page warns that anyone who can make the provider report a not-yet-linked account's email can sign in as it. It also warns that they can lock that account out of two-factor sign-in for 15 minutes by entering wrong codes, and recommends having everyone sign in through SSO once so their accounts are linked. For Entra, it says to source the `email` claim from `user.mail`, to restrict who can invite guest (B2B) users (by default members can invite guests, and the inviter types the guest's address), and that `xms_edov` alone does not prove mailbox ownership.
+
+  **Switching back to the default policy does not unlink accounts linked under "existing accounts only".** Those links are marked "Linked from an unverified email" under **Users**: review them, and unlink any you are unsure of.
+
+  Every policy change is written to the Activity Log with the old and new policy (`sso_policy_update`). Links appear there as CaddyUI's own entries (`sso_link`, visible to administrators only, because the detail names the policy).
+- **Managed DNS can write CNAME records that point at a DDNS host name.**
+  - **Server default:** under **Settings → DNS**, every Caddy server now has a default record type for its proxy hosts.
+    - **A** points each host's name at the server's public IP, as before, and stays the default.
+    - **CNAME** points each name at a host name instead, for example `home.example.com`, which an external DDNS client keeps current. A CNAME-only server needs no public IP.
+  - **Per host:** a proxy host can override the record type, and an administrator can set a different CNAME target for one host.
+  - **Lifecycle:** CaddyUI creates, re-points and removes the CNAME with the proxy host.
+    - Switching a host between A and CNAME removes the old managed record and writes the new one.
+    - Changing a server's type or target re-points the records of the hosts that inherit it. Each host's outcome goes to the Activity log.
+    - A host that can't be re-pointed keeps its records and is listed under Settings → DNS with a **Retry re-point** button.
+    - A public-IP change leaves CNAMEs alone.
+  - **Ownership:** unchanged. CaddyUI deletes only records it created, and it never writes a CNAME next to a record it doesn't recognise; such a save is refused, naming the record types found.
+  - **Validation:** the target must be a real host name. IP addresses and the host's own name are refused.
+  - **Zone apex:**
+    - Every provider can write CNAMEs below the zone apex.
+    - At the apex, a host that follows the CNAME default gets an A record at the server's IP, and the form says so. An explicit apex CNAME is refused, except on Cloudflare, which flattens it.
+    - Even on Cloudflare, an apex CNAME isn't written next to the apex's MX/TXT records.
+  - **Proxied:** Cloudflare's Proxied/DNS-only setting applies to CNAMEs too.
+  - **DNS-01:** issuance is unaffected, because its TXT records live at `_acme-challenge.<name>`.
+  - **Non-admin accounts:**
+    - They never choose a target.
+    - They may pick A or CNAME for their own hosts only where an administrator allows it per server, judged by the host's own server.
+    - They can't put a managed record at a name other hosts use as their CNAME target.
+    - The server enforces all of this, so forged form fields and imported host files are ignored.
+  - **Upgrade:** existing installs keep their A records exactly as they are.
+  - (#179)
+- **Managed DNS problems are visible and retried.**
+  - When a DNS record can't be created or removed, the host keeps the record IDs CaddyUI still owns, instead of forgetting them.
+  - The problem is shown on the proxy-host form and the deploying page, logged in the Activity log, and retried on the next save.
+  - (#179)
+- **Per-route CrowdSec options on proxy hosts, redirections and Advanced routes** (#183, design by @Thibault-MTZ). A new CrowdSec card on each form has two boxes, both unchecked by default, so every existing route keeps the server's CrowdSec policy and nothing changes on upgrade. **Exclude this route from CrowdSec IP blocking** leaves that one route, and its HTTP→HTTPS redirect, without the `crowdsec` handler. Other routes on the same hostname are not affected. **Enable AppSec inspection** sends the route's requests to CrowdSec's AppSec component, after the IP check and before the proxy or redirect. Only an administrator can exclude a route: for other accounts the box is shown disabled and the server ignores a submitted value. A non-admin's save that changes which requests the route answers (domains, path, Advanced routes, listen address), in the form or the API, removes the exclusion, and a non-admin's clone is protected; the page says so. On port 80, an excluded Force SSL row's redirect goes without CrowdSec only when no protected row uses the same host name. The sync reads the choices from the database, never from the route's JSON, so an Advanced route cannot mark itself as excluded. Any account may enable AppSec on its own routes. See [docs/crowdsec.md](docs/crowdsec.md), which also shows how to split one Advanced route with the bouncer's `crowdsec` / `appsec` Caddyfile directives.
+- **AppSec settings next to the CrowdSec bouncer settings** (#183): AppSec URL, request body sent to AppSec (1 KiB to 100 MiB, default 10 MiB; the rest still reaches the upstream), timeout, and fail-open (off by default, as in the bouncer). An AppSec URL that reaches a Caddy admin API, a link-local or metadata address, a numeric host that is not a standard dotted-quad IP (`2130706433`, `127.1`, `0x7f000001`), or an admin API path (`/load`, `/config`, `/adapt`, `/stop`, `/id`) is refused. Saving checks through `/adapt` that each selected Caddy has `http.handlers.appsec`. `applegater/caddyui-caddy` already does (caddy-crowdsec-bouncer v0.15.1), so no Caddy image change is needed. With no AppSec URL set, the pushed `crowdsec` app is the same as before. Path and method exceptions for AppSec stay in CrowdSec's own AppSec configuration.
+- The REST API returns `crowdsec_skip` and `appsec_enabled` for proxy hosts, redirections and Advanced routes (read-only) (#183).
+- **Proxy host defaults** (#209). Under **Proxy Hosts → Defaults** (admin-only), set the values a new proxy host starts with once instead of on every host: HSTS and the other security headers, robots.txt and bot blocking, compression, Force SSL, HTTP/2, timeouts, buffers, access lists, custom headers, health checks and the rest of the proxy host form. The page is the proxy host form itself without the fields that name one host (domains, upstreams, path routing, certificate, managed DNS, owner, deployment targets), credentials (Basic Auth, API key, upstream credentials, cookie secret), maintenance mode, tags and notes, the Advanced config, and the per-route CrowdSec exclusion (#183); those are never defaults. Per-route AppSec inspection can be a default. Every account sees the defaults on its new-host form, so a URL default with a user name or password (`user:pass@`) is refused, and the page warns against tokens in forward auth URLs and credentials in custom or health check headers. Only the fields you change from a new host's built-in starting values are stored, in one settings row as versioned JSON. A stored field a later or earlier release does not know is ignored and listed on the page, and nothing fails.
+  - **New hosts** created from the form or the guided workflow are pre-filled from the defaults, for every account. A non-admin account's buffer and rate limit values are lowered to its limits, and everything else is checked by the same non-admin rules as a value the account typed: a default those rules refuse (say, forward auth to a loopback address) blocks that account's save until it is changed, so defaults are no way around them. The REST API change is under **Changed** below. Imports (JSON, Caddyfile, Caddy), clones, fleet copies and hosts the AI assistant creates do not take the defaults: they carry a complete configuration of their own.
+  - **Existing hosts never change when the defaults do.** Select hosts on the list and choose **Apply defaults**: a preview shows, per host, each field that would change from its current value to the default, which hosts already match, and which would be skipped and why. You can untick defaults to apply only some of them. Nothing is saved until you confirm. The confirmation applies exactly the preview you saw: if a previewed default's value or a selected host changed in between, nothing is applied and the new preview is shown. Each host is checked as its owner's save would be (a customer's host is held to the non-admin rules), and Caddy must accept the result; a host that fails is skipped with the reason, and the others are applied. When Caddy refuses the batch, CaddyUI finds the hosts it refuses by splitting the batch in halves (about log2(n)+1 checks per refused host) and makes at most 24 checks per apply; hosts not cleared by then are skipped with a hint to apply to fewer hosts at a time. A host is re-read just before it is saved and only the previewed fields change on it; a host edited while the apply was running is skipped and keeps the edit. Every applied or skipped host and a summary line are recorded in the Activity Log. Hosts on other servers are skipped; apply defaults from each server.
+  - Upgrade: nothing changes until an administrator saves defaults. With none set, the create form, the API and every existing host behave exactly as in 2.69.12. No database schema change.
+
+### Fixed
+
+- **Cloning a proxy host or a redirection no longer shares the source's DNS records.** The copy carried the source's record IDs, so deleting or renaming the copy deleted the source's live record. This affected proxy hosts in v2.10.0–v2.69.12 and redirections in v2.12.2–v2.69.12.
+  - A copy now starts without records.
+  - A one-time migration makes copies made earlier forget the IDs they share with their source. The lowest row keeps them, and nothing is deleted at the provider. GoDaddy and Gandi record IDs name a whole record set, so for those providers a row keeps a shared ID when the set is at one of its own names, as with a fleet copy on another server.
+  - (#179)
+- **A refused edit no longer deletes DNS records first.** A proxy-host edit (v2.42.1–v2.69.12) or an Advanced-route edit turned away by the config preview had already removed the managed records. For Advanced routes this dates from v2.42.1–v2.69.12; the delete had come before the checks since v2.5.6. The records are now removed only after every check has passed. (#179)
+- **GoDaddy and Gandi: CaddyUI no longer deletes a record set that also holds someone else's value.** Their record IDs name a whole type+name set, so a set is now deleted only when it holds nothing but CaddyUI's value, and is otherwise kept and reported. (#179)
+- **Hetzner, DigitalOcean and GoDaddy record lookups read the whole zone.** Before, only the first page was read, so a record on a later page went unseen. A zone too large to check completely is now refused instead. (#179)
+- **An IP change no longer drops a host's managed DNS when the new record can't be created.** Before, the provider and zone were cleared, so the host silently stopped being managed. They now stay, and the problem is stored, shown and logged, so a save or **Retry re-point** restores the record. A background DNS job also no longer overwrites a host that was saved while it ran. (#179)
+- **With a DNS zone allow-list, a zone ID must match the allowed zone name it is paired with.** A crafted request could pair an allowed zone's name with an excluded zone's ID, to read that zone's records in the pre-flight check or to write a record into it on save. Both are now refused (allow-list since v2.4.7). (#179)
+- **Namecheap: two managed-DNS changes at once no longer lose one.** Namecheap rewrites the whole zone on every change; provider calls now run one at a time per zone, and background DNS jobs one at a time. (#179)
+- **The deploying page's "still verifying" link no longer wraps the domain in quotes.** (#179)
+
+### Changed
+
+- **Every OIDC sign-in log line now ends with the verification policy in effect**, for example `[verification policy: email_verified]`. Values taken from the ID token (email, subject, groups) are quoted with `%q`, so a newline in a claim cannot start a forged log line. (#158)
+- The verified-email text on **Settings → Security** and in the README now names the policies that Microsoft Entra ID can use, and that SSO email addresses must be plain ASCII. **Allowed email domains** now says it applies under every policy and to linked accounts. The stale Chinese translation of the verified-email text was removed, so English is shown until it is translated again. (#158)
+- **`POST /api/v1/proxy-hosts` fills omitted fields from the proxy host defaults** (#209), once an administrator has set any. A field the request sends, even `false`, `0` or `""`, keeps the request's value; send `"apply_defaults": false` to create the host from the request alone, as before. The `201` response lists the filled fields in `defaults_applied`, by the API's own JSON keys (for example `security_headers_enabled`; a field the API does not accept is listed by its name in the JSON export, for example `RobotsTxtDisallowAll`). When defaults filled fields, any validation error of that request also names them and the opt-out. Updates (`PUT`) never apply defaults. With no defaults set, requests and responses are unchanged, except that a create body over 1 MiB is now refused with `413` (a proxy host is a few KB).
+
+Upgrading (SSO, #158): existing accounts start unlinked, and the policy starts as the default. A user whose email at the identity provider is not plain ASCII (an internationalised address) can no longer sign in through SSO, even if their account is already linked; they keep signing in with their password. A downgrade to an earlier release ignores the policy (back to `email_verified`) and the links, so a linked account is matched by email again until you upgrade. If you change the issuer URL, every account linked to the old provider is refused until an administrator unlinks it under **Users → Edit**.
+
+## [2.69.12] - 2026-12-06 - Health checks skip the per-account in-flight limit
+
+Bug-fix release. **`applegater/caddyui-caddy` is rebuilt** (the `caddyui_guarded` module in `caddymodules/` changed). Update **the Caddy image first, then CaddyUI**. The Go module set and the Caddy module list are identical to 2.69.11. Rollback: `applegater/caddyui:v2.69.11` + `applegater/caddyui-caddy:v2.69.11`.
+
+### Fixed
+
+- **Active health checks no longer count against the per-account in-flight limit.** In 2.69.11 an account at its limit also got the `503` on its own active health checks, so with `503` among the unhealthy statuses its upstreams were marked down until load dropped, which could cause a flapping outage. Health checks now skip the limit. Caddy's HTTP server attaches per-request context to every request it handles; health checks don't have that context, and a client cannot add it. Needs a `caddyui-caddy` image built from this release. [[T-1156]]
+
 ## [2.69.11] - 2026-12-05 - Per-account in-flight request limit
 
 Security release. **`applegater/caddyui-caddy` is rebuilt** (the `caddyui_guarded` module in `caddymodules/` changed). Update **the Caddy image first, then CaddyUI**: a Caddy image older than 2.69.11 refuses a config that carries the new `owner_key`/`max_inflight` fields. The Go module set and the Caddy module list are identical to 2.69.10. Rollback: `applegater/caddyui:v2.69.10` + `applegater/caddyui-caddy:v2.69.10` (roll CaddyUI back first).

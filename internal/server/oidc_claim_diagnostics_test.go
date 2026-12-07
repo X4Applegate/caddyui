@@ -21,7 +21,7 @@ func decodeFailureFor(t *testing.T, payload string) string {
 	if err == nil {
 		t.Fatalf("payload %s decoded cleanly; the callback would not reject it", payload)
 	}
-	return describeOIDCClaimsDecodeFailure([]byte(payload), err)
+	return describeOIDCClaimsDecodeFailure([]byte(payload), err, oidcIdentityClaimTypes)
 }
 
 func TestClaimsDecodeFailureNamesClaimAndTypeButNotValue(t *testing.T) {

@@ -1,0 +1,107 @@
+{{define "title"}}{{t $ "proxy_defaults.apply.title"}} · CaddyUI{{end}}
+{{define "content"}}
+{{/* Issue #209: copy the proxy host defaults onto selected hosts. First a
+     preview (which fields change on which host, which hosts are skipped and
+     why), then the confirmed apply, which shows the result on this page. */}}
+<header class="enterprise-page-header">
+  <div>
+    <a href="/proxy-hosts" class="enterprise-back-link">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>
+      {{t $ "proxy_defaults.apply.back"}}
+    </a>
+    <div class="enterprise-page-header__eyebrow">{{t $ "proxy_defaults.eyebrow"}}</div>
+    <h1>{{t $ "proxy_defaults.apply.title"}}</h1>
+    <p>{{t $ "proxy_defaults.apply.intro"}}</p>
+  </div>
+  <div class="enterprise-page-header__actions">
+    <a href="/proxy-hosts/defaults" class="ui-button ui-button--secondary">{{t $ "proxy_defaults.edit_link"}}</a>
+  </div>
+</header>
+
+{{if .NoDefaults}}
+<div class="bg-white border border-ink-200 rounded-xl shadow-card p-5 max-w-3xl text-sm text-ink-700" data-apply-no-defaults>
+  <p>{{t $ "proxy_defaults.apply.none_set"}} <a href="/proxy-hosts/defaults" class="text-brand-600 hover:text-brand-700 font-medium">{{t $ "proxy_defaults.apply.set_defaults"}}</a></p>
+</div>
+{{else}}
+
+{{if .Confirmed}}
+<div data-toast="{{if .Skipped}}error{{else}}success{{end}}" data-apply-result class="mb-4 max-w-4xl rounded-xl px-4 py-3 text-sm {{if .Skipped}}bg-amber-50 border border-amber-200 text-amber-900{{else}}bg-emerald-50 border border-emerald-200 text-emerald-800{{end}}">
+  {{t $ "proxy_defaults.apply.result" "applied" .Applied "skipped" .Skipped "unchanged" .Unchanged}}
+</div>
+{{else}}
+{{if .Stale}}<div data-toast="error" data-apply-stale class="mb-4 max-w-4xl rounded-xl px-4 py-3 text-sm bg-amber-50 border border-amber-200 text-amber-900">{{t $ "proxy_defaults.apply.stale"}}</div>{{end}}
+<form method="post" action="/proxy-hosts/bulk-apply-defaults" class="bg-white border border-ink-200 rounded-xl shadow-card p-5 mb-4 max-w-4xl" data-apply-fields>
+  {{range .IDs}}<input type="hidden" name="ids[]" value="{{.}}">{{end}}
+  <input type="hidden" name="fields_chosen" value="1">
+  <div class="text-xs uppercase tracking-wider text-ink-500 font-medium mb-2">{{t $ "proxy_defaults.apply.fields"}}</div>
+  <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1.5">
+    {{range .Fields}}
+    <label class="flex items-start gap-2 text-xs text-ink-700 cursor-pointer">
+      <input type="checkbox" name="field" value="{{.Field}}" {{if .Selected}}checked{{end}} class="mt-0.5 rounded border-ink-300 text-brand-600 focus:ring-brand-500">
+      <span>{{.Label}} <code class="font-mono text-ink-500 break-all">{{.Value}}</code></span>
+    </label>
+    {{end}}
+  </div>
+  <button type="submit" class="mt-3 text-xs font-medium text-brand-600 hover:text-brand-700">{{t $ "proxy_defaults.apply.update_preview"}}</button>
+</form>
+
+<p class="text-xs text-ink-500 mb-3 max-w-4xl">{{t $ "proxy_defaults.apply.checks"}}</p>
+<p class="text-sm text-ink-700 mb-3 max-w-4xl" data-apply-summary>{{t $ "proxy_defaults.apply.summary" "ready" .Ready "unchanged" .Unchanged "skipped" .Skipped}}</p>
+{{end}}
+
+<div class="space-y-3 max-w-4xl mb-6">
+  {{range .Plans}}
+  <section class="bg-white border border-ink-200 rounded-xl shadow-card p-4" data-apply-host="{{.ID}}">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <div class="font-mono text-sm text-ink-900 break-all">{{if .Domains}}{{.Domains}}{{else}}#{{.ID}}{{end}}</div>
+      <div class="flex items-center gap-2 text-xs">
+        {{if .Owner}}<span class="text-ink-500">{{t $ "proxy_defaults.apply.owner"}}: {{.Owner}}</span>{{end}}
+        {{if .Applied}}<span class="rounded bg-emerald-50 text-emerald-700 px-1.5 py-0.5 font-medium" data-apply-status="applied">{{t $ "proxy_defaults.apply.applied"}}</span>
+        {{else if .Skip}}<span class="rounded bg-amber-50 text-amber-800 px-1.5 py-0.5 font-medium" data-apply-status="skipped">{{t $ "proxy_defaults.apply.skipped"}}</span>
+        {{else if .Changes}}<span class="rounded bg-brand-50 text-brand-700 px-1.5 py-0.5 font-medium" data-apply-status="ready">{{t $ "proxy_defaults.apply.will_change"}}</span>
+        {{else}}<span class="rounded bg-ink-100 text-ink-600 px-1.5 py-0.5" data-apply-status="unchanged">{{t $ "proxy_defaults.apply.matches"}}</span>{{end}}
+      </div>
+    </div>
+    {{if .Skip}}<p class="mt-2 text-xs text-amber-800 whitespace-pre-wrap break-words" data-apply-skip>{{.Skip}}</p>{{end}}
+    {{if .Changes}}
+    <table class="mt-2 w-full text-xs">
+      <thead>
+        <tr class="text-left text-ink-500 border-b border-ink-100">
+          <th class="py-1 pr-3 font-medium">{{t $ "proxy_defaults.apply.field"}}</th>
+          <th class="py-1 pr-3 font-medium">{{t $ "proxy_defaults.apply.current"}}</th>
+          <th class="py-1 font-medium">{{t $ "proxy_defaults.apply.default"}}</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-ink-50">
+        {{range .Changes}}
+        <tr data-apply-change="{{.Field}}">
+          <td class="py-1 pr-3 text-ink-700">{{.Label}}</td>
+          <td class="py-1 pr-3 font-mono text-ink-500 break-all">{{.From}}</td>
+          <td class="py-1 font-mono text-ink-900 break-all">{{.To}}</td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+    {{end}}
+  </section>
+  {{end}}
+</div>
+
+{{if not .Confirmed}}
+{{if .Ready}}
+<form id="proxy-defaults-confirm" method="post" action="/proxy-hosts/bulk-apply-defaults" onsubmit="return confirm(this.dataset.confirm)" data-confirm="{{t $ "proxy_defaults.apply.confirm_prompt"}}" class="max-w-4xl flex items-center gap-3" data-apply-confirm>
+  {{range .IDs}}<input type="hidden" name="ids[]" value="{{.}}">{{end}}
+  <input type="hidden" name="fields_chosen" value="1">
+  {{range .Fields}}{{if .Selected}}<input type="hidden" name="field" value="{{.Field}}">{{end}}{{end}}
+  <input type="hidden" name="confirm" value="1">
+  {{/* The confirmation applies this preview only (proxyDefaultsPlanHash). */}}
+  <input type="hidden" name="plan" value="{{.PlanHash}}">
+  <button type="submit" class="inline-flex items-center bg-brand-600 hover:bg-brand-700 text-white font-medium text-sm px-5 py-2 rounded-lg shadow-sm transition">{{t $ "proxy_defaults.apply.confirm" "count" .Ready}}</button>
+  <a href="/proxy-hosts" class="text-sm text-ink-500 hover:text-ink-900 transition">{{t $ "ui.cancel"}}</a>
+</form>
+{{else}}
+<p class="text-sm text-ink-500 max-w-4xl" data-apply-nothing>{{t $ "proxy_defaults.apply.no_changes"}}</p>
+{{end}}
+{{end}}
+{{end}}
+{{end}}

@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -143,5 +144,93 @@ func TestE2EOwnerInflightLimit(t *testing.T) {
 	}
 	if n := ownerCounter("e2e-user:1").Load(); n != 0 {
 		t.Fatalf("counter after all done: %d", n)
+	}
+}
+
+// TestE2EOwnerInflightHealthCheckExempt runs a real Caddy with an active
+// health check (every 50ms, one failure marks down) on a route whose account
+// limit is 1 (T-1156). While one request holds that slot, the health checks
+// must still reach the upstream; if they got the synthetic 503 the upstream
+// would be marked down and the first request after the hold would fail.
+func TestE2EOwnerInflightHealthCheckExempt(t *testing.T) {
+	if testing.Short() {
+		t.Skip("starts a Caddy instance")
+	}
+	ip := nonLoopbackIPv4(t)
+	hold := make(chan struct{})
+	arrived := make(chan struct{}, 1)
+	var checks atomic.Int64
+	backend := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/health":
+			checks.Add(1)
+		case "/hold":
+			arrived <- struct{}{}
+			<-hold
+		}
+		_, _ = io.WriteString(w, "ok")
+	})}
+	bln, err := net.Listen("tcp", ip+":0")
+	if err != nil {
+		t.Skip(err)
+	}
+	go backend.Serve(bln)
+	defer backend.Close()
+
+	port := freePort(t)
+	cfg := map[string]any{
+		"admin": map[string]any{"disabled": true},
+		"apps": map[string]any{"http": map[string]any{"servers": map[string]any{"hc": map[string]any{
+			"listen":          []any{fmt.Sprintf("127.0.0.1:%d", port)},
+			"automatic_https": map[string]any{"disable": true},
+			"routes": []any{map[string]any{"handle": []any{map[string]any{
+				"handler":   "reverse_proxy",
+				"transport": map[string]any{"protocol": "caddyui_guarded", "owner_key": "e2e-hc-user:1", "max_inflight": 1},
+				"upstreams": []any{map[string]any{"dial": bln.Addr().String()}},
+				"health_checks": map[string]any{"active": map[string]any{
+					"uri": "/health", "interval": "50ms", "timeout": "1s", "expect_status": 200, "fails": 1, "passes": 1000,
+				}},
+			}}}},
+		}}}},
+	}
+	raw, _ := json.Marshal(cfg)
+	if err := caddy.Load(raw, true); err != nil {
+		t.Fatalf("caddy load: %v", err)
+	}
+	defer caddy.Stop() //nolint:errcheck
+
+	cl := &http.Client{Timeout: 10 * time.Second}
+	get := func(path string) int {
+		resp, err := cl.Get(fmt.Sprintf("http://127.0.0.1:%d%s", port, path))
+		if err != nil {
+			t.Errorf("GET %s: %v", path, err)
+			return 0
+		}
+		defer resp.Body.Close()
+		_, _ = io.Copy(io.Discard, resp.Body)
+		return resp.StatusCode
+	}
+
+	done := make(chan struct{})
+	go func() { defer close(done); _ = get("/hold") }()
+	select {
+	case <-arrived:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the held request never reached the upstream (a health check holding the account's only slot?)")
+	}
+	if code := get("/"); code != 503 {
+		t.Fatalf("proxied over limit: %d, want 503", code)
+	}
+	before := checks.Load()
+	time.Sleep(400 * time.Millisecond)
+	during := checks.Load() - before
+	close(hold)
+	<-done
+	if during == 0 {
+		t.Fatalf("no health check reached the upstream while the account was at its limit")
+	}
+	// passes: 1000, so an upstream marked down would stay down for the test.
+	if code := get("/"); code != 200 {
+		t.Fatalf("after hold: %d, want 200 (upstream marked down by its own health checks?)", code)
 	}
 }

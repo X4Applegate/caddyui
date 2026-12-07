@@ -170,6 +170,11 @@ var settingsKeySection = map[string]string{
 	settingTOTPPolicyDismissed:  "security",
 	settingCertificateReadRoots: "security",
 
+	// Issue #158: SSO email-verification policy.
+	settingOIDCVerificationPolicy: "security",
+	settingOIDCVerificationClaim:  "security",
+	settingOIDCVerificationValue:  "security",
+
 	settingAnalyticsEnabled:        "analytics",
 	settingAnalyticsIngestTarget:   "analytics",
 	settingAnalyticsExcludeIPs:     "analytics",

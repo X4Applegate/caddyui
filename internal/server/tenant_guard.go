@@ -75,6 +75,12 @@ var bodyPlaceholderRe = regexp.MustCompile(`(?i)\{\s*http\.(?:request|response)\
 // placeholder test scans string literals).
 const tenantBodyPlaceholderReason = "the {http.request.body} and {http.request.body_base64} placeholders, and log_append's http.response.body values, copy a whole request or response body into the Caddy server's memory and are admin-only"
 
+// argsBuiltHTTPPlaceholderRe finds an http.* placeholder whose name is
+// completed by the importer's arguments, as in {http.request.{args[0]}}:
+// Caddy puts the arguments in at parse time, so an importer could make it
+// {http.request.body} without typing a body placeholder itself (T-1189).
+var argsBuiltHTTPPlaceholderRe = regexp.MustCompile(`(?i)\{\s*http\.[^{}\s]*\{\s*args`)
+
 func containsBodyPlaceholder(s string) bool { return bodyPlaceholderRe.MatchString(s) }
 
 // bodyPlaceholderName reports whether a placeholder name (as in ph()) is
@@ -1936,6 +1942,12 @@ func tenantSnippetSetShared(defs []caddy.CaddyfileSnippet, shared func(string) b
 			continue
 		case containsDangerousPlaceholder(sn.Text):
 			withhold(name, "it reads the Caddy server's environment or files ({env.…}, {file.…} or {$…})")
+			continue
+		case containsBodyPlaceholder(sn.Text): // T-1105: as at a non-admin's save (T-1045)
+			withhold(name, "it copies a whole request or response body into the Caddy server's memory ({http.request.body}, {http.request.body_base64} or log_append's http.response.body)")
+			continue
+		case argsBuiltHTTPPlaceholderRe.MatchString(sn.Text): // T-1189
+			withhold(name, "the importer's arguments complete the name of an http placeholder in it, so they could choose a body placeholder")
 			continue
 		case sn.BlockUses > 1:
 			withhold(name, "it puts the importer's block ({block} / {blocks.…}) in more than once")

@@ -92,7 +92,23 @@ func mergeHeaderJSON(profile, host string) string {
 // applyMiddlewareProfiles returns proxies with each host's profile applied. The
 // input slice is not modified. With no attachments it returns the slice as is.
 func (s *Server) applyMiddlewareProfiles(proxies []models.ProxyHost) []models.ProxyHost {
+	return s.applyMiddlewareProfilesWith(proxies, nil)
+}
+
+// applyMiddlewareProfilesWith is applyMiddlewareProfiles with the stored
+// attachments of the hosts in override (host ID -> profile ID, 0 for none)
+// replaced, for checking a profile change before it is saved (T-1162).
+func (s *Server) applyMiddlewareProfilesWith(proxies []models.ProxyHost, override map[int64]int64) []models.ProxyHost {
 	assoc, err := models.ProxyHostProfileMap(s.DB)
+	if err == nil {
+		for id, pid := range override {
+			if pid > 0 {
+				assoc[id] = pid
+			} else {
+				delete(assoc, id)
+			}
+		}
+	}
 	if err != nil || len(assoc) == 0 {
 		if err != nil {
 			log.Printf("middleware profiles: load attachments: %v", err)
