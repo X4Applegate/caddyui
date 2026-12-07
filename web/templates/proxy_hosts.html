@@ -40,6 +40,13 @@
       {{t $ "page.proxy_hosts.export_caddyfile"}}
     </a>
     <form id="import-ph-form" method="post" action="/proxy-hosts/import" enctype="multipart/form-data" class="hidden"></form>
+    {{if eq .User.Role "admin"}}
+    {{/* Issue #209: the values a new proxy host starts with. */}}
+    <a href="/proxy-hosts/defaults" title="{{t $ "page.proxy_hosts.defaults_hint"}}" class="ui-button ui-button--quiet" data-proxy-defaults-link>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4 shrink-0" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+      {{t $ "page.proxy_hosts.defaults"}}
+    </a>
+    {{end}}
     <a href="/proxy-hosts/new" class="ui-button ui-button--primary">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4 shrink-0"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
       {{t $ "dashboard.publish_service"}}
@@ -303,6 +310,14 @@
     <div id="bulk-maint-disable-ids"></div>
     <button type="submit" class="px-3 py-1.5 rounded-lg bg-amber-800 hover:bg-amber-900 text-white font-medium transition">{{t $ "page.traffic.disable_maintenance"}}</button>
   </form>
+  {{if eq .User.Role "admin"}}
+  {{/* Issue #209: opens a preview of what changes; nothing is saved until it is confirmed there. */}}
+  <div class="w-px h-4 bg-white/20"></div>
+  <form method="post" action="/proxy-hosts/bulk-apply-defaults" id="bulk-form-defaults">
+    <div id="bulk-defaults-ids"></div>
+    <button type="submit" class="px-3 py-1.5 rounded-lg bg-brand-600 hover:bg-brand-700 text-white font-medium transition">{{t $ "page.proxy_hosts.apply_defaults"}}</button>
+  </form>
+  {{end}}
   <button id="bulk-clear" type="button" class="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 transition">{{t $ "ui.clear"}}</button>
 </div>
 
@@ -794,6 +809,7 @@ function fetchUpstreams() {
   var certIds = document.getElementById('bulk-cert-ids');
   var maintEnableIds = document.getElementById('bulk-maint-enable-ids');
   var maintDisableIds = document.getElementById('bulk-maint-disable-ids');
+  var defaultsIds = document.getElementById('bulk-defaults-ids'); // admin only
 
   function getChecked() {
     return Array.from(document.querySelectorAll('.bulk-check:checked'));
@@ -822,7 +838,8 @@ function fetchUpstreams() {
         return inp;
       });
     }
-    [enableIds, disableIds, deleteIds, certIds, maintEnableIds, maintDisableIds].forEach(function(c) {
+    [enableIds, disableIds, deleteIds, certIds, maintEnableIds, maintDisableIds, defaultsIds].forEach(function(c) {
+      if (!c) return;
       c.replaceChildren.apply(c, makeInputs());
     });
   }

@@ -159,18 +159,14 @@ func captchaDisabledByEnv() bool {
 //
 // When cfg.Enabled() is false, this is a no-op that returns (true, nil)
 // — handlers can call it unconditionally without first checking enabled.
-func verifyCaptcha(cfg captchaConfig, r *http.Request) (bool, error) {
+func verifyCaptcha(cfg captchaConfig, r *http.Request, remoteIP string) (bool, error) {
 	if !cfg.Enabled() {
 		return true, nil
 	}
 
-	// Remote IP goes to the provider as a hint. Prefer X-Forwarded-For's
-	// first hop (we're behind Caddy, which always sets this). Fall back
-	// to RemoteAddr when the header is absent — e.g. during local testing.
-	remoteIP := r.RemoteAddr
-	if fwd := r.Header.Get("X-Forwarded-For"); fwd != "" {
-		remoteIP = strings.TrimSpace(strings.SplitN(fwd, ",", 2)[0])
-	}
+	// remoteIP goes to the provider as a hint. Callers pass
+	// Server.rateLimitClientIP (T-1136): the left-most X-Forwarded-For entry
+	// used before is whatever the client chose to send.
 
 	switch cfg.Provider {
 	case captchaProviderTurnstile:

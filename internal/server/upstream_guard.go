@@ -197,7 +197,10 @@ func adminHostFromURL(adminURL string) string {
 func (s *Server) validateProxyUpstreamsForUser(cu *models.User, p *models.ProxyHost) string {
 	if cu != nil && cu.Role == models.RoleAdmin {
 		// T-1061: a name Caddy's host matcher refuses (admin_host_names.go).
-		return adminDomainListProblem(p.DomainList())
+		if msg := adminDomainListProblem(p.DomainList()); msg != "" {
+			return msg
+		}
+		return adminAdvancedConfigHostProblem(p.AdvancedConfig) // T-1137
 	}
 	// T-1088 round 2: the per-host rate limit's size, with its own message
 	// (the route check below would refuse it as a zone).

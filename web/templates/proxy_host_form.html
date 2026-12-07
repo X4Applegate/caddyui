@@ -1,4 +1,4 @@
-{{define "title"}}{{if .Host.ID}}Edit{{else}}New{{end}} Proxy Host · CaddyUI{{end}}
+{{define "title"}}{{if .DefaultsMode}}{{t $ "proxy_defaults.title"}}{{else}}{{if .Host.ID}}Edit{{else}}New{{end}} Proxy Host{{end}} · CaddyUI{{end}}
 {{define "content"}}
 <header class="enterprise-page-header proxy-editor-header">
   <div>
@@ -6,9 +6,15 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>
       Proxy hosts
     </a>
+    {{if .DefaultsMode}}
+    <div class="enterprise-page-header__eyebrow">{{t $ "proxy_defaults.eyebrow"}}</div>
+    <h1>{{t $ "proxy_defaults.title"}}</h1>
+    <p>{{t $ "proxy_defaults.intro"}}</p>
+    {{else}}
     <div class="enterprise-page-header__eyebrow">{{if .Guided}}Guided workflow{{else}}Traffic configuration{{end}}</div>
     <h1>{{if .Host.ID}}Edit proxy host{{else if .Guided}}Publish a service{{else}}Create proxy host{{end}}</h1>
     <p>{{if .Guided}}Define intent, validate the upstream, choose TLS and DNS policy, then review before deployment.{{else}}Manage the complete Caddy route, security policy, transport, and deployment configuration.{{end}}</p>
+    {{end}}
   </div>
   {{if and (not .Host.ID) .Guided}}
   <div class="enterprise-page-header__actions">
@@ -19,6 +25,36 @@
 
 {{if .Error}}
 <div data-toast="error" class="bg-red-50 border border-red-200 text-red-800 px-4 py-3 rounded-xl mb-4 font-mono text-xs max-w-3xl whitespace-pre-wrap break-all">{{.Error}}</div>
+{{end}}
+
+{{/* Issue #209: proxy host defaults. The same form, without the fields
+     that name one host (domains, upstreams, certificate, DNS, owner),
+     credentials, maintenance state, labels and the Advanced config. */}}
+{{if .DefaultsMode}}
+<section id="proxy-defaults-summary" class="bg-white border border-ink-200 rounded-xl shadow-card p-5 mb-4 max-w-3xl space-y-3 text-sm text-ink-700">
+  {{if .DefaultsSaved}}<div data-toast="success" class="bg-green-50 border border-green-200 text-green-800 px-3 py-2 rounded-lg text-xs">{{t $ "proxy_defaults.saved"}}</div>{{end}}
+  <p>{{t $ "proxy_defaults.how_it_works"}}</p>
+  <p class="text-xs text-ink-500">{{t $ "proxy_defaults.excluded"}}</p>
+  <p class="text-xs text-ink-500">{{t $ "proxy_defaults.tenants"}}</p>
+  {{if .DefaultsBroken}}<p class="policy-callout policy-callout--warning text-xs">{{t $ "proxy_defaults.unreadable"}}</p>{{end}}
+  {{if .DefaultsIgnored}}<p class="policy-callout policy-callout--warning text-xs">{{t $ "proxy_defaults.ignored" "fields" (join ", " .DefaultsIgnored)}}</p>{{end}}
+  {{if .DefaultsRows}}
+  <div>
+    <div class="text-xs uppercase tracking-wider text-ink-500 font-medium mb-2">{{t $ "proxy_defaults.current" "count" (len .DefaultsRows)}}</div>
+    <ul class="divide-y divide-ink-100 border border-ink-100 rounded-lg" data-proxy-defaults-list>
+      {{range .DefaultsRows}}<li class="flex items-start justify-between gap-4 px-3 py-1.5 text-xs" data-default-field="{{.Field}}"><span class="text-ink-700">{{.Label}}</span><code class="font-mono text-ink-600 text-right break-all">{{.Value}}</code></li>{{end}}
+    </ul>
+    {{if .DefaultsUpdatedBy}}<p class="text-[11px] text-ink-400 mt-1.5">{{t $ "proxy_defaults.updated_by" "who" .DefaultsUpdatedBy "when" .DefaultsUpdatedAt}}</p>{{end}}
+  </div>
+  <form method="post" action="/proxy-hosts/defaults/reset" onsubmit="return confirm(this.dataset.confirm)" data-confirm="{{t $ "proxy_defaults.reset_confirm"}}">
+    <button type="submit" class="text-xs font-medium text-red-600 hover:text-red-700">{{t $ "proxy_defaults.reset"}}</button>
+  </form>
+  {{else}}
+  <p class="text-xs text-ink-500" data-proxy-defaults-empty>{{t $ "proxy_defaults.none"}}</p>
+  {{end}}
+</section>
+{{else if .DefaultsCount}}
+<div class="policy-callout max-w-3xl mb-4 text-xs" data-proxy-defaults-prefilled>{{t $ "proxy_defaults.prefilled" "count" .DefaultsCount}}{{if and .User (eq .User.Role "admin")}} <a href="/proxy-hosts/defaults" class="text-brand-600 hover:text-brand-700 font-medium">{{t $ "proxy_defaults.edit_link"}}</a>{{end}}</div>
 {{end}}
 
 {{/* v2.10.2: form search. With ~300+ per-host options across many tabs and
@@ -62,8 +98,8 @@
 <div class="flex items-center gap-3 mb-4 max-w-3xl">
   <span class="text-xs font-medium text-ink-500">Form mode:</span>
   <div class="flex items-center gap-1 bg-ink-100 rounded-lg p-0.5 text-xs">
-    <button type="button" id="mode-simple" onclick="setProxyFormMode('simple')"
-      class="px-3 py-1.5 rounded-md transition font-medium">Simple</button>
+    {{if not .DefaultsMode}}<button type="button" id="mode-simple" onclick="setProxyFormMode('simple')"
+      class="px-3 py-1.5 rounded-md transition font-medium">Simple</button>{{end}}
     <button type="button" id="mode-advanced" onclick="setProxyFormMode('advanced')"
       class="px-3 py-1.5 rounded-md transition font-medium">Advanced</button>
     <button type="button" id="mode-configured" onclick="setProxyFormMode('configured')"
@@ -134,6 +170,9 @@ document.addEventListener('DOMContentLoaded', function() {
   try { saved = localStorage.getItem('caddyui-proxy-mode') || ''; } catch(e) {}
   if (['simple', 'advanced', 'configured'].indexOf(saved) === -1) saved = '';
   var mode = saved || (isNew ? 'simple' : 'advanced');
+  // Proxy host defaults (issue #209): Simple mode keeps only the DNS and TLS
+  // sections, which hold no defaults, so the defaults page opens in Advanced.
+  if ({{if .DefaultsMode}}true{{else}}false{{end}} && mode === 'simple') mode = 'advanced';
   setProxyFormMode(mode);
 });
 </script>
@@ -152,7 +191,7 @@ document.addEventListener('DOMContentLoaded', function() {
 {{if not .Guided}}
 <nav aria-label="Form sections" class="mb-4 max-w-3xl flex flex-wrap items-center gap-1.5">
   {{/* Tier 1 — used on most proxy hosts */}}
-  <a href="#ph-dns"            class="inline-flex items-center text-xs font-medium text-ink-700 hover:text-brand-700 bg-brand-50/50 hover:bg-brand-50 border border-brand-200 hover:border-brand-300 px-2.5 py-1.5 rounded-lg transition">Managed DNS</a>
+  {{if not $.DefaultsMode}}<a href="#ph-dns"            class="inline-flex items-center text-xs font-medium text-ink-700 hover:text-brand-700 bg-brand-50/50 hover:bg-brand-50 border border-brand-200 hover:border-brand-300 px-2.5 py-1.5 rounded-lg transition">Managed DNS</a>{{end}}
   <a href="#ph-tls"            class="inline-flex items-center text-xs font-medium text-ink-700 hover:text-brand-700 bg-brand-50/50 hover:bg-brand-50 border border-brand-200 hover:border-brand-300 px-2.5 py-1.5 rounded-lg transition">TLS</a>
   <a href="#ph-security"       class="inline-flex items-center text-xs font-medium text-ink-700 hover:text-brand-700 bg-brand-50/50 hover:bg-brand-50 border border-brand-200 hover:border-brand-300 px-2.5 py-1.5 rounded-lg transition">Security &amp; Perf</a>
   <a href="#ph-headers"        class="inline-flex items-center text-xs font-medium text-ink-700 hover:text-brand-700 bg-brand-50/50 hover:bg-brand-50 border border-brand-200 hover:border-brand-300 px-2.5 py-1.5 rounded-lg transition">Custom Headers</a>
@@ -161,18 +200,18 @@ document.addEventListener('DOMContentLoaded', function() {
   <span aria-hidden="true" class="inline-block w-px h-4 bg-ink-200 mx-1"></span>
 
   {{/* Tier 2 — common-ish */}}
-  <a href="#ph-path-upstream"  class="inline-flex items-center text-xs font-medium text-ink-600 hover:text-brand-700 bg-white hover:bg-ink-50 border border-ink-200 hover:border-brand-300 px-2.5 py-1.5 rounded-lg transition">Path → Upstream</a>
-  <a href="#ph-path-redirect"  class="inline-flex items-center text-xs font-medium text-ink-600 hover:text-brand-700 bg-white hover:bg-ink-50 border border-ink-200 hover:border-brand-300 px-2.5 py-1.5 rounded-lg transition">Path Redirects</a>
+  {{if not $.DefaultsMode}}<a href="#ph-path-upstream"  class="inline-flex items-center text-xs font-medium text-ink-600 hover:text-brand-700 bg-white hover:bg-ink-50 border border-ink-200 hover:border-brand-300 px-2.5 py-1.5 rounded-lg transition">Path → Upstream</a>{{end}}
+  {{if not $.DefaultsMode}}<a href="#ph-path-redirect"  class="inline-flex items-center text-xs font-medium text-ink-600 hover:text-brand-700 bg-white hover:bg-ink-50 border border-ink-200 hover:border-brand-300 px-2.5 py-1.5 rounded-lg transition">Path Redirects</a>{{end}}
   <a href="#ph-ip-list"        class="inline-flex items-center text-xs font-medium text-ink-600 hover:text-brand-700 bg-white hover:bg-ink-50 border border-ink-200 hover:border-brand-300 px-2.5 py-1.5 rounded-lg transition">IP Allow / Block</a>
   <a href="#ph-rewrites"       class="inline-flex items-center text-xs font-medium text-ink-600 hover:text-brand-700 bg-white hover:bg-ink-50 border border-ink-200 hover:border-brand-300 px-2.5 py-1.5 rounded-lg transition">URL Rewrites</a>
   <a href="#ph-upstream-tls"   class="inline-flex items-center text-xs font-medium text-ink-600 hover:text-brand-700 bg-white hover:bg-ink-50 border border-ink-200 hover:border-brand-300 px-2.5 py-1.5 rounded-lg transition">Upstream TLS</a>
-  <a href="#ph-upstreams"      class="inline-flex items-center text-xs font-medium text-ink-600 hover:text-brand-700 bg-white hover:bg-ink-50 border border-ink-200 hover:border-brand-300 px-2.5 py-1.5 rounded-lg transition">Extra Upstreams</a>
+  {{if not $.DefaultsMode}}<a href="#ph-upstreams"      class="inline-flex items-center text-xs font-medium text-ink-600 hover:text-brand-700 bg-white hover:bg-ink-50 border border-ink-200 hover:border-brand-300 px-2.5 py-1.5 rounded-lg transition">Extra Upstreams</a>{{end}}
   <a href="#ph-tags"           class="inline-flex items-center text-xs font-medium text-ink-600 hover:text-brand-700 bg-white hover:bg-ink-50 border border-ink-200 hover:border-brand-300 px-2.5 py-1.5 rounded-lg transition">Path / Tags / Notes</a>
 
   <span aria-hidden="true" class="inline-block w-px h-4 bg-ink-200 mx-1"></span>
 
   {{/* Tier 3 — advanced / debug */}}
-  <a href="#ph-advanced"       class="inline-flex items-center text-xs font-medium text-ink-500 hover:text-brand-700 bg-white hover:bg-ink-50 border border-ink-200 hover:border-brand-300 px-2.5 py-1.5 rounded-lg transition">Advanced</a>
+  {{if not $.DefaultsMode}}<a href="#ph-advanced"       class="inline-flex items-center text-xs font-medium text-ink-500 hover:text-brand-700 bg-white hover:bg-ink-50 border border-ink-200 hover:border-brand-300 px-2.5 py-1.5 rounded-lg transition">Advanced</a>{{end}}
   <a href="#ph-preview"        class="inline-flex items-center text-xs font-medium text-ink-500 hover:text-brand-700 bg-white hover:bg-ink-50 border border-ink-200 hover:border-brand-300 px-2.5 py-1.5 rounded-lg transition">Live config preview</a>
 </nav>
 {{end}}
@@ -184,9 +223,11 @@ document.addEventListener('DOMContentLoaded', function() {
   details[id^="ph-"] { scroll-margin-top: 80px; }
 </style>
 
-<form id="proxy-host-form" method="post" action="{{if .Host.ID}}/proxy-hosts/{{.Host.ID}}{{else}}/proxy-hosts{{end}}" class="{{if .Guided}}proxy-form--guided{{else}}bg-white border border-ink-200 rounded-xl shadow-card p-6 space-y-5 max-w-3xl{{end}}">
+<form id="proxy-host-form" method="post" action="{{if .DefaultsMode}}/proxy-hosts/defaults{{else if .Host.ID}}/proxy-hosts/{{.Host.ID}}{{else}}/proxy-hosts{{end}}" class="{{if .Guided}}proxy-form--guided{{else}}bg-white border border-ink-200 rounded-xl shadow-card p-6 space-y-5 max-w-3xl{{end}}">
+{{if and .Host.ID (not .DefaultsMode)}}<input type="hidden" name="row_version" value="{{.Host.RowVersion}}">{{end}}
   {{if .Guided}}<input type="hidden" name="guided" value="1"><div id="guided-workflow-panels"></div>{{end}}
   <div data-workflow-section="source" class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+{{if not $.DefaultsMode}}
     <div class="sm:col-span-2">
       <label class="block text-sm font-medium text-ink-800 mb-1.5">Domain names <span class="text-ink-400 font-normal">(comma separated)</span></label>
       <input name="domains" value="{{.Host.Domains}}" required placeholder="example.com, www.example.com" class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition" />
@@ -204,6 +245,7 @@ document.addEventListener('DOMContentLoaded', function() {
         </div>
       </div>
     </div>
+{{end}}
     <div>
       <label class="block text-sm font-medium text-ink-800 mb-1.5">www redirect</label>
       <select name="www_redirect" class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition">
@@ -230,6 +272,7 @@ document.addEventListener('DOMContentLoaded', function() {
        Domain. These are the "where does this hostname forward to?"
        essentials and pair naturally with the Domain field — no reason
        to scroll past Enabled/Auto-SSL/Managed-DNS to set them. */}}
+{{if not $.DefaultsMode}}
   <div data-workflow-section="destination" class="grid grid-cols-1 sm:grid-cols-12 gap-3">
     <div class="sm:col-span-3">
       <label class="block text-sm font-medium text-ink-800 mb-1.5">Scheme</label>
@@ -295,10 +338,11 @@ document.addEventListener('DOMContentLoaded', function() {
       .finally(function(){ btn.disabled = false; });
   });
   </script>
+  {{end}}
 
   {{/* v2.11.4: essential SSL/enabled toggles always-visible at top — pulled out of the collapsed Options & Forwarded Headers section so users don't have to expand it just to enable a host or flip Auto SSL. */}}
   <div data-workflow-section="policy" class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-3 border-t border-ink-100">
-    <label class="flex items-center gap-2.5 text-sm text-ink-700 cursor-pointer"><input type="checkbox" name="enabled" {{if .Host.Enabled}}checked{{end}} class="rounded border-ink-300 text-brand-600 focus:ring-brand-500" /> Enabled</label>
+    {{if not $.DefaultsMode}}<label class="flex items-center gap-2.5 text-sm text-ink-700 cursor-pointer"><input type="checkbox" name="enabled" {{if .Host.Enabled}}checked{{end}} class="rounded border-ink-300 text-brand-600 focus:ring-brand-500" /> Enabled</label>{{end}}
     <label class="flex items-center gap-2.5 text-sm text-ink-700 cursor-pointer"><input type="checkbox" name="ssl_enabled" {{if .Host.SSLEnabled}}checked{{end}} class="rounded border-ink-300 text-brand-600 focus:ring-brand-500" /> Auto SSL (Let's Encrypt)</label>
     <label class="flex items-center gap-2.5 text-sm text-ink-700 cursor-pointer"><input type="checkbox" name="ssl_forced" {{if .Host.SSLForced}}checked{{end}} class="rounded border-ink-300 text-brand-600 focus:ring-brand-500" /> Force SSL (HTTPS redirect)</label>
     {{if .Host.ClientAuthEnabled}}<p class="sm:col-span-2 text-xs text-ink-500">Client certificate auth is on, so plain HTTP always redirects to HTTPS for this host, even with Force SSL off. A certificate can only be checked over TLS.</p>{{end}}
@@ -317,7 +361,11 @@ document.addEventListener('DOMContentLoaded', function() {
       Managed DNS
     </summary>
     <p class="text-xs text-ink-400 mt-3 mb-3">Choose credentials and the authoritative zone for Let's Encrypt's <strong>DNS-01</strong> challenge. Public A-record creation is optional, so internal or split-DNS services can use DNS-01 without publishing their server address.</p>
-    {{if .CurrentServerIP}}
+    {{/* Issue #179: the record a host gets is the server's default (A at the
+         public IP, or a CNAME to a DDNS name) unless the host overrides it. */}}
+    {{if eq .DNSDefaultRecordType "CNAME"}}
+    <p id="dns-default-cname-note" class="text-xs text-ink-500 mb-3">{{t $ "proxy.dns.default_cname_note"}} <span class="font-mono text-ink-700">{{.DNSDefaultCNAMETarget}}</span>. {{t $ "proxy.dns.default_cname_note_settings"}}</p>
+    {{else if .CurrentServerIP}}
     <p class="text-xs text-ink-500 mb-3">The A record will point at <span class="font-mono text-ink-700">{{.CurrentServerIP}}</span> (this server's public IP). Change per-server IPs under <a href="/settings" class="text-brand-600 hover:underline">Settings → DNS</a>.</p>
     {{else}}
     <p class="text-xs text-amber-700 mb-3">No public IP is configured. Set one under <a href="/settings" class="text-brand-600 hover:underline">Settings → DNS</a> to create A records, or turn that option off below for DNS-01 only.</p>
@@ -354,13 +402,54 @@ document.addEventListener('DOMContentLoaded', function() {
       </div>
     </div>
 
+    <div id="dns-record-type-wrap" class="mt-3 grid grid-cols-1 sm:grid-cols-12 gap-3 {{if eq $provider ""}}hidden{{end}}">
+      {{if .DNSRecordTypeChoice}}
+      <div class="sm:col-span-4">
+        <label for="dns-record-type" class="block text-sm font-medium text-ink-800 mb-1.5">{{t $ "proxy.dns.record_type"}}</label>
+        <select id="dns-record-type" name="dns_record_type" data-default-type="{{.DNSDefaultRecordType}}"
+          class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition">
+          <option value="" {{if eq .Host.DNSRecordType ""}}selected{{end}}>{{t $ "proxy.dns.record_type_default"}} ({{.DNSDefaultRecordType}})</option>
+          <option value="A" {{if eq .Host.DNSRecordType "A"}}selected{{end}}>{{t $ "proxy.dns.record_type_a"}}</option>
+          <option value="CNAME" {{if eq .Host.DNSRecordType "CNAME"}}selected{{end}}>{{t $ "proxy.dns.record_type_cname"}}</option>
+        </select>
+      </div>
+      {{else}}
+      <div class="sm:col-span-12">
+        <p id="dns-record-type-fixed" class="text-xs text-ink-500">{{t $ "proxy.dns.record_type"}}: <span class="font-mono text-ink-700">{{.DNSHostRecordType}}{{if eq .DNSHostRecordType "CNAME"}} → {{.DNSHostCNAMETarget}}{{end}}</span> &mdash; {{t $ "proxy.dns.record_type_set_by_admin"}}</p>
+      </div>
+      {{end}}
+      {{if .DNSCNAMETargetEditable}}
+      <div class="sm:col-span-8">
+        <label for="dns-cname-target" class="block text-sm font-medium text-ink-800 mb-1.5">{{t $ "proxy.dns.cname_target"}} <span class="text-ink-400 font-normal">{{t $ "proxy.dns.cname_target_optional"}}</span></label>
+        <input id="dns-cname-target" name="dns_cname_target" value="{{.Host.DNSCNAMETarget}}" type="text" autocomplete="off" spellcheck="false"
+          placeholder="{{if .DNSDefaultCNAMETarget}}{{.DNSDefaultCNAMETarget}}{{else}}home.example.com{{end}}"
+          class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition" />
+        <p class="text-xs text-ink-400 mt-1">{{t $ "proxy.dns.cname_target_help"}}</p>
+      </div>
+      {{else if and .DNSRecordTypeChoice .DNSHostCNAMETarget}}
+      <div class="sm:col-span-8 flex items-end">
+        <p class="text-xs text-ink-500">{{t $ "proxy.dns.cname_target"}}: <span class="font-mono text-ink-700">{{.DNSHostCNAMETarget}}</span> &mdash; {{t $ "proxy.dns.record_type_set_by_admin"}}</p>
+      </div>
+      {{end}}
+    </div>
+
     <label class="mt-3 flex items-start gap-2.5 text-sm text-ink-700 cursor-pointer">
       <input id="dns-create-record" type="checkbox" name="dns_create_record" data-config-default="checked" {{if not .Host.DNSSkipRecord}}checked{{end}} class="mt-0.5 rounded border-ink-300 text-brand-600 focus:ring-brand-500" />
-      <span>Create public A records<span class="block text-xs text-ink-500 mt-0.5 font-normal">Turn off for internal or split-DNS services. Route53 DNS-01 TXT records will still be created in the selected hosted zone.</span></span>
+      <span>{{t $ "proxy.dns.create_records"}}<span class="block text-xs text-ink-500 mt-0.5 font-normal">Turn off for internal or split-DNS services. Route53 DNS-01 TXT records will still be created in the selected hosted zone.</span></span>
     </label>
 
+    {{if .DNSHostRecordNote}}
+    <p id="dns-record-note" class="text-xs text-amber-700 mt-3">{{.DNSHostRecordNote}}</p>
+    {{end}}
+    {{if .Host.DNSRecordProblem}}
+    <p id="dns-record-problem" class="text-xs text-amber-700 mt-3">⚠ {{.Host.DNSRecordProblem}}</p>
+    {{end}}
     {{if .Host.DNSRecordID}}
+    {{if eq .Host.DNSManagedType "CNAME"}}
+    <p class="text-xs text-green-600 mt-3">✓ {{t $ "proxy.dns.cname_active"}} <span class="font-mono">{{.Host.DNSManagedTarget}}</span> &mdash; record ID: <span class="font-mono break-all">{{.Host.DNSRecordID}}</span></p>
+    {{else}}
     <p class="text-xs text-green-600 mt-3">✓ DNS record active &mdash; record ID: <span class="font-mono break-all">{{.Host.DNSRecordID}}</span></p>
+    {{end}}
     {{end}}
     {{if and .Host.DNSProvider .Host.DNSSkipRecord}}
     <p class="text-xs text-blue-600 mt-3">DNS-01 only &mdash; public A-record creation is disabled.</p>
@@ -388,6 +477,7 @@ document.addEventListener('DOMContentLoaded', function() {
       TLS Certificate <span class="font-normal normal-case">(optional, defaults to auto Let's Encrypt)</span>
     </summary>
     <div class="mt-3">
+{{if not $.DefaultsMode}}
       <select name="certificate_id" class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition">
         <option value="0" {{if eq .Host.CertificateID 0}}selected{{end}}>Auto (Let's Encrypt / ZeroSSL)</option>
         {{range .Certificates}}
@@ -395,6 +485,7 @@ document.addEventListener('DOMContentLoaded', function() {
         {{end}}
       </select>
       <p class="text-xs text-ink-500 mt-1.5">Select a custom certificate or let Caddy manage it automatically. <a href="/certificates" class="text-brand-600 hover:text-brand-700">Manage certificates &rarr;</a></p>
+{{end}}
       {{/* v2.46.0 (discussion #91): issue from Caddy's internal (self-signed) CA
            instead of ACME. Only applies on Auto TLS (certificate_id = 0). */}}
       <label class="flex items-start gap-2.5 text-sm text-ink-700 cursor-pointer mt-3">
@@ -410,6 +501,7 @@ document.addEventListener('DOMContentLoaded', function() {
        routine hosts; the badge tells them how many fields are configured. */}}
   {{/* v2.60.0 (issue #124): reusable middleware profile. Always visible (not inside a
        collapsed section) because it replaces fields spread across several of them. */}}
+{{if not $.DefaultsMode}}
   <div id="ph-profile" data-workflow-section="policy" class="pt-4 border-t border-ink-100" data-middleware-profile>
     <label for="middleware_profile_id" class="block text-sm font-medium text-ink-800 mb-1">Middleware profile <span class="text-ink-400 font-normal text-xs">(optional)</span></label>
     <select id="middleware_profile_id" name="middleware_profile_id" class="w-full max-w-md rounded-lg border border-ink-200 px-3 py-2 text-sm bg-white focus:border-brand-500 focus:outline-none">
@@ -419,11 +511,28 @@ document.addEventListener('DOMContentLoaded', function() {
     <p class="text-xs text-ink-500 mt-1.5 max-w-2xl">A shared bundle of security headers, forward auth, IP restrictions and extra headers, maintained once under <strong>Middleware Profiles</strong>. A value you set on this host itself wins over the profile; fields left empty here inherit it, and header lists merge by name.{{if not .Profiles}} No profiles exist yet.{{end}}</p>
   </div>
 
-  <details id="ph-security" class="pt-4 border-t border-ink-100"{{if or .Host.CompressionEnabled .Host.SecurityHeadersEnabled .Host.TLSMinVersion .Host.ClientAuthMode .Host.MaintenanceMode .Host.MaxRequestBodyMB .Host.StickySessions .Host.CORSEnabled .Host.HealthCheckURI .Host.KeepaliveConns .Host.DisableAccessLog .Host.AddRequestID .Host.BlockedAgents .Host.ForceHTTP1 .Host.ProxyProtocol .Host.H2CEnabled .Host.FlushImmediate .Host.BufferResponses .Host.APIKeyHeader .Host.APIKeyValue .Host.BlockEmptyUserAgent .Host.MaxConnDurationSec .Host.DecompressResponse .Host.StripReqHeaders .Host.UpstreamPathPrefix .Host.CompressionLevel .Host.CompressionPreferGzip}} open{{end}}>
+{{end}}{{if $.DefaultsMode}}
+  {{/* T-1162: the default middleware profile. Stored with the other
+       defaults; a new host's form preselects it and the REST API attaches
+       it when the request names no profile. */}}
+  <div id="ph-default-profile" class="pt-4 border-t border-ink-100" data-default-middleware-profile>
+    <label for="default_middleware_profile_id" class="block text-sm font-medium text-ink-800 mb-1">{{t $ "proxy_defaults.profile.label"}} <span class="text-ink-400 font-normal text-xs">(optional)</span></label>
+    <select id="default_middleware_profile_id" name="default_middleware_profile_id" class="w-full max-w-md rounded-lg border border-ink-200 px-3 py-2 text-sm bg-white focus:border-brand-500 focus:outline-none">
+      <option value="0">{{t $ "proxy_defaults.profile_none"}}</option>
+      {{range .Profiles}}<option value="{{.ID}}" {{if eq .ID $.DefaultProfileID}}selected{{end}}>{{.Name}}{{if .Description}} — {{.Description}}{{end}}</option>{{end}}
+    </select>
+    <p class="text-xs text-ink-500 mt-1.5 max-w-2xl">{{t $ "proxy_defaults.profile.help"}}</p>
+    {{if .DefaultsStaleProfile}}<p class="policy-callout policy-callout--warning text-xs mt-2" data-default-profile-stale>{{t $ "proxy_defaults.profile.stale" "id" .DefaultsStaleProfile}}</p>{{end}}
+  </div>
+{{end}}
+  <details id="ph-security" class="pt-4 border-t border-ink-100"{{if or .Host.CompressionEnabled .Host.SecurityHeadersEnabled .Host.TLSMinVersion .Host.ClientAuthMode .Host.MaintenanceMode .Host.MaxRequestBodyMB .Host.StickySessions .Host.CORSEnabled .Host.HealthCheckURI .Host.KeepaliveConns .Host.DisableAccessLog .Host.AddRequestID .Host.BlockedAgents .Host.ForceHTTP1 .Host.ProxyProtocol .Host.H2CEnabled .Host.FlushImmediate .Host.BufferResponses .Host.APIKeyHeader .Host.APIKeyValue .Host.BlockEmptyUserAgent .Host.MaxConnDurationSec .Host.DecompressResponse .Host.StripReqHeaders .Host.UpstreamPathPrefix .Host.CompressionLevel .Host.CompressionPreferGzip .Host.CrowdSecSkip .Host.AppSecEnabled}} open{{end}}>
     <summary class="cursor-pointer select-none text-xs uppercase tracking-wider text-ink-500 hover:text-ink-700 font-medium transition">
       Security &amp; Performance <span class="font-normal normal-case">(compression, headers, TLS)</span>
     </summary>
     <div class="mt-3 space-y-4">
+
+      {{/* Issue #183: per-route CrowdSec / AppSec (layout.html). */}}
+      {{template "crowdsecRouteOptions" (dict "V" $.CrowdSecRoute "Skip" .Host.CrowdSecSkip "AppSec" .Host.AppSecEnabled "NoSkip" $.DefaultsMode "Lang" $.Lang)}}
 
       {{/* Compression */}}
       <div>
@@ -717,6 +826,7 @@ document.addEventListener('DOMContentLoaded', function() {
         </div>
       </div>
 
+{{if not $.DefaultsMode}}
       {{/* v2.9.3: Maintenance mode */}}
       <div>
         <label class="flex items-center gap-3 cursor-pointer group">
@@ -853,6 +963,7 @@ document.addEventListener('DOMContentLoaded', function() {
       })();
       </script>
 
+{{end}}
       {{/* v2.9.3: Sticky sessions */}}
       <div>
         <label class="flex items-center gap-3 cursor-pointer group">
@@ -896,6 +1007,7 @@ document.addEventListener('DOMContentLoaded', function() {
         <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Has no effect: Caddy has no setting for this, so CaddyUI does not send it to Caddy. It is kept only so existing values are not lost.</p>
       </div>
 
+{{if not $.DefaultsMode}}
       <!-- v2.9.83: lb_cookie_secret -->
       <div class="mb-4">
         <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">LB Cookie Secret (HMAC)</label>
@@ -904,6 +1016,7 @@ document.addEventListener('DOMContentLoaded', function() {
           placeholder="(empty = unsigned cookies)">
         <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">HMAC secret used to sign sticky-session cookie values, preventing clients from tampering with backend affinity. Only active when Sticky Sessions is enabled.</p>
       </div>
+{{end}}
       <!-- v2.9.122: lb_cookie_httponly -->
       <div class="mb-4">
         <label class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
@@ -1149,6 +1262,7 @@ document.addEventListener('DOMContentLoaded', function() {
         <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Has no effect: Caddy's upstream resolver has no timeout setting, so CaddyUI does not send this value to Caddy. It is kept only so existing values are not lost.</p>
       </div>
 
+{{if not $.DefaultsMode}}
       <!-- v2.9.65: path_matcher_type -->
       <div class="mb-4">
         <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Path Matcher Type</label>
@@ -1161,6 +1275,7 @@ document.addEventListener('DOMContentLoaded', function() {
         <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Controls how the Path Matcher field is interpreted. <strong>Prefix</strong> matches the path and any sub-paths. <strong>Exact</strong> matches only the exact path. <strong>Regexp</strong> treats the value as a Go regular expression.</p>
       </div>
 
+{{end}}
       <!-- v2.9.66: cors_allow_private_network -->
       <div class="mb-4 flex items-center gap-3">
         <label class="flex items-center gap-2 cursor-pointer">
@@ -1284,8 +1399,8 @@ document.addEventListener('DOMContentLoaded', function() {
         <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Max Upstream Response Header (KB)</label>
         <input type="number" name="upstream_max_resp_header_kb" value="{{.Host.UpstreamMaxRespHeaderKB}}"
           class="w-32 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white px-3 py-1.5 text-sm"
-          min="0"{{if not (and .User (eq .User.Role "admin"))}} max="10240"{{end}} placeholder="0 = default">
-        <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Cap on upstream response header bytes (0 = Caddy default, 10 MB). Protects against header-flooding attacks.{{if not (and .User (eq .User.Role "admin"))}} At most 10,240 KB for a non-admin account.{{end}}</p>
+          min="0"{{if not (and .User (eq .User.Role "admin"))}} max="1024"{{end}} placeholder="0 = default">
+        <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Cap on upstream response header bytes (0 = Caddy default, 10 MB{{if not (and .User (eq .User.Role "admin"))}}; 1 MB for a non-admin account{{end}}). Protects against header-flooding attacks.{{if not (and .User (eq .User.Role "admin"))}} At most 1,024 KB for a non-admin account.{{end}}</p>
       </div>
 
       <!-- v2.9.47: tls_handshake_timeout_sec -->
@@ -1454,6 +1569,7 @@ document.addEventListener('DOMContentLoaded', function() {
             placeholder="/health or /ping"
             class="flex-1 text-sm px-3 py-1.5 rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500">
         </div>
+{{if not $.DefaultsMode}}
         <!-- v2.9.43: health_check_port -->
         <div class="mb-4">
           <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Health Check Port</label>
@@ -1462,6 +1578,7 @@ document.addEventListener('DOMContentLoaded', function() {
             min="0" max="65535" placeholder="0 = same port">
           <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Run health probes on a different port than traffic (e.g. app serves /health on :8080 but traffic on :80). 0 = use same port as upstream.</p>
         </div>
+{{end}}
         <!-- v2.9.55: health_check_max_size_kb -->
         <div class="mb-4">
           <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Health Check Max Response (KB)</label>
@@ -1547,6 +1664,7 @@ document.addEventListener('DOMContentLoaded', function() {
             placeholder="application/json">
           <p class="text-xs text-gray-500 dark:text-gray-400 mt-1"><code>Content-Type</code> header sent with health check probe requests. Useful when <strong>Health Check Body</strong> contains a JSON payload.</p>
         </div>
+{{if not $.DefaultsMode}}
         <!-- v2.9.111: health_check_host_override -->
         <div class="mb-4">
           <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Health Check Host Header</label>
@@ -1555,6 +1673,7 @@ document.addEventListener('DOMContentLoaded', function() {
             placeholder="backend.internal.example.com">
           <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Override the <code>Host</code> header sent during active health check probes. Leave blank to use the upstream address.</p>
         </div>
+{{end}}
         <!-- v2.9.180: health_check_user_agent -->
         <div class="mb-4">
           <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Health Check User-Agent</label>
@@ -1563,6 +1682,7 @@ document.addEventListener('DOMContentLoaded', function() {
             placeholder="e.g. CaddyHealthCheck/1.0">
           <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Custom <code>User-Agent</code> header sent with active health check probes.</p>
         </div>
+{{if not $.DefaultsMode}}
         <!-- v2.9.241: health_check_basic_auth -->
         <div class="mb-4">
           <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Health Check Basic Auth</label>
@@ -1571,6 +1691,7 @@ document.addEventListener('DOMContentLoaded', function() {
             placeholder="user:pass">
           <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Basic-auth credentials sent with every active health check probe (for endpoints behind login).</p>
         </div>
+{{end}}
         <!-- v2.9.148: health_check_tls_server_name -->
         <div class="mb-4">
           <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Health Check TLS Server Name</label>
@@ -1759,8 +1880,11 @@ document.addEventListener('DOMContentLoaded', function() {
 
       {{/* API Key Authentication */}}
       <div class="border-t border-ink-100 pt-3 mt-1">
+{{if not $.DefaultsMode}}
         <p class="text-xs font-medium text-ink-700 mb-3">API Key Auth <span class="font-normal text-ink-400">(gate all requests with a shared secret header)</span></p>
+{{end}}
         <div class="space-y-3">
+{{if not $.DefaultsMode}}
           <div>
             <label class="block text-xs font-medium text-ink-700 mb-1">API Key Header Name</label>
             <input type="text" name="api_key_header" value="{{.Host.APIKeyHeader}}"
@@ -1783,6 +1907,7 @@ document.addEventListener('DOMContentLoaded', function() {
           placeholder="user:password">
         <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Inject an <code>Authorization: Basic …</code> header on every upstream request. Format: <code>username:password</code>. The value is base64-encoded at config-build time. Leave empty to disable.</p>
       </div>
+{{end}}
           <label class="flex items-start gap-2.5 cursor-pointer">
             <input type="checkbox" name="block_empty_user_agent" {{if .Host.BlockEmptyUserAgent}}checked{{end}}
               class="mt-0.5 rounded border-ink-300 text-brand-600 focus:ring-brand-500" />
@@ -2048,6 +2173,7 @@ document.addEventListener('DOMContentLoaded', function() {
        right after every config sync. On failure (with auto-rollback on in
        Settings → Post-apply checks) the previous live config is restored and
        further automatic syncs are held until re-applied from the banner. */}}
+{{if not $.DefaultsMode}}
   <details id="ph-expectations" class="pt-4 border-t border-ink-100"{{if .Host.Expectations}} open{{end}}>
     <summary class="cursor-pointer select-none text-xs uppercase tracking-wider text-ink-500 hover:text-ink-700 font-medium transition">
       Expectations <span class="font-normal normal-case">(optional — checks that run after every config change, with automatic rollback)</span>
@@ -2153,6 +2279,7 @@ document.addEventListener('DOMContentLoaded', function() {
   })();
   </script>
 
+{{end}}
 <details id="ph-headers" class="pt-4 border-t border-ink-100"{{if or .Host.CustomReqHeaderMap .Host.CustomRespHeaderMap}} open{{end}}>
   <summary class="cursor-pointer select-none text-xs uppercase tracking-wider text-ink-500 hover:text-ink-700 font-medium transition">
     Custom Headers <span class="font-normal normal-case">(request &amp; response)</span>
@@ -3137,6 +3264,7 @@ document.addEventListener('DOMContentLoaded', function() {
        paths to a different upstream than the host's main forward_*. Common
        use: Nextcloud + notify_push on /push/* + AppAPI on /exapps/* on a
        single hostname. Strip Prefix mirrors Caddyfile's `handle_path`. */}}
+{{if not $.DefaultsMode}}
   <details id="ph-path-upstream" class="pt-4 border-t border-ink-100"{{if .Host.AdditionalUpstreamRules}} open{{end}}>
     <summary class="cursor-pointer select-none text-xs uppercase tracking-wider text-ink-500 hover:text-ink-700 font-medium transition">
       Path-based upstream overrides <span class="font-normal normal-case">(optional, route specific paths to different upstreams)</span>
@@ -3368,6 +3496,7 @@ document.addEventListener('DOMContentLoaded', function() {
   })();
   </script>
 
+{{end}}
   <details id="ph-ip-list" class="pt-4 border-t border-ink-100"{{if or .Host.AccessList .Host.IPBlocklist .Host.TrustedProxies .Host.RateLimitEnabled}} open{{end}}>
     <summary class="cursor-pointer select-none text-xs uppercase tracking-wider text-ink-500 hover:text-ink-700 font-medium transition">
       IP Allowlist / Blocklist <span class="font-normal normal-case">(optional, comma-separated CIDRs)</span>
@@ -3423,6 +3552,7 @@ document.addEventListener('DOMContentLoaded', function() {
         <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Excess requests get a <strong>429</strong> (sliding window). Keyed by client IP (honours Trusted Proxies). Each client IP seen within the window reserves about 24 bytes per allowed request in the Caddy server's memory (2.3 MB per client IP at 100,000), so keep the number of requests modest (at most {{if and .User (eq .User.Role "admin")}}100,000{{else}}10,000 for a non-admin account{{end}}). Requires the <code class="font-mono">caddy-ratelimit</code> module in your Caddy build — the shipped <code class="font-mono">Dockerfile.caddy</code> includes it; enabling this on a build without it is refused when you save.</p>
       </div>
 
+{{if not $.DefaultsMode}}
       <!-- v2.9.258: force_canonical_host -->
       <div class="mb-4">
         <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Force Canonical Host</label>
@@ -3432,6 +3562,7 @@ document.addEventListener('DOMContentLoaded', function() {
         <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">When set, requests to any other Host on this proxy get a 301 redirect to this canonical hostname (path + query preserved). Common for SEO consolidation: redirect www.example.com &rarr; example.com or vice versa.</p>
       </div>
 
+{{end}}
       <!-- v2.9.260: block_bot_user_agents -->
       <div class="mb-4 flex items-center gap-3">
         <label class="flex items-center gap-2 cursor-pointer">
@@ -3636,6 +3767,7 @@ document.addEventListener('DOMContentLoaded', function() {
     </summary>
     <div class="mt-3 space-y-4">
 
+{{if not $.DefaultsMode}}
   <div id="upstream-sni-row">
     <label class="block text-xs font-medium text-ink-700 mb-1">Upstream TLS SNI <span class="text-ink-400 font-normal">(only for HTTPS upstream with different hostname)</span></label>
     <input type="text" name="upstream_sni" value="{{.Host.UpstreamSNI}}"
@@ -3643,6 +3775,7 @@ document.addEventListener('DOMContentLoaded', function() {
       class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition">
   </div>
 
+{{end}}
       <div>
         <label class="block text-sm font-medium text-ink-800 mb-1.5">Upstream TLS minimum version</label>
         <select name="upstream_tls_min_version" class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition">
@@ -3674,6 +3807,7 @@ document.addEventListener('DOMContentLoaded', function() {
   <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Strip this static suffix from the request path before proxying (e.g. <code>.html</code> enables extensionless URLs).</p>
 </div>
 
+{{if not $.DefaultsMode}}
   <div>
     <label class="block text-xs font-medium text-ink-700 mb-1">Upstream Host Header</label>
     <input type="text" name="upstream_host_override" value="{{.Host.UpstreamHostOverride}}"
@@ -3682,10 +3816,12 @@ document.addEventListener('DOMContentLoaded', function() {
     <p class="text-xs text-ink-500 mt-1">Override the Host header sent to the upstream (leave blank to forward the original)</p>
   </div>
 
+{{end}}
     </div>
   </details>
   {{/* v2.11.7: end of Upstream TLS & advanced settings collapse. */}}
 
+{{if not $.DefaultsMode}}
   <details id="ph-upstreams" class="pt-4 border-t border-ink-100"{{if .Host.ExtraUpstreamList}} open{{end}}>
     <summary class="cursor-pointer select-none text-xs uppercase tracking-wider text-ink-500 hover:text-ink-700 font-medium transition">
       Extra Upstreams <span class="font-normal normal-case">(load balancing)</span>
@@ -3742,6 +3878,7 @@ document.addEventListener('DOMContentLoaded', function() {
     </div>
   </div>
 
+{{end}}
   {{/* Error Redirect URL */}}
   <div class="pt-4 border-t border-ink-100">
     <label class="block text-xs font-medium text-ink-700 mb-1">Error Redirect URL</label>
@@ -3841,10 +3978,11 @@ document.addEventListener('DOMContentLoaded', function() {
        why a header isn't being added or why path matching isn't firing. */}}
   <details id="ph-tags" class="pt-4 border-t border-ink-100">
     <summary class="cursor-pointer select-none text-xs uppercase tracking-wider text-ink-500 hover:text-ink-700 font-medium transition">
-      Path matching, query string, tags &amp; notes <span class="font-normal normal-case">(optional)</span>
+      {{if $.DefaultsMode}}Query string{{else}}Path matching, query string, tags &amp; notes{{end}} <span class="font-normal normal-case">(optional)</span>
     </summary>
     <div class="mt-3 space-y-4">
 
+{{if not $.DefaultsMode}}
   <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
     <div>
       <label class="block text-xs font-medium text-ink-700 mb-1">Path prefix <span class="text-ink-400 font-normal">(optional — leave blank to match all paths)</span></label>
@@ -3863,6 +4001,7 @@ document.addEventListener('DOMContentLoaded', function() {
     </div>
   </div>
 
+{{end}}
       <div>
         <label class="flex items-center gap-2.5 cursor-pointer select-none">
           <input type="checkbox" name="strip_query_string" {{if .Host.StripQueryString}}checked{{end}} class="h-4 w-4 rounded border-ink-300 text-brand-600 focus:ring-brand-500" />
@@ -3885,6 +4024,7 @@ document.addEventListener('DOMContentLoaded', function() {
   <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Comma-separated <code>key=value</code> pairs appended to the upstream query string. Useful for adding API version markers or tracking params.</p>
 </div>
 
+{{if not $.DefaultsMode}}
   <div>
     <label class="block text-sm font-medium text-ink-800 mb-1.5">Tags <span class="text-ink-400 font-normal">(optional, comma-separated)</span></label>
     <input type="text" name="tags" value="{{.Host.Tags}}"
@@ -3956,6 +4096,7 @@ document.addEventListener('DOMContentLoaded', function() {
     <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Lower values appear first in the list (0 = default).</p>
   </div>
 
+{{end}}
     </div>
   </details>
   {{/* v2.11.7: end of Path matching, query string, tags & notes collapse.
@@ -3964,6 +4105,7 @@ document.addEventListener('DOMContentLoaded', function() {
   {{/* v2.11.7: Upstream TLS / advanced upstream settings — collapsed by
        default. Most users never touch SNI, min TLS version, forward proxy
        URL, path prefix munging, or Host header overrides. */}}
+{{if not $.DefaultsMode}}
   <details id="ph-advanced" class="pt-4 border-t border-ink-100"{{if .Host.AdvancedConfig}} open{{end}}>
     <summary class="cursor-pointer select-none text-xs uppercase tracking-wider text-ink-500 hover:text-ink-700 font-medium transition">
       Advanced config <span class="font-normal normal-case">(optional Caddyfile directives)</span>
@@ -3991,6 +4133,7 @@ document.addEventListener('DOMContentLoaded', function() {
     </div>
   </details>
 
+{{end}}
   {{/* Live Caddyfile excerpt + exact route JSON for the unsaved form state. */}}
   <details class="pt-4 border-t border-ink-100" id="ph-preview">
     <summary class="cursor-pointer select-none text-xs uppercase tracking-wider text-ink-500 hover:text-ink-700 font-medium transition">
@@ -4009,7 +4152,7 @@ document.addEventListener('DOMContentLoaded', function() {
   </details>
 
   <div id="ph-form-actions" class="flex items-center gap-3 pt-4 border-t border-ink-100">
-    <button class="inline-flex items-center bg-brand-600 hover:bg-brand-700 text-white font-medium text-sm px-5 py-2 rounded-lg shadow-sm transition">{{if .Host.ID}}Save changes{{else}}Create proxy host{{end}}</button>
+    <button class="inline-flex items-center bg-brand-600 hover:bg-brand-700 text-white font-medium text-sm px-5 py-2 rounded-lg shadow-sm transition">{{if .DefaultsMode}}{{t $ "proxy_defaults.save"}}{{else if .Host.ID}}Save changes{{else}}Create proxy host{{end}}</button>
     <a href="/proxy-hosts" class="text-sm text-ink-500 hover:text-ink-900 transition">Cancel</a>
   </div>
 </form>
@@ -4144,7 +4287,7 @@ document.addEventListener('DOMContentLoaded', function() {
   <a href="/proxy-hosts" class="text-xs text-ink-500 hover:text-ink-800 dark:hover:text-slate-200 px-2 py-1 transition">Cancel</a>
   <button form="proxy-host-form" class="inline-flex items-center gap-1 bg-brand-600 hover:bg-brand-700 text-white text-xs font-medium px-3 py-1.5 rounded-full shadow-sm transition">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-3.5 h-3.5"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
-    {{if .Host.ID}}Save{{else}}Create{{end}}
+    {{if .DefaultsMode}}{{t $ "proxy_defaults.save"}}{{else if .Host.ID}}Save{{else}}Create{{end}}
   </button>
 </div>
 <script>
@@ -4361,7 +4504,7 @@ document.addEventListener('DOMContentLoaded', function() {
 
     function renderZones(providerID, zones, selectedID) {
       if (!zones || zones.length === 0) {
-        zoneSel.innerHTML = '<option value="">No zones available</option>';
+        zoneSel.replaceChildren(new Option('No zones available', ''));
         syncZoneName();
         updateMismatchWarn();
         return;
@@ -4376,14 +4519,16 @@ document.addEventListener('DOMContentLoaded', function() {
       // toward an error message; snap to the right zone instead.
       var best = bestZoneMatch(firstDomain(), zones);
       var effectiveSelected = best ? best.id : selectedID;
-      var html = zones.map(function(z) {
-        var sel = (z.id === effectiveSelected) ? ' selected' : '';
+      // Review round 3: options are built with new Option() — zone names
+      // and IDs come from the DNS provider and are never parsed as markup.
+      var opts = zones.map(function(z) {
         var label = z.name;
-        // For CF/Hetzner the opaque ID is useful debug info.
         if (z.id && z.id !== z.name) label += ' (' + z.id + ')';
-        return '<option value="' + z.id + '" data-name="' + z.name + '"' + sel + '>' + label + '</option>';
-      }).join('');
-      zoneSel.innerHTML = html;
+        var o = new Option(label, z.id, false, z.id === effectiveSelected);
+        o.setAttribute('data-name', z.name);
+        return o;
+      });
+      zoneSel.replaceChildren.apply(zoneSel, opts);
       syncZoneName();
       updateMismatchWarn();
     }
@@ -4419,6 +4564,8 @@ document.addEventListener('DOMContentLoaded', function() {
     function applyProvider(v) {
       syncProviderHidden();
       if (zoneWrap) zoneWrap.classList.toggle('hidden', !v);
+      var typeWrap = document.getElementById('dns-record-type-wrap'); // issue #179
+      if (typeWrap) typeWrap.classList.toggle('hidden', !v);
       if (zoneHint) {
         var h = hints[v];
         if (h) { zoneHint.textContent = h; zoneHint.classList.remove('hidden'); }
@@ -4444,6 +4591,14 @@ document.addEventListener('DOMContentLoaded', function() {
     var warnMsg    = document.getElementById('dns-record-warn-msg');
     var warnDetail = document.getElementById('dns-record-warn-detail');
     var createRecord = document.getElementById('dns-create-record');
+    // Issue #179: a CNAME can't share its name with ANY record, so the
+    // check asks for every type when the host will get a CNAME.
+    var recordTypeSel = document.getElementById('dns-record-type');
+    var fixedRecordType = {{.DNSHostRecordType}} || 'A';
+    function effectiveRecordType() {
+      if (!recordTypeSel) return fixedRecordType;
+      return recordTypeSel.value || recordTypeSel.getAttribute('data-default-type') || 'A';
+    }
 
     // v2.12.1: every comma-separated entry, not just the first. Backend
     // creates an A record per entry since v2.5.9; the form pre-flight
@@ -4469,6 +4624,29 @@ document.addEventListener('DOMContentLoaded', function() {
       warnBox.className = 'hidden mt-3 rounded-lg border px-3 py-2 text-xs';
     }
 
+    // Issue #179 review: builds the per-hostname rows with the DOM API only
+    // (textContent), so neither a record's content nor a typed name can
+    // become markup. Shared with raw_route_form (same function there).
+    function renderDNSCheckRows(box, rows) {
+      while (box.firstChild) box.removeChild(box.firstChild);
+      rows.forEach(function(r) {
+        var line = document.createElement('div');
+        var name = document.createElement('strong');
+        name.textContent = r.fqdn;
+        if (r.exists) {
+          var content = (r.records || []).map(function(rec) { return rec.type + (rec.content ? '→' + rec.content : ''); }).join(', ');
+          line.appendChild(document.createTextNode('⚠ '));
+          line.appendChild(name);
+          line.appendChild(document.createTextNode(' — already exists (' + content + '), CaddyUI will skip'));
+        } else {
+          line.appendChild(document.createTextNode('✓ '));
+          line.appendChild(name);
+          line.appendChild(document.createTextNode(' — will be created'));
+        }
+        box.appendChild(line);
+      });
+    }
+
     // v2.12.1: per-hostname status — see raw_route_form for the matching version.
     function renderMultiStatus(rows) {
       if (!warnBox) return;
@@ -4477,14 +4655,10 @@ document.addEventListener('DOMContentLoaded', function() {
       if (allMissing) { hideWarn(); return; }
       warnBox.className = 'mt-3 rounded-lg border px-3 py-2 text-xs ' +
         (anyExisting ? 'bg-amber-50 border-amber-200 text-amber-800 dark:bg-amber-900/30 dark:border-amber-800 dark:text-amber-200' : 'bg-emerald-50 border-emerald-200 text-emerald-800');
-      warnMsg.textContent = 'Per-hostname A-record check on save:';
-      warnDetail.innerHTML = rows.map(function(r) {
-        if (r.exists) {
-          var content = (r.records || []).map(function(rec) { return rec.type + '→' + (rec.content || ''); }).join(', ');
-          return '<div>⚠ <strong>' + r.fqdn + '</strong> — already exists (' + content + '), CaddyUI will skip</div>';
-        }
-        return '<div>✓ <strong>' + r.fqdn + '</strong> — will be created</div>';
-      }).join('');
+      warnMsg.textContent = 'Per-hostname ' + effectiveRecordType() + '-record check on save:';
+      // Issue #179 review: DNS data and typed names are text, never markup —
+      // a TXT record's content is free text anyone with DNS-edit can plant.
+      renderDNSCheckRows(warnDetail, rows);
     }
 
     var lastCheck = { key: '', rows: null };
@@ -4495,6 +4669,7 @@ document.addEventListener('DOMContentLoaded', function() {
              (selectedProfileID() || '') + '|' +
              (zoneSel.value || '') + '|' +
              (createRecord && createRecord.checked ? 'create' : 'skip') + '|' +
+             effectiveRecordType() + '|' +
              allDomains().join(',');
     }
 
@@ -4519,6 +4694,7 @@ document.addEventListener('DOMContentLoaded', function() {
                '&profile=' + encodeURIComponent(profile) +
                '&zone=' + encodeURIComponent(zoneID) +
                '&zone_name=' + encodeURIComponent(zoneName) +
+               '&type=' + encodeURIComponent(effectiveRecordType()) +
                '&fqdn=' + encodeURIComponent(fqdn);
       };
       Promise.all(fqdns.map(function(fqdn) {
@@ -4582,6 +4758,8 @@ document.addEventListener('DOMContentLoaded', function() {
       scheduleCheck();
     });
     if (createRecord) createRecord.addEventListener('change', scheduleCheck);
+    // Issue #179 review: A and CNAME count different records as conflicts.
+    if (recordTypeSel) recordTypeSel.addEventListener('change', scheduleCheck);
 
     syncProviderHidden();
     applyProvider(selectedProviderID());

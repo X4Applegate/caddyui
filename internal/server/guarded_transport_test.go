@@ -125,6 +125,13 @@ func newGuardedFixture(t *testing.T, modulePresent bool) *guardedFixture {
 		}
 	}))
 	t.Cleanup(fake.Close)
+	// The probe cache is process-wide and keyed by endpoint. Another test's
+	// fake Caddy that had this ephemeral port earlier may have left an entry,
+	// and a stale hit makes the probe count read 0. Start this fixture clean.
+	guardedProbeMu.Lock()
+	delete(guardedProbeCache, fake.URL)
+	delete(guardedProbeOdd, fake.URL)
+	guardedProbeMu.Unlock()
 	t.Cleanup(func() {
 		guardedProbeMu.Lock()
 		delete(guardedProbeCache, fake.URL)
@@ -649,5 +656,14 @@ func TestFailedSyncKeepsSyncWarning(t *testing.T) {
 	}
 	if f.s.syncWarningFor(f.sid) == nil {
 		t.Error("a failed sync cleared the warning, although the route is still not deployed")
+	}
+}
+
+func TestTenantMaxInflightEnv(t *testing.T) {
+	for v, want := range map[string]int{"": DefaultTenantMaxInflight, "0": 0, "64": 64, "-3": DefaultTenantMaxInflight, "x": DefaultTenantMaxInflight} {
+		t.Setenv("CADDYUI_TENANT_MAX_INFLIGHT", v)
+		if got := tenantMaxInflight(); got != want {
+			t.Errorf("%q: got %d want %d", v, got, want)
+		}
 	}
 }

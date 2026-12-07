@@ -553,6 +553,8 @@
       <p class="text-xs text-ink-500">{{t $ "page.settings.every_caddy_server_can_have_its_own_wan_ip_when_a"}}</p>
     </div>
     {{if .Servers}}
+    <p class="text-xs text-ink-500">{{t $ "settings.dns.record_defaults_help"}}</p>
+    {{if .DNSRepointStarted}}<p id="dns-repoint-started" class="text-xs text-brand-700">{{t $ "settings.dns.repoint_started"}}</p>{{end}}
     <div class="space-y-2">
       {{range .Servers}}
       <div class="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
@@ -564,6 +566,43 @@
           <input name="server_ip_{{.ID}}" value="{{.PublicIP}}" type="text" placeholder="1.2.3.4 — WAN IP of {{.Name}}"
             class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition" />
         </div>
+      </div>
+      {{/* Issue #179: the record proxy hosts on this server get by default. */}}
+      <div id="server-dns-defaults-{{.ID}}" class="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end pb-3 border-b border-ink-100">
+        <input type="hidden" name="server_dns_defaults_{{.ID}}" value="1" />
+        <div class="sm:col-start-5 sm:col-span-3">
+          <label for="server-dns-record-type-{{.ID}}" class="block text-xs font-medium text-ink-700 mb-1">{{t $ "settings.dns.record_type"}}</label>
+          <select id="server-dns-record-type-{{.ID}}" name="server_dns_record_type_{{.ID}}"
+            class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition">
+            <option value="A" {{if ne .DNSRecordType "CNAME"}}selected{{end}}>{{t $ "settings.dns.record_type_a"}}</option>
+            <option value="CNAME" {{if eq .DNSRecordType "CNAME"}}selected{{end}}>{{t $ "settings.dns.record_type_cname"}}</option>
+          </select>
+        </div>
+        <div class="sm:col-span-5">
+          <label for="server-dns-cname-target-{{.ID}}" class="block text-xs font-medium text-ink-700 mb-1">{{t $ "settings.dns.cname_target"}}</label>
+          <input id="server-dns-cname-target-{{.ID}}" name="server_dns_cname_target_{{.ID}}" value="{{.DNSCNAMETarget}}" type="text" autocomplete="off" spellcheck="false" placeholder="home.example.com"
+            class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition" />
+        </div>
+        <label class="sm:col-start-5 sm:col-span-8 flex items-start gap-2 text-xs text-ink-700 cursor-pointer">
+          <input type="checkbox" name="server_dns_tenant_record_type_{{.ID}}" {{if .DNSTenantRecordType}}checked{{end}} class="mt-0.5 rounded border-ink-300 text-brand-600 focus:ring-brand-500" />
+          <span>{{t $ "settings.dns.tenant_record_type"}}</span>
+        </label>
+        {{/* Issue #179 review: hosts whose records were not re-pointed or are incomplete. */}}
+        {{$sid := .ID}}
+        {{with index $.DNSRecordProblems .ID}}
+        <div id="server-dns-problems-{{$sid}}" class="sm:col-start-5 sm:col-span-8 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+          <div class="font-medium mb-1">{{t $ "settings.dns.problems_heading"}}</div>
+          <ul class="space-y-1">
+            {{range .}}<li><a href="{{.EditURL}}" class="font-mono text-amber-900 hover:underline">{{.Domains}}</a> — {{.Problem}}</li>{{end}}
+          </ul>
+        </div>
+        {{end}}
+        {{if index $.DNSRecordProblems .ID}}
+        <div class="sm:col-start-5 sm:col-span-8">
+          <button type="submit" formaction="/settings/dns/repoint" name="repoint_server_id" value="{{.ID}}"
+            class="inline-flex items-center text-xs font-medium border border-amber-300 text-amber-800 bg-white hover:bg-amber-50 px-3 py-1.5 rounded-lg transition">{{t $ "settings.dns.retry_repoint"}}</button>
+        </div>
+        {{end}}
       </div>
       {{end}}
     </div>
@@ -898,6 +937,19 @@
         placeholder="103.21.244.0/22&#10;103.22.200.0/22&#10;10.0.0.0/8"
         class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition">{{.TrustedProxies}}</textarea>
     </div>
+    {{/* T-1119: X-Real-IP is ignored unless the admin opts in. */}}
+    <div class="py-4 border-b border-ink-100">
+      <div class="flex items-start justify-between gap-4">
+        <div>
+          <label class="block text-sm font-medium text-ink-900 mb-0.5">{{t $ "settings.security.trust_x_real_ip.label"}}</label>
+          <p class="text-xs text-ink-500">{{t $ "settings.security.trust_x_real_ip.help"}}</p>
+        </div>
+        <label class="relative inline-flex items-center cursor-pointer shrink-0 mt-0.5">
+          <input type="checkbox" name="trust_x_real_ip" value="1" {{if eq .TrustXRealIP "1"}}checked{{end}} class="sr-only peer">
+          <div class="w-10 h-5 bg-ink-200 rounded-full peer peer-checked:bg-brand-600 peer-focus:ring-2 peer-focus:ring-brand-500/30 transition-all after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-5"></div>
+        </label>
+      </div>
+    </div>
     <div class="py-4 border-b border-ink-100">
       <label class="block text-sm font-medium text-ink-900 mb-1.5">{{t $ "settings.security.client_headers.label"}}</label>
       <p class="text-xs text-ink-500 mb-2">{{t $ "settings.security.client_headers.help"}}</p>
@@ -1023,6 +1075,60 @@
           class="mt-0.5 w-4 h-4 rounded border-ink-300 text-brand-600 focus:ring-brand-500">
         <span class="text-sm text-ink-700">{{t $ "settings.security.oidc.auto_create"}}<span class="block text-xs text-ink-500">{{t $ "settings.security.oidc.auto_create_help"}}</span></span>
       </label>
+
+      {{/* Issue #158: which signal establishes that the email in the ID token
+           belongs to the person signing in. Strict by default; every other
+           choice is explicit, explained here, and recorded in the Activity
+           Log. Whatever the policy, the first successful sign-in links the
+           account to the provider's subject, and a different subject
+           presenting a linked account's email is refused. */}}
+      <fieldset class="mt-4 pt-4 border-t border-ink-100 space-y-3" data-oidc-verification-policy>
+        <legend class="text-xs font-medium text-ink-700">{{t $ "settings.security.oidc.policy.label"}}</legend>
+        <p class="text-xs text-ink-500">{{t $ "settings.security.oidc.policy.help"}}</p>
+
+        <label class="flex items-start gap-2 cursor-pointer">
+          <input type="radio" name="oidc_verification_policy" value="strict" {{if or (eq .OIDCVerificationPolicy "strict") (eq .OIDCVerificationPolicy "")}}checked{{end}}
+            class="mt-0.5 w-4 h-4 border-ink-300 text-brand-600 focus:ring-brand-500">
+          <span class="text-sm text-ink-700">{{t $ "settings.security.oidc.policy.strict"}}
+            <span class="block text-xs text-ink-500">{{t $ "settings.security.oidc.policy.strict_help"}}</span></span>
+        </label>
+
+        <label class="flex items-start gap-2 cursor-pointer">
+          <input type="radio" name="oidc_verification_policy" value="claim" {{if eq .OIDCVerificationPolicy "claim"}}checked{{end}}
+            class="mt-0.5 w-4 h-4 border-ink-300 text-brand-600 focus:ring-brand-500">
+          <span class="text-sm text-ink-700">{{t $ "settings.security.oidc.policy.claim"}}
+            <span class="block text-xs text-ink-500">{{t $ "settings.security.oidc.policy.claim_help"}}</span></span>
+        </label>
+        <div class="ml-6 grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
+          <div>
+            <label class="block text-xs font-medium text-ink-700 mb-1">{{t $ "settings.security.oidc.policy.claim_name"}}</label>
+            <input name="oidc_verification_claim" value="{{.OIDCVerificationClaim}}" type="text" autocomplete="off" maxlength="128" placeholder="email_verified"
+              class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition">
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-ink-700 mb-1">{{t $ "settings.security.oidc.policy.claim_value"}}</label>
+            <input name="oidc_verification_value" value="{{.OIDCVerificationValue}}" type="text" autocomplete="off" maxlength="256" placeholder="true"
+              class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition">
+          </div>
+          <p class="sm:col-span-2 text-xs text-ink-500">{{t $ "settings.security.oidc.policy.claim_matching"}}</p>
+          <p class="sm:col-span-2 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">{{t $ "settings.security.oidc.policy.claim_warning"}}</p>
+        </div>
+
+        <label class="flex items-start gap-2 cursor-pointer">
+          <input type="radio" name="oidc_verification_policy" value="existing" {{if eq .OIDCVerificationPolicy "existing"}}checked{{end}}
+            class="mt-0.5 w-4 h-4 border-ink-300 text-brand-600 focus:ring-brand-500">
+          <span class="text-sm text-ink-700">{{t $ "settings.security.oidc.policy.existing"}}
+            <span class="block text-xs text-ink-500">{{t $ "settings.security.oidc.policy.existing_help"}}</span></span>
+        </label>
+        <div class="ml-6 text-xs text-red-800 bg-red-50 border border-red-200 rounded-lg px-3 py-2 space-y-1" data-oidc-existing-warning>
+          <p><strong>{{t $ "settings.security.oidc.policy.existing_warning_title"}}</strong> {{t $ "settings.security.oidc.policy.existing_warning"}}</p>
+          <p>{{t $ "settings.security.oidc.policy.entra"}}</p>
+          <p>{{t $ "settings.security.oidc.policy.existing_totp"}}</p>
+          <p>{{t $ "settings.security.oidc.policy.existing_revert"}}</p>
+        </div>
+
+        <p class="text-xs text-ink-500">{{t $ "settings.security.oidc.policy.linking"}}</p>
+      </fieldset>
 
       {{/* v2.67.0: restrict which identities the provider may assert. The
            distinction that matters: with a private IdP, "anyone my provider
@@ -1311,6 +1417,39 @@
         <textarea name="crowdsec_excluded_paths" rows="3" placeholder="/health*&#10;/webhooks/crowdsec*" class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white">{{.CrowdSecExcludedPaths}}</textarea>
         <p class="text-xs text-ink-400 mt-1">{{t $ "page.settings.caddy_path_patterns_one_per_line_matching_reques"}}</p>
       </div>
+    </div>
+
+    {{/* Issue #183: the CrowdSec AppSec component. Routes opt in one by one
+         ("Enable AppSec inspection" on the route forms); an empty URL is
+         AppSec off. */}}
+    <div id="settings-crowdsec-appsec" class="pt-4 border-t border-ink-100 space-y-4">
+      <div>
+        <div class="text-sm font-semibold text-ink-900 mb-0.5">{{t $ "page.settings.appsec_heading"}}</div>
+        <p class="text-xs text-ink-500">{{t $ "page.settings.appsec_intro"}}</p>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div>
+          <label for="crowdsec_appsec_url" class="block text-sm font-medium text-ink-800 mb-1.5">{{t $ "page.settings.appsec_url"}}</label>
+          <input id="crowdsec_appsec_url" type="url" name="crowdsec_appsec_url" value="{{.CrowdSecAppSecURL}}" placeholder="http://crowdsec:7422/" class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white">
+          <p class="text-xs text-ink-400 mt-1">{{t $ "page.settings.appsec_url_hint"}}</p>
+        </div>
+        <div>
+          <label for="crowdsec_appsec_max_body_kb" class="block text-sm font-medium text-ink-800 mb-1.5">{{t $ "page.settings.appsec_max_body"}}</label>
+          <input id="crowdsec_appsec_max_body_kb" type="number" min="1" max="102400" name="crowdsec_appsec_max_body_kb" value="{{.CrowdSecAppSecMaxBodyKB}}" class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white">
+          <p class="text-xs text-ink-400 mt-1">{{t $ "page.settings.appsec_max_body_hint"}}</p>
+        </div>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div>
+          <label for="crowdsec_appsec_timeout" class="block text-sm font-medium text-ink-800 mb-1.5">{{t $ "page.settings.appsec_timeout"}}</label>
+          <input id="crowdsec_appsec_timeout" type="text" name="crowdsec_appsec_timeout" value="{{.CrowdSecAppSecTimeout}}" placeholder="2s" class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white">
+          <p class="text-xs text-ink-400 mt-1">{{t $ "page.settings.appsec_timeout_hint"}}</p>
+        </div>
+        <div class="pt-1">
+          <label class="flex items-start gap-2 text-sm text-ink-700 cursor-pointer"><input type="hidden" name="crowdsec_appsec_fail_open" value="0"><input type="checkbox" name="crowdsec_appsec_fail_open" value="1" {{if .CrowdSecAppSecFailOpen}}checked{{end}} class="mt-0.5 accent-amber-600"><span>{{t $ "page.settings.appsec_fail_open"}} <span class="block text-xs text-ink-400">{{t $ "page.settings.appsec_fail_open_hint"}}</span></span></label>
+        </div>
+      </div>
+      <p class="text-xs text-ink-400">{{t $ "page.settings.appsec_exceptions_hint"}}</p>
     </div>
 
     <div class="pt-3 border-t border-ink-100">

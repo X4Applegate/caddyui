@@ -3,9 +3,13 @@
 package server
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -60,6 +64,19 @@ func (s *Server) apiV1ListServers(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+// proxyHostSaveStatus is the HTTP status for a failed UpdateProxyHost: 409
+// when another edit landed first (T-1168), 500 otherwise.
+func proxyHostSaveStatus(err error) int {
+	if errors.Is(err, models.ErrProxyHostChanged) {
+		return http.StatusConflict
+	}
+	return http.StatusInternalServerError
+}
+
+// apiProxyHostMaxBody caps a proxy host create or update request's body
+// (1 MiB; update since T-1168).
+const apiProxyHostMaxBody = 1 << 20
+
 // apiProxyHostInput is the JSON request body for create / update.
 type apiProxyHostInput struct {
 	Domains                string `json:"domains"`
@@ -109,6 +126,18 @@ type apiProxyHostInput struct {
 	UpstreamRetries        int    `json:"upstream_retries"`
 	ForceHTTP1             bool   `json:"force_http1"`
 	ProxyProtocol          string `json:"proxy_protocol"`
+	// ApplyDefaults (issue #209, create only): false creates the host from
+	// the request alone; absent or true fills every field the request does
+	// not send with the proxy host defaults.
+	ApplyDefaults *bool `json:"apply_defaults,omitempty"`
+	// MiddlewareProfileID (T-1162, create only) attaches a middleware
+	// profile; 0 is none. Absent, the default middleware profile is used
+	// unless apply_defaults is false.
+	MiddlewareProfileID *int64 `json:"middleware_profile_id,omitempty"`
+	// RowVersion (T-1168, update only, optional): the row_version the client
+	// read. When sent and the host has been edited since, the update is
+	// refused with 409 instead of overwriting that edit.
+	RowVersion *int64 `json:"row_version,omitempty"`
 }
 
 // proxyHostToAPIMap converts a ProxyHost to a JSON-serialisable map.
@@ -163,6 +192,10 @@ func proxyHostToAPIMap(p *models.ProxyHost) map[string]any {
 		"owner_email":               p.OwnerEmail,
 		"created_at":                p.CreatedAt,
 		"updated_at":                p.UpdatedAt,
+		// Issue #183: read-only here; set in the form.
+		"crowdsec_skip":  p.CrowdSecSkip,
+		"appsec_enabled": p.AppSecEnabled,
+		"row_version":    p.RowVersion, // T-1168
 	}
 }
 
@@ -239,8 +272,20 @@ func (s *Server) apiV1CreateProxyHost(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
+	// Issue #209: the body is kept to tell which fields the request sent
+	// (the proxy host defaults fill the others). A proxy host is a few KB
+	// of JSON; more than apiProxyHostMaxBody is refused, not buffered.
+	body, err := io.ReadAll(io.LimitReader(r.Body, apiProxyHostMaxBody+1))
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return
+	}
+	if len(body) > apiProxyHostMaxBody {
+		writeJSONError(w, http.StatusRequestEntityTooLarge, "request body too large")
+		return
+	}
 	var inp apiProxyHostInput
-	if err := json.NewDecoder(r.Body).Decode(&inp); err != nil {
+	if err := json.NewDecoder(bytes.NewReader(body)).Decode(&inp); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
 		return
 	}
@@ -301,14 +346,58 @@ func (s *Server) apiV1CreateProxyHost(w http.ResponseWriter, r *http.Request) {
 		BasicAuthRealm: "Restricted", CustomReqHeaders: "{}", CustomRespHeaders: "{}",
 		URLRewrites: "[]",
 	}
+	// Issue #209: the fields the proxy host defaults filled. A validation
+	// error below names them (apiDefaultsHint), as the caller did not send
+	// those values.
+	var defaulted []string
+	if inp.ApplyDefaults == nil || *inp.ApplyDefaults {
+		defaulted = s.applyProxyDefaultsForAPI(ph, cu, body)
+		// A default can supply the client certificate mode or its CA files,
+		// so the pair is checked again; without defaults the request's own
+		// pair was checked above.
+		if err := validateClientAuthInput(ph.ClientAuthMode, ph.ClientAuthCAFiles); err != nil {
+			writeJSONError(w, http.StatusBadRequest, apiDefaultsHint(err.Error(), defaulted))
+			return
+		}
+	}
+	// T-1162: the middleware profile. One the request names must exist;
+	// with none named, the default profile (if it still exists) is used,
+	// the same as the create form preselects it. Profiles are global and any
+	// account may attach any of them (see proxyDefaults.ProfileID), so the
+	// only checks are those of the form: it exists, and a WAF needs Coraza.
+	var profileID int64
+	if inp.MiddlewareProfileID != nil {
+		profileID = *inp.MiddlewareProfileID
+		if profileID < 0 {
+			writeJSONError(w, http.StatusBadRequest, "middleware_profile_id must be 0 (none) or a profile ID")
+			return
+		}
+		if profileID > 0 {
+			if prof, _ := models.GetMiddlewareProfile(s.DB, profileID); prof == nil {
+				writeJSONError(w, http.StatusBadRequest, "middleware_profile_id: no such middleware profile")
+				return
+			}
+		}
+	} else if inp.ApplyDefaults == nil || *inp.ApplyDefaults {
+		if d := loadProxyDefaults(s.DB); d.ProfileID != 0 {
+			profileID = d.ProfileID
+			defaulted = append(defaulted, "middleware_profile_id")
+		}
+	}
+	if profileID > 0 && s.profileWAFOn(profileID) {
+		if msg := s.wafPreflight([]int64{s.currentServerID(r)}); msg != "" {
+			writeJSONError(w, http.StatusBadRequest, apiDefaultsHint(msg, defaulted))
+			return
+		}
+	}
 	// SSRF guard (GHSA-r4wm-rgc5-q834): non-admins may not point an upstream at
 	// loopback/link-local/internal management addresses (e.g. the Caddy admin API).
 	if msg := s.pathMatcherError(r, ph); msg != "" { // T-1010
-		writeJSONError(w, http.StatusBadRequest, msg)
+		writeJSONError(w, http.StatusBadRequest, apiDefaultsHint(msg, defaulted))
 		return
 	}
 	if msg := s.validateProxyUpstreamsForUser(cu, ph); msg != "" {
-		writeJSONError(w, http.StatusForbidden, msg)
+		writeJSONError(w, http.StatusForbidden, apiDefaultsHint(msg, defaulted))
 		return
 	}
 	serverID := s.currentServerID(r)
@@ -331,6 +420,14 @@ func (s *Server) apiV1CreateProxyHost(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusConflict, msg)
 		return
 	}
+	// T-1103: as the form does (and the raw-route API since T-1079), a
+	// non-admin's host is tried on Caddy before it is stored.
+	resync, msg := s.apiProxyHostPreviewProfile(r, cu, serverID, ph, profileID) // T-1181: with its profile
+	if msg != "" {
+		writeJSONError(w, http.StatusBadRequest, apiDefaultsHint(msg, defaulted))
+		return
+	}
+	defer resync.unlessSynced()
 	newID, err := models.CreateProxyHost(s.DB, serverID, ownerID, ph)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
@@ -338,13 +435,33 @@ func (s *Server) apiV1CreateProxyHost(w http.ResponseWriter, r *http.Request) {
 	}
 	ph.ID = newID
 	ph.ServerID = serverID
+	profileAttached := false
+	if profileID > 0 {
+		if err := models.SetProxyHostProfile(s.DB, newID, profileID); err != nil {
+			// The host exists; report it without the profile rather than claim one.
+			log.Printf("api create proxy host %d: middleware profile: %v", newID, err)
+			defaulted = removeString(defaulted, "middleware_profile_id")
+		} else {
+			profileAttached = true
+		}
+	}
 	_ = models.LogActivity(s.DB, serverID, cu.Email, "proxy_create", fmt.Sprintf("proxy:%d", newID), ph.Domains, true)
+	resync.synced()
 	s.trySyncCaddy(serverID, false)
 	created, _ := models.GetProxyHost(s.DB, newID)
 	if created == nil {
 		created = ph
 	}
-	writeJSON(w, http.StatusCreated, proxyHostToAPIMap(created))
+	out := proxyHostToAPIMap(created)
+	if profileAttached {
+		out["middleware_profile_id"] = profileID
+	}
+	if len(defaulted) > 0 {
+		// Issue #209: which fields came from the proxy host defaults, by
+		// the API's JSON keys (apiProxyFieldKey). Absent when none did.
+		out["defaults_applied"] = defaulted
+	}
+	writeJSON(w, http.StatusCreated, out)
 }
 
 // PUT /api/v1/proxy-hosts/{id}
@@ -364,11 +481,22 @@ func (s *Server) apiV1UpdateProxyHost(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusForbidden, "forbidden")
 		return
 	}
+	// T-1168: the same 1 MiB cap as create.
 	var inp apiProxyHostInput
-	if err := json.NewDecoder(r.Body).Decode(&inp); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, apiProxyHostMaxBody)).Decode(&inp); err != nil {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			writeJSONError(w, http.StatusRequestEntityTooLarge, "request body too large")
+			return
+		}
 		writeJSONError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
 		return
 	}
+	if inp.RowVersion != nil && *inp.RowVersion != existing.RowVersion {
+		writeJSONError(w, http.StatusConflict, models.ErrProxyHostChanged.Error())
+		return
+	}
+	stored := *existing // issue #183: the row before this update
 	// Merge: any field not supplied keeps the existing value.
 	if inp.Domains != "" {
 		existing.Domains = inp.Domains
@@ -502,17 +630,38 @@ func (s *Server) apiV1UpdateProxyHost(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusConflict, msg)
 		return
 	}
-	if err := models.UpdateProxyHost(s.DB, existing); err != nil {
+	// Issue #183: the API does not set the exclusion; a non-admin's update
+	// that changes the domains removes it (crowdSecSkipOnSave), before the
+	// preview, which is applied.
+	var skipDropped bool
+	existing.CrowdSecSkip, skipDropped = crowdSecSkipOnSave(cu, nil, stored.CrowdSecSkip, proxyCrowdSecScopeChanged(&stored, existing))
+	resync, msg := s.apiProxyHostPreview(r, cu, existing.ServerID, existing) // T-1103
+	if msg != "" {
+		writeJSONError(w, http.StatusBadRequest, msg)
+		return
+	}
+	defer resync.unlessSynced()
+	// Issue #183: cleared before the route changes (clearCrowdSecSkipFirst).
+	if err := clearCrowdSecSkipFirst(s.DB, models.SetProxyHostCrowdSecSkip, existing.ID, stored.CrowdSecSkip, existing.CrowdSecSkip); err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if err := models.UpdateProxyHost(s.DB, existing); err != nil {
+		writeJSONError(w, proxyHostSaveStatus(err), err.Error())
+		return
+	}
 	_ = models.LogActivity(s.DB, existing.ServerID, s.currentUserEmail(r), "proxy_update", fmt.Sprintf("proxy:%d", id), existing.Domains, true)
+	resync.synced()
 	s.trySyncCaddy(existing.ServerID, existing.CertificateID != 0)
 	updated, _ := models.GetProxyHost(s.DB, id)
 	if updated == nil {
 		updated = existing
 	}
-	writeJSON(w, http.StatusOK, proxyHostToAPIMap(updated))
+	out := proxyHostToAPIMap(updated)
+	if skipDropped {
+		out["crowdsec_exclusion_removed"] = true
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // DELETE /api/v1/proxy-hosts/{id}
@@ -533,7 +682,8 @@ func (s *Server) apiV1DeleteProxyHost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if ph.DNSRecordID != "" {
-		s.dnsDeleteRecord(ph.DNSProvider, ph.DNSProfileID, ph.DNSZoneID, ph.DNSZoneName, ph.DNSRecordID)
+		s.dnsDeleteRecordsOfRow(ph.ServerID, s.currentUserEmail(r), fmt.Sprintf("proxy:%d", id), ph.Domains,
+			ph.DNSProvider, ph.DNSProfileID, ph.DNSZoneID, ph.DNSZoneName, ph.DNSRecordID, s.managedDNSContentOf(ph, ph.ServerID))
 	}
 	note := s.noteFleetDeletion(models.FleetResourceProxy, id, ph.Domains)
 	if err := models.DeleteProxyHost(s.DB, id); err != nil {
@@ -563,17 +713,29 @@ func (s *Server) apiV1ToggleProxyHost(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusForbidden, "forbidden")
 		return
 	}
+	resync := &previewResync{done: true}
 	if !ph.Enabled {
 		if msg := s.tenantDomainClaimProblem(s.currentUser(r), ph.ServerID, claimProxy, ph.ID, ph.DomainList()); msg != "" {
 			writeJSONError(w, http.StatusConflict, msg)
 			return
 		}
+		// T-1103: switching a non-admin's host on is tried on Caddy first.
+		// Switching off only removes routes and is not previewed.
+		on := *ph
+		on.Enabled = true
+		var msg string
+		if resync, msg = s.apiProxyHostPreview(r, s.currentUser(r), ph.ServerID, &on); msg != "" {
+			writeJSONError(w, http.StatusBadRequest, msg)
+			return
+		}
 	}
+	defer resync.unlessSynced()
 	ph.Enabled = !ph.Enabled
 	if err := models.UpdateProxyHost(s.DB, ph); err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		writeJSONError(w, proxyHostSaveStatus(err), err.Error())
 		return
 	}
+	resync.synced()
 	s.trySyncCaddy(ph.ServerID, false)
 	writeJSON(w, http.StatusOK, map[string]any{"id": id, "enabled": ph.Enabled})
 }
@@ -598,16 +760,33 @@ func (s *Server) apiV1ToggleMaintenanceProxyHost(w http.ResponseWriter, r *http.
 	var body struct {
 		Maintenance *bool `json:"maintenance"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&body)
+	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&body)
+	want := !ph.MaintenanceMode
 	if body.Maintenance != nil {
-		ph.MaintenanceMode = *body.Maintenance
-	} else {
-		ph.MaintenanceMode = !ph.MaintenanceMode
+		want = *body.Maintenance
 	}
+	// T-1115: a non-admin's change is tried on Caddy first, as an enable is
+	// (T-1103). Both directions change what the host serves: switching off
+	// restores the host's own routes, switching on adds the 503 handler with
+	// its custom headers. A disabled host or an unchanged flag deploys
+	// nothing new and is not previewed.
+	resync := &previewResync{done: true}
+	if ph.Enabled && want != ph.MaintenanceMode {
+		next := *ph
+		next.MaintenanceMode = want
+		var msg string
+		if resync, msg = s.apiProxyHostPreview(r, s.currentUser(r), ph.ServerID, &next); msg != "" {
+			writeJSONError(w, http.StatusBadRequest, msg)
+			return
+		}
+	}
+	defer resync.unlessSynced()
+	ph.MaintenanceMode = want
 	if err := models.UpdateProxyHost(s.DB, ph); err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		writeJSONError(w, proxyHostSaveStatus(err), err.Error())
 		return
 	}
+	resync.synced()
 	s.trySyncCaddy(ph.ServerID, false)
 	writeJSON(w, http.StatusOK, map[string]any{"id": id, "maintenance_mode": ph.MaintenanceMode})
 }
@@ -631,6 +810,9 @@ func redirectionHostToAPIMap(r *models.RedirectionHost) map[string]any {
 		"owner_email":       r.OwnerEmail,
 		"created_at":        r.CreatedAt,
 		"updated_at":        r.UpdatedAt,
+		// Issue #183: read-only here; set in the form.
+		"crowdsec_skip":  r.CrowdSecSkip,
+		"appsec_enabled": r.AppSecEnabled,
 	}
 }
 
@@ -733,12 +915,19 @@ func (s *Server) apiV1CreateRedirectionHost(w http.ResponseWriter, r *http.Reque
 		writeJSONError(w, http.StatusConflict, msg)
 		return
 	}
+	resync, msg := s.apiRedirectPreview(r, cu, serverID, rh) // T-1103
+	if msg != "" {
+		writeJSONError(w, http.StatusBadRequest, msg)
+		return
+	}
+	defer resync.unlessSynced()
 	newID, err := models.CreateRedirectionHost(s.DB, serverID, ownerID, rh)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	_ = models.LogActivity(s.DB, serverID, cu.Email, "redirect_create", fmt.Sprintf("redir:%d", newID), rh.Domains, true)
+	resync.synced()
 	s.trySyncCaddy(serverID, false)
 	created, _ := models.GetRedirectionHost(s.DB, newID)
 	if created == nil {
@@ -780,6 +969,7 @@ func (s *Server) apiV1UpdateRedirectionHost(w http.ResponseWriter, r *http.Reque
 		writeJSONError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
 		return
 	}
+	stored := *existing // issue #183: the row before this update
 	if inp.Domains != "" {
 		existing.Domains = inp.Domains
 	}
@@ -822,17 +1012,36 @@ func (s *Server) apiV1UpdateRedirectionHost(w http.ResponseWriter, r *http.Reque
 		writeJSONError(w, http.StatusConflict, msg)
 		return
 	}
+	// Issue #183: see apiV1UpdateProxyHost.
+	var skipDropped bool
+	existing.CrowdSecSkip, skipDropped = crowdSecSkipOnSave(s.currentUser(r), nil, stored.CrowdSecSkip, redirectCrowdSecScopeChanged(&stored, existing))
+	resync, msg := s.apiRedirectPreview(r, s.currentUser(r), s.currentServerID(r), existing) // T-1103
+	if msg != "" {
+		writeJSONError(w, http.StatusBadRequest, msg)
+		return
+	}
+	defer resync.unlessSynced()
+	// Issue #183: cleared before the route changes (clearCrowdSecSkipFirst).
+	if err := clearCrowdSecSkipFirst(s.DB, models.SetRedirectionHostCrowdSecSkip, existing.ID, stored.CrowdSecSkip, existing.CrowdSecSkip); err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 	if err := models.UpdateRedirectionHost(s.DB, existing); err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	_ = models.LogActivity(s.DB, s.currentServerID(r), s.currentUserEmail(r), "redirect_update", fmt.Sprintf("redir:%d", id), existing.Domains, true)
+	resync.synced()
 	s.trySyncCaddy(s.currentServerID(r), false)
 	updated, _ := models.GetRedirectionHost(s.DB, id)
 	if updated == nil {
 		updated = existing
 	}
-	writeJSON(w, http.StatusOK, redirectionHostToAPIMap(updated))
+	out := redirectionHostToAPIMap(updated)
+	if skipDropped {
+		out["crowdsec_exclusion_removed"] = true
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // DELETE /api/v1/redirection-hosts/{id}
@@ -878,18 +1087,29 @@ func (s *Server) apiV1ToggleRedirectionHost(w http.ResponseWriter, r *http.Reque
 		writeJSONError(w, http.StatusForbidden, "forbidden")
 		return
 	}
+	resync := &previewResync{done: true}
 	if !existing.Enabled {
 		if msg := s.tenantDomainClaimProblem(s.currentUser(r), 0, claimRedirect, existing.ID, existing.DomainList()); msg != "" {
 			writeJSONError(w, http.StatusConflict, msg)
 			return
 		}
+		// T-1103: switching a non-admin's redirect on is tried on Caddy first.
+		on := *existing
+		on.Enabled = true
+		var msg string
+		if resync, msg = s.apiRedirectPreview(r, s.currentUser(r), s.currentServerID(r), &on); msg != "" {
+			writeJSONError(w, http.StatusBadRequest, msg)
+			return
+		}
 	}
+	defer resync.unlessSynced()
 	enabled, err := models.ToggleRedirectionHost(s.DB, id)
 	if err != nil {
 		writeJSONError(w, http.StatusNotFound, "not found or error: "+err.Error())
 		return
 	}
 	rh, _ := models.GetRedirectionHost(s.DB, id)
+	resync.synced()
 	if rh != nil {
 		s.syncCaddy(s.currentServerID(r), false)
 	}
@@ -912,6 +1132,9 @@ func rawRouteToAPIMap(r *models.RawRoute) map[string]any {
 		"owner_email":           r.OwnerEmail,
 		"created_at":            r.CreatedAt,
 		"updated_at":            r.UpdatedAt,
+		// Issue #183: read-only here; set in the form.
+		"crowdsec_skip":  r.CrowdSecSkip,
+		"appsec_enabled": r.AppSecEnabled,
 	}
 }
 
@@ -1082,6 +1305,7 @@ func (s *Server) apiV1UpdateRawRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	storedJSON := existing.JSONData
+	stored := *existing // issue #183: the row before this update
 	if inp.Label != "" {
 		existing.Label = inp.Label
 	}
@@ -1113,12 +1337,20 @@ func (s *Server) apiV1UpdateRawRoute(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, msg)
 		return
 	}
+	// Issue #183: see apiV1UpdateProxyHost.
+	var skipDropped bool
+	existing.CrowdSecSkip, skipDropped = crowdSecSkipOnSave(s.currentUser(r), nil, stored.CrowdSecSkip, rawCrowdSecScopeChanged(&stored, existing))
 	resync, msg := s.apiRawRoutePreview(r, s.currentUser(r), s.currentServerID(r), existing) // T-1079
 	if msg != "" {
 		writeJSONError(w, http.StatusBadRequest, msg)
 		return
 	}
 	defer resync.unlessSynced()
+	// Issue #183: cleared before the route changes (clearCrowdSecSkipFirst).
+	if err := clearCrowdSecSkipFirst(s.DB, models.SetRawRouteCrowdSecSkip, existing.ID, stored.CrowdSecSkip, existing.CrowdSecSkip); err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 	if err := models.UpdateRawRoute(s.DB, existing); err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -1135,7 +1367,11 @@ func (s *Server) apiV1UpdateRawRoute(w http.ResponseWriter, r *http.Request) {
 	if updated == nil {
 		updated = existing
 	}
-	writeJSON(w, http.StatusOK, rawRouteToAPIMap(updated))
+	out := rawRouteToAPIMap(updated)
+	if skipDropped {
+		out["crowdsec_exclusion_removed"] = true
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // DELETE /api/v1/raw-routes/{id}
@@ -1182,12 +1418,29 @@ func (s *Server) apiV1ToggleRawRoute(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusForbidden, "forbidden")
 		return
 	}
+	resync := &previewResync{done: true}
+	if !existing.Enabled {
+		// T-1115: switching a non-admin's Advanced route on is tried on
+		// Caddy first, as the proxy and redirect toggles are (T-1103), so
+		// a route Caddy refuses answers 400 and stays off instead of 200
+		// and then being left out by the changed-rows check (T-1079).
+		// Switching off only removes routes and is not previewed.
+		on := *existing
+		on.Enabled = true
+		var msg string
+		if resync, msg = s.apiRawRoutePreview(r, s.currentUser(r), s.currentServerID(r), &on); msg != "" {
+			writeJSONError(w, http.StatusBadRequest, msg)
+			return
+		}
+	}
+	defer resync.unlessSynced()
 	enabled, err := models.ToggleRawRoute(s.DB, id)
 	if err != nil {
 		writeJSONError(w, http.StatusNotFound, "not found or error: "+err.Error())
 		return
 	}
 	rr, _ := models.GetRawRoute(s.DB, id)
+	resync.synced()
 	if rr != nil {
 		s.syncCaddy(s.currentServerID(r), false)
 	}
@@ -1454,6 +1707,46 @@ func (s *Server) apiRawRoutePreview(r *http.Request, cu *models.User, serverID i
 	return s.resyncAfterPreview(serverID), ""
 }
 
+// apiProxyHostPreview (T-1103) is apiRawRoutePreview for a proxy host: the
+// form's Caddy preview (previewProxyHostValidate), run for a non-admin's
+// REST save or enable. An administrator's API call is not previewed.
+func (s *Server) apiProxyHostPreview(r *http.Request, cu *models.User, serverID int64, ph *models.ProxyHost) (*previewResync, string) {
+	return s.apiProxyHostPreviewProfile(r, cu, serverID, ph, -1)
+}
+
+// apiProxyHostPreviewProfile is apiProxyHostPreview with the host built with
+// middleware profile profileID (0 for none; < 0 keeps the stored one), as
+// the save will attach it (T-1181).
+func (s *Server) apiProxyHostPreviewProfile(r *http.Request, cu *models.User, serverID int64, ph *models.ProxyHost, profileID int64) (*previewResync, string) {
+	if isAdminUser(cu) {
+		return &previewResync{done: true}, ""
+	}
+	row := *ph
+	if !row.OwnerID.Valid && row.ID == 0 && cu != nil {
+		// A new row is built as the sync builds it: as this account's.
+		row.OwnerID = sql.NullInt64{Int64: cu.ID, Valid: true}
+	}
+	if msg := s.messageFor(r, s.previewProxyHostValidateProfile(serverID, &row, profileID)); msg != "" {
+		return nil, msg
+	}
+	return s.resyncAfterPreview(serverID), ""
+}
+
+// apiRedirectPreview (T-1103) is apiProxyHostPreview for a redirection.
+func (s *Server) apiRedirectPreview(r *http.Request, cu *models.User, serverID int64, rh *models.RedirectionHost) (*previewResync, string) {
+	if isAdminUser(cu) {
+		return &previewResync{done: true}, ""
+	}
+	row := *rh
+	if !row.OwnerID.Valid && row.ID == 0 && cu != nil {
+		row.OwnerID = sql.NullInt64{Int64: cu.ID, Valid: true}
+	}
+	if msg := s.messageFor(r, s.previewRedirectValidate(serverID, &row)); msg != "" {
+		return nil, msg
+	}
+	return s.resyncAfterPreview(serverID), ""
+}
+
 // deriveRawRouteJSON replaces rr.JSONData and rr.Listen with what Caddy
 // adapts rr.CaddyfileSrc to. A route without Caddyfile text is left alone.
 // The derived listen set is authoritative: text on the standard ports
@@ -1481,4 +1774,15 @@ func (s *Server) deriveRawRouteJSON(r *http.Request, rr *models.RawRoute) string
 	rr.JSONData = jsonData
 	rr.Listen = listen
 	return ""
+}
+
+// removeString returns list without v.
+func removeString(list []string, v string) []string {
+	var out []string
+	for _, x := range list {
+		if x != v {
+			out = append(out, x)
+		}
+	}
+	return out
 }

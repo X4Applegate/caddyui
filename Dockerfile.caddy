@@ -21,7 +21,7 @@
 #     is NOT what ships: two CVE-less advisories reach <= 1.7.8 (GHSA-rh69,
 #     GHSA-g2x2, both patched 1.8.0) -- see the crowdsec block below, which
 #     measures why neither is linked. What protects the image is that MVS
-#     resolves higher, not this number: caddy-crowdsec-bouncer @v0.15.0 below
+#     resolves higher, not this number: caddy-crowdsec-bouncer @v0.15.1 below
 #     requires crowdsec v1.8.1, so MVS resolves to 1.8.1 and this floor is
 #     currently slack. It stays as the stated minimum, so a future bouncer
 #     wanting an older crowdsec cannot silently drop below it. Check the built
@@ -189,7 +189,7 @@
 #     out-of-range slice index instead of returning a decode error. Vulnerable
 #     <= v1.20.1, patched v1.20.2. The published image shipped v1.20.1.
 #     THIS PIN IS LOAD-BEARING, NOT SLACK. MVS resolves to exactly v1.20.1 on
-#     its own -- caddy 2.11.9, caddy-l4 v0.1.3, caddy-crowdsec-bouncer v0.15.0
+#     its own -- caddy 2.11.9, caddy-l4 v0.1.3, caddy-crowdsec-bouncer v0.15.1
 #     and prometheus/client_golang v1.25.0 each require v1.20.1 and nothing in
 #     the graph requires higher -- so without this line the build stays on the
 #     vulnerable version. Unlike the crowdsec floor above, removing it
@@ -501,7 +501,7 @@ RUN set -o pipefail && GOOS=${TARGETOS} GOARCH=${TARGETARCH} xcaddy build \
     # pin-watch: floor pin=v1.6.2 against=v1.6.3 ref=T-0637 reason=route53 is configured on ZERO boxes -- re-derived 2026-11-13 by reading the RUNNING config (127.0.0.1:2019/config/) inside the caddy container on all six hosts, six distinct config sizes, 0 route53 references on every one; the fleet is Cloudflare-only for DNS-01. OSV is clean on BOTH sides (v1.6.2 pinned and v1.6.3), so staying accrues no known exposure and moving buys no reachable fix. 7 of the 8 commits in v1.6.2..v1.6.3 are dependabot/CI housekeeping; the only functional one drags aws-sdk-go-v2 1.39.1->1.48.0, service/route53 1.58.3->1.70.10, smithy-go 1.23.0->1.28.9, ADDS service/signin and DROPS internal/ini. That module-set change cannot ride inside a release whose verified claim is "module set membership did not change", and libdns/route53 v1.6.3 alters DeleteRecords wildcard semantics in a credentialed DNS provider, so it needs a release whose review scope covers a credentialed DNS provider rather than any release merely in flight (T-0625 declined it on exactly that ground and was right).
     --with github.com/caddy-dns/route53@v1.6.2 \
     --with github.com/caddy-dns/gandi@v1.2.1 \
-    --with github.com/hslatman/caddy-crowdsec-bouncer/http@v0.15.0 \
+    --with github.com/hslatman/caddy-crowdsec-bouncer/http@v0.15.1 \
     --with github.com/mholt/caddy-ratelimit@v0.1.0 \
     # BEFORE MOVING THIS PIN: run `./scripts/layer4-concurrency/run.sh --prove`
     # against the candidate image and record the result in the bump's card.
@@ -595,7 +595,7 @@ RUN set -o pipefail && GOOS=${TARGETOS} GOARCH=${TARGETARCH} xcaddy build \
     # against working positive controls in the SAME module, which is what makes a zero mean
     # anything: x/crypto/ssh 226, chacha20 64, bcrypt 20, argon2 20, hkdf 4.
     # The module ships; the vulnerable package is not compiled in.
-    # Pinned anyway because the floor is FREE: v0.59.0 is a plain TAG above the advisory's
+    # Pinned anyway because the floor is FREE: v0.60.0 (v0.59.0 before T-1112) is a plain TAG above the advisory's
     # pseudo-version fix, OSV-clean, needs no --replace, and holds the module set at 199 with no
     # downgrade. It also removes a standing UNKNOWN-severity row from the gate's Trivy view.
     # Spelled as the importable subpackage `x/crypto/chacha20` because xcaddy adds a blank import
@@ -604,8 +604,8 @@ RUN set -o pipefail && GOOS=${TARGETOS} GOARCH=${TARGETARCH} xcaddy build \
     # with "no required module provides package golang.org/x/crypto" (measured).
     # assert-floor-versions.sh walks the package path up to its module, exactly as it does for
     # x/net/http2, so the floor is asserted against golang.org/x/crypto in the built binary (T-0905).
-    # pin-watch: security pin=v0.59.0 ref=T-0840 reason=PROPHYLACTIC: lifts golang.org/x/crypto past GO-2026-5932 (openpgp, unmaintained and unsafe by design). Buys no reachable fix -- all seven openpgp package paths are absent from the shipped binary against working positive controls in the same module -- but the floor is free: a plain tag above the advisory's pseudo-version fix, OSV-clean, no --replace, module set held at 199 with no downgrade, and it removes a standing UNKNOWN-severity Trivy row. Full reasoning in the comment above.
-    --with golang.org/x/crypto/chacha20@v0.59.0 \
+    # pin-watch: security pin=v0.60.0 ref=T-0840 reason=RAISED v0.59.0 -> v0.60.0 BY T-1112 (upstream latest 2026-12-04; OSV lists nothing at either version, so this changes no security claim). PROPHYLACTIC: lifts golang.org/x/crypto past GO-2026-5932 (openpgp, unmaintained and unsafe by design). Buys no reachable fix -- all seven openpgp package paths are absent from the shipped binary against working positive controls in the same module -- but the floor is free: a plain tag above the advisory's pseudo-version fix, OSV-clean, no --replace, module set held at 199 with no downgrade, and it removes a standing UNKNOWN-severity Trivy row. Full reasoning in the comment above.
+    --with golang.org/x/crypto/chacha20@v0.60.0 \
     --with github.com/X4Applegate/caddyui/caddymodules/guardedtransport@v0.0.0=/src/caddymodules/guardedtransport \
     2>&1 | tee /tmp/xcaddy.log \
     && if grep 'go: downgraded' /tmp/xcaddy.log; then echo 'a pin downgraded a module' >&2; exit 1; fi \
@@ -662,7 +662,7 @@ RUN set -o pipefail && GOOS=${TARGETOS} GOARCH=${TARGETARCH} xcaddy build \
 # the build if they drift, which is the point.
 COPY scripts/assert-floor-versions.sh /tmp/assert-floor-versions.sh
 COPY Dockerfile.caddy /tmp/Dockerfile.caddy
-ARG FLOOR_SELFCHECK="github.com/crowdsecurity/crowdsec/pkg/apiclient@v1.8.1 golang.org/x/net/http2@v0.63.0 github.com/go-chi/chi/v5@v5.5.0 github.com/go-jose/go-jose/v4@v4.1.9 github.com/aws/aws-sdk-go-v2/service/route53@v1.59.4 github.com/corazawaf/libinjection-go@v0.3.7 github.com/go-openapi/jsonpointer@v1.0.3 github.com/go-openapi/jsonreference@v1.0.3 github.com/go-openapi/validate@v1.0.3 github.com/caddy-dns/route53@v1.6.2 go.opentelemetry.io/otel/sdk/log@v1.48.0 go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc@v1.48.0 go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp@v1.48.0 go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc@v1.48.0 go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp@v1.48.0 go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc@v0.24.0 go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp@v0.24.0 golang.org/x/crypto/chacha20@v0.59.0"
+ARG FLOOR_SELFCHECK="github.com/crowdsecurity/crowdsec/pkg/apiclient@v1.8.1 golang.org/x/net/http2@v0.63.0 github.com/go-chi/chi/v5@v5.5.0 github.com/go-jose/go-jose/v4@v4.1.9 github.com/aws/aws-sdk-go-v2/service/route53@v1.59.4 github.com/corazawaf/libinjection-go@v0.3.7 github.com/go-openapi/jsonpointer@v1.0.3 github.com/go-openapi/jsonreference@v1.0.3 github.com/go-openapi/validate@v1.0.3 github.com/caddy-dns/route53@v1.6.2 go.opentelemetry.io/otel/sdk/log@v1.48.0 go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc@v1.48.0 go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp@v1.48.0 go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc@v1.48.0 go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp@v1.48.0 go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc@v0.24.0 go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp@v0.24.0 golang.org/x/crypto/chacha20@v0.60.0"
 
 # STRICT ON THE PUBLISH PATHS, REPORTING EVERYWHERE ELSE (T-0753).
 #

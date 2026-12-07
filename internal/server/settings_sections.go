@@ -142,6 +142,7 @@ var settingsKeySection = map[string]string{
 	settingRequire2FA:         "security",
 	settingRequireTOTP:        "security",
 	settingTrustedProxies:     "security",
+	settingTrustXRealIP:       "security", // T-1119/T-1122
 	settingClientIPHeaders:    "security",
 	settingDisableHTTP3:       "security",
 	settingAdminAllowlist:     "security",
@@ -165,6 +166,14 @@ var settingsKeySection = map[string]string{
 	settingRecaptchaSiteKey:   "security",
 	settingRecaptchaSecretKey: "security",
 	settingRecaptchaMinScore:  "security",
+	// T-1127: both were written by postSettings with no owner page.
+	settingTOTPPolicyDismissed:  "security",
+	settingCertificateReadRoots: "security",
+
+	// Issue #158: SSO email-verification policy.
+	settingOIDCVerificationPolicy: "security",
+	settingOIDCVerificationClaim:  "security",
+	settingOIDCVerificationValue:  "security",
 
 	settingAnalyticsEnabled:        "analytics",
 	settingAnalyticsIngestTarget:   "analytics",

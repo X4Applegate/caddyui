@@ -994,6 +994,13 @@ func (s *Server) sanitizeTenantRouteState(g *tenantGuard, owner sql.NullInt64, w
 		log.Printf("caddy sync: %s: upstream TLS file settings, not allowed for a non-admin owner, were left out", what)
 		altered = append(altered, "upstream TLS files")
 	}
+	// T-1124: every reverse_proxy transport gets a response header limit
+	// of 1 MiB (Go's is 10 MiB when unset) and a response header timeout;
+	// a larger stored limit is lowered rather than the route held.
+	if applyTenantTransportDefaults(route) {
+		log.Printf("caddy sync: %s: an upstream response header limit over 1 MB was lowered to 1 MB for a non-admin owner", what)
+		altered = append(altered, "upstream response header limit lowered to 1 MB")
+	}
 	if why := s.tenantRouteViolationG(g, route); why != "" {
 		// why is derived from the route, which carries header and API-key
 		// values, so it is not written to the log; the owner sees the full

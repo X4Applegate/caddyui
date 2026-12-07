@@ -2543,10 +2543,108 @@ func migrate(db *sql.DB) error {
 	}
 	migrationStep(db, `CREATE UNIQUE INDEX IF NOT EXISTS idx_caddy_servers_log_source_id ON caddy_servers(log_source_id)`)
 
+	// Issue #179: managed CNAME records. Every default is the empty string or
+	// 0, which means "A record at the server's public IP" — what every
+	// existing server and proxy host did before — so an upgrade changes no
+	// record. caddy_servers carries the admin's per-server default (record
+	// type, CNAME target, whether non-admin accounts may pick the type);
+	// proxy_hosts carries the optional per-host override (dns_record_type,
+	// dns_cname_target) and what CaddyUI actually wrote for the record IDs in
+	// dns_record_id (dns_managed_type, dns_managed_target), which the update,
+	// IP-retarget and reconcile paths compare against.
+	for _, col := range []struct{ table, name, ddl string }{
+		{"caddy_servers", "dns_record_type", `ALTER TABLE caddy_servers ADD COLUMN dns_record_type TEXT NOT NULL DEFAULT ''`},
+		{"caddy_servers", "dns_cname_target", `ALTER TABLE caddy_servers ADD COLUMN dns_cname_target TEXT NOT NULL DEFAULT ''`},
+		{"caddy_servers", "dns_tenant_record_type", `ALTER TABLE caddy_servers ADD COLUMN dns_tenant_record_type INTEGER NOT NULL DEFAULT 0`},
+		{"proxy_hosts", "dns_record_type", `ALTER TABLE proxy_hosts ADD COLUMN dns_record_type TEXT NOT NULL DEFAULT ''`},
+		{"proxy_hosts", "dns_cname_target", `ALTER TABLE proxy_hosts ADD COLUMN dns_cname_target TEXT NOT NULL DEFAULT ''`},
+		{"proxy_hosts", "dns_managed_type", `ALTER TABLE proxy_hosts ADD COLUMN dns_managed_type TEXT NOT NULL DEFAULT ''`},
+		{"proxy_hosts", "dns_managed_target", `ALTER TABLE proxy_hosts ADD COLUMN dns_managed_target TEXT NOT NULL DEFAULT ''`},
+		// Review round 2: why the managed records are incomplete ("" = fine).
+		{"proxy_hosts", "dns_record_problem", `ALTER TABLE proxy_hosts ADD COLUMN dns_record_problem TEXT NOT NULL DEFAULT ''`},
+	} {
+		if !columnExists2(db, col.table, col.name) {
+			migrationStep(db, col.ddl)
+		}
+	}
+	// Issue #179 review: copies made by Clone (proxy hosts v2.10.0–v2.69.12,
+	// redirections v2.12.2–v2.69.12) carry their source's DNS record IDs, so
+	// deleting the copy deleted the source's live record. Once, the copies
+	// forget those IDs; see migrateSharedDNSRecordIDs.
+	migrateSharedDNSRecordIDs(db)
+
+	// Issue #158: link an account to one stable identity at the identity
+	// provider (issuer + subject), so SSO matches the account by that identity
+	// rather than by whatever email the provider reports. sso_link_key is the
+	// lookup and uniqueness key: a SHA-256 hex digest of the issuer and
+	// subject (models.SSOLinkKey). Hashing gives a fixed-length column MariaDB
+	// can index (VARCHAR, not TEXT), and hex sidesteps collation entirely: on
+	// MariaDB's case-insensitive utf8mb4_unicode_ci a raw subject column would
+	// make "Alice" match "alice", where OIDC subjects are case-sensitive.
+	// Nullable with no default, so every existing account starts unlinked and
+	// the unique index admits any number of unlinked accounts on both
+	// backends. The readable issuer, subject and Entra oid/tid are kept for
+	// the Users page and are never used for matching.
+	if !columnExists2(db, "users", "sso_link_key") {
+		migrationStep(db, `ALTER TABLE users ADD COLUMN sso_link_key VARCHAR(64)`)
+	}
+	migrationStep(db, `CREATE UNIQUE INDEX IF NOT EXISTS idx_users_sso_link_key ON users(sso_link_key)`)
+	for _, col := range []struct{ name, ddl string }{
+		{"sso_link_issuer", `ALTER TABLE users ADD COLUMN sso_link_issuer TEXT NOT NULL DEFAULT ''`},
+		{"sso_link_subject", `ALTER TABLE users ADD COLUMN sso_link_subject TEXT NOT NULL DEFAULT ''`},
+		{"sso_link_oid", `ALTER TABLE users ADD COLUMN sso_link_oid TEXT NOT NULL DEFAULT ''`},
+		{"sso_link_tid", `ALTER TABLE users ADD COLUMN sso_link_tid TEXT NOT NULL DEFAULT ''`},
+		// NULL until linked. Explicitly NULL: on MariaDB a bare TIMESTAMP
+		// column can be given an implicit NOT NULL default.
+		{"sso_linked_at", `ALTER TABLE users ADD COLUMN sso_linked_at TIMESTAMP NULL`},
+		// What established the email when the link was made
+		// (models.SSOLinkHow*), so links made from an unverified email can
+		// be found and reviewed.
+		{"sso_link_how", `ALTER TABLE users ADD COLUMN sso_link_how TEXT NOT NULL DEFAULT ''`},
+	} {
+		if !columnExists2(db, "users", col.name) {
+			migrationStep(db, col.ddl)
+		}
+	}
+
 	// Issue #213: LAN / WAN class of each event's client address, backing the
 	// Analytics LAN / WAN / All filter. See access_lan.go.
 	if err := migrateAccessClientLAN(db); err != nil {
 		return err
+	}
+
+	// Issue #183: per-route CrowdSec choices. crowdsec_skip leaves the
+	// route out of the server's CrowdSec IP blocking (only an administrator
+	// sets it); appsec_enabled sends the route's requests to the CrowdSec
+	// AppSec component. Both 0 on every existing row, so every route keeps
+	// the server's CrowdSec policy and nothing is inspected by AppSec until
+	// an operator ticks a box.
+	for _, table := range []string{"proxy_hosts", "redirection_hosts", "raw_routes"} {
+		for _, col := range []string{"crowdsec_skip", "appsec_enabled"} {
+			if !columnExists2(db, table, col) {
+				migrationStep(db, `ALTER TABLE `+table+` ADD COLUMN `+col+` INTEGER NOT NULL DEFAULT 0`)
+			}
+		}
+	}
+
+	// Issue #179 follow-up (T-1167): redirections and Advanced routes follow
+	// the server's managed-record default like proxy hosts. The same five
+	// columns as on proxy_hosts; every default is the empty string, which
+	// reads as "A record at the server's public IP" — what every existing
+	// row did — so an upgrade changes no record.
+	for _, table := range []string{"redirection_hosts", "raw_routes"} {
+		for _, col := range []string{"dns_record_type", "dns_cname_target", "dns_managed_type", "dns_managed_target", "dns_record_problem"} {
+			if !columnExists2(db, table, col) {
+				migrationStep(db, `ALTER TABLE `+table+` ADD COLUMN `+col+` TEXT NOT NULL DEFAULT ''`)
+			}
+		}
+	}
+
+	// T-1168: an edit counter on proxy hosts. Every edit adds one, and a save
+	// writes the row only while the counter is still the one it read, so a
+	// concurrent edit is reported instead of silently overwritten.
+	if !columnExists2(db, "proxy_hosts", "row_version") {
+		migrationStep(db, `ALTER TABLE proxy_hosts ADD COLUMN row_version INTEGER NOT NULL DEFAULT 0`)
 	}
 
 	// One loud summary rather than leaving the operator to spot individual

@@ -113,17 +113,35 @@ var GuardSkipReasons = []string{GuardSkipUnreadableTransport, GuardSkipOtherTran
 // emitting it guarded would fail the whole config load, and emitting it
 // unguarded would let any non-admin opt out of the check.
 func ApplyGuardedTransport(route any, denyCIDRs []string) string {
+	return ApplyGuardedTransportOpts(route, GuardOptions{DenyCIDRs: denyCIDRs})
+}
+
+// GuardOptions are the per-route settings of the guarded transport.
+type GuardOptions struct {
+	DenyCIDRs []string
+	// OwnerKey and MaxInflight cap how many requests one account has in
+	// flight across all its guarded routes (T-1143). Both are always
+	// written (or removed when unset), so a value a tenant put in its own
+	// route JSON never survives: a tenant cannot borrow, or exhaust,
+	// another account's counter.
+	OwnerKey    string
+	MaxInflight int
+}
+
+// ApplyGuardedTransportOpts is ApplyGuardedTransport with every option.
+func ApplyGuardedTransportOpts(route any, o GuardOptions) string {
 	var why string
 	walkReverseProxies(route, func(h map[string]any) {
 		if why != "" {
 			return
 		}
-		why = guardReverseProxy(h, denyCIDRs)
+		why = guardReverseProxy(h, o)
 	})
 	return why
 }
 
-func guardReverseProxy(h map[string]any, denyCIDRs []string) string {
+func guardReverseProxy(h map[string]any, o GuardOptions) string {
+	denyCIDRs := o.DenyCIDRs
 	tr, _ := h["transport"].(map[string]any)
 	if tr == nil {
 		if _, present := h["transport"]; present && h["transport"] != nil {
@@ -162,6 +180,13 @@ func guardReverseProxy(h map[string]any, denyCIDRs []string) string {
 	} else {
 		delete(tr, "deny_cidrs")
 	}
+	if o.OwnerKey != "" && o.MaxInflight > 0 {
+		tr["owner_key"] = o.OwnerKey
+		tr["max_inflight"] = o.MaxInflight
+	} else {
+		delete(tr, "owner_key")
+		delete(tr, "max_inflight")
+	}
 	h["transport"] = tr
 	return ""
 }
@@ -192,6 +217,7 @@ func walkReverseProxies(v any, fn func(map[string]any)) {
 // StripGuardedTransport puts every reverse_proxy transport in v that uses the
 // guarded transport — anywhere in the config, not only CaddyUI's own routes —
 // back on the stock `http` transport, dropping the guarded-only deny_cidrs,
+// owner_key and max_inflight,
 // so a stock Caddy (without the module) can load the result, also from its
 // autosave.json at the next start (T-1011). v is changed in place; it returns
 // how many transports it changed.
@@ -205,6 +231,8 @@ func StripGuardedTransport(v any) int {
 				if p, _ := tr["protocol"].(string); p == GuardedTransportProtocol {
 					tr["protocol"] = "http"
 					delete(tr, "deny_cidrs")
+					delete(tr, "owner_key")
+					delete(tr, "max_inflight")
 					n++
 				}
 			}

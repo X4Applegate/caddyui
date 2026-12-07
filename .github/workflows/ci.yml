@@ -75,8 +75,11 @@ jobs:
           fi
           echo "CADDY_BIN=$dir/caddy" >> "$GITHUB_ENV"
 
+      # internal/server alone ran ~9.5 min on GitHub runners after v2.70.0 and
+      # crossed Go's default 10m timeout with #263 (T-1173). Not a hang: locally
+      # the package passes in ~9 min.
       - name: Run tests
-        run: go test ./...
+        run: go test -timeout 25m ./...
 
       - name: Run vet
         run: go vet ./...
@@ -142,6 +145,9 @@ jobs:
 
       - name: Only release TAGS may publish, and the built ref must be that tag
         run: ./scripts/test-release-plan-version-input.sh
+
+      - name: Release code-scanning gate checks the built commit (T-1128)
+        run: ./scripts/test-release-gate-built-sha.sh
 
       # T-1098: releases refuse to build while main has open code-scanning
       # alerts. Offline: crafted alert JSON and a fake gh, no token needed.
@@ -506,6 +512,15 @@ jobs:
         env:
           CADDYUI_TEST_MARIADB_DSN: caddyui:test-password@tcp(127.0.0.1:3306)/caddyui_test
         run: go test ./internal/db -v
+
+      # Server-package tests that need a real MariaDB (names end in MariaDB),
+      # e.g. collation-sensitive lookups. A separate step, not one `go test`
+      # with ./internal/db: both packages reset the same database, and go
+      # test runs packages in parallel.
+      - name: Run MariaDB server tests
+        env:
+          CADDYUI_TEST_MARIADB_DSN: caddyui:test-password@tcp(127.0.0.1:3306)/caddyui_test
+        run: go test ./internal/server -run 'MariaDB$' -count=1 -v
 
   # ---------------------------------------------------------------------------
   # pin-watch regression suites (T-0712).

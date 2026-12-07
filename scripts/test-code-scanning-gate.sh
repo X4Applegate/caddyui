@@ -174,12 +174,14 @@ if len(g) != 1: errs.append("release-docker plan: expected exactly one code-scan
 else:
     run = g[0]["run"]
     ids = [s.get("id") for s in plan["steps"]]
-    if plan["steps"].index(g[0]) > ids.index("p"): errs.append("release-docker plan: gate must run before step 'p'")
+    # T-1128: after step p, so it gates steps.p.outputs.ref (the built ref), not HEAD
+    if plan["steps"].index(g[0]) < ids.index("p"): errs.append("release-docker plan: gate must run after step 'p'")
+    if (g[0].get("env") or {}).get("REF") != "${{ steps.p.outputs.ref }}": errs.append("release-docker plan gate: REF must be steps.p.outputs.ref")
     if g[0].get("if") not in (None, "github.event_name == 'push' || inputs.push"):
         errs.append(f"release-docker plan: unexpected gate condition {g[0].get('if')!r}")
     # L3: main's copy of the script and acks, never the released ref's
     for want in ("git show origin/main:scripts/code-scanning-gate.sh", "git show origin/main:scripts/code-scanning-acks.txt",
-                 "--sha \"$sha\"", "git rev-parse HEAD^{commit}"):
+                 "--sha \"$sha\"", 'git rev-parse -q --verify "${REF:?'):
         if want not in run: errs.append(f"release-docker plan gate: run lacks {want!r}")
     if "./scripts/code-scanning-gate.sh" in run: errs.append("release-docker plan gate: runs the released ref's copy of the script")
     co = [s for s in plan["steps"] if "actions/checkout" in (s.get("uses") or "")]

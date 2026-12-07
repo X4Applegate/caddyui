@@ -46,6 +46,7 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"sync/atomic"
 
 	"github.com/caddyserver/caddy/v2"
 	"github.com/caddyserver/caddy/v2/caddyconfig/caddyfile"
@@ -70,8 +71,19 @@ type Transport struct {
 	// addresses of every Caddy admin endpoint it knows about here.
 	DenyCIDRs []string `json:"deny_cidrs,omitempty"`
 
-	deny   []netip.Prefix
-	logger *zap.Logger
+	// OwnerKey names the account that owns the route (T-1143). Every
+	// transport with the same OwnerKey shares one in-flight counter
+	// across all routes and config reloads (see ownerlimit.go).
+	OwnerKey string `json:"owner_key,omitempty"`
+	// MaxInflight is the most requests the OwnerKey account may have in
+	// flight through this module at once; more get 503 at once. It is
+	// only enforced when both it (> 0) and OwnerKey are set.
+	MaxInflight int `json:"max_inflight,omitempty"`
+
+	deny       []netip.Prefix
+	logger     *zap.Logger
+	inflight   *atomic.Int64
+	overLogged *atomic.Bool
 }
 
 // CaddyModule returns the Caddy module information.
@@ -151,6 +163,13 @@ func (t *Transport) Provision(ctx caddy.Context) error {
 		return err
 	}
 	t.deny = append(slices.Clone(builtinDeny), extra...)
+	if t.MaxInflight < 0 {
+		return fmt.Errorf("caddyui_guarded: max_inflight must not be negative")
+	}
+	if t.OwnerKey != "" && t.MaxInflight > 0 {
+		t.inflight = ownerCounter(t.OwnerKey)
+		t.overLogged = new(atomic.Bool)
+	}
 	if err := t.HTTPTransport.Provision(ctx); err != nil {
 		return err
 	}
@@ -163,7 +182,33 @@ func (t *Transport) Provision(ctx caddy.Context) error {
 		return fmt.Errorf("caddyui_guarded: the stock transport set a custom TLS dialer, which this module cannot guard")
 	}
 	rt.DialContext = t.guard(rt.DialContext)
+	limitH2StreamWindow(rt)
 	return nil
+}
+
+// H2StreamWindow is the most response data one HTTP/2 stream to the
+// upstream may have in flight to Caddy before Caddy's client reads it
+// (T-1124). Go's HTTP/2 client advertises 4 MiB per stream
+// (x/net/http2 transportDefaultStreamFlow) and buffers that much of a
+// response its client reads slowly; Caddy 2.11.9 has no setting for it.
+// A non-admin controls both its upstream and its clients, so with h2c, or
+// HTTPS upstreams (Caddy's default versions are 1.1 and 2), each slow
+// request could hold 4 MiB of Caddy's memory. 256 KiB keeps a stream's
+// throughput at 25 MB/s or more over a 10 ms round trip.
+const H2StreamWindow = 256 << 10
+
+// limitH2StreamWindow sets rt's HTTP/2 per-stream receive window to
+// H2StreamWindow. Both HTTP/2 clients Caddy may use for rt read
+// rt.HTTP2 when they open a connection: x/net/http2's, which
+// http2.ConfigureTransport bound to rt for "2", and net/http's own for h2c
+// (rt.Protocols). A window rt already has that is smaller is kept.
+func limitH2StreamWindow(rt *http.Transport) {
+	if rt.HTTP2 == nil {
+		rt.HTTP2 = &http.HTTP2Config{}
+	}
+	if w := rt.HTTP2.MaxReceiveBufferPerStream; w <= 0 || w > H2StreamWindow {
+		rt.HTTP2.MaxReceiveBufferPerStream = H2StreamWindow
+	}
 }
 
 // checkSupported refuses configurations whose dials bypass rt.DialContext.
@@ -335,7 +380,8 @@ func EmbeddedIPv4s(ip netip.Addr) []netip.Addr {
 }
 
 // UnmarshalCaddyfile accepts exactly the `http` transport's Caddyfile syntax,
-// so `transport caddyui_guarded { … }` adapts. deny_cidrs is JSON-only.
+// so `transport caddyui_guarded { … }` adapts. deny_cidrs, owner_key and
+// max_inflight are JSON-only.
 func (t *Transport) UnmarshalCaddyfile(d *caddyfile.Dispenser) error {
 	return t.HTTPTransport.UnmarshalCaddyfile(d)
 }

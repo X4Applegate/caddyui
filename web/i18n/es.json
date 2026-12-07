@@ -408,6 +408,8 @@
   "settings.security.totp.require": "Exigir autenticación en dos pasos (TOTP) a todos",
   "settings.security.totp.warning": "Esto también te afecta a ti. Si tu propia cuenta aún no tiene TOTP, al guardar esto irás directamente a la configuración y tendrás que terminarla antes de poder volver a esta página, incluso para desactivar la política.",
   "settings.security.trusted_proxies.help": "Una por línea o separadas por comas. Se usan para extraer la IP real del cliente de las cabeceras X-Forwarded-For (por ejemplo, Cloudflare o balanceadores). Las listas de IP permitidas y bloqueadas comprueban después esa dirección real. Incluye solo proxies que controles: cualquier entrada de aquí puede declarar la dirección de cliente que quiera.",
+  "settings.security.trust_x_real_ip.label": "Confiar en X-Real-IP de proxies de confianza",
+  "settings.security.trust_x_real_ip.help": "Desactivado por defecto. CaddyUI toma entonces tu dirección de la última entrada de X-Forwarded-For, que Caddy fija por sí mismo. Actívalo solo si la ruta delante de CaddyUI siempre sobrescribe X-Real-IP (header_up X-Real-IP {remote_host}); si no, un visitante puede enviar cualquier X-Real-IP y saltarse la lista de IP de administración y el límite de inicio de sesión.",
   "settings.security.trusted_proxies.label": "IP/CIDR de proxies de confianza",
   "settings.theme.default": "Por defecto: Slate Blue",
   "settings.theme.forest": "Verde bosque",

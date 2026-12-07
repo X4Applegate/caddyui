@@ -27,6 +27,19 @@
 <div data-toast="error" class="bg-red-50 border border-red-200 text-red-800 px-3 py-2 rounded-lg mb-4 text-sm">{{.Error}}</div>
 {{end}}
 
+{{if .SSOBulkDone}}
+{{if .SSOBulkUnlinked}}<div data-toast="success" data-sso-bulk-result class="bg-green-50 border border-green-200 text-green-800 px-3 py-2 rounded-lg mb-4 text-sm">{{t $ "page.users.sso_bulk.done"}} {{.SSOBulkUnlinked}}</div>
+{{else}}<div data-sso-bulk-result class="bg-amber-50 border border-amber-200 text-amber-800 px-3 py-2 rounded-lg mb-4 text-sm">{{t $ "page.users.sso_bulk.none_done"}}</div>{{end}}
+{{end}}
+{{/* T-1163: bulk SSO unlink. Shown only when a filter selects someone. */}}
+{{if or .SSOBulkOtherIssuer .SSOBulkUnverified}}
+<div class="mb-4 bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 text-sm text-amber-900 flex flex-wrap items-center gap-3" data-sso-bulk>
+  <span>{{t $ "page.users.sso_bulk.intro"}}</span>
+  {{if .SSOBulkOtherIssuer}}<a href="/users/sso-bulk-unlink?filter=other_issuer" class="font-medium underline">{{t $ "page.users.sso_bulk.other_issuer"}} ({{.SSOBulkOtherIssuer}})</a>{{end}}
+  {{if .SSOBulkUnverified}}<a href="/users/sso-bulk-unlink?filter=unverified" class="font-medium underline">{{t $ "page.users.sso_bulk.unverified"}} ({{.SSOBulkUnverified}})</a>{{end}}
+</div>
+{{end}}
+
 <div id="invite-form-panel" class="hidden mb-6 bg-white border border-ink-200 rounded-xl shadow-card p-5">
   <h2 class="text-sm font-semibold text-ink-800 mb-3">{{t $ "page.admin.invite_a_new_user"}}</h2>
   <form method="post" action="/users/invite" class="flex flex-wrap items-end gap-3">
@@ -107,6 +120,14 @@
                     title="Last signed in via {{.SSOIssuer}} on {{fmtIn .SSOLastLogin.Time "2006-01-02 15:04"}}">
                 <span class="w-1.5 h-1.5 rounded-full bg-brand-500"></span>{{ssoLabel .SSOIssuer}}
               </span>
+            {{end}}
+            {{/* Issue #158: linked to one identity at the provider. */}}
+            {{if .SSOLinkFromUnverifiedEmail}}
+              <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-amber-50 text-amber-700"
+                    data-sso-linked data-sso-link-unverified title="{{t $ "page.users.sso_linked_unverified_title"}}">{{t $ "page.users.sso_linked_badge"}}</span>
+            {{else if .SSOLinked}}
+              <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-brand-50 text-brand-700"
+                    data-sso-linked title="{{t $ "page.users.sso_linked_title"}}">{{t $ "page.users.sso_linked_badge"}}</span>
             {{end}}
             {{if .CanPasswordLogin}}
               <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-ink-100 text-ink-600" title="Can sign in with an email and password">{{t $ "js.proxy_host_form.password"}}</span>

@@ -545,6 +545,7 @@ func (g *tenantGuard) resetOutputs() {
 	g.outMu.Lock()
 	g.outputs = map[string]*rowOutput{}
 	g.outMu.Unlock()
+	g.resetCrowdSecPolicies() // issue #183: each run notes its own routes
 }
 
 // recordOutput adds one route built for a non-admin row to this run's

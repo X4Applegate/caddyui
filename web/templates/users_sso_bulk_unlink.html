@@ -1,0 +1,38 @@
+{{define "title"}}{{t $ "page.users.sso_bulk.title"}} · CaddyUI{{end}}
+{{define "content"}}
+<div class="mb-4">
+  <a href="/users" class="text-sm text-brand-600 hover:text-brand-700">&larr; {{t $ "nav.users"}}</a>
+  <h1 class="text-2xl font-semibold tracking-tight text-ink-900 mt-1">{{if eq .Filter "other_issuer"}}{{t $ "page.users.sso_bulk.other_issuer"}}{{else}}{{t $ "page.users.sso_bulk.unverified"}}{{end}}</h1>
+  <p class="text-sm text-ink-500 mt-1 max-w-2xl">{{if eq .Filter "other_issuer"}}{{t $ "page.users.sso_bulk.other_issuer_help"}} <code class="font-mono text-xs">{{.ConfiguredIssuer}}</code>{{else}}{{t $ "page.users.sso_bulk.unverified_help"}}{{end}}</p>
+  <p class="text-sm text-ink-700 mt-2" data-sso-bulk-count="{{len .Matches}}">{{t $ "page.users.sso_bulk.count"}} <strong>{{len .Matches}}</strong></p>
+</div>
+{{if .Matches}}
+<form method="post" action="/users/sso-bulk-unlink" onsubmit="return confirm(this.dataset.confirm)" data-confirm="{{t $ "page.users.sso_bulk.confirm"}}">
+  <input type="hidden" name="filter" value="{{.Filter}}">
+  <div class="bg-white border border-ink-200 rounded-xl shadow-card overflow-x-auto mb-4">
+    <table class="w-full text-sm">
+      <thead class="bg-ink-50/50 text-left"><tr class="text-xs uppercase tracking-wider text-ink-500">
+        <th class="px-5 py-3 font-medium">{{t $ "page.users.email"}}</th>
+        <th class="px-5 py-3 font-medium">{{t $ "page.users.sso_link.issuer"}}</th>
+        <th class="px-5 py-3 font-medium">{{t $ "page.users.sso_link.subject"}}</th>
+        <th class="px-5 py-3 font-medium">{{t $ "page.users.sso_link.how"}}</th>
+      </tr></thead>
+      <tbody>
+      {{range .Matches}}
+        <tr class="border-t border-ink-100" data-sso-bulk-row="{{.ID}}">
+          <td class="px-5 py-3 text-ink-800"><input type="hidden" name="link" value="{{.ID}}:{{.SSOLinkKey}}"><a href="/users/{{.ID}}/edit" class="hover:text-brand-600">{{.Email}}</a></td>
+          <td class="px-5 py-3 font-mono text-xs text-ink-600">{{.SSOLinkIssuer}}</td>
+          <td class="px-5 py-3 font-mono text-xs text-ink-600">{{.SSOLinkSubject}}</td>
+          <td class="px-5 py-3 text-xs text-ink-600">{{.SSOLinkHow}}</td>
+        </tr>
+      {{end}}
+      </tbody>
+    </table>
+  </div>
+  <p class="text-xs text-ink-500 mb-3 max-w-2xl">{{t $ "page.users.sso_bulk.after_help"}}</p>
+  <button type="submit" class="bg-red-600 hover:bg-red-700 text-white text-sm font-medium px-4 py-2 rounded-lg shadow-sm transition">{{t $ "page.users.sso_bulk.button"}} ({{len .Matches}})</button>
+</form>
+{{else}}
+<p class="text-sm text-ink-500">{{t $ "page.users.sso_bulk.none"}}</p>
+{{end}}
+{{end}}

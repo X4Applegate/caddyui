@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
@@ -22,6 +23,7 @@ import (
 	"golang.org/x/oauth2"
 
 	"github.com/X4Applegate/caddyui/internal/auth"
+	appdb "github.com/X4Applegate/caddyui/internal/db"
 	"github.com/X4Applegate/caddyui/internal/models"
 )
 
@@ -64,6 +66,14 @@ const (
 	// is an account on your CaddyUI for anyone who finds the login page.
 	settingOIDCAllowedDomains = "oidc_allowed_domains"
 
+	// Issue #158: which signal establishes that the email in an ID token
+	// belongs to the person signing in. See oidcVerificationPolicy. Empty is
+	// the default, oidcPolicyStrict, and is what every earlier release did.
+	settingOIDCVerificationPolicy = "oidc_verification_policy"
+	// The claim name and required value for oidcPolicyClaim.
+	settingOIDCVerificationClaim = "oidc_verification_claim"
+	settingOIDCVerificationValue = "oidc_verification_value"
+
 	oidcStateCookie        = "caddyui_oidc_state"
 	oidcNonceCookie        = "caddyui_oidc_nonce"
 	oidcDefaultButtonLabel = "Sign in with SSO"
@@ -84,6 +94,8 @@ type oidcConfig struct {
 	// AllowedDomains is the set of verified email domains permitted to sign
 	// in. Empty means no restriction. v2.67.0.
 	AllowedDomains []string
+	// Policy decides what counts as a verified email. Issue #158.
+	Policy oidcVerificationPolicy
 }
 
 // parseOIDCAllowedDomains reads the domain list. Entries are lowercased and a
@@ -247,6 +259,10 @@ func (s *Server) oidcConfig() oidcConfig {
 		GroupsClaim:    get(settingOIDCGroupsClaim),
 		RoleMappings:   parseOIDCRoleMappings(mustGetSetting(s.DB, settingOIDCRoleMappings)),
 		AllowedDomains: parseOIDCAllowedDomains(mustGetSetting(s.DB, settingOIDCAllowedDomains)),
+		Policy: parseOIDCVerificationPolicy(
+			mustGetSetting(s.DB, settingOIDCVerificationPolicy),
+			mustGetSetting(s.DB, settingOIDCVerificationClaim),
+			mustGetSetting(s.DB, settingOIDCVerificationValue)),
 	}
 }
 
@@ -298,11 +314,20 @@ func oidcStringValues(v any) []string {
 // malformed claim (an IdP emitting email_verified as the string "true", say)
 // from any other problem. The type rules themselves are unchanged and stay
 // strict: a string "true" is still refused, it is now just named in the log.
-var oidcIdentityClaimTypes = []struct{ name, want string }{
+var oidcIdentityClaimTypes = []oidcClaimType{
 	{"email", "string"},
 	{"email_verified", "boolean"},
 	{"name", "string"},
 }
+
+// oidcLenientClaimTypes is the same for the non-default verification
+// policies, which read email_verified as raw JSON instead (issue #158).
+var oidcLenientClaimTypes = []oidcClaimType{
+	{"email", "string"},
+	{"name", "string"},
+}
+
+type oidcClaimType struct{ name, want string }
 
 // oidcJSONType names the JSON type of one raw claim value without looking at
 // more of it than the first byte.
@@ -330,13 +355,13 @@ func oidcJSONType(raw json.RawMessage) string {
 // token's claims could not be decoded. It names the offending claim and the
 // JSON type it arrived as, and never includes a claim value or any part of
 // the token: the log is read by more people than the token was issued to.
-func describeOIDCClaimsDecodeFailure(payload []byte, err error) string {
+func describeOIDCClaimsDecodeFailure(payload []byte, err error, types []oidcClaimType) string {
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(payload, &fields) != nil {
 		return "the claims are not a JSON object"
 	}
 	var problems []string
-	for _, c := range oidcIdentityClaimTypes {
+	for _, c := range types {
 		raw, ok := fields[c.name]
 		if !ok {
 			continue
@@ -345,7 +370,7 @@ func describeOIDCClaimsDecodeFailure(payload []byte, err error) string {
 		if got := oidcJSONType(raw); got != c.want && got != "null" {
 			p := fmt.Sprintf("claim %q is a JSON %s, but CaddyUI requires a JSON %s", c.name, got, c.want)
 			if c.want == "boolean" {
-				p += " (a string such as \"true\" is not accepted; the provider must send true or false unquoted)"
+				p += " (a string such as \"true\" is not accepted; the provider must send true or false unquoted, or an administrator can name the claim under the claim verification policy)"
 			}
 			problems = append(problems, p)
 		}
@@ -521,13 +546,19 @@ func (s *Server) getOIDCLogin(w http.ResponseWriter, r *http.Request) {
 }
 
 // getOIDCCallback completes the flow: verify state, exchange the code, verify
-// the ID token + nonce, then map the email to a CaddyUI user and sign in.
+// the ID token + nonce, then map the identity to a CaddyUI user and sign in.
 func (s *Server) getOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	cfg := s.oidcConfig()
 	if !cfg.ready() {
 		log.Printf("oidc: callback received but SSO is disabled or not fully configured")
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 		return
+	}
+	// Issue #158: every line below names the verification policy in effect,
+	// so a refusal can be read without cross-checking the settings.
+	pol := cfg.Policy
+	logf := func(format string, args ...any) {
+		log.Printf(format+" [%s]", append(args, pol.logLabel())...)
 	}
 	// One-time flow cookies — clear them regardless of outcome.
 	stateCookie, _ := r.Cookie(oidcStateCookie)
@@ -538,13 +569,13 @@ func (s *Server) getOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	if errParam := r.URL.Query().Get("error"); errParam != "" {
 		// %q, not %s: the parameter is attacker-controlled (anyone can
 		// request the callback URL) and a raw newline would forge a log line.
-		log.Printf("oidc: provider returned error: %q", errParam)
+		logf("oidc: provider returned error: %q", errParam)
 		http.Redirect(w, r, "/login?error=sso_denied", http.StatusSeeOther)
 		return
 	}
 	if stateCookie == nil || stateCookie.Value == "" || r.URL.Query().Get("state") != stateCookie.Value {
 		// Neither value is logged: the state is a CSRF token for this flow.
-		log.Printf("oidc: rejecting callback: state missing or does not match the flow cookie (cookie present=%v)", stateCookie != nil && stateCookie.Value != "")
+		logf("oidc: rejecting callback: state missing or does not match the flow cookie (cookie present=%v)", stateCookie != nil && stateCookie.Value != "")
 		http.Redirect(w, r, "/login?error=sso_state", http.StatusSeeOther)
 		return
 	}
@@ -552,45 +583,40 @@ func (s *Server) getOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	oauth2Cfg, verifier, err := s.oidcClients(ctx, cfg)
 	if err != nil {
-		log.Printf("oidc: provider init: %v", err)
+		logf("oidc: provider init: %v", err)
 		http.Redirect(w, r, "/login?error=sso", http.StatusSeeOther)
 		return
 	}
 	token, err := oauth2Cfg.Exchange(ctx, r.URL.Query().Get("code"))
 	if err != nil {
-		log.Printf("oidc: token exchange: %v", err)
+		logf("oidc: token exchange: %v", err)
 		http.Redirect(w, r, "/login?error=sso", http.StatusSeeOther)
 		return
 	}
 	rawIDToken, ok := token.Extra("id_token").(string)
 	if !ok || rawIDToken == "" {
-		log.Printf("oidc: token response from the provider carried no id_token")
+		logf("oidc: token response from the provider carried no id_token")
 		http.Redirect(w, r, "/login?error=sso", http.StatusSeeOther)
 		return
 	}
 	idToken, err := verifier.Verify(ctx, rawIDToken)
 	if err != nil {
-		log.Printf("oidc: id token verify: %v", err)
+		logf("oidc: id token verify: %v", err)
 		http.Redirect(w, r, "/login?error=sso", http.StatusSeeOther)
 		return
 	}
 	if nonceCookie == nil || nonceCookie.Value == "" || idToken.Nonce != nonceCookie.Value {
-		log.Printf("oidc: rejecting sign-in: ID token nonce does not match the flow cookie (cookie present=%v)", nonceCookie != nil && nonceCookie.Value != "")
+		logf("oidc: rejecting sign-in: ID token nonce does not match the flow cookie (cookie present=%v)", nonceCookie != nil && nonceCookie.Value != "")
 		http.Redirect(w, r, "/login?error=sso_nonce", http.StatusSeeOther)
 		return
 	}
 
-	var claims struct {
-		Email         string `json:"email"`
-		EmailVerified bool   `json:"email_verified"`
-		Name          string `json:"name"`
-	}
-	if err := idToken.Claims(&claims); err != nil {
-		// Issue #158: say which claim was malformed. The decision is
-		// unchanged — a claim of the wrong JSON type still fails sign-in.
-		var payload json.RawMessage
-		_ = idToken.Claims(&payload)
-		log.Printf("oidc: rejecting sign-in: ID token claims could not be decoded: %s", describeOIDCClaimsDecodeFailure(payload, err))
+	// The issuer the token was verified against: go-oidc has checked the
+	// token's iss equals it. Used rather than idToken.Issuer because go-oidc
+	// accepts Google's scheme-less "accounts.google.com" as an alias, and a
+	// link must not depend on which spelling one token happened to carry.
+	id, ok := decodeOIDCIdentity(idToken, cfg.Issuer, pol, logf)
+	if !ok {
 		http.Redirect(w, r, "/login?error=sso", http.StatusSeeOther)
 		return
 	}
@@ -604,15 +630,36 @@ func (s *Server) getOIDCCallback(w http.ResponseWriter, r *http.Request) {
 			groups = oidcStringValues(all[cfg.GroupsClaim])
 		}
 	}
-	email := strings.ToLower(strings.TrimSpace(claims.Email))
-	if email == "" || !claims.EmailVerified {
-		// An unverified (or missing) email must not be trusted to match or
-		// create an account — it would allow impersonation on IdPs that let a
-		// user set an arbitrary address.
-		var payload json.RawMessage
-		_ = idToken.Claims(&payload)
-		log.Printf("oidc: rejecting sign-in: email empty or unverified (%q verified=%v): %s; every SSO sign-in, including existing accounts, needs a non-empty email and email_verified=true",
-			email, claims.EmailVerified, oidcEmailRejectionReason(payload, email, claims.EmailVerified))
+
+	// The verification gate. Under the strict and claim policies it stands
+	// in front of everything, exactly as the email_verified check always
+	// has: an unverified (or missing) email must not be trusted to match or
+	// create an account — it would allow impersonation on IdPs that let a
+	// user set an arbitrary address. The existing-accounts policy defers
+	// the decision to resolveOIDCAccount, which allows it only for an
+	// account that already exists, is not an administrator's and is not
+	// linked to another identity.
+	switch {
+	case pol.Mode == oidcPolicyStrict && (id.Email == "" || !id.EmailVerified):
+		logf("oidc: rejecting sign-in: email empty or unverified (%q verified=%v): %s; every SSO sign-in, including existing accounts, needs a non-empty email and email_verified=true",
+			id.Email, id.EmailVerified, oidcEmailRejectionReason(id.payload, id.Email, id.EmailVerified))
+		http.Redirect(w, r, "/login?error=sso_email", http.StatusSeeOther)
+		return
+	case id.Email == "":
+		logf("oidc: rejecting sign-in: %s; every SSO sign-in needs a non-empty email", oidcEmailRejectionReason(id.payload, "", true))
+		http.Redirect(w, r, "/login?error=sso_email", http.StatusSeeOther)
+		return
+	case pol.Mode == oidcPolicyClaim && !id.Verified:
+		logf("oidc: rejecting sign-in: email %q is not verified: %s", id.Email, id.Reason)
+		http.Redirect(w, r, "/login?error=sso_email", http.StatusSeeOther)
+		return
+	case !oidcEmailIsPlainASCII(id.Email):
+		// Issue #158: accounts are matched by exact address. Anything but
+		// printable ASCII can only reach an account through the database's
+		// or Go's case and accent folding (admin@exämple.com and ADMİN@…
+		// are admin@example.com to MariaDB's collation, and İ lowercases to
+		// i in Go), so it is refused outright rather than compared.
+		logf("oidc: rejecting sign-in: the email %q contains characters other than printable ASCII; single sign-on accepts only plain ASCII addresses, so a look-alike address can never be taken for an account's", id.Email)
 		http.Redirect(w, r, "/login?error=sso_email", http.StatusSeeOther)
 		return
 	}
@@ -620,49 +667,18 @@ func (s *Server) getOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	// so it governs existing users as well as auto-created ones. Gating only
 	// creation would let an account from outside the listed domains keep
 	// signing in through a provider the administrator believes is restricted.
-	if !cfg.emailDomainAllowed(email) {
-		log.Printf("oidc: rejecting sign-in for %s: domain not in the allowed list %v", email, cfg.AllowedDomains)
+	// Issue #158: it applies to linked accounts too, on the email the
+	// provider reports now.
+	if !cfg.emailDomainAllowed(id.Email) {
+		logf("oidc: rejecting sign-in for %q: domain not in the allowed list %q", id.Email, cfg.AllowedDomains)
 		http.Redirect(w, r, "/login?error=sso_domain", http.StatusSeeOther)
 		return
 	}
 
-	u, err := models.GetUserByEmail(s.DB, email)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		// A real DB failure must not be mistaken for "no such user" (which
-		// would wrongly deny — or, with auto-create on, try to provision).
-		log.Printf("oidc: lookup %s: %v", email, err)
-		http.Redirect(w, r, "/login?error=sso", http.StatusSeeOther)
-		return
-	}
+	u, link, errCode := s.resolveOIDCAccount(r, cfg, id, groups, logf)
 	if u == nil {
-		if !cfg.AutoCreate {
-			log.Printf("oidc: no CaddyUI account for %s and auto-create is off", email)
-			http.Redirect(w, r, "/login?error=sso_nouser", http.StatusSeeOther)
-			return
-		}
-		name := strings.TrimSpace(claims.Name)
-		if name == "" {
-			name = email
-		}
-		// v2.65.0 (issue #139): the role comes from a group mapping when one
-		// matches, otherwise the configured default (still "view" unless an
-		// admin changed it). The password is an unusable random non-bcrypt
-		// string, so the account cannot be used to password-log-in.
-		role := cfg.defaultRole()
-		if mapped, ok := cfg.roleForGroups(groups); ok {
-			role = mapped
-		}
-		log.Printf("oidc: creating account for %s with role %q (groups=%v)", email, role, groups)
-		if _, cerr := models.CreateUser(s.DB, email, oidcRandom(), name, role); cerr != nil {
-			log.Printf("oidc: provision %s: %v", email, cerr)
-			http.Redirect(w, r, "/login?error=sso", http.StatusSeeOther)
-			return
-		}
-		if u, err = models.GetUserByEmail(s.DB, email); err != nil || u == nil {
-			log.Printf("oidc: re-reading newly provisioned account %q: %v", email, err)
-			http.Redirect(w, r, "/login?error=sso", http.StatusSeeOther)
-			return
-		}
+		http.Redirect(w, r, "/login?error="+errCode, http.StatusSeeOther)
+		return
 	}
 
 	// v2.68.0: record that the provider asserted this identity, and which
@@ -672,7 +688,7 @@ func (s *Server) getOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	// second factor may still follow, and that is a separate gate.
 	if err := models.RecordSSOLogin(s.DB, u.ID, cfg.Issuer); err != nil {
 		// Never fail a sign-in over bookkeeping.
-		log.Printf("oidc: recording SSO login for %s: %v", email, err)
+		logf("oidc: recording SSO login for %q: %v", u.Email, err)
 	}
 
 	// Honour a user's local TOTP as a second factor even over SSO — otherwise
@@ -681,12 +697,35 @@ func (s *Server) getOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	if u.TOTPEnabled && u.TOTPSecret != "" {
 		tok := oidcRandom()
 		s.pendingTOTP.Store(tok, u.ID)
+		// Issue #158: a first-time link waits for the second factor. Linking
+		// before it would let someone who fails the code still tie the
+		// account to their identity, locking the owner's own SSO out.
+		//
+		// The link is also bound to this browser. The /login/totp?t= link
+		// is just a URL: someone who signed in through SSO with another
+		// person's address could otherwise send it to that person, who
+		// would enter their own code and link their account to the sender's
+		// identity. The code is only accepted for linking from the browser
+		// holding this cookie (oidcPendingLink.boundTo).
+		if link != nil {
+			link.binder = oidcRandom()
+			s.pendingSSOLink.Store(tok, link)
+			setOIDCLinkCookie(w, r, link.binder)
+		}
 		go func() {
 			time.Sleep(5 * time.Minute)
 			s.pendingTOTP.Delete(tok)
+			s.pendingSSOLink.Delete(tok)
 		}()
 		http.Redirect(w, r, "/login/totp?t="+tok, http.StatusSeeOther)
 		return
+	}
+
+	if link != nil {
+		if err := s.completeOIDCLink(r, link); err != nil {
+			http.Redirect(w, r, "/login?error="+oidcLinkErrorCode(err), http.StatusSeeOther)
+			return
+		}
 	}
 
 	tok, exp, err := auth.CreateSessionWithTTL(s.DB, u.ID, s.sessionTTL())
@@ -697,4 +736,457 @@ func (s *Server) getOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	auth.SetSessionCookie(w, r, tok, exp)
 	_ = models.LogActivity(s.DB, 0, u.Email, "login_success_sso", "ip:"+clientIPFromRequest(r), r.UserAgent(), true)
 	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+// oidcIdentity is what one verified ID token says about the person signing
+// in, and what the verification policy made of it. Issue #158.
+type oidcIdentity struct {
+	models.SSOIdentity
+	Email string // trimmed, ASCII letters lowercased; "" if absent
+	Name  string
+	// EmailVerified is true only when email_verified is the JSON boolean true.
+	EmailVerified bool
+	// Verified is the policy's verdict on the email: may it match or create
+	// an account? Under oidcPolicyClaim it is the claim's verdict; otherwise
+	// it is EmailVerified. The existing-accounts policy's extra trust is not
+	// folded in here: it applies to existing accounts only, so it is decided
+	// in resolveOIDCAccount where the account is known.
+	Verified bool
+	Reason   string // why not Verified, for the log
+	payload  json.RawMessage
+}
+
+// oidcProtectedClaims are the claims a sign-in decision reads by name:
+// go-oidc's (iss, sub, aud, exp, iat, nbf, nonce, azp, at_hash) and
+// CaddyUI's own. See oidcClaimKeyProblem.
+var oidcProtectedClaims = []string{
+	"iss", "sub", "aud", "exp", "iat", "nbf", "nonce", "azp", "at_hash",
+	"email", "email_verified", "name", "oid", "tid",
+}
+
+// oidcClaimKeyProblem returns why the claim set is refused, or "".
+//
+// Issue #158: go-oidc decodes the ID token with encoding/json, which matches
+// object keys to struct fields case-insensitively, folding Unicode as well
+// ("SUB", "Sub" and "ſub", with U+017F, all fill the sub field), and lets a
+// later duplicate overwrite an earlier one. A token carrying both "email"
+// and "EMAIL", or "email_verified": true then "Email_Verified": false, can
+// therefore be read differently by two decoders, or let a claim the
+// provider maps from user-controlled data stand in for a standard one. So
+// any key that case-folds to one of the protected names without being that
+// exact name, and any protected name that occurs twice, refuses the token.
+// extra adds names (the claim policy's claim).
+func oidcClaimKeyProblem(payload []byte, extra ...string) string {
+	protected := map[string]bool{}
+	for _, p := range append(append([]string(nil), oidcProtectedClaims...), extra...) {
+		if p != "" {
+			protected[p] = true
+		}
+	}
+	dec := json.NewDecoder(bytes.NewReader(payload))
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return "the claims are not a JSON object"
+	}
+	seen := map[string]bool{}
+	for dec.More() {
+		t, err := dec.Token()
+		if err != nil {
+			return "the claims are not valid JSON"
+		}
+		key, _ := t.(string)
+		var skip json.RawMessage
+		if err := dec.Decode(&skip); err != nil {
+			return "the claims are not valid JSON"
+		}
+		for p := range protected {
+			if !strings.EqualFold(key, p) {
+				continue
+			}
+			if key != p {
+				return fmt.Sprintf("the claim %q differs from the claim %q only by letter case (or a Unicode case variant), so a JSON decoder could read it as %q", key, p, p)
+			}
+			if seen[p] {
+				return fmt.Sprintf("the claim %q appears more than once", p)
+			}
+			seen[p] = true
+		}
+	}
+	return ""
+}
+
+// oidcDecodeClaim decodes one claim, looked up by its exact name, into dst.
+// An absent or null claim leaves dst unchanged, as a struct decode would.
+func oidcDecodeClaim(all map[string]json.RawMessage, name string, dst any) error {
+	raw, ok := all[name]
+	if !ok {
+		return nil
+	}
+	if err := json.Unmarshal(raw, dst); err != nil {
+		var te *json.UnmarshalTypeError
+		if errors.As(err, &te) {
+			te.Field = name
+		}
+		return err
+	}
+	return nil
+}
+
+// oidcNormalizeEmail trims ASCII white space and lowercases ASCII letters
+// only. strings.ToLower is deliberately not used: it maps U+0130 (İ) to i
+// and the Kelvin sign to k, turning a different address into an existing
+// account's. Anything non-ASCII is left as it is, and refused by
+// oidcEmailIsPlainASCII.
+func oidcNormalizeEmail(raw string) string {
+	b := []byte(strings.Trim(raw, " \t\r\n"))
+	for i, c := range b {
+		if 'A' <= c && c <= 'Z' {
+			b[i] = c + ('a' - 'A')
+		}
+	}
+	return string(b)
+}
+
+// oidcEmailIsPlainASCII reports whether every byte is printable ASCII other
+// than the space. Issue #158.
+func oidcEmailIsPlainASCII(email string) bool {
+	for i := 0; i < len(email); i++ {
+		if c := email[i]; c <= ' ' || c >= 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+// decodeOIDCIdentity reads the identity claims, each by its exact name. On a
+// malformed claim set it logs why and returns false.
+func decodeOIDCIdentity(idToken *oidc.IDToken, issuer string, pol oidcVerificationPolicy, logf func(string, ...any)) (*oidcIdentity, bool) {
+	var payload json.RawMessage
+	_ = idToken.Claims(&payload)
+	id := &oidcIdentity{payload: payload}
+	id.Issuer = issuer
+
+	var extra []string
+	if pol.Mode == oidcPolicyClaim {
+		extra = append(extra, pol.Claim)
+	}
+	if why := oidcClaimKeyProblem(payload, extra...); why != "" {
+		logf("oidc: rejecting sign-in: ID token claims are ambiguous: %s", why)
+		return nil, false
+	}
+	var all map[string]json.RawMessage
+	if err := json.Unmarshal(payload, &all); err != nil {
+		logf("oidc: rejecting sign-in: ID token claims could not be decoded: the claims are not a JSON object")
+		return nil, false
+	}
+
+	var sub, email, name string
+	var err error
+	for _, c := range []struct {
+		name string
+		dst  *string
+	}{{"sub", &sub}, {"email", &email}, {"name", &name}} {
+		if err = oidcDecodeClaim(all, c.name, c.dst); err != nil {
+			break
+		}
+	}
+	if err == nil && pol.Mode == oidcPolicyStrict {
+		// The typed decode every release before issue #158 did, kept for
+		// the strict policy: email_verified of any type but a JSON boolean,
+		// such as the string "true", fails the sign-in outright.
+		err = oidcDecodeClaim(all, "email_verified", &id.EmailVerified)
+	}
+	if err != nil {
+		// Issue #158 (v2.68.16): say which claim was malformed.
+		types := oidcIdentityClaimTypes
+		if pol.Mode != oidcPolicyStrict {
+			types = oidcLenientClaimTypes
+		}
+		logf("oidc: rejecting sign-in: ID token claims could not be decoded: %s", describeOIDCClaimsDecodeFailure(payload, err, append(types, oidcClaimType{"sub", "string"})))
+		return nil, false
+	}
+	if sub != idToken.Subject {
+		// Unreachable once oidcClaimKeyProblem has passed; kept so the two
+		// decoders can never disagree about who this is.
+		logf("oidc: rejecting sign-in: the subject read by exact name (%q) differs from the one the token library read (%q)", sub, idToken.Subject)
+		return nil, false
+	}
+	id.Subject, id.Name = sub, name
+	id.Email = oidcNormalizeEmail(email)
+	if pol.Mode != oidcPolicyStrict {
+		// The other policies read email_verified leniently: a malformed one
+		// counts as "not verified" rather than failing the sign-in — under
+		// the claim policy it may be the very claim the administrator chose
+		// because it arrives as a string.
+		raw := all["email_verified"]
+		id.EmailVerified = string(bytes.TrimSpace(raw)) == "true"
+		if !id.EmailVerified {
+			id.Reason = oidcEmailVerifiedReason(raw)
+		}
+	}
+
+	id.OID = oidcStringClaim(all["oid"])
+	id.TID = oidcStringClaim(all["tid"])
+
+	switch pol.Mode {
+	case oidcPolicyClaim:
+		id.Verified, id.Reason = pol.claimVerified(all)
+	default:
+		id.Verified = id.EmailVerified
+	}
+	return id, true
+}
+
+// The cookie that binds a first-time link waiting for the second factor to
+// the browser that completed single sign-on. Issue #158.
+//
+// Over HTTPS it carries the __Host- prefix, which browsers only accept from
+// a secure origin, with Path=/ and no Domain: a sibling subdomain, or a
+// plain-HTTP response injected on the way, cannot set or overwrite it.
+// Plain-HTTP installs cannot use the prefix and keep the unprefixed name,
+// limited to the TOTP page.
+const (
+	oidcLinkCookie       = "caddyui_sso_link"
+	oidcLinkCookieSecure = "__Host-caddyui_sso_link"
+)
+
+// oidcLinkCookieNameAndPath is the cookie's name and path for r. The setter
+// and boundTo both use it, so they always agree on which cookie counts.
+func oidcLinkCookieNameAndPath(r *http.Request) (string, string) {
+	if oidcSecure(r) {
+		return oidcLinkCookieSecure, "/"
+	}
+	return oidcLinkCookie, "/login/totp"
+}
+
+func setOIDCLinkCookie(w http.ResponseWriter, r *http.Request, value string) {
+	name, path := oidcLinkCookieNameAndPath(r)
+	http.SetCookie(w, &http.Cookie{
+		Name: name, Value: value, Path: path, MaxAge: 300,
+		HttpOnly: true, Secure: oidcSecure(r), SameSite: http.SameSiteLaxMode,
+	})
+}
+
+func clearOIDCLinkCookie(w http.ResponseWriter, r *http.Request) {
+	name, path := oidcLinkCookieNameAndPath(r)
+	http.SetCookie(w, &http.Cookie{
+		Name: name, Value: "", Path: path, MaxAge: -1,
+		HttpOnly: true, Secure: oidcSecure(r), SameSite: http.SameSiteLaxMode,
+	})
+}
+
+// oidcPendingLink is a first-time link waiting for the sign-in to finish.
+type oidcPendingLink struct {
+	UserID   int64
+	Email    string
+	Identity models.SSOIdentity
+	// How the account was matched: a sentence for the log, and the
+	// models.SSOLinkHow* code stored with the link.
+	How     string
+	HowCode string
+	Policy  oidcVerificationPolicy
+	// binder is the link cookie's value when the link waits for TOTP.
+	binder string
+}
+
+// boundTo reports whether r comes from the browser this pending link was
+// handed to.
+func (l *oidcPendingLink) boundTo(r *http.Request) bool {
+	name, _ := oidcLinkCookieNameAndPath(r)
+	c, err := r.Cookie(name)
+	return err == nil && l.binder != "" && subtle.ConstantTimeCompare([]byte(c.Value), []byte(l.binder)) == 1
+}
+
+// errSSOLinkAdmin refuses a link from an unverified email to an account
+// that has become an administrator's since the sign-in started. The same
+// error as the database-level guard in models.LinkUserSSO.
+var errSSOLinkAdmin = models.ErrSSOLinkAdmin
+
+// resolveOIDCAccount maps an identity to the account it signs in as.
+//
+//  1. An account linked to this identity (issuer + subject) is that account,
+//     whatever email the provider reports now.
+//  2. Otherwise the email is looked up, exactly (byte for byte). An account
+//     that only matches under the database's case or accent folding is
+//     refused. An account linked to any other identity is refused: a
+//     different subject presenting a linked account's email is the takeover
+//     the link exists to stop. An unlinked account is matched if the policy
+//     trusts the email, and is linked to this identity. The existing-
+//     accounts policy's trust in an unverified email never extends to an
+//     administrator's account.
+//  3. Otherwise, with auto-create on and a verified email, an account is
+//     created and linked.
+//
+// It returns the account and the link to make once the sign-in completes
+// (nil if none), or a nil account and the login error code.
+func (s *Server) resolveOIDCAccount(r *http.Request, cfg oidcConfig, id *oidcIdentity, groups []string, logf func(string, ...any)) (*models.User, *oidcPendingLink, string) {
+	pol := cfg.Policy
+	key := models.SSOLinkKey(id.Issuer, id.Subject)
+
+	if u, err := models.GetUserBySSOLink(s.DB, key); err == nil {
+		if u.Email != id.Email {
+			logf("oidc: %q signed in as its linked identity (subject %q); the provider now reports the email %q", u.Email, id.Subject, id.Email)
+		}
+		return u, nil, ""
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		logf("oidc: looking up the account linked to subject %q: %v", id.Subject, err)
+		return nil, nil, "sso"
+	}
+
+	u, err := models.GetUserByExactEmail(s.DB, id.Email)
+	switch {
+	case errors.Is(err, models.ErrEmailOnlyFoldMatch):
+		logf("oidc: rejecting sign-in for %q: an account's stored email equals it only under the database's case or accent folding, not exactly, so it is not that account", id.Email)
+		_ = models.LogActivity(s.DB, 0, activitySystemActor, "login_fail_sso", id.Email,
+			"single sign-on email matches an account only under case or accent folding; refused", false)
+		return nil, nil, "sso"
+	case err != nil && !errors.Is(err, sql.ErrNoRows):
+		// A real DB failure must not be mistaken for "no such user" (which
+		// would wrongly deny — or, with auto-create on, try to provision).
+		logf("oidc: lookup %q: %v", id.Email, err)
+		return nil, nil, "sso"
+	}
+	if u != nil {
+		if u.SSOLinked() {
+			detail := "single sign-on identity does not match the identity linked to this account"
+			hint := "if the person's identity really changed, an administrator can unlink the account under Users"
+			if u.SSOLinkIssuer != id.Issuer {
+				// Every account linked before an issuer change fails this
+				// way, so say so rather than leave it to look like one
+				// account's problem.
+				detail += "; the account is linked at another issuer (" + u.SSOLinkIssuer + ")"
+				hint = "the account was linked at a different issuer, so the configured issuer has changed since: every account linked to the old issuer is refused until an administrator unlinks it under Users"
+			}
+			logf("oidc: rejecting sign-in for %q: the account is linked to a different identity (subject %q at %q) and this token is subject %q at %q; %s",
+				u.Email, u.SSOLinkSubject, u.SSOLinkIssuer, id.Subject, id.Issuer, hint)
+			_ = models.LogActivity(s.DB, 0, u.Email, "login_fail_sso", "ip:"+clientIPFromRequest(r), detail, false)
+			return nil, nil, "sso_linked"
+		}
+		how, howCode := "", ""
+		switch {
+		case id.Verified && pol.Mode == oidcPolicyClaim:
+			how, howCode = "email verified by the configured claim", models.SSOLinkHowClaim
+		case id.Verified:
+			how, howCode = "verified email", models.SSOLinkHowVerifiedEmail
+		case pol.Mode == oidcPolicyExisting:
+			if isAdminUser(u) {
+				// Issue #158 review: the existing-accounts policy rests on
+				// the provider's word that this person owns the address.
+				// For an administrator — including a pending administrator
+				// invitation, which is an account with that role — the cost
+				// of that word being wrong is the whole installation, so
+				// the trust stops short of administrator accounts.
+				logf("oidc: rejecting sign-in for %q: the provider did not verify the email (%s), and an administrator account is never matched by an unverified email, even under this policy; administrators keep signing in with their password",
+					u.Email, id.Reason)
+				_ = models.LogActivity(s.DB, 0, u.Email, "login_fail_sso", "ip:"+clientIPFromRequest(r),
+					"single sign-on with an unverified email refused for an administrator account", false)
+				return nil, nil, "sso_email"
+			}
+			how, howCode = "unverified email trusted for an existing account ("+id.Reason+")", models.SSOLinkHowExistingTrust
+		default:
+			// Unreachable: the gate in the callback refused this already.
+			logf("oidc: rejecting sign-in for %q: email is not verified", id.Email)
+			return nil, nil, "sso_email"
+		}
+		if key == "" {
+			if !id.Verified {
+				logf("oidc: rejecting sign-in for %q: the ID token has no sub claim, and an unverified email may only sign in by linking the account to one", id.Email)
+				return nil, nil, "sso_email"
+			}
+			// What every release before issue #158 did. OIDC requires sub,
+			// so this is a non-conforming provider; such a sign-in can never
+			// match a linked account.
+			logf("oidc: %q signed in by verified email without being linked: the ID token has no sub claim", u.Email)
+			return u, nil, ""
+		}
+		return u, &oidcPendingLink{UserID: u.ID, Email: u.Email, Identity: id.SSOIdentity, How: how, HowCode: howCode, Policy: pol}, ""
+	}
+
+	if !cfg.AutoCreate {
+		logf("oidc: no CaddyUI account for %q and auto-create is off", id.Email)
+		return nil, nil, "sso_nouser"
+	}
+	if !id.Verified {
+		// Only the existing-accounts policy gets here. Its trust in an
+		// unverified email stops at accounts an administrator already made.
+		logf("oidc: rejecting sign-in: no CaddyUI account for %q, and creating one needs email_verified=true even under this policy: %s", id.Email, id.Reason)
+		return nil, nil, "sso_email"
+	}
+	name := strings.TrimSpace(id.Name)
+	if name == "" {
+		name = id.Email
+	}
+	// v2.65.0 (issue #139): the role comes from a group mapping when one
+	// matches, otherwise the configured default (still "view" unless an
+	// admin changed it). The password is an unusable random non-bcrypt
+	// string, so the account cannot be used to password-log-in.
+	role := cfg.defaultRole()
+	if mapped, ok := cfg.roleForGroups(groups); ok {
+		role = mapped
+	}
+	logf("oidc: creating account for %q with role %q (groups=%q)", id.Email, role, groups)
+	if _, cerr := models.CreateUser(s.DB, id.Email, oidcRandom(), name, role); cerr != nil {
+		logf("oidc: provision %q: %v", id.Email, cerr)
+		return nil, nil, "sso"
+	}
+	if u, err = models.GetUserByExactEmail(s.DB, id.Email); err != nil || u == nil {
+		logf("oidc: re-reading newly provisioned account %q: %v", id.Email, err)
+		return nil, nil, "sso"
+	}
+	if key == "" {
+		logf("oidc: %q was created without being linked: the ID token has no sub claim", u.Email)
+		return u, nil, ""
+	}
+	howCode := models.SSOLinkHowVerifiedEmail
+	if pol.Mode == oidcPolicyClaim {
+		howCode = models.SSOLinkHowClaim
+	}
+	return u, &oidcPendingLink{UserID: u.ID, Email: u.Email, Identity: id.SSOIdentity, How: "account created from a verified email", HowCode: howCode, Policy: pol}, ""
+}
+
+// completeOIDCLink makes a pending first-time link, at the point the sign-in
+// has passed every gate. It fails if the account was linked to another
+// identity in the meantime, or the identity to another account, or the
+// database cannot guarantee one account per identity; the sign-in must then
+// be refused.
+func (s *Server) completeOIDCLink(r *http.Request, link *oidcPendingLink) error {
+	label := link.Policy.logLabel()
+	// Issue #158 review: one identity, one account rests on the unique
+	// index. Its migration step only logs a failure, so check before every
+	// link and refuse (fail closed) when it is not there.
+	if err := appdb.SSOLinkIndexError(s.DB); err != nil {
+		log.Printf("oidc: rejecting sign-in for %q: refusing to link the account to subject %q at %q because the database cannot guarantee one account per identity: %v; search the startup log for 'MIGRATION FAILED', fix the cause and restart CaddyUI [%s]",
+			link.Email, link.Identity.Subject, link.Identity.Issuer, err, label)
+		return err
+	}
+	if link.HowCode == models.SSOLinkHowExistingTrust {
+		// The account may have been promoted while the second factor was
+		// pending. Same rule as in resolveOIDCAccount.
+		if u, err := models.GetUserByID(s.DB, link.UserID); err != nil || isAdminUser(u) {
+			log.Printf("oidc: rejecting sign-in for %q: %v [%s]", link.Email, errSSOLinkAdmin, label)
+			return errSSOLinkAdmin
+		}
+	}
+	if err := models.LinkUserSSO(s.DB, link.UserID, link.Identity, link.HowCode); err != nil {
+		log.Printf("oidc: rejecting sign-in for %q: could not link the account to subject %q at %q: %v [%s]",
+			link.Email, link.Identity.Subject, link.Identity.Issuer, err, label)
+		return err
+	}
+	log.Printf("oidc: linked %q to subject %q at %q (%s) [%s]", link.Email, link.Identity.Subject, link.Identity.Issuer, link.How, label)
+	// Written as CaddyUI's own entry, which only administrators see: the
+	// detail names the verification policy, and a non-admin sees their own
+	// rows (activityVisibleTo).
+	_ = models.LogActivity(s.DB, 0, activitySystemActor, "sso_link", link.Email,
+		fmt.Sprintf("linked to subject %q at %s; matched by %s; ip:%s; %s", link.Identity.Subject, link.Identity.Issuer, link.How, clientIPFromRequest(r), label), true)
+	return nil
+}
+
+// oidcLinkErrorCode is the login error for a link that could not be made.
+func oidcLinkErrorCode(err error) string {
+	switch {
+	case errors.Is(err, models.ErrSSOLinkConflict):
+		return "sso_linked"
+	case errors.Is(err, errSSOLinkAdmin):
+		return "sso_email"
+	}
+	return "sso"
 }

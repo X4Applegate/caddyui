@@ -154,6 +154,10 @@ type Server struct {
 	// pendingTOTPAttempts counts wrong second-factor codes per pending token
 	// (token → *int32) so one password check cannot buy unlimited guesses.
 	pendingTOTPAttempts sync.Map
+	// pendingSSOLink holds a first-time SSO account link (issue #158) for a
+	// pending TOTP token: the link is made only once the second factor passes.
+	// token → *oidcPendingLink, deleted with the token.
+	pendingSSOLink sync.Map
 
 	// CSRF HMAC key, loaded from (or generated into) the settings table on
 	// first use. Per-Server rather than package-level so two Servers in the
@@ -938,6 +942,12 @@ func (s *Server) Routes() http.Handler {
 			// keys and DNS API tokens from /caddy-config and a customer-level
 			// user could download the whole database from /backup.
 			r.Get("/caddy-config", s.getCaddyConfig)
+			// Issue #209: the values a new proxy host starts with, and copying
+			// them onto existing hosts (after a preview and a confirmation).
+			r.Get("/proxy-hosts/defaults", s.getProxyHostDefaults)
+			r.Post("/proxy-hosts/defaults", s.postProxyHostDefaults)
+			r.Post("/proxy-hosts/defaults/reset", s.postProxyHostDefaultsReset)
+			r.Post("/proxy-hosts/bulk-apply-defaults", s.bulkApplyProxyDefaults)
 			// v2.58.0 (issue #122): Layer4 (TCP/UDP) proxies. Admin-only — a
 			// layer4 listener opens a port on the host and forwards to anything
 			// the host can reach.
@@ -979,6 +989,9 @@ func (s *Server) Routes() http.Handler {
 			r.Get("/users/{id}/edit", s.editUser)
 			r.Post("/users/{id}", s.updateUser)
 			r.Post("/users/{id}/delete", s.deleteUser)
+			r.Post("/users/{id}/sso-unlink", s.postUnlinkUserSSO) // issue #158
+			r.Get("/users/sso-bulk-unlink", s.getSSOBulkUnlink)   // T-1163
+			r.Post("/users/sso-bulk-unlink", s.postSSOBulkUnlink) // T-1163
 
 			// v2.7.4: group CRUD. Admin puts user-role accounts into a shared
 			// group; members then see each other's rows (proxy/redirect/raw/
@@ -1027,6 +1040,7 @@ func (s *Server) Routes() http.Handler {
 			r.Get("/settings", s.getSettings)
 			r.Get("/settings/{section}", s.getSettings) // v2.44.0
 			r.Post("/settings", s.postSettings)
+			r.Post("/settings/dns/repoint", s.postDNSRepoint)              // issue #179 review: "Retry re-point"
 			r.Post("/settings/analytics/prune", s.pruneAnalyticsHandler)   // v2.43.0
 			r.Post("/settings/analytics/vacuum", s.vacuumAnalyticsHandler) // v2.43.0
 			r.Post("/settings/backup/run", s.postBackupRun)                // v2.52.0 (issue #104)
@@ -1393,6 +1407,17 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, name string, dat
 			if srv, err := models.GetCaddyServer(s.DB, sid); err == nil {
 				data["CurrentServer"] = srv
 			}
+		}
+	}
+	// Issue #183: the per-route CrowdSec options of the three route forms.
+	if _, ok := data["CrowdSecRoute"]; !ok && r != nil && isCrowdSecRouteForm(name) {
+		data["CrowdSecRoute"] = s.crowdSecRouteFormView(r)
+	}
+	// Issue #183: a notice a save or clone left for the page it lands on, by
+	// code, so its text is always ours (crowdSecNoticeKeys).
+	if _, ok := data["CrowdSecNotice"]; !ok && r != nil {
+		if key, ok := crowdSecNoticeKeys[r.URL.Query().Get("crowdsec_notice")]; ok {
+			data["CrowdSecNotice"] = tFunc(data["Lang"], key)
 		}
 	}
 	tpl, ok := s.Templates[name]
@@ -1890,7 +1915,12 @@ func (s *Server) dnsClientFor(providerID, profileID string) dns.Provider {
 	if strings.TrimSpace(providerID) == "" {
 		return nil
 	}
-	return dns.Build(providerID, s.dnsCredsFor(providerID, profileID))
+	p := dns.Build(providerID, s.dnsCredsFor(providerID, profileID))
+	if p == nil {
+		return nil
+	}
+	// Issue #179 review: one provider call at a time per provider+zone.
+	return serializedDNSProvider{p}
 }
 
 func (s *Server) zoneAllowlistFor(providerID, profileID string) []string {
@@ -1964,11 +1994,27 @@ func (s *Server) applyRawDNSFormSelection(rr *models.RawRoute) {
 	}
 }
 
-func (s *Server) validateManagedDNSRecordTarget(serverID int64, providerID, zoneID string, skipRecord bool) string {
-	if providerID == "" || zoneID == "" || skipRecord || strings.TrimSpace(s.serverIPFor(serverID)) != "" {
-		return ""
+// applyRedirectDNSRecordPrefs is dnsRecordPrefsFromForm for a redirection
+// on serverID (T-1167), starting from old (nil on create).
+func (s *Server) applyRedirectDNSRecordPrefs(r *http.Request, serverID int64, old, rh *models.RedirectionHost) string {
+	oldType, oldTarget := "", ""
+	if old != nil {
+		oldType, oldTarget = old.DNSRecordType, old.DNSCNAMETarget
 	}
-	return "Managed DNS cannot create a public A record because this Caddy server has no public IP configured. Set its public IP under Settings → DNS, or turn off “Create public A records” to use DNS-01 only."
+	var errMsg string
+	rh.DNSRecordType, rh.DNSCNAMETarget, errMsg = s.dnsRecordPrefsFromForm(r, s.currentUser(r), serverID, oldType, oldTarget)
+	return errMsg
+}
+
+// applyRawDNSRecordPrefs is the Advanced-route twin.
+func (s *Server) applyRawDNSRecordPrefs(r *http.Request, serverID int64, old, rr *models.RawRoute) string {
+	oldType, oldTarget := "", ""
+	if old != nil {
+		oldType, oldTarget = old.DNSRecordType, old.DNSCNAMETarget
+	}
+	var errMsg string
+	rr.DNSRecordType, rr.DNSCNAMETarget, errMsg = s.dnsRecordPrefsFromForm(r, s.currentUser(r), serverID, oldType, oldTarget)
+	return errMsg
 }
 
 func (s *Server) dnsProfileViews() []dnsProfileView {
@@ -2173,6 +2219,9 @@ func (s *Server) getLogin(w http.ResponseWriter, r *http.Request) {
 			// Deliberately does not name the permitted domains: this page is
 			// reachable by anyone, and the list is configuration.
 			key = "login.error.sso_domain"
+		case "sso_linked":
+			// Issue #158: the account is linked to a different identity.
+			key = "login.error.sso_linked"
 		}
 		data["Error"] = s.tr(r, key)
 	}
@@ -2235,12 +2284,19 @@ func peerHost(r *http.Request) string {
 // LAN — and trust loopback and private/link-local peers only. A directly
 // connected public client is never trusted, so it cannot forge the header.
 func (s *Server) peerIsTrustedProxy(peerIP net.IP) bool {
-	if peerIP == nil {
+	raw, _ := models.GetSetting(s.DB, settingTrustedProxies)
+	return ipIsTrustedProxy(peerIP, raw)
+}
+
+// ipIsTrustedProxy is peerIsTrustedProxy against an already-loaded
+// trusted_proxies value, so one request can test several hops without
+// re-reading the setting.
+func ipIsTrustedProxy(ip net.IP, raw string) bool {
+	if ip == nil {
 		return false
 	}
-	raw, _ := models.GetSetting(s.DB, settingTrustedProxies)
 	if strings.TrimSpace(raw) == "" {
-		return peerIP.IsLoopback() || peerIP.IsPrivate() || peerIP.IsLinkLocalUnicast()
+		return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast()
 	}
 	for _, line := range strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || r == '\n' }) {
 		entry := strings.TrimSpace(line)
@@ -2248,16 +2304,43 @@ func (s *Server) peerIsTrustedProxy(peerIP net.IP) bool {
 			continue
 		}
 		if strings.Contains(entry, "/") {
-			if _, ipnet, err := net.ParseCIDR(entry); err == nil && ipnet.Contains(peerIP) {
+			if _, ipnet, err := net.ParseCIDR(entry); err == nil && ipnet.Contains(ip) {
 				return true
 			}
 			continue
 		}
-		if ip := net.ParseIP(entry); ip != nil && ip.Equal(peerIP) {
+		if e := net.ParseIP(entry); e != nil && e.Equal(ip) {
 			return true
 		}
 	}
 	return false
+}
+
+// rightmostUntrustedXFF walks X-Forwarded-For right to left and returns the
+// first address that is not a trusted proxy — the same choice Caddy makes in
+// strict mode (strictUntrustedClientIp, T-1093/T-1136). Entries may carry a
+// port or an IPv6 zone; unparseable entries are skipped. Multiple header lines
+// are joined in order. Returns "" when every parseable entry is trusted, so
+// the caller falls back to the peer, as Caddy does.
+func rightmostUntrustedXFF(values []string, trustedRaw string) string {
+	parts := strings.Split(strings.Join(values, ","), ",")
+	for i := len(parts) - 1; i >= 0; i-- {
+		part := strings.TrimSpace(parts[i])
+		host, _, err := net.SplitHostPort(part)
+		if err != nil {
+			host = part
+		}
+		host, _, _ = strings.Cut(strings.TrimSpace(host), "%")
+		host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
+		ip := net.ParseIP(host)
+		if ip == nil {
+			continue
+		}
+		if !ipIsTrustedProxy(ip, trustedRaw) {
+			return ip.String()
+		}
+	}
+	return ""
 }
 
 // rateLimitClientIP returns a client IP suitable as a security rate-limit key
@@ -2265,9 +2348,10 @@ func (s *Server) peerIsTrustedProxy(peerIP net.IP) bool {
 // trusts forwarding headers unconditionally for activity-log display — this
 // only honours X-Real-IP / X-Forwarded-For when the immediate peer is a trusted
 // proxy, so a directly connected attacker cannot rotate a forged header to
-// reset the lockout counter. When trusted, X-Real-IP (a single proxy-set value)
-// wins; otherwise the right-most X-Forwarded-For entry is used, since that is
-// the hop appended by the closest trusted proxy and is not client-spoofable.
+// reset the lockout counter. When trusted, the right-most X-Forwarded-For entry
+// is used, since that is the hop appended by the closest trusted proxy and is
+// not client-spoofable. X-Real-IP wins only when the admin enabled
+// trust_x_real_ip (T-1119).
 func (s *Server) rateLimitClientIP(r *http.Request) string {
 	ip, _ := s.resolvedClientIP(r)
 	return ip
@@ -2277,9 +2361,9 @@ func (s *Server) rateLimitClientIP(r *http.Request) string {
 // and whether that came from a proxy header rather than the connection.
 //
 // A forwarded header is believed only when the machine that opened the
-// connection is itself a trusted proxy, and the *right-most* entry is taken —
-// the one the trusted proxy appended — so a visitor cannot prepend a chosen
-// address to X-Forwarded-For and be believed.
+// connection is itself a trusted proxy, and the right-most entry that is not
+// itself a trusted proxy is taken (Caddy strict mode, T-1136) — so a visitor
+// cannot prepend a chosen address to X-Forwarded-For and be believed.
 //
 // v2.65.0 (issue #140): split out of rateLimitClientIP so the admin IP
 // allowlist resolves the address the same way the login rate limiter does,
@@ -2287,16 +2371,23 @@ func (s *Server) rateLimitClientIP(r *http.Request) string {
 func (s *Server) resolvedClientIP(r *http.Request) (ip string, viaTrustedProxy bool) {
 	peer := peerHost(r)
 	if s.peerIsTrustedProxy(net.ParseIP(peer)) {
-		if v := strings.TrimSpace(r.Header.Get("X-Real-Ip")); v != "" {
-			return v, true
-		}
-		if v := r.Header.Get("X-Forwarded-For"); v != "" {
-			parts := strings.Split(v, ",")
-			for i := len(parts) - 1; i >= 0; i-- {
-				if p := strings.TrimSpace(parts[i]); p != "" {
-					return p, true
-				}
+		// T-1119: X-Real-IP is believed only when the admin opts in. Caddy
+		// passes a client-sent X-Real-IP through untouched unless the CaddyUI
+		// site's route overwrites it, so by default a visitor could pick the
+		// address the admin allowlist and login limiter judge. The right-most
+		// X-Forwarded-For entry is always appended (or set) by Caddy itself.
+		if s.trustXRealIP() {
+			if v := strings.TrimSpace(r.Header.Get("X-Real-Ip")); v != "" {
+				return v, true
 			}
+		}
+		// T-1136: skip trusted-proxy hops from the right, like Caddy strict
+		// mode, so a chain of 2+ trusted proxies yields the visitor rather
+		// than the inner proxy. Entries left of the first untrusted address
+		// are client-supplied and never consulted.
+		raw, _ := models.GetSetting(s.DB, settingTrustedProxies)
+		if ip := rightmostUntrustedXFF(r.Header.Values("X-Forwarded-For"), raw); ip != "" {
+			return ip, true
 		}
 	}
 	return peer, false
@@ -2341,7 +2432,7 @@ func (s *Server) postLogin(w http.ResponseWriter, r *http.Request) {
 		}
 		s.render(w, r, "login.html", data)
 	}
-	if ok, err := verifyCaptcha(captchaCfg, r); err != nil || !ok {
+	if ok, err := verifyCaptcha(captchaCfg, r, s.rateLimitClientIP(r)); err != nil || !ok {
 		renderLoginErr(s.tr(r, "login.error.security_check"))
 		return
 	}
@@ -2442,7 +2533,22 @@ func (s *Server) getTOTPVerify(w http.ResponseWriter, r *http.Request) {
 	}
 	data := captchaTemplateData(loadCaptchaConfig(s.DB))
 	data["Token"] = tok
+	s.addSSOLinkNotice(r, tok, data)
 	s.render(w, r, "totp_verify.html", data)
+}
+
+// addSSOLinkNotice tells the TOTP page what a first-time single sign-on
+// link will do, so the person entering the code can see which identity
+// their account is about to be tied to. Issue #158. Only in the browser
+// the link is bound to: in any other, completing the code signs in without
+// linking, so there is nothing to announce.
+func (s *Server) addSSOLinkNotice(r *http.Request, tok string, data map[string]any) {
+	if v, ok := s.pendingSSOLink.Load(tok); ok {
+		if link, _ := v.(*oidcPendingLink); link != nil && link.boundTo(r) {
+			data["SSOLinkSubject"] = link.Identity.Subject
+			data["SSOLinkIssuer"] = link.Identity.Issuer
+		}
+	}
 }
 
 // postTOTPVerify validates the TOTP code and creates a session.
@@ -2462,6 +2568,7 @@ func (s *Server) postTOTPVerify(w http.ResponseWriter, r *http.Request) {
 		for k, v := range tplData {
 			data[k] = v
 		}
+		s.addSSOLinkNotice(r, tok, data) // issue #158: still pending after a wrong code
 		s.render(w, r, "totp_verify.html", data)
 	}
 
@@ -2471,7 +2578,7 @@ func (s *Server) postTOTPVerify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if ok2, err := verifyCaptcha(captchaCfg, r); err != nil || !ok2 {
+	if ok2, err := verifyCaptcha(captchaCfg, r, s.rateLimitClientIP(r)); err != nil || !ok2 {
 		// Don't delete the pendingTOTP token on captcha fail — let the
 		// user retry with a fresh challenge. Captcha being wrong is an
 		// "I am a bot probably" signal, not an "I burned my TOTP slot"
@@ -2490,6 +2597,7 @@ func (s *Server) postTOTPVerify(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.totpLockedOut(u.Email) {
 		s.pendingTOTPAttempts.Delete(tok)
+		s.pendingSSOLink.Delete(tok)
 		renderTOTPErr("Too many failed verification attempts for this account. Please wait 15 minutes and sign in again.")
 		return
 	}
@@ -2514,6 +2622,7 @@ func (s *Server) postTOTPVerify(w http.ResponseWriter, r *http.Request) {
 		_ = models.LogActivity(s.DB, 0, u.Email, "login_totp_fail", "ip:"+clientIPFromRequest(r), "invalid TOTP code", false)
 		if attempts >= maxTOTPAttemptsPerToken {
 			s.pendingTOTPAttempts.Delete(tok) // the token stays deleted
+			s.pendingSSOLink.Delete(tok)
 			renderTOTPErr("Too many incorrect codes. Please sign in again.")
 			return
 		}
@@ -2521,6 +2630,37 @@ func (s *Server) postTOTPVerify(w http.ResponseWriter, r *http.Request) {
 		s.pendingTOTP.Store(tok, userID)
 		renderTOTPErr("Invalid code. Try again.")
 		return
+	}
+
+	// Issue #158: an SSO sign-in that would link the account to its
+	// identity provider identity links it now, with both factors passed. A
+	// link that can no longer be made (the account or the identity was
+	// linked elsewhere meanwhile) refuses the sign-in.
+	//
+	// The link is made only from the browser that completed single sign-on
+	// (oidcPendingLink.boundTo). A /login/totp?t= URL handed to someone else
+	// — say by a person who signed in through SSO with that someone's
+	// address — must not let their code tie their account to the sender's
+	// identity. In any other browser the code still signs the account's
+	// owner in, just without linking.
+	if v, ok := s.pendingSSOLink.LoadAndDelete(tok); ok {
+		clearOIDCLinkCookie(w, r)
+		link, _ := v.(*oidcPendingLink)
+		switch {
+		case link == nil || link.UserID != userID:
+			http.Redirect(w, r, "/login?error=sso", http.StatusSeeOther)
+			return
+		case !link.boundTo(r):
+			log.Printf("oidc: not linking %q to subject %q at %q: the second factor was entered in a different browser from the one that completed single sign-on; signing in without linking [%s]",
+				link.Email, link.Identity.Subject, link.Identity.Issuer, link.Policy.logLabel())
+			_ = models.LogActivity(s.DB, 0, activitySystemActor, "sso_link_refused", link.Email,
+				fmt.Sprintf("not linked to subject %q at %s: the second factor was entered in a different browser; ip:%s", link.Identity.Subject, link.Identity.Issuer, clientIPFromRequest(r)), false)
+		default:
+			if err := s.completeOIDCLink(r, link); err != nil {
+				http.Redirect(w, r, "/login?error="+oidcLinkErrorCode(err), http.StatusSeeOther)
+				return
+			}
+		}
 	}
 
 	sessionTok, exp, err := auth.CreateSessionWithTTL(s.DB, userID, s.sessionTTL())
@@ -3317,6 +3457,8 @@ func parseRedirectionHostForm(r *http.Request) (*models.RedirectionHost, error) 
 		DNSZoneName:   zoneName,
 		DNSProfileID:  profileID,
 		DNSSkipRecord: provider != "" && r.FormValue("dns_create_record") != "on",
+		// Issue #183: CrowdSecSkip is the handler's (crowdSecSkipFromForm).
+		AppSecEnabled: r.FormValue("appsec_enabled") == "on",
 	}, nil
 }
 
@@ -3326,7 +3468,13 @@ func (s *Server) createRedirectionHost(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	rh.CrowdSecSkip, _ = crowdSecSkipFromForm(r, s.currentUser(r), false, false) // issue #183: an administrator's choice
 	s.applyRedirectionDNSFormSelection(rh)
+	// T-1167 (#179): record type / CNAME target, under the proxy-host rules.
+	if errMsg := s.applyRedirectDNSRecordPrefs(r, s.currentServerID(r), nil, rh); errMsg != "" {
+		s.renderRedirectionHostFormError(w, r, rh, errMsg)
+		return
+	}
 	if errMsg := validateSSLFlags(rh.SSLEnabled, rh.SSLForced, rh.CertificateID); errMsg != "" {
 		s.renderRedirectionHostFormError(w, r, rh, errMsg)
 		return
@@ -3350,7 +3498,25 @@ func (s *Server) createRedirectionHost(w http.ResponseWriter, r *http.Request) {
 		s.renderRedirectionHostFormError(w, r, rh, errMsg)
 		return
 	}
-	if errMsg := s.validateManagedDNSRecordTarget(s.currentServerID(r), rh.DNSProvider, rh.DNSZoneID, rh.DNSSkipRecord); errMsg != "" {
+	// Review round 3: with a zone allow-list, the zone ID must be the
+	// allowed zone the name says (no allowed name + excluded zone ID).
+	if _, errMsg := s.verifiedDNSZone(rh.DNSProvider, rh.DNSProfileID, rh.DNSZoneID, rh.DNSZoneName); errMsg != "" {
+		s.renderRedirectionHostFormError(w, r, rh, errMsg)
+		return
+	}
+	// T-1167 (#179): A needs the server IP, CNAME a target.
+	// Issue #179 review: no managed record for a non-admin at a DDNS target name.
+	if errMsg := s.tenantDDNSNameProblem(s.currentUser(r), rh.DomainList(), rh.DNSProvider != "" && rh.DNSZoneID != "" && !rh.DNSSkipRecord, rh.DNSCNAMETarget); errMsg != "" {
+		s.renderRedirectionHostFormError(w, r, rh, errMsg)
+		return
+	}
+	// T-1167: checked after the DDNS-name guard, whose refusal is the more specific one.
+	if errMsg := s.validateDNSRecord(redirectDNSRow(rh, s.currentServerID(r))); errMsg != "" {
+		s.renderRedirectionHostFormError(w, r, rh, errMsg)
+		return
+	}
+	// T-1167 (#179): a CNAME can't share its name with any record.
+	if errMsg := s.cnamePreflight(redirectDNSRow(rh, s.currentServerID(r)), nil); errMsg != "" {
 		s.renderRedirectionHostFormError(w, r, rh, errMsg)
 		return
 	}
@@ -3386,10 +3552,25 @@ func (s *Server) createRedirectionHost(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	// Issue #183: only an administrator's save writes crowdsec_skip.
+	if isAdminUser(cu) && rh.CrowdSecSkip {
+		if err := models.SetRedirectionHostCrowdSecSkip(s.DB, id, true); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+	}
 	rh.ID = id
-	// v2.12.2: auto-create A record(s) per hostname when Managed DNS is set.
+	if err := models.SetDNSRecordPrefs(s.DB, models.DNSTableRedirect, id, rh.DNSRecordType, rh.DNSCNAMETarget); err != nil { // T-1167
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	// v2.12.2: auto-create the record(s) per hostname when Managed DNS is
+	// set. T-1167: A or CNAME by the record spec; a problem is stored on
+	// the row and logged.
 	if rh.DNSProvider != "" && rh.DNSZoneID != "" && !rh.DNSSkipRecord {
-		s.dnsCreateRecordForRedirection(s.currentServerID(r), id, rh)
+		if problem := s.dnsCreateRecordForRedirection(s.currentServerID(r), id, rh); problem != "" {
+			s.logDNSProblem(s.currentServerID(r), s.currentUserEmail(r), fmt.Sprintf("redirect:%d", id), rh.Domains, problem)
+		}
 	}
 	_ = models.LogActivity(s.DB, s.currentServerID(r), s.currentUserEmail(r), "redirect_create", fmt.Sprintf("redirect:%d", id), rh.Domains, true)
 	resync.synced()
@@ -3417,7 +3598,8 @@ func (s *Server) editRedirectionHost(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	certs, _ := s.certListForRequest(r)
-	s.render(w, r, "redirection_host_form.html", s.applyDNSViewData(s.currentServerID(r), map[string]any{
+	viewServer, _ := s.claimServerID(claimRedirect, rh.ID, s.currentServerID(r)) // T-1167: the row's own server's DNS defaults
+	s.render(w, r, "redirection_host_form.html", s.applyDNSViewData(viewServer, map[string]any{
 		"User":         s.currentUser(r),
 		"Host":         rh,
 		"Certificates": certs,
@@ -3445,16 +3627,34 @@ func (s *Server) updateRedirectionHost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rh.ID = id
-	s.applyRedirectionDNSFormSelection(rh)
-	if errMsg := validateSSLFlags(rh.SSLEnabled, rh.SSLForced, rh.CertificateID); errMsg != "" {
-		s.renderRedirectionHostFormError(w, r, rh, errMsg)
-		return
+	// Issue #183: an administrator's choice; anyone else's save keeps what
+	// is stored.
+	// A non-admin's save that changes the domains removes the exclusion
+	// (crowdSecSkipOnSave).
+	storedSkip := false
+	var storedRow *models.RedirectionHost
+	if cur, err := models.GetRedirectionHost(s.DB, id); err == nil && cur != nil {
+		storedSkip, storedRow = cur.CrowdSecSkip, cur
 	}
+	var skipDropped bool
+	rh.CrowdSecSkip, skipDropped = crowdSecSkipFromForm(r, cu, storedSkip, redirectCrowdSecScopeChanged(storedRow, rh))
+	s.applyRedirectionDNSFormSelection(rh)
 	// v2.7.7: domain-conflict guard. excludeRedirectID=rh.ID keeps a no-op
 	// edit (e.g. user toggling SSL on the same redirect) from flagging itself.
+	// T-1167: rhServer is also the row's own server for every DNS rule.
 	rhServer, err := s.claimServerID(claimRedirect, rh.ID, s.currentServerID(r))
 	if err != nil {
 		s.renderRedirectionHostFormError(w, r, rh, "Could not validate domains: "+err.Error())
+		return
+	}
+	// T-1167 (#179): record type / CNAME target under the proxy-host rules;
+	// what the requester may not change keeps its stored value.
+	if errMsg := s.applyRedirectDNSRecordPrefs(r, rhServer, storedRow, rh); errMsg != "" {
+		s.renderRedirectionHostFormError(w, r, rh, errMsg)
+		return
+	}
+	if errMsg := validateSSLFlags(rh.SSLEnabled, rh.SSLForced, rh.CertificateID); errMsg != "" {
+		s.renderRedirectionHostFormError(w, r, rh, errMsg)
 		return
 	}
 	if conflict, err := models.DomainsConflict(s.DB, rhServer, rh.DomainList(), 0, rh.ID); err != nil {
@@ -3472,17 +3672,30 @@ func (s *Server) updateRedirectionHost(w http.ResponseWriter, r *http.Request) {
 		s.renderRedirectionHostFormError(w, r, rh, errMsg)
 		return
 	}
-	if errMsg := s.validateManagedDNSRecordTarget(s.currentServerID(r), rh.DNSProvider, rh.DNSZoneID, rh.DNSSkipRecord); errMsg != "" {
+	// Review round 3: with a zone allow-list, the zone ID must be the
+	// allowed zone the name says (no allowed name + excluded zone ID).
+	if _, errMsg := s.verifiedDNSZone(rh.DNSProvider, rh.DNSProfileID, rh.DNSZoneID, rh.DNSZoneName); errMsg != "" {
+		s.renderRedirectionHostFormError(w, r, rh, errMsg)
+		return
+	}
+	// Issue #179 review: no managed record for a non-admin at a DDNS target name.
+	if errMsg := s.tenantDDNSNameProblem(s.currentUser(r), rh.DomainList(), rh.DNSProvider != "" && rh.DNSZoneID != "" && !rh.DNSSkipRecord, rh.DNSCNAMETarget); errMsg != "" {
 		s.renderRedirectionHostFormError(w, r, rh, errMsg)
 		return
 	}
 	deployTo := s.effectiveDeployTargets(s.currentServerID(r), parseDeployTo(r))
 	old, _ := models.GetRedirectionHost(s.DB, id)
-	// v2.12.2: preserve existing record IDs across UPDATE so delete-on-change
-	// still has them. parseRedirectionHostForm doesn't carry DNSRecordID
-	// (the form has no hidden field for it — same as proxy hosts).
-	if old != nil {
-		rh.DNSRecordID = old.DNSRecordID
+	// T-1167 (#179): the managed-record lifecycle shared with proxy hosts
+	// (planDNSUpdate). It keeps the stored record IDs (the form carries
+	// none), refuses a requested record that can't be written (A without an
+	// IP, CNAME problems, a name held by someone else's record), and
+	// deletes the old records only once every check of the save has passed.
+	dnsRow := redirectDNSRow(rh, rhServer)
+	dnsPlan, errMsg := s.planDNSUpdate(redirectDNSRow(old, rhServer), dnsRow)
+	rh.DNSRecordID = dnsRow.RecordID
+	if errMsg != "" {
+		s.renderRedirectionHostFormError(w, r, rh, errMsg)
+		return
 	}
 	if errMsg := s.validateRedirectionForUser(s.currentUser(r), rh); errMsg != "" { // v2.57.1
 		s.renderRedirectionHostFormError(w, r, rh, errMsg)
@@ -3499,32 +3712,34 @@ func (s *Server) updateRedirectionHost(w http.ResponseWriter, r *http.Request) {
 	}
 	resync := s.resyncAfterPreview(s.currentServerID(r)) // T-0965: an accepted preview is already live
 	defer resync.unlessSynced()
+	// Issue #183: an exclusion this save removes (an administrator clearing
+	// it, or a non-admin changing which requests the route answers) is
+	// cleared before the route itself changes (clearCrowdSecSkipFirst).
+	if err := clearCrowdSecSkipFirst(s.DB, models.SetRedirectionHostCrowdSecSkip, rh.ID, storedSkip, rh.CrowdSecSkip); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	// T-1167: the old records go only now, after every refusal above. A
+	// record that can't be removed stays on the row and is retried.
+	dnsDeleteProblem := s.dnsDeleteOld(dnsPlan, dnsRow)
+	rh.DNSRecordID = dnsRow.RecordID
 	if err := models.UpdateRedirectionHost(s.DB, rh); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	// v2.12.2: DNS provider / zone changed → drop the old A records, create
-	// fresh ones for the new triple. Same pattern as proxy hosts.
-	if old != nil {
-		oldKey := old.DNSProvider + "|" + old.DNSZoneID
-		newKey := rh.DNSProvider + "|" + rh.DNSProfileID + "|" + rh.DNSZoneID
-		oldKey = old.DNSProvider + "|" + old.DNSProfileID + "|" + old.DNSZoneID
-		domainChanged := !slices.Equal(old.DomainList(), rh.DomainList())
-		recordModeChanged := old.DNSSkipRecord != rh.DNSSkipRecord
-		if oldKey != newKey || domainChanged || recordModeChanged {
-			if old.DNSRecordID != "" {
-				s.dnsDeleteRecord(old.DNSProvider, old.DNSProfileID, old.DNSZoneID, old.DNSZoneName, old.DNSRecordID)
-				_ = models.UpdateRedirectionHostDNSRecord(s.DB, rh.ID, rh.DNSProvider, rh.DNSZoneID, rh.DNSZoneName, "")
-				rh.DNSRecordID = ""
-			}
-			if rh.DNSProvider != "" && rh.DNSZoneID != "" && !rh.DNSSkipRecord {
-				s.dnsCreateRecordForRedirection(s.currentServerID(r), rh.ID, rh)
-			}
-		} else if rh.DNSProvider != "" && rh.DNSZoneID != "" && !rh.DNSSkipRecord && rh.DNSRecordID == "" {
-			// Same provider, but no record yet (first save with DNS chosen on edit).
-			s.dnsCreateRecordForRedirection(s.currentServerID(r), rh.ID, rh)
-		}
+	// Issue #183: an exclusion an administrator sets is written after the
+	// save (setCrowdSecSkipAfter).
+	if err := setCrowdSecSkipAfter(s.DB, models.SetRedirectionHostCrowdSecSkip, rh.ID, storedSkip, rh.CrowdSecSkip); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
 	}
+	if err := models.SetDNSRecordPrefs(s.DB, models.DNSTableRedirect, rh.ID, rh.DNSRecordType, rh.DNSCNAMETarget); err != nil { // T-1167
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	// T-1167: create the new records (or store what the row holds), and
+	// record and log any problem.
+	s.dnsFinish(dnsPlan, dnsRow, s.currentUserEmail(r), dnsDeleteProblem)
 	// v2.7.3: admin-only owner reassignment. Separate from UpdateRedirectionHost
 	// so the user-role path (ownership-gated above) can never touch ownership.
 	if isAdmin {
@@ -3542,7 +3757,11 @@ func (s *Server) updateRedirectionHost(w http.ResponseWriter, r *http.Request) {
 	if len(deployTo) > 0 {
 		deployProblems = s.crossDeployRedirectionHost(s.currentUserEmail(r), s.currentServerID(r), rh, deployTo)
 	}
-	http.Redirect(w, r, withDeployProblems("/redirection-hosts", deployProblems), http.StatusSeeOther)
+	notice := ""
+	if skipDropped {
+		notice = crowdSecNoticeRemoved
+	}
+	http.Redirect(w, r, withDeployProblems(withCrowdSecNotice("/redirection-hosts", notice), deployProblems), http.StatusSeeOther)
 }
 
 func (s *Server) deleteRedirectionHost(w http.ResponseWriter, r *http.Request) {
@@ -3560,13 +3779,15 @@ func (s *Server) deleteRedirectionHost(w http.ResponseWriter, r *http.Request) {
 	if old != nil {
 		note.label = old.Domains
 	}
+	redirectServer, _ := s.claimServerID(claimRedirect, id, s.currentServerID(r)) // read before the row goes
 	if err := models.DeleteRedirectionHost(s.DB, id); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	// v2.12.2: drop the auto-created A record(s) so the row leaves nothing behind in DNS.
 	if old != nil && old.DNSRecordID != "" {
-		s.dnsDeleteRecord(old.DNSProvider, old.DNSProfileID, old.DNSZoneID, old.DNSZoneName, old.DNSRecordID)
+		s.dnsDeleteRecordsOfRow(redirectServer, s.currentUserEmail(r), fmt.Sprintf("redirect:%d", id), old.Domains,
+			old.DNSProvider, old.DNSProfileID, old.DNSZoneID, old.DNSZoneName, old.DNSRecordID, s.managedContentOf(redirectDNSRow(old, redirectServer)))
 	}
 	_ = models.LogActivity(s.DB, s.currentServerID(r), s.currentUserEmail(r), "redirect_delete", fmt.Sprintf("redirect:%d", id), "", true)
 	forceTLS := old != nil && old.CertificateID != 0
@@ -3603,6 +3824,14 @@ func (s *Server) cloneRedirectionHost(w http.ResponseWriter, r *http.Request) {
 	}
 	clone := *src
 	clone.ID = 0
+	// Issue #179 review: the copy did not create the source's DNS records.
+	// Sharing the IDs meant deleting or renaming the copy deleted the
+	// source's live records (v2.12.2–v2.69.12); the copy gets its own.
+	clone.DNSRecordID = ""
+	// T-1167: nor what they held, why they were incomplete, or the
+	// source's record-type override (the copy starts at the server default).
+	clone.DNSManagedType, clone.DNSManagedTarget, clone.DNSRecordProblem = "", "", ""
+	clone.DNSRecordType, clone.DNSCNAMETarget = "", ""
 	clone.Domains = strings.Join(cloned, ",")
 	clone.Enabled = false
 	clone.MaintenanceMode = false
@@ -3619,7 +3848,16 @@ func (s *Server) cloneRedirectionHost(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "clone failed: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
-	http.Redirect(w, r, fmt.Sprintf("/redirection-hosts/%d/edit", newID), http.StatusSeeOther)
+	// Issue #183: see cloneProxyHost.
+	notice := ""
+	if src.CrowdSecSkip {
+		if isAdminUser(cu) {
+			_ = models.SetRedirectionHostCrowdSecSkip(s.DB, newID, true)
+		} else {
+			notice = crowdSecNoticeNotCopied
+		}
+	}
+	http.Redirect(w, r, withCrowdSecNotice(fmt.Sprintf("/redirection-hosts/%d/edit", newID), notice), http.StatusSeeOther)
 }
 
 func (s *Server) reloadCaddy(w http.ResponseWriter, r *http.Request) {
@@ -4867,6 +5105,17 @@ const settingAutoSyncHours = "auto_sync_hours"
 // client IP is extracted from X-Forwarded-For.
 const settingTrustedProxies = "trusted_proxies"
 
+// settingTrustXRealIP ("1"/"0", default off) lets a trusted proxy's X-Real-IP
+// header decide CaddyUI's own client IP. Only safe when the proxy route in
+// front of CaddyUI always overwrites X-Real-IP. T-1119.
+const settingTrustXRealIP = "trust_x_real_ip"
+
+// trustXRealIP reports whether the admin opted in to settingTrustXRealIP.
+func (s *Server) trustXRealIP() bool {
+	v, _ := models.GetSetting(s.DB, settingTrustXRealIP)
+	return strings.TrimSpace(v) == "1"
+}
+
 // settingSiteTitle is the custom display name shown in the browser tab title
 // and the sidebar logo area. Falls back to "CaddyUI" when empty.
 const settingSiteTitle = "site_title"
@@ -5497,6 +5746,7 @@ func (s *Server) prefetchTenantNames(g *tenantGuard, proxies []tenantBuiltRoute,
 type tenantBuiltRoute struct {
 	ref   tenantRowRef
 	route any
+	cs    crowdSecRoutePolicy // issue #183: the row's CrowdSec choices
 }
 
 // buildMergedRoutesG is buildMergedRoutes within one sync's or preview's
@@ -5565,7 +5815,7 @@ func (s *Server) buildMergedRoutesG(g *tenantGuard, proxies []models.ProxyHost, 
 				s.noteAdvancedFailure(p, why, false)
 				// Round 12: the 503 route carries the host's own match,
 				// held to the same rules as its normal route.
-				built = append(built, tenantBuiltRoute{tenantRowRef{models.FleetResourceProxy, p.ID, "proxy host " + p.Domains, p.OwnerID}, advancedFailedRoute(p)})
+				built = append(built, tenantBuiltRoute{tenantRowRef{models.FleetResourceProxy, p.ID, "proxy host " + p.Domains, p.OwnerID}, advancedFailedRoute(p), proxyCrowdSecPolicy(p)})
 				// T-1085: it has no reverse_proxy, so no local_address,
 				// and its local-address state is kept as it was: the
 				// state is about the config it will deploy again.
@@ -5574,7 +5824,7 @@ func (s *Server) buildMergedRoutesG(g *tenantGuard, proxies []models.ProxyHost, 
 		}
 		route := caddy.BuildProxyRoute(p, append(preHandlers, advanced...))
 		advMain := caddy.MergeReverseProxyOverrides(route, advancedOverrides) && caddy.OverridesSetLocalAddr(advancedOverrides)
-		built = append(built, tenantBuiltRoute{tenantRowRef{models.FleetResourceProxy, p.ID, "proxy host " + p.Domains, p.OwnerID}, route})
+		built = append(built, tenantBuiltRoute{tenantRowRef{models.FleetResourceProxy, p.ID, "proxy host " + p.Domains, p.OwnerID}, route, proxyCrowdSecPolicy(p)})
 		laRoutes = append(laRoutes, localAddrRoute{len(built) - 1, p, advMain})
 	}
 	localAddrs.checkRoutes(built, laRoutes, raws) // T-1081: the Advanced routes' names too
@@ -5583,6 +5833,7 @@ func (s *Server) buildMergedRoutesG(g *tenantGuard, proxies []models.ProxyHost, 
 		// v2.57.1: enforcement point for routes owned by a non-admin — see
 		// tenant_guard.go. Admin-owned routes pass through untouched.
 		if safe, ok := s.sanitizeTenantRoute(g, b.ref, b.route); ok {
+			g.noteCrowdSecPolicy(safe, b.cs) // issue #183: the route as deployed
 			routes = append(routes, safe)
 		}
 	}
@@ -5591,6 +5842,7 @@ func (s *Server) buildMergedRoutesG(g *tenantGuard, proxies []models.ProxyHost, 
 			continue
 		}
 		if safe, ok := s.sanitizeTenantRoute(g, tenantRowRef{models.FleetResourceRedirect, rd.ID, "redirection " + rd.Domains, rd.OwnerID}, caddy.BuildRedirectRoute(rd)); ok {
+			g.noteCrowdSecPolicy(safe, redirectCrowdSecPolicy(rd)) // issue #183
 			routes = append(routes, safe)
 		}
 	}
@@ -5841,52 +6093,40 @@ func applyPlainHTTPServer(cfg map[string]any, routes []any) {
 // outcome is noted from the entries that are deployed.
 func (s *Server) tenantSafeRawEntries(g *tenantGuard, rr models.RawRoute) []any {
 	if !s.isTenantOwner(rr.OwnerID) {
-		return s.localAddrsFor(g).checkAdminRawEntries(&rr, rawRouteEntries(rr))
+		out := s.localAddrsFor(g).checkAdminRawEntries(&rr, rawRouteEntries(rr))
+		g.noteCrowdSecPolicyAll(out, rawCrowdSecPolicy(rr)) // issue #183
+		return out
 	}
 	out := s.tenantRawEntries(g, rr)
 	for _, e := range out {
 		g.recordOutput(models.FleetResourceRawRoute, rr.ID, e) // T-1079 review M1
 	}
+	g.noteCrowdSecPolicyAll(out, rawCrowdSecPolicy(rr)) // issue #183: the entries as deployed
+	g.noteTenantJSONRoutes(out)                         // T-1169: no exclusion by its own host matcher
 	return out
 }
 
 // tenantRawEntries is tenantSafeRawEntries for a non-admin's row.
 func (s *Server) tenantRawEntries(g *tenantGuard, rr models.RawRoute) []any {
-	// Issue #184 round 8: a route whose Caddyfile breaks the tenant text
-	// rules is not deployed. Its stored JSON was adapted from that text, so
-	// a file the text imported may be baked into it (as header names, for
-	// one); the Caddyfile export leaves the same route out. Round 10: the
-	// rules count imports at their expanded size, so an over-budget row is
-	// not deployed either.
+	// A row held as a whole (tenantRawHold) is noted and not deployed.
 	ref := tenantRowRef{models.FleetResourceRawRoute, rr.ID, "advanced route " + rr.Label, rr.OwnerID}
-	// T-1088 round 3: held for its account's rate-limit budget.
-	if g.rateBudgetHeld(ref) {
+	entries, hold := s.tenantRawHold(g, rr, ref)
+	switch hold {
+	case tenantRawHeldRateBudget:
 		s.noteTenantRouteStateIf(g, ref, tenantStateRateBudget)
 		return nil
-	}
-	if strings.TrimSpace(rr.CaddyfileSrc) != "" && s.tenantOwnTextViolation(rr.CaddyfileSrc) != "" {
+	case tenantRawHeldCaddyfile:
 		log.Printf("caddy sync: advanced route id=%d skipped, its Caddyfile is not allowed for a non-admin owner", rr.ID)
 		s.noteTenantRouteStateIf(g, ref, tenantStateSkipped)
 		return nil
-	}
-	// Issue #184 round 11: a row the one-time upgrade migration has not
-	// adapted again yet is not deployed (tenant_raw_migration.go): its
-	// stored JSON may hold a file an `import` read up to v2.68.16.
-	// Round 13: or one whose copy here may predate the migration's write
-	// (rawRouteMigrationBlocks).
-	if s.rawRouteMigrationBlocks(rr) {
+	case tenantRawHeldMigration:
 		log.Printf("caddy sync: advanced route id=%d skipped until it is adapted again under the current rules (upgrade migration)", rr.ID)
 		return nil
-	}
-	if len(rr.JSONData) > maxTenantRawJSONBytes {
+	case tenantRawHeldTooLarge:
 		log.Printf("caddy sync: advanced route id=%d skipped, its stored routes are larger than a non-admin's may be", rr.ID)
 		s.noteTenantRouteStateIf(g, ref, tenantStateSkipped)
 		return nil
-	}
-	entries := rawRouteEntries(rr)
-	// T-1004 review round 3: the row's host names are counted across all of
-	// its routes.
-	if v, err := jsonRoundTrip(entries); err != nil || tenantNamesProblem(len(tenantRouteNames(v))) != "" {
+	case tenantRawHeldTooManyNames:
 		log.Printf("caddy sync: advanced route id=%d skipped, it names more host names than a non-admin's row may", rr.ID)
 		s.noteTenantRouteStateIf(g, ref, tenantStateSkipped)
 		return nil
@@ -5918,6 +6158,59 @@ func (s *Server) tenantRawEntries(g *tenantGuard, rr models.RawRoute) []any {
 		s.noteTenantRouteStateIf(g, ref, strings.Join(state, ", "))
 	}
 	return out
+}
+
+// tenantRawHeldWhy is why a non-admin's Advanced route is held as a whole,
+// before any of its entries is judged (tenantRawHold).
+type tenantRawHeldWhy int
+
+const (
+	tenantRawNotHeld tenantRawHeldWhy = iota
+	tenantRawHeldRateBudget
+	tenantRawHeldCaddyfile
+	tenantRawHeldMigration
+	tenantRawHeldTooLarge
+	tenantRawHeldTooManyNames
+)
+
+// tenantRawHold decides, without noting or logging anything, whether a
+// non-admin's Advanced route rr is held as a whole, and returns its entries
+// when it is not. tenantRawEntries acts on the answer; the local-address
+// prefetch (localAddrSync.rawNames) asks it too, so a held route's names are
+// not looked up and do not count toward its owner's names (T-1114 item 4),
+// as a proxy host answering 503 has none looked up.
+func (s *Server) tenantRawHold(g *tenantGuard, rr models.RawRoute, ref tenantRowRef) ([]any, tenantRawHeldWhy) {
+	// Issue #184 round 8: a route whose Caddyfile breaks the tenant text
+	// rules is not deployed. Its stored JSON was adapted from that text, so
+	// a file the text imported may be baked into it (as header names, for
+	// one); the Caddyfile export leaves the same route out. Round 10: the
+	// rules count imports at their expanded size, so an over-budget row is
+	// not deployed either.
+	// T-1088 round 3: held for its account's rate-limit budget.
+	if g.rateBudgetHeld(ref) {
+		return nil, tenantRawHeldRateBudget
+	}
+	if strings.TrimSpace(rr.CaddyfileSrc) != "" && s.tenantOwnTextViolation(rr.CaddyfileSrc) != "" {
+		return nil, tenantRawHeldCaddyfile
+	}
+	// Issue #184 round 11: a row the one-time upgrade migration has not
+	// adapted again yet is not deployed (tenant_raw_migration.go): its
+	// stored JSON may hold a file an `import` read up to v2.68.16.
+	// Round 13: or one whose copy here may predate the migration's write
+	// (rawRouteMigrationBlocks).
+	if s.rawRouteMigrationBlocks(rr) {
+		return nil, tenantRawHeldMigration
+	}
+	if len(rr.JSONData) > maxTenantRawJSONBytes {
+		return nil, tenantRawHeldTooLarge
+	}
+	entries := rawRouteEntries(rr)
+	// T-1004 review round 3: the row's host names are counted across all of
+	// its routes.
+	if v, err := jsonRoundTrip(entries); err != nil || tenantNamesProblem(len(tenantRouteNames(v))) != "" {
+		return nil, tenantRawHeldTooManyNames
+	}
+	return entries, tenantRawNotHeld
 }
 
 func rawRouteEntries(rr models.RawRoute) []any {
@@ -6229,7 +6522,16 @@ func (s *Server) buildHTTPRoutes(proxies []models.ProxyHost, redirs []models.Red
 // buildHTTPRoutesG is buildHTTPRoutes within one sync's or preview's guard.
 func (s *Server) buildHTTPRoutesG(g *tenantGuard, proxies []models.ProxyHost, redirs []models.RedirectionHost, raws []models.RawRoute) []any {
 	httpProxies := make([]models.ProxyHost, 0)
-	var forcedDomains []string
+	// Issue #183: the HTTPS redirects of rows that skip CrowdSec go in a
+	// route of their own, which is left without the crowdsec handler too.
+	var forcedDomains, forcedSkipDomains []string
+	forced := func(skip bool, domains ...string) {
+		if skip {
+			forcedSkipDomains = append(forcedSkipDomains, domains...)
+		} else {
+			forcedDomains = append(forcedDomains, domains...)
+		}
+	}
 	for _, p := range proxies {
 		if !p.Enabled {
 			continue
@@ -6241,7 +6543,7 @@ func (s *Server) buildHTTPRoutesG(g *tenantGuard, proxies []models.ProxyHost, re
 		if !p.SSLForced && !p.ClientAuthEnabled() {
 			httpProxies = append(httpProxies, p)
 		} else {
-			forcedDomains = append(forcedDomains, p.DomainList()...)
+			forced(p.CrowdSecSkip, p.DomainList()...)
 		}
 	}
 	httpRedirs := make([]models.RedirectionHost, 0)
@@ -6252,7 +6554,7 @@ func (s *Server) buildHTTPRoutesG(g *tenantGuard, proxies []models.ProxyHost, re
 		if !rd.SSLForced {
 			httpRedirs = append(httpRedirs, rd)
 		} else {
-			forcedDomains = append(forcedDomains, rd.DomainList()...)
+			forced(rd.CrowdSecSkip, rd.DomainList()...)
 		}
 	}
 	httpRaws := make([]models.RawRoute, 0)
@@ -6268,14 +6570,34 @@ func (s *Server) buildHTTPRoutesG(g *tenantGuard, proxies []models.ProxyHost, re
 		if !rr.ForceSSL || rawRouteHTTPOnly(&rr) {
 			httpRaws = append(httpRaws, rr)
 		} else {
-			forcedDomains = append(forcedDomains, rawRouteHosts(rr)...)
+			forced(rr.CrowdSecSkip, rawRouteHosts(rr)...)
 		}
+	}
+	// Round 2 review: the :80 redirect matches on the host name only, so an
+	// excluded row's redirect would answer for every row on that host. A
+	// host goes in the excluded redirect only when no protected row answers
+	// for it (crowdSecProtectedHosts).
+	if len(forcedSkipDomains) > 0 {
+		protected := crowdSecProtectedHosts(proxies, redirs, raws)
+		var skipOnly []string
+		for _, d := range forcedSkipDomains {
+			if protected.covers(d) {
+				forcedDomains = append(forcedDomains, d)
+			} else {
+				skipOnly = append(skipOnly, d)
+			}
+		}
+		forcedSkipDomains = skipOnly
 	}
 	routes := s.buildMergedRoutesG(g, httpProxies, httpRedirs, httpRaws)
 	if redirect := buildHTTPSRedirectRoute(forcedDomains); redirect != nil {
 		// v2.68.3 (issue #149): after the last host-matched route, but before
 		// any catch-all that follows it. Appended at the end, a catch-all
 		// Advanced route served on :80 answered every Force SSL host first.
+		routes = insertAfterLastHostRoute(routes, redirect)
+	}
+	if redirect := buildHTTPSRedirectRoute(forcedSkipDomains); redirect != nil {
+		g.noteCrowdSecPolicy(redirect, crowdSecRoutePolicy{Skip: true}) // issue #183
 		routes = insertAfterLastHostRoute(routes, redirect)
 	}
 	// The HTTPS redirect for forced hosts must also beat a wildcard host that
@@ -6783,6 +7105,25 @@ func (s *Server) listUsers(w http.ResponseWriter, r *http.Request) {
 	if e := r.URL.Query().Get("error"); e != "" {
 		data["Error"] = e
 	}
+	// T-1163: bulk SSO unlink result, and whether the filters have anything.
+	if n := r.URL.Query().Get("sso_bulk_unlinked"); n != "" {
+		if v, err := strconv.Atoi(n); err == nil && v >= 0 {
+			data["SSOBulkUnlinked"] = v
+			data["SSOBulkDone"] = true
+		}
+	}
+	issuer := s.oidcConfig().Issuer
+	var otherIssuer, unverified int
+	for _, u := range users {
+		if m, _ := ssoBulkMatches(ssoBulkFilterOtherIssuer, issuer, u); m {
+			otherIssuer++
+		}
+		if m, _ := ssoBulkMatches(ssoBulkFilterUnverified, issuer, u); m {
+			unverified++
+		}
+	}
+	data["SSOBulkOtherIssuer"] = otherIssuer
+	data["SSOBulkUnverified"] = unverified
 	s.render(w, r, "users.html", data)
 }
 
@@ -6822,7 +7163,7 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
 		}
 		s.render(w, r, "user_form.html", data)
 	}
-	if ok, err := verifyCaptcha(captchaCfg, r); err != nil || !ok {
+	if ok, err := verifyCaptcha(captchaCfg, r, s.rateLimitClientIP(r)); err != nil || !ok {
 		renderErr("Security check failed. Please try again.")
 		return
 	}
@@ -6862,6 +7203,8 @@ func (s *Server) editUser(w http.ResponseWriter, r *http.Request) {
 		"User":    s.currentUser(r),
 		"Target":  u,
 		"Section": "users",
+		// Issue #158: confirmation after unlinking the account's SSO identity.
+		"SSOUnlinked": r.URL.Query().Get("sso_unlinked") == "1",
 	})
 }
 
@@ -7504,31 +7847,112 @@ func (s *Server) postForgotPassword(w http.ResponseWriter, r *http.Request) {
 	}
 	// Look up user — don't reveal if email exists.
 	u, _ := models.GetUserByEmail(s.DB, email)
+	// Security: the database decides what "equal" means, and MariaDB's
+	// utf8mb4_unicode_ci collation folds case, accents and character width
+	// and ignores trailing spaces: admin@exämple.com finds the account
+	// admin@example.com. Only an exact match counts, and the link is mailed
+	// to the account's stored address, never to the address typed into this
+	// unauthenticated form — otherwise the reset link for admin@example.com
+	// would go to whoever owns exämple.com.
+	if u != nil && u.Email != email {
+		log.Printf("forgot-password: %q matches an account only under the database's case or accent folding; no reset sent", sanitizeForLog(email))
+		u = nil
+	}
+	// T-1186: every request leaves an Activity Log row so an install can tell
+	// whether its accounts were probed or reset. Known and unknown addresses
+	// get the same single insert, so the row adds no timing difference. The
+	// IP is the one the login limiter uses (forwarded headers only from a
+	// trusted proxy), so a visitor cannot write an address of their choosing.
+	clientIP := s.rateLimitClientIP(r)
 	if u != nil {
-		// Generate token.
-		raw := make([]byte, 32)
-		_, _ = rand.Read(raw)
-		token := hex.EncodeToString(raw)
-		hash := fmt.Sprintf("%x", sha256.Sum256([]byte(token)))
-		expires := time.Now().Add(time.Hour).Unix()
-		// Store token hash in settings: key=pw_reset_<hash>, value=<userID>:<expires>
-		_ = models.SetSetting(s.DB, "pw_reset_"+hash, fmt.Sprintf("%d:%d", u.ID, expires))
+		_ = models.LogActivity(s.DB, 0, u.Email, "password_reset_request", "ip:"+clientIP, "reset link mailed", true)
+	} else {
+		_ = models.LogActivity(s.DB, 0, truncateForActivity(email), "password_reset_request", "ip:"+clientIP, "no matching account", false)
+	}
+	if u != nil {
 		// Security (v2.57.1): the link's origin is a configured value, never the
 		// request's Host header — this endpoint is unauthenticated, so a forged
 		// Host would otherwise be mailed to the victim as a working reset link.
-		resetURL := fmt.Sprintf("%s/reset-password?token=%s", s.publicBaseURL(r), token)
-		body := fmt.Sprintf(
-			"Hello %s,\n\nA password reset was requested for your CaddyUI account.\n\n"+
-				"Click the link below to set a new password (expires in 1 hour):\n\n"+
-				"%s\n\n"+
-				"If you did not request this, you can safely ignore this email.\n\n"+
-				"— CaddyUI", u.Name, resetURL)
-		if err := sendEmailTo(s.DB, email, "CaddyUI password reset", body); err != nil {
-			log.Printf("forgot-password: sendEmail to %s: %v", sanitizeForLog(email), err)
-		}
+		base := s.publicBaseURL(r)
+		user := *u
+		// T-1166 follow-up (T-1186): token storage and the SMTP round trip
+		// happen off the request. Done inline they made a known address answer
+		// 40-76 ms slower than an unknown one (far more with a real relay),
+		// which told an attacker which accounts exist.
+		s.startResetMail(func() { s.issueResetMail(user, base) })
 	}
 	http.Redirect(w, r, "/forgot-password?sent=1", http.StatusSeeOther)
 }
+
+// resetMailSlots bounds how many reset mails are in flight at once, so a flood
+// of POST /forgot-password for a real address cannot pile up goroutines and
+// SMTP connections. When every slot is busy the request is dropped (and
+// logged): answering slower instead would bring the timing oracle back.
+var resetMailSlots = make(chan struct{}, 4)
+
+// resetMailWG lets tests wait for queued reset mail.
+var resetMailWG sync.WaitGroup
+
+func (s *Server) startResetMail(fn func()) {
+	select {
+	case resetMailSlots <- struct{}{}:
+	default:
+		log.Printf("forgot-password: %d reset mails already in flight; request dropped", cap(resetMailSlots))
+		return
+	}
+	resetMailWG.Add(1)
+	go func() {
+		defer resetMailWG.Done()
+		defer func() { <-resetMailSlots }()
+		defer func() {
+			if p := recover(); p != nil {
+				log.Printf("forgot-password: reset mail panicked: %v", p)
+			}
+		}()
+		fn()
+	}()
+}
+
+// issueResetMail stores a fresh one-hour reset token for u and mails the link.
+func (s *Server) issueResetMail(u models.User, base string) {
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		log.Printf("forgot-password: token: %v", err)
+		return
+	}
+	token := hex.EncodeToString(raw)
+	hash := fmt.Sprintf("%x", sha256.Sum256([]byte(token)))
+	expires := time.Now().Add(time.Hour).Unix()
+	// Store token hash in settings: key=pw_reset_<hash>, value=<userID>:<expires>
+	if err := models.SetSetting(s.DB, "pw_reset_"+hash, fmt.Sprintf("%d:%d", u.ID, expires)); err != nil {
+		log.Printf("forgot-password: store token: %v", err)
+		return
+	}
+	resetURL := fmt.Sprintf("%s/reset-password?token=%s", base, token)
+	body := fmt.Sprintf(
+		"Hello %s,\n\nA password reset was requested for your CaddyUI account.\n\n"+
+			"Click the link below to set a new password (expires in 1 hour):\n\n"+
+			"%s\n\n"+
+			"If you did not request this, you can safely ignore this email.\n\n"+
+			"— CaddyUI", u.Name, resetURL)
+	if err := sendPasswordResetEmail(s.DB, u.Email, "CaddyUI password reset", body); err != nil {
+		log.Printf("forgot-password: sendEmail to %s: %v", sanitizeForLog(u.Email), err)
+	}
+}
+
+// truncateForActivity caps an unauthenticated, user-typed value before it is
+// stored in the Activity Log (an email address is at most 254 characters).
+func truncateForActivity(v string) string {
+	v = sanitizeForLog(v)
+	if r := []rune(v); len(r) > 254 {
+		v = string(r[:254])
+	}
+	return v
+}
+
+// sendPasswordResetEmail sends the reset link. A variable so tests can see
+// where a reset link would be mailed without an SMTP server.
+var sendPasswordResetEmail = sendEmailTo
 
 // getResetPassword renders the new-password form for a valid reset token.
 func (s *Server) getResetPassword(w http.ResponseWriter, r *http.Request) {
@@ -7596,6 +8020,12 @@ func (s *Server) postResetPassword(w http.ResponseWriter, r *http.Request) {
 	}
 	// Consume the token.
 	_ = models.SetSetting(s.DB, "pw_reset_"+hash, "")
+	// T-1186: record the completed reset against the account's stored address.
+	actor := fmt.Sprintf("user:%d", userID)
+	if ru, err := models.GetUserByID(s.DB, userID); err == nil && ru != nil {
+		actor = ru.Email
+	}
+	_ = models.LogActivity(s.DB, 0, actor, "password_reset", "ip:"+s.rateLimitClientIP(r), "password set from reset link", true)
 	http.Redirect(w, r, "/login?reset=1", http.StatusSeeOther)
 }
 
@@ -7885,6 +8315,9 @@ func (s *Server) importProxyHost(w http.ResponseWriter, r *http.Request) {
 	ph.DNSProvider, ph.DNSProfileID, ph.DNSZoneID, ph.DNSZoneName, ph.DNSRecordID = "", "", "", "", ""
 	ph.DNSSkipRecord = true
 	ph.CFDNSRecordID, ph.CFZoneID, ph.PBDNSRecordID, ph.PBDomain = "", "", "", ""
+	// Issue #179: a CNAME target is administrator-only and a managed-record
+	// description belongs to records CaddyUI wrote; neither comes from a file.
+	ph.DNSRecordType, ph.DNSCNAMETarget, ph.DNSManagedType, ph.DNSManagedTarget = "", "", "", ""
 	ph.CertificateID = 0
 	ph.OwnerID, ph.OwnerEmail = sql.NullInt64{}, ""
 	cu := s.currentUser(r)

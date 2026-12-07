@@ -5,11 +5,11 @@ package server
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -1037,7 +1037,7 @@ func (s *Server) toggleMaintenanceMode(w http.ResponseWriter, r *http.Request) {
 	}
 	ph.MaintenanceMode = !ph.MaintenanceMode
 	if err := models.UpdateProxyHost(s.DB, ph); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		http.Error(w, err.Error(), proxyHostSaveStatus(err))
 		return
 	}
 	if err := s.syncCaddy(ph.ServerID, false); err != nil {
@@ -2055,6 +2055,58 @@ func (s *Server) applyDNSViewData(serverID int64, m map[string]any) map[string]a
 	for k, v := range s.dnsProviderViewData(serverID) {
 		m[k] = v
 	}
+	// Issue #179: the server's record default, and what the viewer may
+	// change on the proxy-host form. The handlers enforce the same rules.
+	defType, defTarget, tenantChoice := s.serverDNSDefaults(serverID)
+	u, _ := m["User"].(*models.User)
+	m["DNSDefaultRecordType"] = defType
+	m["DNSDefaultCNAMETarget"] = defTarget
+	m["DNSRecordTypeChoice"] = isDNSRecordAdmin(u) || tenantChoice
+	m["DNSCNAMETargetEditable"] = isDNSRecordAdmin(u)
+	hostType, hostTarget, hostNote := defType, defTarget, ""
+	// T-1167: the proxy-host form's "Host", the redirection form's "Host"
+	// and the Advanced-route form's "Row" all get the same record view.
+	var h *dnsManagedRow
+	switch v := m["Host"].(type) {
+	case *models.ProxyHost:
+		h = proxyDNSRow(v)
+	case *models.RedirectionHost:
+		h = redirectDNSRow(v, serverID)
+	}
+	if v, ok := m["Row"].(*models.RawRoute); ok {
+		h = rawDNSRow(v, serverID)
+	}
+	if h != nil {
+		h.ServerID = serverID
+		if t, ok := normalizeDNSRecordType(h.RecordType); ok && t != "" {
+			hostType = t
+		}
+		if t := dns.NormalizeHostname(h.CNAMETarget); t != "" {
+			hostTarget = t
+		}
+		if h.Provider != "" && h.ZoneID != "" {
+			// Review round 2: the record the host really gets, including
+			// the apex fallback to A, and why.
+			spec := s.dnsRecordSpecFor(h)
+			hostType, hostNote = spec.Type, spec.Note
+			if spec.Type == dns.RecordTypeCNAME {
+				hostTarget = spec.Content
+			}
+		}
+	}
+	if h != nil {
+		// T-1167: the row's own override and state, for the shared
+		// dns_record_controls partial (redirection and Advanced-route forms).
+		m["DNSRowRecordType"] = h.RecordType
+		m["DNSRowCNAMETarget"] = h.CNAMETarget
+		m["DNSRowProvider"] = h.Provider
+		m["DNSRowProblem"] = h.Problem
+		m["DNSRowManagedType"] = h.ManagedType
+		m["DNSRowManagedTarget"] = h.ManagedTarget
+	}
+	m["DNSHostRecordType"] = hostType // what this host gets with the form as stored
+	m["DNSHostCNAMETarget"] = hostTarget
+	m["DNSHostRecordNote"] = hostNote
 	return m
 }
 
@@ -2067,15 +2119,21 @@ func (s *Server) newProxyHost(w http.ResponseWriter, r *http.Request) {
 	// operators can opt into the full several-hundred-field editor explicitly;
 	// edit routes remain advanced so existing configuration is never hidden.
 	guided := r.URL.Query().Get("mode") != "advanced"
+	// Issue #209: the form starts from the administrator's proxy host
+	// defaults, for every account (within a non-admin's limits). With no
+	// defaults this is the built-in starting host, as before.
+	defaults := loadProxyDefaults(s.DB)
+	host := newProxyHostFromDefaults(defaults, s.currentUser(r))
 	s.render(w, r, "proxy_host_form.html", s.withProfileViewData(s.applyDNSViewData(s.currentServerID(r), map[string]any{
-		"User":         s.currentUser(r),
-		"Host":         &models.ProxyHost{Enabled: true, SSLEnabled: true, SSLForced: true, HTTP2Support: true, ForwardScheme: "http"},
-		"Certificates": certs,
-		"Users":        s.adminUserList(r),
-		"OtherServers": s.otherManagedServers(r),
-		"Guided":       guided,
-		"Section":      "proxy",
-	}), 0))
+		"User":          s.currentUser(r),
+		"Host":          &host,
+		"Certificates":  certs,
+		"Users":         s.adminUserList(r),
+		"OtherServers":  s.otherManagedServers(r),
+		"Guided":        guided,
+		"Section":       "proxy",
+		"DefaultsCount": defaults.Count(),
+	}), defaults.ProfileID)) // T-1162: the default middleware profile, 0 when none or deleted
 }
 
 func (s *Server) createProxyHost(w http.ResponseWriter, r *http.Request) {
@@ -2084,6 +2142,7 @@ func (s *Server) createProxyHost(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	p.CrowdSecSkip, _ = crowdSecSkipFromForm(r, s.currentUser(r), false, false) // issue #183: an administrator's choice
 	// Issue #184 round 8: a non-admin's oversized Advanced config is a form
 	// error that keeps what was typed, before any adapt.
 	if errMsg := s.advancedConfigSizeRefusal(r); errMsg != "" {
@@ -2093,6 +2152,11 @@ func (s *Server) createProxyHost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.applyDNSFormSelection(p)
+	// Issue #179: record type / CNAME target, under the admin/tenant rules.
+	if errMsg := s.applyDNSRecordPrefsForm(r, s.currentUser(r), s.currentServerID(r), nil, p); errMsg != "" {
+		s.renderProxyHostFormError(w, r, p, errMsg)
+		return
+	}
 	if errMsg := validateSSLFlags(p.SSLEnabled, p.SSLForced, p.CertificateID); errMsg != "" {
 		s.renderProxyHostFormError(w, r, p, errMsg)
 		return
@@ -2139,9 +2203,27 @@ func (s *Server) createProxyHost(w http.ResponseWriter, r *http.Request) {
 		s.renderProxyHostFormError(w, r, p, errMsg)
 		return
 	}
-	if errMsg := s.validateManagedDNSRecordTarget(s.currentServerID(r), p.DNSProvider, p.DNSZoneID, p.DNSSkipRecord); errMsg != "" {
+	// Review round 3: with a zone allow-list, the zone ID must be the
+	// allowed zone the name says (no allowed name + excluded zone ID).
+	if _, errMsg := s.verifiedDNSZone(p.DNSProvider, p.DNSProfileID, p.DNSZoneID, p.DNSZoneName); errMsg != "" {
 		s.renderProxyHostFormError(w, r, p, errMsg)
 		return
+	}
+	if errMsg := s.validateProxyDNSRecord(s.currentServerID(r), p); errMsg != "" { // issue #179: A needs the server IP, CNAME a target
+		s.renderProxyHostFormError(w, r, p, errMsg)
+		return
+	}
+	if errMsg := s.tenantDDNSNameProblem(s.currentUser(r), p.DomainList(), p.DNSProvider != "" && p.DNSZoneID != "" && !p.DNSSkipRecord, p.DNSCNAMETarget); errMsg != "" { // issue #179
+		s.renderProxyHostFormError(w, r, p, errMsg)
+		return
+	}
+	// Issue #179: a CNAME can't share its name with any record, so look
+	// before writing one and refuse while a name holds someone else's.
+	if p.DNSProvider != "" && p.DNSZoneID != "" && !p.DNSSkipRecord && s.proxyDNSRecordSpec(s.currentServerID(r), p).Type == dns.RecordTypeCNAME {
+		if errMsg := s.cnameConflictProblem(proxyDNSRow(p), nil); errMsg != "" {
+			s.renderProxyHostFormError(w, r, p, errMsg)
+			return
+		}
 	}
 	// Parse and hash basic auth users.
 	if r.FormValue("basicauth_enabled") == "on" {
@@ -2191,7 +2273,7 @@ func (s *Server) createProxyHost(w http.ResponseWriter, r *http.Request) {
 	// T-1079: the preview builds the new host as the sync will, as its
 	// owner's (unguarded as an administrator's before; the preview is live).
 	p.OwnerID = sql.NullInt64{Int64: ownerID, Valid: ownerID != 0}
-	if errMsg := s.previewMessageFor(r, s.previewProxyHostValidate(s.currentServerID(r), p)); errMsg != "" {
+	if errMsg := s.previewMessageFor(r, s.previewProxyHostValidateProfile(s.currentServerID(r), p, s.hostProfileFromForm(r))); errMsg != "" {
 		s.renderProxyHostFormError(w, r, p, errMsg)
 		return
 	}
@@ -2202,10 +2284,21 @@ func (s *Server) createProxyHost(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	// Issue #183: only an administrator's save writes crowdsec_skip.
+	if isAdminUser(cu) && p.CrowdSecSkip {
+		if err := models.SetProxyHostCrowdSecSkip(s.DB, id, true); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+	}
 	p.ID = id
 	p.ServerID = s.currentServerID(r)
 	_ = models.SetProxyHostProfile(s.DB, id, s.hostProfileFromForm(r)) // v2.60.0 (issue #124)
 	if err := models.UpdateProxyHostDNSProfile(s.DB, id, p.DNSProfileID); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if err := models.SetProxyHostDNSRecordPrefs(s.DB, id, p.DNSRecordType, p.DNSCNAMETarget); err != nil { // issue #179
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -2220,7 +2313,9 @@ func (s *Server) createProxyHost(w http.ResponseWriter, r *http.Request) {
 	// any chance of wiping an unrelated service's A record here.
 	dnsWorkflow := p.DNSProvider != "" && p.DNSZoneID != ""
 	if dnsWorkflow && !p.DNSSkipRecord {
-		s.dnsCreateRecord(s.currentServerID(r), id, p)
+		if problem := s.dnsCreateRecord(s.currentServerID(r), id, p, nil); problem != "" {
+			s.logDNSProblem(s.currentServerID(r), s.currentUserEmail(r), fmt.Sprintf("proxy:%d", id), p.Domains, problem)
+		}
 	}
 	_ = models.LogActivity(s.DB, s.currentServerID(r), s.currentUserEmail(r), "proxy_create", fmt.Sprintf("proxy:%d", id), p.Domains, true)
 	resync.synced()
@@ -2267,7 +2362,7 @@ func (s *Server) editProxyHost(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	certs, _ := s.certListForRequest(r)
-	s.render(w, r, "proxy_host_form.html", s.withProfileViewData(s.applyDNSViewData(s.currentServerID(r), map[string]any{
+	s.render(w, r, "proxy_host_form.html", s.withProfileViewData(s.applyDNSViewData(p.ServerID, map[string]any{ // issue #179 review: the host's own server
 		"User":         s.currentUser(r),
 		"Host":         p,
 		"Certificates": certs,
@@ -2295,6 +2390,17 @@ func (s *Server) updateProxyHost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p.ID = id
+	// Issue #183: an administrator's choice; anyone else's save keeps what
+	// is stored.
+	// A non-admin's save that changes the host's domains or path removes
+	// the exclusion (crowdSecSkipOnSave).
+	storedSkip := false
+	var storedRow *models.ProxyHost
+	if cur, err := models.GetProxyHost(s.DB, id); err == nil && cur != nil {
+		storedSkip, storedRow = cur.CrowdSecSkip, cur
+	}
+	var skipDropped bool
+	p.CrowdSecSkip, skipDropped = crowdSecSkipFromForm(r, cu, storedSkip, proxyCrowdSecScopeChanged(storedRow, p))
 	// Issue #184 round 8: a non-admin's oversized Advanced config is a form
 	// error that keeps what was typed, before any adapt.
 	if errMsg := s.advancedConfigSizeRefusal(r); errMsg != "" {
@@ -2304,6 +2410,36 @@ func (s *Server) updateProxyHost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.applyDNSFormSelection(p)
+	old, _ := models.GetProxyHost(s.DB, id)
+	// T-1168: the save writes the row only while it is still the version
+	// the form was loaded from (or, without that field, the one read here).
+	if old != nil {
+		p.RowVersion = old.RowVersion
+	}
+	if v := r.FormValue("row_version"); v != "" {
+		if n, err := strconv.ParseInt(v, 10, 64); err == nil {
+			p.RowVersion = n
+		}
+	}
+	if old != nil && p.RowVersion != old.RowVersion {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(http.StatusConflict)
+		s.renderProxyHostFormError(w, r, p, models.ErrProxyHostChanged.Error())
+		return
+	}
+	// Issue #179 review: the DNS defaults, IP and tenant policy are the
+	// host's own server's, never the server selected in the UI (a cookie).
+	hostServer := s.currentServerID(r)
+	if old != nil {
+		hostServer = old.ServerID
+	}
+	p.ServerID = hostServer
+	// Issue #179: record type / CNAME target, under the admin/tenant rules;
+	// what the requester may not change keeps its stored value.
+	if errMsg := s.applyDNSRecordPrefsForm(r, cu, hostServer, old, p); errMsg != "" {
+		s.renderProxyHostFormError(w, r, p, errMsg)
+		return
+	}
 	if errMsg := validateSSLFlags(p.SSLEnabled, p.SSLForced, p.CertificateID); errMsg != "" {
 		s.renderProxyHostFormError(w, r, p, errMsg)
 		return
@@ -2349,7 +2485,14 @@ func (s *Server) updateProxyHost(w http.ResponseWriter, r *http.Request) {
 		s.renderProxyHostFormError(w, r, p, errMsg)
 		return
 	}
-	if errMsg := s.validateManagedDNSRecordTarget(s.currentServerID(r), p.DNSProvider, p.DNSZoneID, p.DNSSkipRecord); errMsg != "" {
+	// Review round 3: with a zone allow-list, the zone ID must be the
+	// allowed zone the name says (no allowed name + excluded zone ID).
+	if _, errMsg := s.verifiedDNSZone(p.DNSProvider, p.DNSProfileID, p.DNSZoneID, p.DNSZoneName); errMsg != "" {
+		s.renderProxyHostFormError(w, r, p, errMsg)
+		return
+	}
+	// Issue #179: no managed record for a non-admin at a DDNS target name.
+	if errMsg := s.tenantDDNSNameProblem(cu, p.DomainList(), p.DNSProvider != "" && p.DNSZoneID != "" && !p.DNSSkipRecord, p.DNSCNAMETarget); errMsg != "" {
 		s.renderProxyHostFormError(w, r, p, errMsg)
 		return
 	}
@@ -2380,61 +2523,78 @@ func (s *Server) updateProxyHost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	deployTo := s.effectiveDeployTargets(s.currentServerID(r), parseDeployTo(r))
-	old, _ := models.GetProxyHost(s.DB, id)
 
-	// Unified DNS lifecycle. A record needs replacing when:
-	//   1. The user switched provider or cleared DNS entirely
-	//   2. The user picked a different zone on the same provider
-	//   3. The Domains list changed in any way — added alias, removed
-	//      alias, renamed primary, or reordered
-	// In any of those cases we delete every old record and create a
-	// fresh record per current hostname after the DB save succeeds.
-	// v2.5.10: comparison widened from FirstDomain to the full list
-	// so adding/removing an alias actually provisions/removes the
-	// matching A record — pre-v2.5.10 only the first-domain change
-	// triggered this path, leaving aliases with no DNS.
-	var oldDomains []string
-	if old != nil {
-		oldDomains = old.DomainList()
+	// Unified DNS lifecycle (issue #179 review: planProxyDNSUpdate). The
+	// records are replaced when the provider, profile, zone, record mode or
+	// any name changes, when the record type or CNAME target changes, or when
+	// the last attempt left them incomplete. Every check runs first; the old
+	// records are deleted only once the save will go through.
+	dnsPlan, errMsg := s.planProxyDNSUpdate(hostServer, old, p)
+	if errMsg != "" {
+		s.renderProxyHostFormError(w, r, p, errMsg)
+		return
 	}
-	newDomains := p.DomainList()
-	domainChanged := !slices.Equal(oldDomains, newDomains)
-
-	providerChanged := old != nil && old.DNSProvider != p.DNSProvider
-	profileChanged := old != nil && old.DNSProfileID != p.DNSProfileID
-	zoneChanged := old != nil && old.DNSZoneID != p.DNSZoneID
-	recordModeChanged := old != nil && old.DNSSkipRecord != p.DNSSkipRecord
-	needDelete := old != nil && old.DNSRecordID != "" &&
-		(p.DNSProvider == "" || p.DNSSkipRecord || providerChanged || profileChanged || zoneChanged || domainChanged || recordModeChanged)
-	if needDelete {
-		s.dnsDeleteRecord(old.DNSProvider, old.DNSProfileID, old.DNSZoneID, old.DNSZoneName, old.DNSRecordID)
-		p.DNSRecordID = ""
-	} else if old != nil {
-		// Preserve existing record + zone metadata when nothing routing-
-		// relevant changed. The form doesn't resubmit record IDs, so
-		// without this the DB save would clear it.
-		p.DNSRecordID = old.DNSRecordID
-	}
-	needCreate := p.DNSProvider != "" && p.DNSZoneID != "" && !p.DNSSkipRecord &&
-		(p.DNSRecordID == "" || providerChanged || profileChanged || zoneChanged || domainChanged || recordModeChanged)
 
 	// T-1079 review H1: the preview builds the row as its owner's: the
 	// stored owner (previewOwner), or the one an administrator assigns.
 	if o, ok := formOwnerChoice(r, isAdmin); ok {
 		p.OwnerID = o
 	}
-	if errMsg := s.previewMessageFor(r, s.previewProxyHostValidate(s.currentServerID(r), p)); errMsg != "" { // v2.42.1 (issue #74)
+	if errMsg := s.previewMessageFor(r, s.previewProxyHostValidateProfile(s.currentServerID(r), p, s.hostProfileFromForm(r))); errMsg != "" { // v2.42.1 (issue #74)
 		s.renderProxyHostFormError(w, r, p, errMsg)
 		return
 	}
 	resync := s.resyncAfterPreview(s.currentServerID(r)) // T-0965: an accepted preview is already live
 	defer resync.unlessSynced()
+	// Issue #183: an exclusion this save removes (an administrator clearing
+	// it, or a non-admin changing which requests the route answers) is
+	// cleared before the route itself changes (clearCrowdSecSkipFirst).
+	if err := clearCrowdSecSkipFirst(s.DB, models.SetProxyHostCrowdSecSkip, p.ID, storedSkip, p.CrowdSecSkip); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	// Issue #179 (review): the old records are deleted only now, after every
+	// refusal above, so a save that is turned away leaves DNS as it was. A
+	// record that can't be removed stays on the row and is retried.
+	// T-1178 review: the checks above can take a while (preview, provider
+	// lookups), so the version is checked once more right before any record
+	// is deleted; a save that is already stale deletes nothing.
+	if cur, err := models.GetProxyHost(s.DB, id); err == nil && cur != nil && cur.RowVersion != p.RowVersion {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(http.StatusConflict)
+		s.renderProxyHostFormError(w, r, p, models.ErrProxyHostChanged.Error())
+		return
+	}
+	dnsDeleteProblem := s.proxyDNSDeleteOld(dnsPlan, p)
 	if err := models.UpdateProxyHost(s.DB, p); err != nil {
+		if errors.Is(err, models.ErrProxyHostChanged) {
+			// T-1178 review: an edit landed while the old records were
+			// being deleted. The row may still name them, so it is marked
+			// incomplete: the problem list shows it and the next save of
+			// the host redoes its records.
+			if dnsPlan.needDelete && dnsPlan.old != nil {
+				_ = models.SetProxyHostDNSRecordProblem(s.DB, p.ID, "DNS records were removed by a save that conflicted with another edit; save the host again to recreate them")
+			}
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.WriteHeader(http.StatusConflict)
+			s.renderProxyHostFormError(w, r, p, err.Error())
+			return
+		}
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	// Issue #183: an exclusion an administrator sets is written after the
+	// save (setCrowdSecSkipAfter).
+	if err := setCrowdSecSkipAfter(s.DB, models.SetProxyHostCrowdSecSkip, p.ID, storedSkip, p.CrowdSecSkip); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	_ = models.SetProxyHostProfile(s.DB, p.ID, s.hostProfileFromForm(r)) // v2.60.0 (issue #124)
 	if err := models.UpdateProxyHostDNSProfile(s.DB, p.ID, p.DNSProfileID); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if err := models.SetProxyHostDNSRecordPrefs(s.DB, p.ID, p.DNSRecordType, p.DNSCNAMETarget); err != nil { // issue #179
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -2451,12 +2611,10 @@ func (s *Server) updateProxyHost(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if needCreate {
-		// v2.5.6: the override path is gone — same rationale as
-		// createProxyHost above. If a record exists at this FQDN the
-		// create call fails and the user clears it manually.
-		s.dnsCreateRecord(s.currentServerID(r), p.ID, p)
-	}
+	// v2.5.6: the override path is gone — CaddyUI never overwrites a record
+	// it didn't create. Issue #179 review: what failed is stored on the host,
+	// shown on the deploying page and logged in the Activity log.
+	dnsProblem := s.proxyDNSFinish(dnsPlan, p, s.currentUserEmail(r), dnsDeleteProblem)
 	_ = models.LogActivity(s.DB, s.currentServerID(r), s.currentUserEmail(r), "proxy_update", fmt.Sprintf("proxy:%d", id), p.Domains, true)
 	forceTLS := old != nil && old.CertificateID != p.CertificateID
 	resync.synced()
@@ -2477,11 +2635,15 @@ func (s *Server) updateProxyHost(w http.ResponseWriter, r *http.Request) {
 	// Managed DNS, or provider / zone / first-domain changed), show the
 	// deploying page so the user can watch DNS + cert come up. A plain
 	// edit that left DNS untouched goes back to the list as before.
-	if needCreate {
-		http.Redirect(w, r, withDeployProblems(fmt.Sprintf("/proxy-hosts/%d/deploying", p.ID), deployProblems), http.StatusSeeOther)
+	notice := ""
+	if skipDropped {
+		notice = crowdSecNoticeRemoved
+	}
+	if dnsPlan.needCreate || dnsProblem != "" {
+		http.Redirect(w, r, withDeployProblems(withCrowdSecNotice(fmt.Sprintf("/proxy-hosts/%d/deploying", p.ID), notice), deployProblems), http.StatusSeeOther)
 		return
 	}
-	http.Redirect(w, r, withDeployProblems("/proxy-hosts", deployProblems), http.StatusSeeOther)
+	http.Redirect(w, r, withDeployProblems(withCrowdSecNotice("/proxy-hosts", notice), deployProblems), http.StatusSeeOther)
 }
 
 func (s *Server) deleteProxyHost(w http.ResponseWriter, r *http.Request) {
@@ -2502,7 +2664,8 @@ func (s *Server) deleteProxyHost(w http.ResponseWriter, r *http.Request) {
 	// Unified DNS: delete any managed record before removing the host.
 	// No-op when the host has no DNS-managed record.
 	if old != nil && old.DNSRecordID != "" {
-		s.dnsDeleteRecord(old.DNSProvider, old.DNSProfileID, old.DNSZoneID, old.DNSZoneName, old.DNSRecordID)
+		s.dnsDeleteRecordsOfRow(old.ServerID, s.currentUserEmail(r), fmt.Sprintf("proxy:%d", id), old.Domains,
+			old.DNSProvider, old.DNSProfileID, old.DNSZoneID, old.DNSZoneName, old.DNSRecordID, s.managedDNSContentOf(old, old.ServerID))
 	}
 	if err := models.DeleteProxyHost(s.DB, id); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -2553,6 +2716,11 @@ func (s *Server) cloneProxyHost(w http.ResponseWriter, r *http.Request) {
 	}
 	clone := *src // value copy
 	clone.ID = 0
+	// Issue #179 (ownership): the copy did not create the source's DNS
+	// records. Sharing the record IDs meant deleting or renaming the copy
+	// deleted the source's live records; the copy gets its own on save.
+	clone.DNSRecordID, clone.CFDNSRecordID, clone.PBDNSRecordID = "", "", ""
+	clone.DNSManagedType, clone.DNSManagedTarget = "", ""
 	clone.Domains = strings.Join(cloned, ",")
 	clone.Enabled = false // always disabled so it doesn't affect live traffic
 	clone.MaintenanceMode = false
@@ -2578,5 +2746,16 @@ func (s *Server) cloneProxyHost(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = models.UpdateProxyHostDNSProfile(s.DB, newID, clone.DNSProfileID)
 	_ = models.SetProxyHostProfile(s.DB, newID, models.ProxyHostProfileID(s.DB, src.ID)) // v2.60.0 (issue #124)
-	http.Redirect(w, r, fmt.Sprintf("/proxy-hosts/%d/edit", newID), http.StatusSeeOther)
+	// Issue #183: an administrator's copy keeps "Exclude this route from
+	// CrowdSec IP blocking"; anyone else's starts protected (CreateProxyHost
+	// never writes it), and the copy's page says so.
+	notice := ""
+	if src.CrowdSecSkip {
+		if isAdminUser(cu) {
+			_ = models.SetProxyHostCrowdSecSkip(s.DB, newID, true)
+		} else {
+			notice = crowdSecNoticeNotCopied
+		}
+	}
+	http.Redirect(w, r, withCrowdSecNotice(fmt.Sprintf("/proxy-hosts/%d/edit", newID), notice), http.StatusSeeOther)
 }

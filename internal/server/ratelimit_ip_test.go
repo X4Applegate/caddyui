@@ -52,13 +52,49 @@ func TestRateLimitClientIPNotSpoofable(t *testing.T) {
 		}
 	})
 
-	t.Run("trusted loopback proxy: X-Real-IP wins", func(t *testing.T) {
+	// T-1119: Caddy passes a client-sent X-Real-IP through unless the route
+	// overwrites it, so by default it must not decide the key.
+	t.Run("trusted proxy: client-sent X-Real-IP ignored by default", func(t *testing.T) {
 		got := s.rateLimitClientIP(req("127.0.0.1:2019", map[string]string{
-			"X-Real-Ip":       "198.51.100.42",
-			"X-Forwarded-For": "198.51.100.42, 127.0.0.1",
+			"X-Real-Ip":       "1.2.3.4",
+			"X-Forwarded-For": "198.51.100.42",
 		}))
 		if got != "198.51.100.42" {
-			t.Fatalf("trusted proxy: expected real client 198.51.100.42, got %q", got)
+			t.Fatalf("X-Real-IP spoof: expected right-most XFF 198.51.100.42, got %q", got)
+		}
+	})
+
+	t.Run("trusted proxy: rotating X-Real-IP keeps one key by default", func(t *testing.T) {
+		a := s.rateLimitClientIP(req("127.0.0.1:1", map[string]string{"X-Real-Ip": "1.1.1.1", "X-Forwarded-For": "198.51.100.42"}))
+		b := s.rateLimitClientIP(req("127.0.0.1:2", map[string]string{"X-Real-Ip": "2.2.2.2", "X-Forwarded-For": "198.51.100.42"}))
+		if a != b {
+			t.Fatalf("rotation bypass via X-Real-IP: %q vs %q", a, b)
+		}
+	})
+
+	t.Run("trusted proxy: X-Real-IP without XFF falls back to peer", func(t *testing.T) {
+		got, via := s.resolvedClientIP(req("127.0.0.1:2019", map[string]string{"X-Real-Ip": "1.2.3.4"}))
+		if got != "127.0.0.1" || via {
+			t.Fatalf("expected peer 127.0.0.1 (not via proxy), got %q via=%v", got, via)
+		}
+	})
+
+	t.Run("trust_x_real_ip opt-in: X-Real-IP wins from trusted peer", func(t *testing.T) {
+		if err := models.SetSetting(conn, settingTrustXRealIP, "1"); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = models.SetSetting(conn, settingTrustXRealIP, "0") })
+		got := s.rateLimitClientIP(req("127.0.0.1:2019", map[string]string{
+			"X-Real-Ip":       "198.51.100.42",
+			"X-Forwarded-For": "203.0.113.1, 127.0.0.1",
+		}))
+		if got != "198.51.100.42" {
+			t.Fatalf("opt-in: expected X-Real-IP 198.51.100.42, got %q", got)
+		}
+		// Still never believed from an untrusted peer.
+		got = s.rateLimitClientIP(req("203.0.113.7:1", map[string]string{"X-Real-Ip": "127.0.0.1"}))
+		if got != "203.0.113.7" {
+			t.Fatalf("opt-in must not trust untrusted peer, got %q", got)
 		}
 	})
 
@@ -78,12 +114,12 @@ func TestRateLimitClientIPNotSpoofable(t *testing.T) {
 			t.Fatal(err)
 		}
 		// A private peer that is NOT in the configured list is no longer trusted.
-		got := s.rateLimitClientIP(req("10.8.0.1:5000", map[string]string{"X-Real-Ip": "9.9.9.9"}))
+		got := s.rateLimitClientIP(req("10.8.0.1:5000", map[string]string{"X-Real-Ip": "9.9.9.9", "X-Forwarded-For": "9.9.9.9"}))
 		if got != "10.8.0.1" {
 			t.Fatalf("private peer should be untrusted once list is set, got %q", got)
 		}
 		// A peer inside the configured range is trusted.
-		got = s.rateLimitClientIP(req("192.0.2.5:5000", map[string]string{"X-Real-Ip": "9.9.9.9"}))
+		got = s.rateLimitClientIP(req("192.0.2.5:5000", map[string]string{"X-Forwarded-For": "9.9.9.9"}))
 		if got != "9.9.9.9" {
 			t.Fatalf("configured proxy should be trusted, got %q", got)
 		}
