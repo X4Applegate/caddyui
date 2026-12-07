@@ -3703,6 +3703,50 @@ func UpdateProxyHostDNSManagedRecord(db *sql.DB, id int64, provider, zoneID, zon
 	return err
 }
 
+// DNSRowState is a proxy host's managed-record columns as a background DNS
+// job read them (issue #179 review round 3). The job writes back only while
+// the row still holds exactly this, so a save that ran meanwhile wins.
+type DNSRowState struct {
+	Provider, ZoneID, RecordID, ManagedType, ManagedTarget, Problem string
+}
+
+// DNSState returns p's managed-record columns.
+func (p *ProxyHost) DNSState() DNSRowState {
+	return DNSRowState{Provider: p.DNSProvider, ZoneID: p.DNSZoneID, RecordID: p.DNSRecordID,
+		ManagedType: p.DNSManagedType, ManagedTarget: p.DNSManagedTarget, Problem: p.DNSRecordProblem}
+}
+
+// UpdateProxyHostDNSManagedRecordIf is UpdateProxyHostDNSManagedRecord for
+// background jobs: it writes only while the row still holds expect, and
+// reports whether the row now holds the new values. false means a save
+// changed the host's DNS records meanwhile; the row is left as the save set it.
+func UpdateProxyHostDNSManagedRecordIf(db *sql.DB, id int64, expect DNSRowState, provider, zoneID, zoneName, recordID, managedType, managedTarget, problem string) (bool, error) {
+	res, err := db.Exec(`UPDATE proxy_hosts
+		SET dns_provider=?, dns_zone_id=?, dns_zone_name=?, dns_record_id=?,
+		    dns_managed_type=?, dns_managed_target=?, dns_record_problem=?,
+		    updated_at=CURRENT_TIMESTAMP
+		WHERE id=? AND COALESCE(dns_provider,'')=? AND COALESCE(dns_zone_id,'')=? AND COALESCE(dns_record_id,'')=?
+		  AND COALESCE(dns_managed_type,'')=? AND COALESCE(dns_managed_target,'')=? AND COALESCE(dns_record_problem,'')=?`,
+		provider, zoneID, zoneName, recordID, managedType, managedTarget, problem, id,
+		expect.Provider, expect.ZoneID, expect.RecordID, expect.ManagedType, expect.ManagedTarget, expect.Problem)
+	if err != nil {
+		return false, err
+	}
+	if n, err := res.RowsAffected(); err == nil && n > 0 {
+		return true, nil
+	}
+	// MariaDB counts changed rows, not matched ones: an UPDATE that wrote
+	// the values the row already had reports 0. Compare to tell that apart
+	// from a row a save changed.
+	var got DNSRowState
+	if err := db.QueryRow(`SELECT COALESCE(dns_provider,''), COALESCE(dns_zone_id,''), COALESCE(dns_record_id,''),
+		COALESCE(dns_managed_type,''), COALESCE(dns_managed_target,''), COALESCE(dns_record_problem,'')
+		FROM proxy_hosts WHERE id=?`, id).Scan(&got.Provider, &got.ZoneID, &got.RecordID, &got.ManagedType, &got.ManagedTarget, &got.Problem); err != nil {
+		return false, nil
+	}
+	return got == DNSRowState{Provider: provider, ZoneID: zoneID, RecordID: recordID, ManagedType: managedType, ManagedTarget: managedTarget, Problem: problem}, nil
+}
+
 // SetProxyHostDNSRecordProblem records why a host's managed records are
 // incomplete or were kept back ("" clears it), without touching the records.
 func SetProxyHostDNSRecordProblem(db *sql.DB, id int64, problem string) error {
@@ -4460,6 +4504,29 @@ func UpdateRawRouteDNSRecord(db *sql.DB, id int64, provider, zoneID, zoneName, r
         WHERE id=?`,
 		provider, zoneID, zoneName, recordID, id)
 	return err
+}
+
+// UpdateRawRouteDNSRecordIf is UpdateRawRouteDNSRecord for the IP-retarget
+// job (issue #179 review round 3): it writes only while the row still holds
+// expectProvider/expectZoneID/expectRecordID, and reports whether the row
+// now holds the new values.
+func UpdateRawRouteDNSRecordIf(db *sql.DB, id int64, expectProvider, expectZoneID, expectRecordID, provider, zoneID, zoneName, recordID string) (bool, error) {
+	res, err := db.Exec(`UPDATE raw_routes
+        SET dns_provider=?, dns_zone_id=?, dns_zone_name=?, dns_record_id=?,
+            updated_at=CURRENT_TIMESTAMP
+        WHERE id=? AND COALESCE(dns_provider,'')=? AND COALESCE(dns_zone_id,'')=? AND COALESCE(dns_record_id,'')=?`,
+		provider, zoneID, zoneName, recordID, id, expectProvider, expectZoneID, expectRecordID)
+	if err != nil {
+		return false, err
+	}
+	if n, err := res.RowsAffected(); err == nil && n > 0 {
+		return true, nil
+	}
+	var gp, gz, gr string
+	if err := db.QueryRow(`SELECT COALESCE(dns_provider,''), COALESCE(dns_zone_id,''), COALESCE(dns_record_id,'') FROM raw_routes WHERE id=?`, id).Scan(&gp, &gz, &gr); err != nil {
+		return false, nil
+	}
+	return gp == provider && gz == zoneID && gr == recordID, nil
 }
 
 func UpdateRawRouteDNSProfile(db *sql.DB, id int64, profileID string) error {

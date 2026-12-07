@@ -125,7 +125,7 @@ func (s *Server) dnsCreateRecord(serverID, hostID int64, p *models.ProxyHost, ow
 	if len(p.DomainList()) == 0 {
 		return ""
 	}
-	return s.dnsCreateProxyRecords(serverID, hostID, p, owned)
+	return s.dnsCreateProxyRecords(serverID, hostID, p, owned, nil)
 }
 
 // dnsCreateRecordForRedirection — v2.12.2: creates an A record per hostname
@@ -247,16 +247,23 @@ func (s *Server) dnsUpdateAllRecords(serverID int64, oldIP, newIP string) {
 	log.Printf("DNS: retargeting %d proxy-host record(s) + %d raw-route record(s) to %s", len(hosts), len(rawRoutes), newIP)
 
 	// retarget is the shared delete-then-create worker. kind is a tag for
-	// the log line ("proxy"/"raw"); persist is the row-specific updater
-	// that writes the fresh record ID(s) (or clears on failure). fqdns are
-	// pulled differently per row type (Domains CSV vs match[].host[]), so
-	// the caller hands them in.
+	// the log line ("proxy"/"raw"); persist stores the row's new record IDs
+	// and problem and reports whether it did. fqdns are pulled differently
+	// per row type (Domains CSV vs match[].host[]), so the caller hands them in.
 	// v2.5.9: accepts multiple fqdns + multiple old record IDs to match
 	// the multi-hostname create path. Deletes every old record, creates
 	// one new record per current hostname, persists the joined ID list.
 	// Rows created pre-v2.5.9 (one ID, multiple hostnames) self-heal on
 	// the first retarget — the missing-alias records get created fresh.
-	retarget := func(kind string, rowID int64, provider, profileID, zoneID, zoneName, recordIDs string, fqdns []string, persist func(zoneID, zoneName, recordID string)) {
+	//
+	// Review round 3:
+	//   - A name whose new record can't be created no longer drops the row's
+	//     managed DNS. Provider and zone stay, the problem is stored (proxy
+	//     hosts) and logged, and a save or "Retry re-point" redoes it.
+	//   - persist writes only while the row still holds what this job read;
+	//     a save that ran meanwhile wins, and the job's own new records are
+	//     removed again (dnsJobLostRace).
+	retarget := func(kind string, rowID, rowServer int64, label, provider, profileID, zoneID, zoneName, recordIDs string, fqdns []string, persist func(recordIDs, problem string) bool) {
 		client := getClient(provider, profileID)
 		if client == nil {
 			log.Printf("DNS %s: credentials missing — skipping %s %d retarget", provider, kind, rowID)
@@ -269,6 +276,7 @@ func (s *Server) dnsUpdateAllRecords(serverID int64, oldIP, newIP string) {
 		if zone.Name == "" {
 			zone.Name = zoneID
 		}
+		target := fmt.Sprintf("%s:%d", kind, rowID)
 		// v2.4.7: guard IP retargets against the allow-list too. If a zone
 		// was valid when the record was created but the user has since
 		// tightened the list, the retarget job leaves that record alone —
@@ -285,24 +293,29 @@ func (s *Server) dnsUpdateAllRecords(serverID int64, oldIP, newIP string) {
 		// change when this runs; a few seconds of DNS flutter is noise.
 		if kept, problem := s.dnsDeleteRecords(provider, profileID, zoneID, zoneName, recordIDs, oldIP); len(kept) > 0 {
 			log.Printf("DNS %s: %s %d keeps its old record(s) at the previous IP: %s", provider, kind, rowID, problem)
-			persist(zone.ID, zone.Name, strings.Join(kept, ","))
+			problem = "Not moved to the new public IP: " + problem
+			if persist(strings.Join(kept, ","), problem) {
+				s.logDNSProblem(rowServer, "system", target, label, problem)
+			}
 			return
 		}
-		var newIDs []string
+		var newIDs, missing []string
 		for _, fqdn := range fqdns {
 			rec, err := client.CreateRecord(zone, fqdn, newIP, "A", 0)
 			if err != nil {
 				log.Printf("DNS %s: create new record for %s: %v", provider, fqdn, err)
+				missing = append(missing, dns.NormalizeHostname(fqdn))
 				continue
 			}
 			newIDs = append(newIDs, rec.ID)
 			log.Printf("DNS %s: updated %s → %s (record %s)", provider, fqdn, newIP, rec.ID)
 		}
-		if len(newIDs) == 0 {
-			persist("", "", "")
+		problem := missingNamesProblem(dns.RecordTypeA, missing, "the DNS provider refused the record at the new public IP (the CaddyUI log has the details)")
+		if !persist(strings.Join(newIDs, ","), problem) {
+			s.logDNSProblem(rowServer, "system", target, label, s.dnsJobLostRace(provider, profileID, zoneID, zone.Name, newIDs))
 			return
 		}
-		persist(zone.ID, zone.Name, strings.Join(newIDs, ","))
+		s.logDNSProblem(rowServer, "system", target, label, problem)
 	}
 
 	for _, h := range hosts {
@@ -312,26 +325,34 @@ func (s *Server) dnsUpdateAllRecords(serverID int64, oldIP, newIP string) {
 		if managedDNSRecordSpec(&h).Type == dns.RecordTypeCNAME {
 			continue
 		}
-		retarget("proxy", h.ID, h.DNSProvider, h.DNSProfileID, h.DNSZoneID, h.DNSZoneName, h.DNSRecordID,
+		expect := h.DNSState()
+		retarget("proxy", h.ID, h.ServerID, h.Domains, h.DNSProvider, h.DNSProfileID, h.DNSZoneID, h.DNSZoneName, h.DNSRecordID,
 			h.DomainList(),
-			func(zoneID, zoneName, recordID string) {
-				provider := h.DNSProvider
-				if recordID == "" {
-					provider = ""
+			func(recordIDs, problem string) bool {
+				managedType := dns.RecordTypeA
+				if recordIDs == "" {
+					managedType = ""
 				}
-				_ = models.UpdateProxyHostDNSRecord(s.DB, h.ID, provider, zoneID, zoneName, recordID)
+				ok, err := models.UpdateProxyHostDNSManagedRecordIf(s.DB, h.ID, expect, h.DNSProvider, h.DNSZoneID, h.DNSZoneName, recordIDs, managedType, "", problem)
+				if err != nil {
+					log.Printf("DNS: store retargeted records for host %d: %v", h.ID, err)
+				}
+				return ok
 			})
 	}
 	for _, rr := range rawRoutes {
 		rr := rr
-		retarget("raw", rr.ID, rr.DNSProvider, rr.DNSProfileID, rr.DNSZoneID, rr.DNSZoneName, rr.DNSRecordID,
+		rawServer, _ := s.claimServerID(claimRaw, rr.ID, serverID)
+		retarget("raw", rr.ID, rawServer, rr.Label, rr.DNSProvider, rr.DNSProfileID, rr.DNSZoneID, rr.DNSZoneName, rr.DNSRecordID,
 			rawRouteHosts(rr),
-			func(zoneID, zoneName, recordID string) {
-				provider := rr.DNSProvider
-				if recordID == "" {
-					provider = ""
+			func(recordIDs, _ string) bool {
+				// Advanced routes have no problem column: a route left with
+				// no record ID gets its records again on its next save.
+				ok, err := models.UpdateRawRouteDNSRecordIf(s.DB, rr.ID, rr.DNSProvider, rr.DNSZoneID, rr.DNSRecordID, rr.DNSProvider, rr.DNSZoneID, rr.DNSZoneName, recordIDs)
+				if err != nil {
+					log.Printf("DNS: store retargeted records for raw route %d: %v", rr.ID, err)
 				}
-				_ = models.UpdateRawRouteDNSRecord(s.DB, rr.ID, provider, zoneID, zoneName, recordID)
+				return ok
 			})
 	}
 }
@@ -439,11 +460,17 @@ func (s *Server) apiDNSCheckRecord(w http.ResponseWriter, r *http.Request) {
 	}
 	// Allow-list guard: don't leak record listings for zones the user has
 	// excluded from management. Symmetrical with apiDNSZones' filter.
-	if !s.zoneAllowedFor(provider, profileID, zoneName) {
+	// Review round 3: checked against the zone the lookup really uses — an
+	// allowed name paired with an excluded zone's ID is refused.
+	zone, zoneProblem := s.verifiedDNSZone(provider, profileID, zoneID, zoneName)
+	if zoneProblem != "" {
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": zoneProblem})
+		return
+	}
+	if !s.zoneAllowedFor(provider, profileID, zone.Name) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "zone not in allow-list"})
 		return
 	}
-	zone := dns.Zone{ID: zoneID, Name: zoneName}
 	records, err := client.FindRecord(zone, fqdn)
 	if err != nil {
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": err.Error()})

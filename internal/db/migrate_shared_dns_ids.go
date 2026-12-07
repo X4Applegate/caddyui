@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"log"
 	"strings"
+
+	"github.com/X4Applegate/caddyui/internal/dns"
 )
 
 // sharedDNSRecordIDsMigrationKey marks migrateSharedDNSRecordIDs as done.
@@ -24,6 +26,14 @@ const sharedDNSRecordIDsMigrationKey = "migration_dns_shared_record_ids_v1"
 // stops treating the copy as the record's owner, and the copy gets its own
 // records the next time it is saved with managed DNS. The function is
 // idempotent, and a settings flag keeps later startups from scanning again.
+//
+// GoDaddy and Gandi record IDs (review round 3) name a whole type+name set
+// ("A|app"), so two real rows can legitimately share one, for example a
+// fleet copy on a second server whose IP joined the same set. For those
+// providers an ID is taken from a row only when the name it names is not
+// one of the row's own domains. A Clone copy's names carry " (copy)", so
+// copies are still caught. Advanced routes have no domain column and no
+// Clone, so their name-scoped IDs are left alone.
 func migrateSharedDNSRecordIDs(db *sql.DB) {
 	var done string
 	_ = db.QueryRow("SELECT value FROM settings WHERE `key` = ?", sharedDNSRecordIDsMigrationKey).Scan(&done)
@@ -68,16 +78,21 @@ func forgetSharedDNSRecordIDs(db *sql.DB, table string) (int, error) {
 	type row struct {
 		id                     int64
 		provider, zone, record string
+		zoneName, domains      string
 	}
-	rows, err := db.Query(fmt.Sprintf(`SELECT id, COALESCE(dns_provider,''), COALESCE(dns_zone_id,''), COALESCE(dns_record_id,'')
-		FROM %s WHERE COALESCE(dns_record_id,'') != '' ORDER BY id ASC`, table))
+	extra := `'', ''` // raw_routes: no domains column
+	if table != "raw_routes" {
+		extra = `COALESCE(dns_zone_name,''), COALESCE(domains,'')`
+	}
+	rows, err := db.Query(fmt.Sprintf(`SELECT id, COALESCE(dns_provider,''), COALESCE(dns_zone_id,''), COALESCE(dns_record_id,''), %s
+		FROM %s WHERE COALESCE(dns_record_id,'') != '' ORDER BY id ASC`, extra, table))
 	if err != nil {
 		return 0, err
 	}
 	var all []row
 	for rows.Next() {
 		var r row
-		if err := rows.Scan(&r.id, &r.provider, &r.zone, &r.record); err != nil {
+		if err := rows.Scan(&r.id, &r.provider, &r.zone, &r.record, &r.zoneName, &r.domains); err != nil {
 			rows.Close()
 			return 0, err
 		}
@@ -100,7 +115,7 @@ func forgetSharedDNSRecordIDs(db *sql.DB, table string) (int, error) {
 		ids := splitIDs(r.record)
 		var keep []string
 		for _, id := range ids {
-			if owner[r.provider+"|"+r.zone+"|"+id] == r.id {
+			if owner[r.provider+"|"+r.zone+"|"+id] == r.id || sharedSetOfOwnName(table, r.provider, id, r.zoneName, r.domains) {
 				keep = append(keep, id)
 			}
 		}
@@ -118,6 +133,27 @@ func forgetSharedDNSRecordIDs(db *sql.DB, table string) (int, error) {
 		changed++
 	}
 	return changed, nil
+}
+
+// sharedSetOfOwnName reports whether id is a name-scoped (GoDaddy/Gandi)
+// record set at one of the row's own domains: a set rows legitimately share.
+func sharedSetOfOwnName(table, provider, id, zoneName, domains string) bool {
+	if !dns.IsNameScoped(provider) {
+		return false
+	}
+	if table == "raw_routes" {
+		return true // no domains to compare and no Clone: leave them alone
+	}
+	fqdn, _, ok := dns.RecordSetOf(provider, id, zoneName)
+	if !ok {
+		return false
+	}
+	for _, d := range strings.Split(domains, ",") {
+		if dns.NormalizeHostname(d) == fqdn {
+			return true
+		}
+	}
+	return false
 }
 
 func splitIDs(csv string) []string {

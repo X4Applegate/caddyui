@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	appdb "github.com/X4Applegate/caddyui/internal/db"
@@ -289,5 +290,122 @@ func TestSharedDNSRecordIDsMigrationLeavesANewDatabaseEmpty(t *testing.T) {
 	var n int
 	if err := conn.QueryRow(`SELECT COUNT(*) FROM settings`).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("a new database has %d settings row(s) (%v)", n, err)
+	}
+}
+
+// sharedIDRows seeds rows that share DNS record IDs (review round 3):
+//   - per-record IDs (Cloudflare): a Clone copy, which must forget them;
+//   - GoDaddy/Gandi set IDs at the same name on two servers (a fleet copy),
+//     which must keep them;
+//   - a GoDaddy set ID on a Clone copy (" (copy)" name), which must forget it;
+//   - an Advanced route sharing a GoDaddy set ID, which is left alone.
+//
+// It returns the row IDs by label.
+func sharedIDRows(t *testing.T, conn *sql.DB) map[string]int64 {
+	t.Helper()
+	s1, err := models.CreateCaddyServer(conn, &models.CaddyServer{Name: "One", AdminURL: "http://one:2019"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s2, err := models.CreateCaddyServer(conn, &models.CaddyServer{Name: "Two", AdminURL: "http://two:2019"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]int64{}
+	host := func(label string, server int64, domains, provider, records string) {
+		id, err := models.CreateProxyHost(conn, server, 0, &models.ProxyHost{Domains: domains, ForwardScheme: "http", ForwardHost: "10.0.0.5", ForwardPort: 80, Enabled: true,
+			DNSProvider: provider, DNSZoneID: "example.com", DNSZoneName: "example.com", DNSRecordID: records})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids[label] = id
+	}
+	host("cf original", s1, "cf.example.com", "cloudflare", "c1")
+	host("cf clone", s1, "cf.example.com (copy)", "cloudflare", "c1")
+	host("gd original", s1, "app.example.com", "godaddy", "A|app")
+	host("gd fleet copy", s2, "app.example.com", "godaddy", "A|app")
+	host("gd clone", s1, "app.example.com (copy)", "godaddy", "A|app")
+	host("gandi original", s1, "www.example.com", "gandi", "www/A")
+	host("gandi fleet copy", s2, "www.example.com", "gandi", "www/A")
+	for _, label := range []string{"raw gd a", "raw gd b"} {
+		id, err := models.CreateRawRoute(conn, s1, 0, &models.RawRoute{Label: label, JSONData: `{"match":[{"host":["api.example.com"]}]}`, Enabled: true,
+			DNSProvider: "godaddy", DNSZoneID: "example.com", DNSZoneName: "example.com", DNSRecordID: "A|api"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids[label] = id
+	}
+	if _, err := conn.Exec("DELETE FROM settings WHERE `key` = 'migration_dns_shared_record_ids_v1'"); err != nil {
+		t.Fatal(err)
+	}
+	return ids
+}
+
+func checkSharedIDRows(t *testing.T, conn *sql.DB, ids map[string]int64) {
+	t.Helper()
+	want := map[string]string{
+		"cf original": "c1", "cf clone": "",
+		"gd original": "A|app", "gd fleet copy": "A|app", "gd clone": "",
+		"gandi original": "www/A", "gandi fleet copy": "www/A",
+		"raw gd a": "A|api", "raw gd b": "A|api",
+	}
+	for label, w := range want {
+		table := "proxy_hosts"
+		if strings.HasPrefix(label, "raw") {
+			table = "raw_routes"
+		}
+		var got string
+		if err := conn.QueryRow(`SELECT dns_record_id FROM `+table+` WHERE id = ?`, ids[label]).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got != w {
+			t.Errorf("%s: dns_record_id = %q, want %q", label, got, w)
+		}
+	}
+}
+
+// GoDaddy/Gandi set IDs at a row's own name are shared legitimately (fleet
+// copies) and are kept; a Clone copy still loses them.
+func TestSharedDNSRecordIDsKeepNameScopedSetsAtOwnNames(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sets.db")
+	conn, err := appdb.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := sharedIDRows(t, conn)
+	conn.Close()
+	conn, err = appdb.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	checkSharedIDRows(t, conn, ids)
+}
+
+// Review round 3 (L4): the same migration on a MariaDB database that really
+// holds shared IDs.
+func TestMariaDBSharedDNSRecordIDsMigration(t *testing.T) {
+	dsn := os.Getenv("CADDYUI_TEST_MARIADB_DSN")
+	if dsn == "" {
+		t.Skip("CADDYUI_TEST_MARIADB_DSN is not set")
+	}
+	open := func() *sql.DB {
+		conn, err := appdb.OpenConfig(appdb.Config{Backend: appdb.BackendMariaDB, MariaDBDSN: dsn})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return conn
+	}
+	conn := open()
+	cleanMariaDBTestTables(t, conn)
+	ids := sharedIDRows(t, conn)
+	conn.Close()
+	conn = open() // the migration runs here
+	defer conn.Close()
+	defer cleanMariaDBTestTables(t, conn)
+	checkSharedIDRows(t, conn, ids)
+	var done string
+	if err := conn.QueryRow("SELECT value FROM settings WHERE `key` = 'migration_dns_shared_record_ids_v1'").Scan(&done); err != nil || done != "1" {
+		t.Fatalf("migration not marked done: %q %v", done, err)
 	}
 }

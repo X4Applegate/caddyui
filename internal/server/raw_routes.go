@@ -583,6 +583,12 @@ func (s *Server) createRawRoute(w http.ResponseWriter, r *http.Request) {
 		s.renderRawRouteFormError(w, r, rr, errMsg)
 		return
 	}
+	// Review round 3: with a zone allow-list, the zone ID must be the
+	// allowed zone the name says (no allowed name + excluded zone ID).
+	if _, errMsg := s.verifiedDNSZone(rr.DNSProvider, rr.DNSProfileID, rr.DNSZoneID, rr.DNSZoneName); errMsg != "" {
+		s.renderRawRouteFormError(w, r, rr, errMsg)
+		return
+	}
 	if errMsg := s.validateManagedDNSRecordTarget(s.currentServerID(r), rr.DNSProvider, rr.DNSZoneID, rr.DNSSkipRecord); errMsg != "" && len(rawRouteHosts(*rr)) > 0 {
 		s.renderRawRouteFormError(w, r, rr, errMsg)
 		return
@@ -729,6 +735,12 @@ func (s *Server) updateRawRoute(w http.ResponseWriter, r *http.Request) {
 	// v2.7.8: zone/hostname match — same as create path. Routes with no host
 	// matcher skip the check (rawRouteHosts returns nil → validator returns "").
 	if errMsg := validateZoneMatchesHostname(rr.DNSProvider, rr.DNSZoneID, rr.DNSZoneName, rawRouteHosts(*rr)); errMsg != "" {
+		s.renderRawRouteFormError(w, r, rr, errMsg)
+		return
+	}
+	// Review round 3: with a zone allow-list, the zone ID must be the
+	// allowed zone the name says (no allowed name + excluded zone ID).
+	if _, errMsg := s.verifiedDNSZone(rr.DNSProvider, rr.DNSProfileID, rr.DNSZoneID, rr.DNSZoneName); errMsg != "" {
 		s.renderRawRouteFormError(w, r, rr, errMsg)
 		return
 	}

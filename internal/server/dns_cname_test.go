@@ -28,12 +28,13 @@ import (
 // in this test binary — no provider API is ever called.
 
 const (
-	fakeDNSCNAME   = "fakecname"   // writes CNAMEs below the apex only (most providers)
-	fakeDNSApex    = "fakeapex"    // also flattens an apex CNAME (Cloudflare's behaviour)
-	fakeDNSNoCNAME = "fakenocname" // a provider that cannot write CNAMEs
-	fakeDNSScoped  = "fakescoped"  // GoDaddy-style: IDs "TYPE|name" name a whole record set
-	fakeZoneID     = "zone-example"
-	fakeZoneName   = "example.com"
+	fakeDNSCNAME    = "fakecname"   // writes CNAMEs below the apex only (most providers)
+	fakeDNSApex     = "fakeapex"    // also flattens an apex CNAME (Cloudflare's behaviour)
+	fakeDNSNoCNAME  = "fakenocname" // a provider that cannot write CNAMEs
+	fakeDNSScoped   = "fakescoped"  // GoDaddy-style: IDs "TYPE|name" name a whole record set
+	fakeZoneID      = "zone-example"
+	fakeOtherZoneID = "zone-other" // a second zone on the account (review round 3)
+	fakeZoneName    = "example.com"
 )
 
 // fakeDNSProvider keeps one zone in memory and follows real DNS rules: a
@@ -56,6 +57,11 @@ type fakeDNSProvider struct {
 	inflight     int
 	overlap      bool
 	slow         bool
+	// Review round 3: onCreate runs once at the next CreateRecord (a save
+	// landing while a background job works); findZones records the zone of
+	// every lookup.
+	onCreate  func()
+	findZones []string
 }
 
 var fakeDNSByToken sync.Map // fake_token credential -> *fakeDNSProvider
@@ -117,12 +123,19 @@ func (f *fakeDNSProvider) ID() string            { return f.id }
 func (f *fakeDNSProvider) DisplayName() string   { return "Fake " + f.id }
 func (f *fakeDNSProvider) Ping() (string, error) { return "ok", nil }
 func (f *fakeDNSProvider) ListZones() ([]dns.Zone, error) {
-	return []dns.Zone{{ID: fakeZoneID, Name: fakeZoneName}}, nil
+	return []dns.Zone{{ID: fakeZoneID, Name: fakeZoneName}, {ID: fakeOtherZoneID, Name: "other.org"}}, nil
 }
 
 func (f *fakeDNSProvider) CreateRecord(zone dns.Zone, fqdn, content, rtype string, ttl int) (*dns.Record, error) {
 	f.enter()
 	defer f.leave()
+	f.mu.Lock()
+	hook := f.onCreate
+	f.onCreate = nil
+	f.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	fqdn = dns.NormalizeHostname(fqdn)
@@ -174,6 +187,7 @@ func (f *fakeDNSProvider) FindRecord(zone dns.Zone, fqdn string) ([]dns.Record, 
 	defer f.mu.Unlock()
 	fqdn = dns.NormalizeHostname(fqdn)
 	f.calls = append(f.calls, "find "+fqdn)
+	f.findZones = append(f.findZones, zone.ID)
 	if f.findErr != nil {
 		return nil, f.findErr
 	}
@@ -547,7 +561,7 @@ func TestCNAMERespectsRecordOwnership(t *testing.T) {
 	// (a race) is still not written next to.
 	h3 := &models.ProxyHost{ID: 999, ServerID: 1, Domains: "race.example.com", DNSProvider: c.dns.id, DNSProfileID: c.profile, DNSZoneID: fakeZoneID, DNSZoneName: fakeZoneName}
 	c.dns.seed("race.example.com", "MX", "10 mail.example.com")
-	c.s.dnsCreateProxyRecords(1, h3.ID, h3, nil)
+	c.s.dnsCreateProxyRecords(1, h3.ID, h3, nil, nil)
 	wantWrites(t, c.dns, "race")
 }
 

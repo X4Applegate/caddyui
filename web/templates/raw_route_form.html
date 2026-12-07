@@ -479,7 +479,7 @@
 
   function renderZones(providerID, zones, selectedID) {
     if (!zones || zones.length === 0) {
-      zoneSel.innerHTML = '<option value="">No zones available</option>';
+      zoneSel.replaceChildren(new Option('No zones available', ''));
       syncZoneName();
       updateMismatchWarn();
       return;
@@ -494,13 +494,16 @@
     // "richardapplegate.io stays on applegatecloud.com" complaint we got.
     var best = bestZoneMatch(firstDomain(), zones);
     var effectiveSelected = best ? best.id : selectedID;
-    var html = zones.map(function(z) {
-      var sel = (z.id === effectiveSelected) ? ' selected' : '';
+    // Review round 3: options are built with new Option() — zone names
+    // and IDs come from the DNS provider and are never parsed as markup.
+    var opts = zones.map(function(z) {
       var label = z.name;
       if (z.id && z.id !== z.name) label += ' (' + z.id + ')';
-      return '<option value="' + z.id + '" data-name="' + z.name + '"' + sel + '>' + label + '</option>';
-    }).join('');
-    zoneSel.innerHTML = html;
+      var o = new Option(label, z.id, false, z.id === effectiveSelected);
+      o.setAttribute('data-name', z.name);
+      return o;
+    });
+    zoneSel.replaceChildren.apply(zoneSel, opts);
     syncZoneName();
     updateMismatchWarn();
   }

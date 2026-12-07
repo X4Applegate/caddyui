@@ -3398,6 +3398,12 @@ func (s *Server) createRedirectionHost(w http.ResponseWriter, r *http.Request) {
 		s.renderRedirectionHostFormError(w, r, rh, errMsg)
 		return
 	}
+	// Review round 3: with a zone allow-list, the zone ID must be the
+	// allowed zone the name says (no allowed name + excluded zone ID).
+	if _, errMsg := s.verifiedDNSZone(rh.DNSProvider, rh.DNSProfileID, rh.DNSZoneID, rh.DNSZoneName); errMsg != "" {
+		s.renderRedirectionHostFormError(w, r, rh, errMsg)
+		return
+	}
 	if errMsg := s.validateManagedDNSRecordTarget(s.currentServerID(r), rh.DNSProvider, rh.DNSZoneID, rh.DNSSkipRecord); errMsg != "" {
 		s.renderRedirectionHostFormError(w, r, rh, errMsg)
 		return
@@ -3522,6 +3528,12 @@ func (s *Server) updateRedirectionHost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if errMsg := validateZoneMatchesHostname(rh.DNSProvider, rh.DNSZoneID, rh.DNSZoneName, rh.DomainList()); errMsg != "" {
+		s.renderRedirectionHostFormError(w, r, rh, errMsg)
+		return
+	}
+	// Review round 3: with a zone allow-list, the zone ID must be the
+	// allowed zone the name says (no allowed name + excluded zone ID).
+	if _, errMsg := s.verifiedDNSZone(rh.DNSProvider, rh.DNSProfileID, rh.DNSZoneID, rh.DNSZoneName); errMsg != "" {
 		s.renderRedirectionHostFormError(w, r, rh, errMsg)
 		return
 	}

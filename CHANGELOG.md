@@ -43,11 +43,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 - **Cloning a proxy host or a redirection no longer shares the source's DNS records.** The copy carried the source's record IDs, so deleting or renaming the copy deleted the source's live record. This affected proxy hosts in v2.10.0–v2.69.12 and redirections in v2.12.2–v2.69.12.
   - A copy now starts without records.
-  - A one-time migration makes copies made earlier forget the IDs they share with their source. The lowest row keeps them, and nothing is deleted at the provider.
+  - A one-time migration makes copies made earlier forget the IDs they share with their source. The lowest row keeps them, and nothing is deleted at the provider. GoDaddy and Gandi record IDs name a whole record set, so for those providers a row keeps a shared ID when the set is at one of its own names, as with a fleet copy on another server.
   - (#179)
 - **A refused edit no longer deletes DNS records first.** A proxy-host edit (v2.42.1–v2.69.12) or an Advanced-route edit turned away by the config preview had already removed the managed records. For Advanced routes this dates from v2.42.1–v2.69.12; the delete had come before the checks since v2.5.6. The records are now removed only after every check has passed. (#179)
 - **GoDaddy and Gandi: CaddyUI no longer deletes a record set that also holds someone else's value.** Their record IDs name a whole type+name set, so a set is now deleted only when it holds nothing but CaddyUI's value, and is otherwise kept and reported. (#179)
 - **Hetzner, DigitalOcean and GoDaddy record lookups read the whole zone.** Before, only the first page was read, so a record on a later page went unseen. A zone too large to check completely is now refused instead. (#179)
+- **An IP change no longer drops a host's managed DNS when the new record can't be created.** Before, the provider and zone were cleared, so the host silently stopped being managed. They now stay, and the problem is stored, shown and logged, so a save or **Retry re-point** restores the record. A background DNS job also no longer overwrites a host that was saved while it ran. (#179)
+- **With a DNS zone allow-list, a zone ID must match the allowed zone name it is paired with.** A crafted request could pair an allowed zone's name with an excluded zone's ID, to read that zone's records in the pre-flight check or to write a record into it on save. Both are now refused (allow-list since v2.4.7). (#179)
 - **Namecheap: two managed-DNS changes at once no longer lose one.** Namecheap rewrites the whole zone on every change; provider calls now run one at a time per zone, and background DNS jobs one at a time. (#179)
 - **The deploying page's "still verifying" link no longer wraps the domain in quotes.** (#179)
 

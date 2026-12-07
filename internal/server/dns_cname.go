@@ -4,6 +4,7 @@ package server
 
 import (
 	"fmt"
+	"hash/fnv"
 	"log"
 	"net/http"
 	"slices"
@@ -374,6 +375,45 @@ func foreignDNSRecordsAt(client dns.Provider, zone dns.Zone, fqdn string, owned 
 	return out, nil
 }
 
+// verifiedDNSZone resolves the zone a request names (review round 3). When
+// the provider has a zone allow-list, the ID must be one of the provider's
+// zones, the submitted name must be that zone's name, and that zone must be
+// allowed. Otherwise an allowed zone name paired with an excluded zone's ID
+// would reach the excluded zone. Without an allow-list every zone is
+// allowed, so nothing is looked up. It returns a refusal when the pair
+// doesn't hold.
+func (s *Server) verifiedDNSZone(providerID, profileID, zoneID, zoneName string) (dns.Zone, string) {
+	zone := dns.Zone{ID: zoneID, Name: zoneName}
+	if zone.Name == "" {
+		zone.Name = zoneID
+	}
+	if providerID == "" || zoneID == "" || len(s.zoneAllowlistFor(providerID, profileID)) == 0 {
+		return zone, ""
+	}
+	client := s.dnsClientFor(providerID, profileID)
+	if client == nil {
+		return zone, ""
+	}
+	zones, err := client.ListZones()
+	if err != nil {
+		log.Printf("DNS %s: list zones to check zone %q: %v", providerID, zoneID, err)
+		return zone, "Could not check the selected DNS zone with the provider (the CaddyUI log has the details); try again."
+	}
+	for _, z := range zones {
+		if z.ID != zoneID {
+			continue
+		}
+		if zoneName != "" && dns.NormalizeHostname(zoneName) != dns.NormalizeHostname(z.Name) {
+			break
+		}
+		if !s.zoneAllowedFor(providerID, profileID, z.Name) {
+			return zone, "The selected DNS zone is not in this provider's allow-list."
+		}
+		return dns.Zone{ID: z.ID, Name: z.Name}, ""
+	}
+	return zone, "The selected DNS zone does not match the provider's zones; pick the zone again."
+}
+
 // cnameConflictProblem looks up every name of p before a CNAME is written
 // and returns a form error when one already holds a record CaddyUI doesn't
 // recognise, or when the lookup fails. "" means every name is clear.
@@ -464,7 +504,12 @@ func joinProblems(parts ...string) string {
 // for races and background jobs. owned names the records this row held a
 // moment ago, so a lookup that still lists them is not mistaken for someone
 // else's.
-func (s *Server) dnsCreateProxyRecords(serverID, hostID int64, p *models.ProxyHost, owned *ownedDNSRecords) string {
+//
+// expect is nil on the request path. A background job passes the row's DNS
+// columns as it read them (review round 3): the result is stored only while
+// the row still holds them, so a save that ran meanwhile is never
+// overwritten (see dnsJobLostRace).
+func (s *Server) dnsCreateProxyRecords(serverID, hostID int64, p *models.ProxyHost, owned *ownedDNSRecords, expect *models.DNSRowState) string {
 	spec := s.proxyDNSRecordSpec(serverID, p)
 	zoneName := p.DNSZoneName
 	if zoneName == "" {
@@ -478,6 +523,16 @@ func (s *Server) dnsCreateProxyRecords(serverID, hostID int64, p *models.ProxyHo
 		managedType := spec.Type
 		if len(ids) == 0 {
 			managedType, target = "", ""
+		}
+		if expect != nil {
+			ok, err := models.UpdateProxyHostDNSManagedRecordIf(s.DB, hostID, *expect, p.DNSProvider, p.DNSZoneID, zoneName, strings.Join(ids, ","), managedType, target, problem)
+			if err != nil {
+				log.Printf("DNS %s: store record IDs for host %d: %v", p.DNSProvider, hostID, err)
+			}
+			if !ok {
+				return s.dnsJobLostRace(p.DNSProvider, p.DNSProfileID, p.DNSZoneID, zoneName, ids)
+			}
+			return problem
 		}
 		if err := models.UpdateProxyHostDNSManagedRecord(s.DB, hostID, p.DNSProvider, p.DNSZoneID, zoneName, strings.Join(ids, ","), managedType, target, problem); err != nil {
 			log.Printf("DNS %s: store record IDs for host %d: %v", p.DNSProvider, hostID, err)
@@ -630,6 +685,25 @@ func (s *Server) dnsDeleteRecords(providerID, profileID, zoneID, zoneName, recor
 	return kept, problem
 }
 
+// dnsJobLostRace is what a background DNS job does when a save changed the
+// row while the job ran (review round 3): it leaves the row as the save set
+// it. Records the job created itself (newIDs) are removed again when the
+// provider's IDs name single records. A GoDaddy/Gandi ID names a whole set
+// the save may share, so those are left and reported instead. It returns
+// the text for the Activity log.
+func (s *Server) dnsJobLostRace(providerID, profileID, zoneID, zoneName string, newIDs []string) string {
+	msg := "A save changed this entry's DNS records while the background DNS job ran, so the job left them as the save set them."
+	if len(newIDs) == 0 {
+		return msg
+	}
+	if !dns.IsNameScoped(providerID) {
+		if kept, _ := s.dnsDeleteRecords(providerID, profileID, zoneID, zoneName, strings.Join(newIDs, ","), ""); len(kept) == 0 {
+			return msg + fmt.Sprintf(" The %d record(s) the job had just written were removed again.", len(newIDs))
+		}
+	}
+	return msg + fmt.Sprintf(" %d record(s) the job had just written may be left at the provider; check the zone in the provider's console.", len(newIDs))
+}
+
 // logDNSProblem puts a managed-DNS problem in the Activity log.
 func (s *Server) logDNSProblem(serverID int64, actor, target, label, problem string) {
 	if problem == "" {
@@ -724,7 +798,7 @@ func (s *Server) proxyDNSDeleteOld(u *proxyDNSUpdate, p *models.ProxyHost) strin
 func (s *Server) proxyDNSFinish(u *proxyDNSUpdate, p *models.ProxyHost, actor, deleteProblem string) string {
 	var problem string
 	if u.needCreate {
-		problem = joinProblems(deleteProblem, s.dnsCreateProxyRecords(u.serverID, p.ID, p, u.owned))
+		problem = joinProblems(deleteProblem, s.dnsCreateProxyRecords(u.serverID, p.ID, p, u.owned, nil))
 		if deleteProblem != "" {
 			_ = models.SetProxyHostDNSRecordProblem(s.DB, p.ID, problem)
 		}
@@ -746,14 +820,19 @@ func (s *Server) proxyDNSFinish(u *proxyDNSUpdate, p *models.ProxyHost, actor, d
 // time, and serializedDNSProvider runs every provider call one at a time per
 // provider+zone (review round 2): Namecheap rewrites the whole zone on each
 // change, so two interleaved writes would lose one.
+//
+// Review round 3: a fixed set of mutexes picked by a hash of provider+zone,
+// not a map that grows with every zone ever seen. Two zones may share a
+// mutex; that only serializes them too.
 var (
-	dnsJobMu    sync.Mutex
-	dnsZoneLock sync.Map // provider|zone ID -> *sync.Mutex
+	dnsJobMu     sync.Mutex
+	dnsZoneLocks [64]sync.Mutex
 )
 
 func lockDNSZone(provider, zoneID string) func() {
-	m, _ := dnsZoneLock.LoadOrStore(provider+"|"+zoneID, &sync.Mutex{})
-	mu := m.(*sync.Mutex)
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(provider + "|" + zoneID))
+	mu := &dnsZoneLocks[h.Sum32()%uint32(len(dnsZoneLocks))]
 	mu.Lock()
 	return mu.Unlock
 }
@@ -805,28 +884,41 @@ func (s *Server) dnsReconcileServerRecords(serverID int64, actor string) {
 			continue
 		}
 		owned := s.ownedDNSRecordsOf(h, h.ServerID)
+		// Review round 3: everything this job stores is conditional on the
+		// row still holding what the job read, so a concurrent save wins.
+		expect := h.DNSState()
+		store := func(recordIDs, managedType, managedTarget, problem string) bool {
+			ok, err := models.UpdateProxyHostDNSManagedRecordIf(s.DB, h.ID, expect, h.DNSProvider, h.DNSZoneID, h.DNSZoneName, recordIDs, managedType, managedTarget, problem)
+			if err != nil {
+				log.Printf("DNS: store re-point state for host %d: %v", h.ID, err)
+			}
+			if !ok {
+				s.logDNSProblem(h.ServerID, actor, target, h.Domains, s.dnsJobLostRace(h.DNSProvider, h.DNSProfileID, h.DNSZoneID, h.DNSZoneName, nil))
+			}
+			return ok
+		}
 		problem := s.validateProxyDNSRecord(h.ServerID, h)
 		if problem == "" && desired.Type == dns.RecordTypeCNAME {
 			problem = s.cnameConflictProblem(h, owned)
 		}
 		if problem != "" {
 			problem = "Not re-pointed, the current DNS records stay: " + problem
-			_ = models.SetProxyHostDNSRecordProblem(s.DB, h.ID, problem)
-			s.logDNSProblem(h.ServerID, actor, target, h.Domains, problem)
+			if store(h.DNSRecordID, h.DNSManagedType, h.DNSManagedTarget, problem) {
+				s.logDNSProblem(h.ServerID, actor, target, h.Domains, problem)
+			}
 			continue
 		}
 		if h.DNSRecordID != "" {
 			kept, delProblem := s.dnsDeleteRecords(h.DNSProvider, h.DNSProfileID, h.DNSZoneID, h.DNSZoneName, h.DNSRecordID, s.managedDNSContentOf(h, h.ServerID))
 			if len(kept) > 0 {
 				delProblem = "Not re-pointed: " + delProblem
-				if err := models.UpdateProxyHostDNSManagedRecord(s.DB, h.ID, h.DNSProvider, h.DNSZoneID, h.DNSZoneName, strings.Join(kept, ","), h.DNSManagedType, h.DNSManagedTarget, delProblem); err != nil {
-					log.Printf("DNS: store kept record IDs for host %d: %v", h.ID, err)
+				if store(strings.Join(kept, ","), h.DNSManagedType, h.DNSManagedTarget, delProblem) {
+					s.logDNSProblem(h.ServerID, actor, target, h.Domains, delProblem)
 				}
-				s.logDNSProblem(h.ServerID, actor, target, h.Domains, delProblem)
 				continue
 			}
 		}
-		if problem := s.dnsCreateProxyRecords(h.ServerID, h.ID, h, owned); problem != "" {
+		if problem := s.dnsCreateProxyRecords(h.ServerID, h.ID, h, owned, &expect); problem != "" {
 			s.logDNSProblem(h.ServerID, actor, target, h.Domains, problem)
 			continue
 		}

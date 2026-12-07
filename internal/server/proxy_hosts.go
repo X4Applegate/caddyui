@@ -2172,6 +2172,12 @@ func (s *Server) createProxyHost(w http.ResponseWriter, r *http.Request) {
 		s.renderProxyHostFormError(w, r, p, errMsg)
 		return
 	}
+	// Review round 3: with a zone allow-list, the zone ID must be the
+	// allowed zone the name says (no allowed name + excluded zone ID).
+	if _, errMsg := s.verifiedDNSZone(p.DNSProvider, p.DNSProfileID, p.DNSZoneID, p.DNSZoneName); errMsg != "" {
+		s.renderProxyHostFormError(w, r, p, errMsg)
+		return
+	}
 	if errMsg := s.validateProxyDNSRecord(s.currentServerID(r), p); errMsg != "" { // issue #179: A needs the server IP, CNAME a target
 		s.renderProxyHostFormError(w, r, p, errMsg)
 		return
@@ -2411,6 +2417,12 @@ func (s *Server) updateProxyHost(w http.ResponseWriter, r *http.Request) {
 	// matters because users hit this most often when they renamed the
 	// hostname on an existing row but the dropdown stayed on the old zone.
 	if errMsg := validateZoneMatchesHostname(p.DNSProvider, p.DNSZoneID, p.DNSZoneName, p.DomainList()); errMsg != "" {
+		s.renderProxyHostFormError(w, r, p, errMsg)
+		return
+	}
+	// Review round 3: with a zone allow-list, the zone ID must be the
+	// allowed zone the name says (no allowed name + excluded zone ID).
+	if _, errMsg := s.verifiedDNSZone(p.DNSProvider, p.DNSProfileID, p.DNSZoneID, p.DNSZoneName); errMsg != "" {
 		s.renderProxyHostFormError(w, r, p, errMsg)
 		return
 	}
