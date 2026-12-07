@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -118,6 +119,10 @@ type apiProxyHostInput struct {
 	// the request alone; absent or true fills every field the request does
 	// not send with the proxy host defaults.
 	ApplyDefaults *bool `json:"apply_defaults,omitempty"`
+	// MiddlewareProfileID (T-1162, create only) attaches a middleware
+	// profile; 0 is none. Absent, the default middleware profile is used
+	// unless apply_defaults is false.
+	MiddlewareProfileID *int64 `json:"middleware_profile_id,omitempty"`
 }
 
 // proxyHostToAPIMap converts a ProxyHost to a JSON-serialisable map.
@@ -339,6 +344,36 @@ func (s *Server) apiV1CreateProxyHost(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// T-1162: the middleware profile. One the request names must exist;
+	// with none named, the default profile (if it still exists) is used,
+	// the same as the create form preselects it. Profiles are global and any
+	// account may attach any of them (see proxyDefaults.ProfileID), so the
+	// only checks are those of the form: it exists, and a WAF needs Coraza.
+	var profileID int64
+	if inp.MiddlewareProfileID != nil {
+		profileID = *inp.MiddlewareProfileID
+		if profileID < 0 {
+			writeJSONError(w, http.StatusBadRequest, "middleware_profile_id must be 0 (none) or a profile ID")
+			return
+		}
+		if profileID > 0 {
+			if prof, _ := models.GetMiddlewareProfile(s.DB, profileID); prof == nil {
+				writeJSONError(w, http.StatusBadRequest, "middleware_profile_id: no such middleware profile")
+				return
+			}
+		}
+	} else if inp.ApplyDefaults == nil || *inp.ApplyDefaults {
+		if d := loadProxyDefaults(s.DB); d.ProfileID != 0 {
+			profileID = d.ProfileID
+			defaulted = append(defaulted, "middleware_profile_id")
+		}
+	}
+	if profileID > 0 && s.profileWAFOn(profileID) {
+		if msg := s.wafPreflight([]int64{s.currentServerID(r)}); msg != "" {
+			writeJSONError(w, http.StatusBadRequest, apiDefaultsHint(msg, defaulted))
+			return
+		}
+	}
 	// SSRF guard (GHSA-r4wm-rgc5-q834): non-admins may not point an upstream at
 	// loopback/link-local/internal management addresses (e.g. the Caddy admin API).
 	if msg := s.pathMatcherError(r, ph); msg != "" { // T-1010
@@ -384,6 +419,16 @@ func (s *Server) apiV1CreateProxyHost(w http.ResponseWriter, r *http.Request) {
 	}
 	ph.ID = newID
 	ph.ServerID = serverID
+	profileAttached := false
+	if profileID > 0 {
+		if err := models.SetProxyHostProfile(s.DB, newID, profileID); err != nil {
+			// The host exists; report it without the profile rather than claim one.
+			log.Printf("api create proxy host %d: middleware profile: %v", newID, err)
+			defaulted = removeString(defaulted, "middleware_profile_id")
+		} else {
+			profileAttached = true
+		}
+	}
 	_ = models.LogActivity(s.DB, serverID, cu.Email, "proxy_create", fmt.Sprintf("proxy:%d", newID), ph.Domains, true)
 	resync.synced()
 	s.trySyncCaddy(serverID, false)
@@ -392,6 +437,9 @@ func (s *Server) apiV1CreateProxyHost(w http.ResponseWriter, r *http.Request) {
 		created = ph
 	}
 	out := proxyHostToAPIMap(created)
+	if profileAttached {
+		out["middleware_profile_id"] = profileID
+	}
 	if len(defaulted) > 0 {
 		// Issue #209: which fields came from the proxy host defaults, by
 		// the API's JSON keys (apiProxyFieldKey). Absent when none did.
@@ -1693,4 +1741,15 @@ func (s *Server) deriveRawRouteJSON(r *http.Request, rr *models.RawRoute) string
 	rr.JSONData = jsonData
 	rr.Listen = listen
 	return ""
+}
+
+// removeString returns list without v.
+func removeString(list []string, v string) []string {
+	var out []string
+	for _, x := range list {
+		if x != v {
+			out = append(out, x)
+		}
+	}
+	return out
 }

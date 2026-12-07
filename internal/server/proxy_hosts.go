@@ -2108,8 +2108,8 @@ func (s *Server) newProxyHost(w http.ResponseWriter, r *http.Request) {
 		"OtherServers":  s.otherManagedServers(r),
 		"Guided":        guided,
 		"Section":       "proxy",
-		"DefaultsCount": len(defaults.Values),
-	}), 0))
+		"DefaultsCount": defaults.Count(),
+	}), defaults.ProfileID)) // T-1162: the default middleware profile, 0 when none or deleted
 }
 
 func (s *Server) createProxyHost(w http.ResponseWriter, r *http.Request) {

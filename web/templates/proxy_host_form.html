@@ -510,6 +510,19 @@ document.addEventListener('DOMContentLoaded', function() {
     <p class="text-xs text-ink-500 mt-1.5 max-w-2xl">A shared bundle of security headers, forward auth, IP restrictions and extra headers, maintained once under <strong>Middleware Profiles</strong>. A value you set on this host itself wins over the profile; fields left empty here inherit it, and header lists merge by name.{{if not .Profiles}} No profiles exist yet.{{end}}</p>
   </div>
 
+{{end}}{{if $.DefaultsMode}}
+  {{/* T-1162: the default middleware profile. Stored with the other
+       defaults; a new host's form preselects it and the REST API attaches
+       it when the request names no profile. */}}
+  <div id="ph-default-profile" class="pt-4 border-t border-ink-100" data-default-middleware-profile>
+    <label for="default_middleware_profile_id" class="block text-sm font-medium text-ink-800 mb-1">{{t $ "proxy_defaults.profile.label"}} <span class="text-ink-400 font-normal text-xs">(optional)</span></label>
+    <select id="default_middleware_profile_id" name="default_middleware_profile_id" class="w-full max-w-md rounded-lg border border-ink-200 px-3 py-2 text-sm bg-white focus:border-brand-500 focus:outline-none">
+      <option value="0">{{t $ "proxy_defaults.profile_none"}}</option>
+      {{range .Profiles}}<option value="{{.ID}}" {{if eq .ID $.DefaultProfileID}}selected{{end}}>{{.Name}}{{if .Description}} — {{.Description}}{{end}}</option>{{end}}
+    </select>
+    <p class="text-xs text-ink-500 mt-1.5 max-w-2xl">{{t $ "proxy_defaults.profile.help"}}</p>
+    {{if .DefaultsStaleProfile}}<p class="policy-callout policy-callout--warning text-xs mt-2" data-default-profile-stale>{{t $ "proxy_defaults.profile.stale" "id" .DefaultsStaleProfile}}</p>{{end}}
+  </div>
 {{end}}
   <details id="ph-security" class="pt-4 border-t border-ink-100"{{if or .Host.CompressionEnabled .Host.SecurityHeadersEnabled .Host.TLSMinVersion .Host.ClientAuthMode .Host.MaintenanceMode .Host.MaxRequestBodyMB .Host.StickySessions .Host.CORSEnabled .Host.HealthCheckURI .Host.KeepaliveConns .Host.DisableAccessLog .Host.AddRequestID .Host.BlockedAgents .Host.ForceHTTP1 .Host.ProxyProtocol .Host.H2CEnabled .Host.FlushImmediate .Host.BufferResponses .Host.APIKeyHeader .Host.APIKeyValue .Host.BlockEmptyUserAgent .Host.MaxConnDurationSec .Host.DecompressResponse .Host.StripReqHeaders .Host.UpstreamPathPrefix .Host.CompressionLevel .Host.CompressionPreferGzip .Host.CrowdSecSkip .Host.AppSecEnabled}} open{{end}}>
     <summary class="cursor-pointer select-none text-xs uppercase tracking-wider text-ink-500 hover:text-ink-700 font-medium transition">
