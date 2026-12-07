@@ -33,6 +33,8 @@ var fleetCopyPerTarget = map[string]bool{
 	"DNSRecordProblem": true,
 	// Filled from Settings at sync time, not stored on the row.
 	"GlobalStripHeaders": true,
+	// T-1168: each row's own edit counter.
+	"RowVersion": true,
 }
 
 // fillProxyHost sets every copyable scalar field to a value derived from seed,

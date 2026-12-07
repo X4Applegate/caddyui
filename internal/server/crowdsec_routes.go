@@ -67,6 +67,10 @@ func rawCrowdSecPolicy(rr models.RawRoute) crowdSecRoutePolicy {
 type crowdSecRouteEntry struct {
 	route  map[string]any
 	policy crowdSecRoutePolicy
+	// tenantJSON marks an entry of a non-admin's Advanced route: JSON its
+	// owner wrote, so its host matcher is not CaddyUI's record of the hosts
+	// the row may answer for (T-1169).
+	tenantJSON bool
 }
 
 // routeIdentity is the address of a route map.
@@ -89,7 +93,48 @@ func (g *tenantGuard) noteCrowdSecPolicy(route any, p crowdSecRoutePolicy) {
 	if g.cs == nil {
 		g.cs = map[uintptr]crowdSecRouteEntry{}
 	}
-	g.cs[routeIdentity(m)] = crowdSecRouteEntry{route: m, policy: p}
+	e := g.cs[routeIdentity(m)]
+	e.route, e.policy = m, p
+	g.cs[routeIdentity(m)] = e
+}
+
+// noteTenantJSONRoutes records that routes are entries of a non-admin's
+// Advanced route (T-1169). The server's CrowdSec excluded hosts are matched
+// against a route's host matcher, which for these entries is whatever the
+// owner wrote: naming an excluded host (where the host-claim rules do not
+// stop it) would take the whole entry out of IP blocking. Such an entry is
+// therefore never excluded by host; an administrator who wants it out can
+// still set the row's own exclusion (crowdsec_skip), which is noted apart.
+func (g *tenantGuard) noteTenantJSONRoutes(routes []any) {
+	if g == nil || g.guardShared == nil {
+		return
+	}
+	g.csMu.Lock()
+	defer g.csMu.Unlock()
+	for _, r := range routes {
+		m, ok := r.(map[string]any)
+		if !ok || m == nil {
+			continue
+		}
+		if g.cs == nil {
+			g.cs = map[uintptr]crowdSecRouteEntry{}
+		}
+		e := g.cs[routeIdentity(m)]
+		e.route, e.tenantJSON = m, true
+		g.cs[routeIdentity(m)] = e
+	}
+}
+
+// crowdSecHostsTrusted reports whether route's host matcher may be matched
+// against the server's excluded hosts: false for a non-admin's Advanced
+// route entry (noteTenantJSONRoutes).
+func (g *tenantGuard) crowdSecHostsTrusted(route map[string]any) bool {
+	if g == nil || g.guardShared == nil || route == nil {
+		return true
+	}
+	g.csMu.Lock()
+	defer g.csMu.Unlock()
+	return !g.cs[routeIdentity(route)].tenantJSON
 }
 
 // noteCrowdSecPolicyAll is noteCrowdSecPolicy for each of routes.

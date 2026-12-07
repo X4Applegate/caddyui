@@ -208,11 +208,7 @@
       Managed DNS <span class="font-normal normal-case">(optional)</span>
     </summary>
     <p class="text-xs text-ink-400 mt-3 mb-3">Choose credentials and the authoritative zone for Let's Encrypt's <strong>DNS-01</strong> challenge. Public A-record creation is optional for internal or split-DNS redirects.</p>
-    {{if .CurrentServerIP}}
-    <p class="text-xs text-ink-500 mb-3">A records will point at <span class="font-mono text-ink-700">{{.CurrentServerIP}}</span> (this server's public IP). Change per-server IPs under <a href="/settings" class="text-brand-600 hover:underline">Settings → DNS</a>.</p>
-    {{else}}
-    <p class="text-xs text-amber-700 mb-3">No public IP is configured. Set one under <a href="/settings" class="text-brand-600 hover:underline">Settings → DNS</a> to create A records, or turn that option off below for DNS-01 only.</p>
-    {{end}}
+    {{template "dns_record_default_note" .}}
 
     <div class="grid grid-cols-1 sm:grid-cols-12 gap-3">
       {{$rhProfile := .Host.DNSProfileID}}
@@ -238,13 +234,38 @@
       </div>
     </div>
 
+    {{template "dns_record_controls" .}}
+
     <label class="mt-3 flex items-start gap-2.5 text-sm text-ink-700 cursor-pointer">
-      <input type="checkbox" name="dns_create_record" {{if not .Host.DNSSkipRecord}}checked{{end}} class="mt-0.5 rounded border-ink-300 text-brand-600 focus:ring-brand-500" />
-      <span>Create public A records<span class="block text-xs text-ink-500 mt-0.5 font-normal">Turn off for internal or split-DNS services. DNS-01 TXT records remain enabled.</span></span>
+      <input id="dns-create-record" type="checkbox" name="dns_create_record" {{if not .Host.DNSSkipRecord}}checked{{end}} class="mt-0.5 rounded border-ink-300 text-brand-600 focus:ring-brand-500" />
+      <span>{{t $ "proxy.dns.create_records"}}<span class="block text-xs text-ink-500 mt-0.5 font-normal">Turn off for internal or split-DNS services. DNS-01 TXT records remain enabled.</span></span>
     </label>
 
+    {{/* T-1182: live per-hostname existing-record check, record-type aware
+         (same /api/dns-zones/check-record?…&type= call as the Advanced-route
+         form). UX only: the save is still guarded server-side. */}}
+    <div id="dns-record-warn" class="hidden mt-3 rounded-lg border px-3 py-2 text-xs" aria-live="polite">
+      <div class="flex items-start gap-2">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true">
+          <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
+          <line x1="12" y1="9" x2="12" y2="13"/>
+          <line x1="12" y1="17" x2="12.01" y2="17"/>
+        </svg>
+        <div class="flex-1 min-w-0">
+          <div id="dns-record-warn-msg" class="font-medium"></div>
+          <div id="dns-record-warn-detail" class="mt-1 font-mono text-[11px] opacity-80 break-all"></div>
+          <div id="dns-record-warn-help" class="mt-2 opacity-90">Delete the existing record in your provider's console, then save again — CaddyUI won't overwrite records it didn't create.</div>
+        </div>
+      </div>
+    </div>
+
+    {{template "dns_record_status" .}}
     {{if .Host.DNSRecordID}}
+    {{if eq .Host.DNSManagedType "CNAME"}}
+    <p class="text-xs text-green-600 mt-3">✓ {{t $ "proxy.dns.cname_active"}} <span class="font-mono">{{.Host.DNSManagedTarget}}</span> &mdash; record IDs: <span class="font-mono break-all">{{.Host.DNSRecordID}}</span></p>
+    {{else}}
     <p class="text-xs text-green-600 mt-3">✓ DNS record(s) active &mdash; record IDs: <span class="font-mono break-all">{{.Host.DNSRecordID}}</span></p>
+    {{end}}
     {{end}}
     {{if and .Host.DNSProvider .Host.DNSSkipRecord}}
     <p class="text-xs text-blue-600 mt-3">DNS-01 only &mdash; public A-record creation is disabled.</p>
@@ -339,6 +360,117 @@
     zoneSel.addEventListener('change', setZoneNameFromOption);
     syncProviderHidden();
     if (selectedProviderID()) loadZones(selectedProviderID());
+
+    // T-1182 (PR #264 leftover): live existing-record warning, ported from
+    // raw_route_form.html. Asks check-record per hostname with the record
+    // type the save would create, so a CNAME collision is flagged before
+    // submit. The server-side cnamePreflight still refuses it on save.
+    var domainsIn      = document.querySelector('input[name="domains"]');
+    var createRecord   = document.getElementById('dns-create-record');
+    var recordTypeSel  = document.getElementById('dns-record-type');
+    var recordTypeWrap = document.getElementById('dns-record-type-wrap');
+    var warnBox    = document.getElementById('dns-record-warn');
+    var warnMsg    = document.getElementById('dns-record-warn-msg');
+    var warnDetail = document.getElementById('dns-record-warn-detail');
+    var warnHelp   = document.getElementById('dns-record-warn-help');
+
+    function recordType() {
+      if (!recordTypeSel) return (recordTypeWrap && recordTypeWrap.getAttribute('data-fixed-type')) || 'A';
+      return recordTypeSel.value || recordTypeSel.getAttribute('data-default-type') || 'A';
+    }
+    function allDomains() {
+      if (!domainsIn) return [];
+      var seen = {};
+      return domainsIn.value.split(/[\s,]+/).map(function(d) {
+        return d.trim().toLowerCase().replace(/\.$/, '');
+      }).filter(function(d) {
+        // Wildcards get no per-name record; skip them like the save does.
+        if (!d || d.indexOf('*') !== -1 || seen[d]) return false;
+        seen[d] = true;
+        return true;
+      });
+    }
+    function hideWarn() {
+      if (!warnBox) return;
+      warnBox.className = 'hidden mt-3 rounded-lg border px-3 py-2 text-xs';
+    }
+    function renderStatus(rows) {
+      if (!warnBox) return;
+      if (!rows || !rows.length || rows.every(function(r) { return !r.exists; })) { hideWarn(); return; }
+      warnBox.className = 'mt-3 rounded-lg border px-3 py-2 text-xs bg-amber-50 border-amber-200 text-amber-800 dark:bg-amber-900/30 dark:border-amber-800 dark:text-amber-200';
+      var cname = recordType() === 'CNAME';
+      warnMsg.textContent = cname ? 'Per-hostname CNAME check on save:' : 'Per-hostname A-record check on save:';
+      if (warnHelp) warnHelp.classList.toggle('hidden', !cname);
+      // DNS data and typed names are text, never markup.
+      while (warnDetail.firstChild) warnDetail.removeChild(warnDetail.firstChild);
+      rows.forEach(function(r) {
+        var line = document.createElement('div');
+        var name = document.createElement('strong');
+        name.textContent = r.fqdn;
+        if (r.exists) {
+          var content = (r.records || []).map(function(rec) { return rec.type + (rec.content ? '→' + rec.content : ''); }).join(', ');
+          line.appendChild(document.createTextNode('⚠ '));
+          line.appendChild(name);
+          line.appendChild(document.createTextNode(cname
+            ? ' — already holds ' + content + '; a CNAME can\'t share its name with any record, so the save will be refused'
+            : ' — already exists (' + content + '), CaddyUI will skip'));
+        } else {
+          line.appendChild(document.createTextNode('✓ '));
+          line.appendChild(name);
+          line.appendChild(document.createTextNode(' — will be created'));
+        }
+        warnDetail.appendChild(line);
+      });
+    }
+
+    var lastCheck = { key: '', rows: null };
+    var checkSeq = 0;
+    var checkTimer = null;
+    function checkExistingRecord() {
+      var provider = selectedProviderID();
+      var profile  = selectedProfileID();
+      var zoneID   = zoneSel.value;
+      var zoneName = zoneNameIn ? zoneNameIn.value : '';
+      var fqdns    = allDomains();
+      var rtype    = recordType();
+      var key = [provider, profile, zoneID, rtype, fqdns.join(',')].join('|');
+      if (!provider || !zoneID || !fqdns.length || (createRecord && !createRecord.checked)) {
+        lastCheck = { key: '', rows: null };
+        checkSeq++;
+        hideWarn();
+        return;
+      }
+      if (key === lastCheck.key && lastCheck.rows) { renderStatus(lastCheck.rows); return; }
+      var seq = ++checkSeq;
+      Promise.all(fqdns.map(function(fqdn) {
+        var url = '/api/dns-zones/check-record?provider=' + encodeURIComponent(provider) +
+                  '&profile=' + encodeURIComponent(profile) +
+                  '&zone=' + encodeURIComponent(zoneID) +
+                  '&zone_name=' + encodeURIComponent(zoneName) +
+                  '&fqdn=' + encodeURIComponent(fqdn) +
+                  '&type=' + encodeURIComponent(rtype);
+        return fetch(url)
+          .then(function(r) { return r.json(); })
+          .then(function(d) { return { fqdn: fqdn, exists: !!(d && d.ok && d.exists), records: (d && d.records) || [] }; })
+          .catch(function() { return { fqdn: fqdn, exists: false, records: [] }; });
+      })).then(function(rows) {
+        if (seq !== checkSeq) return; // a newer check superseded this one
+        lastCheck = { key: key, rows: rows };
+        renderStatus(rows);
+      });
+    }
+    function scheduleCheck() {
+      clearTimeout(checkTimer);
+      checkTimer = setTimeout(checkExistingRecord, 400);
+    }
+    if (domainsIn) domainsIn.addEventListener('input', scheduleCheck);
+    if (createRecord) createRecord.addEventListener('change', scheduleCheck);
+    if (recordTypeSel) recordTypeSel.addEventListener('change', scheduleCheck);
+    providerSel.addEventListener('change', scheduleCheck);
+    zoneSel.addEventListener('change', scheduleCheck);
+    // Zones load asynchronously; re-check once the saved zone is selected.
+    new MutationObserver(scheduleCheck).observe(zoneSel, { childList: true });
+    scheduleCheck();
   })();
   </script>
   {{end}}{{/* /if .AnyDNSEnabled — v2.12.2 */}}

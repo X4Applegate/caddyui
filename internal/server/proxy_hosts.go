@@ -5,6 +5,7 @@ package server
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -1036,7 +1037,7 @@ func (s *Server) toggleMaintenanceMode(w http.ResponseWriter, r *http.Request) {
 	}
 	ph.MaintenanceMode = !ph.MaintenanceMode
 	if err := models.UpdateProxyHost(s.DB, ph); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		http.Error(w, err.Error(), proxyHostSaveStatus(err))
 		return
 	}
 	if err := s.syncCaddy(ph.ServerID, false); err != nil {
@@ -2063,22 +2064,45 @@ func (s *Server) applyDNSViewData(serverID int64, m map[string]any) map[string]a
 	m["DNSRecordTypeChoice"] = isDNSRecordAdmin(u) || tenantChoice
 	m["DNSCNAMETargetEditable"] = isDNSRecordAdmin(u)
 	hostType, hostTarget, hostNote := defType, defTarget, ""
-	if h, ok := m["Host"].(*models.ProxyHost); ok && h != nil {
-		if t, ok := normalizeDNSRecordType(h.DNSRecordType); ok && t != "" {
+	// T-1167: the proxy-host form's "Host", the redirection form's "Host"
+	// and the Advanced-route form's "Row" all get the same record view.
+	var h *dnsManagedRow
+	switch v := m["Host"].(type) {
+	case *models.ProxyHost:
+		h = proxyDNSRow(v)
+	case *models.RedirectionHost:
+		h = redirectDNSRow(v, serverID)
+	}
+	if v, ok := m["Row"].(*models.RawRoute); ok {
+		h = rawDNSRow(v, serverID)
+	}
+	if h != nil {
+		h.ServerID = serverID
+		if t, ok := normalizeDNSRecordType(h.RecordType); ok && t != "" {
 			hostType = t
 		}
-		if t := dns.NormalizeHostname(h.DNSCNAMETarget); t != "" {
+		if t := dns.NormalizeHostname(h.CNAMETarget); t != "" {
 			hostTarget = t
 		}
-		if h.DNSProvider != "" && h.DNSZoneID != "" {
+		if h.Provider != "" && h.ZoneID != "" {
 			// Review round 2: the record the host really gets, including
 			// the apex fallback to A, and why.
-			spec := s.proxyDNSRecordSpec(serverID, h)
+			spec := s.dnsRecordSpecFor(h)
 			hostType, hostNote = spec.Type, spec.Note
 			if spec.Type == dns.RecordTypeCNAME {
 				hostTarget = spec.Content
 			}
 		}
+	}
+	if h != nil {
+		// T-1167: the row's own override and state, for the shared
+		// dns_record_controls partial (redirection and Advanced-route forms).
+		m["DNSRowRecordType"] = h.RecordType
+		m["DNSRowCNAMETarget"] = h.CNAMETarget
+		m["DNSRowProvider"] = h.Provider
+		m["DNSRowProblem"] = h.Problem
+		m["DNSRowManagedType"] = h.ManagedType
+		m["DNSRowManagedTarget"] = h.ManagedTarget
 	}
 	m["DNSHostRecordType"] = hostType // what this host gets with the form as stored
 	m["DNSHostCNAMETarget"] = hostTarget
@@ -2196,7 +2220,7 @@ func (s *Server) createProxyHost(w http.ResponseWriter, r *http.Request) {
 	// Issue #179: a CNAME can't share its name with any record, so look
 	// before writing one and refuse while a name holds someone else's.
 	if p.DNSProvider != "" && p.DNSZoneID != "" && !p.DNSSkipRecord && s.proxyDNSRecordSpec(s.currentServerID(r), p).Type == dns.RecordTypeCNAME {
-		if errMsg := s.cnameConflictProblem(p, nil); errMsg != "" {
+		if errMsg := s.cnameConflictProblem(proxyDNSRow(p), nil); errMsg != "" {
 			s.renderProxyHostFormError(w, r, p, errMsg)
 			return
 		}
@@ -2387,6 +2411,22 @@ func (s *Server) updateProxyHost(w http.ResponseWriter, r *http.Request) {
 	}
 	s.applyDNSFormSelection(p)
 	old, _ := models.GetProxyHost(s.DB, id)
+	// T-1168: the save writes the row only while it is still the version
+	// the form was loaded from (or, without that field, the one read here).
+	if old != nil {
+		p.RowVersion = old.RowVersion
+	}
+	if v := r.FormValue("row_version"); v != "" {
+		if n, err := strconv.ParseInt(v, 10, 64); err == nil {
+			p.RowVersion = n
+		}
+	}
+	if old != nil && p.RowVersion != old.RowVersion {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(http.StatusConflict)
+		s.renderProxyHostFormError(w, r, p, models.ErrProxyHostChanged.Error())
+		return
+	}
 	// Issue #179 review: the DNS defaults, IP and tenant policy are the
 	// host's own server's, never the server selected in the UI (a cookie).
 	hostServer := s.currentServerID(r)
@@ -2516,8 +2556,30 @@ func (s *Server) updateProxyHost(w http.ResponseWriter, r *http.Request) {
 	// Issue #179 (review): the old records are deleted only now, after every
 	// refusal above, so a save that is turned away leaves DNS as it was. A
 	// record that can't be removed stays on the row and is retried.
+	// T-1178 review: the checks above can take a while (preview, provider
+	// lookups), so the version is checked once more right before any record
+	// is deleted; a save that is already stale deletes nothing.
+	if cur, err := models.GetProxyHost(s.DB, id); err == nil && cur != nil && cur.RowVersion != p.RowVersion {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(http.StatusConflict)
+		s.renderProxyHostFormError(w, r, p, models.ErrProxyHostChanged.Error())
+		return
+	}
 	dnsDeleteProblem := s.proxyDNSDeleteOld(dnsPlan, p)
 	if err := models.UpdateProxyHost(s.DB, p); err != nil {
+		if errors.Is(err, models.ErrProxyHostChanged) {
+			// T-1178 review: an edit landed while the old records were
+			// being deleted. The row may still name them, so it is marked
+			// incomplete: the problem list shows it and the next save of
+			// the host redoes its records.
+			if dnsPlan.needDelete && dnsPlan.old != nil {
+				_ = models.SetProxyHostDNSRecordProblem(s.DB, p.ID, "DNS records were removed by a save that conflicted with another edit; save the host again to recreate them")
+			}
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.WriteHeader(http.StatusConflict)
+			s.renderProxyHostFormError(w, r, p, err.Error())
+			return
+		}
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}

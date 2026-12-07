@@ -593,7 +593,7 @@
         <div id="server-dns-problems-{{$sid}}" class="sm:col-start-5 sm:col-span-8 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
           <div class="font-medium mb-1">{{t $ "settings.dns.problems_heading"}}</div>
           <ul class="space-y-1">
-            {{range .}}<li><a href="/proxy-hosts/{{.ID}}/edit" class="font-mono text-amber-900 hover:underline">{{.Domains}}</a> — {{.Problem}}</li>{{end}}
+            {{range .}}<li><a href="{{.EditURL}}" class="font-mono text-amber-900 hover:underline">{{.Domains}}</a> — {{.Problem}}</li>{{end}}
           </ul>
         </div>
         {{end}}

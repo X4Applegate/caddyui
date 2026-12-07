@@ -7,8 +7,43 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+### Changed
+
+- **CrowdSec: the server's excluded-hosts list no longer exempts a non-admin's Advanced route.** CaddyUI decided whether a route skips the CrowdSec handler by matching the server's **excluded hosts** against the host names in the route's JSON. A non-administrator writes their own Advanced route JSON, so naming an excluded host took their whole route out of IP blocking. A non-administrator's Advanced routes now always get the CrowdSec handler, whatever hosts their JSON names. **Behaviour change on upgrade:** a tenant's Advanced route that relied on the excluded-hosts list to skip CrowdSec is checked by CrowdSec again. To keep it out, an administrator ticks that route's own **Exclude this route from CrowdSec IP blocking** option (added in v2.70.0, #183). Administrator-owned Advanced routes and the proxy and redirect routes CaddyUI builds follow the excluded-hosts list as before. (#266)
+
 ### Fixed
 - A new proxy host is now checked against Caddy with the middleware profile it is saved with (picked on the form, or the default profile on API create). Before, the new host had no ID yet, so the check ran without its profile and a profile Caddy refuses could still be saved. Editing a host likewise checks the profile picked on the form instead of the stored one.
+
+## [2.73.0] - 2026-12-07 - Proxy host saves never overwrite a concurrent edit
+
+Small feature release. **CaddyUI only:** `applegater/caddyui-caddy` is unchanged and stays at v2.69.12. One new database column (`proxy_hosts.row_version`, default 0) is added on start (SQLite and MariaDB); existing rows are unaffected. Rollback: `applegater/caddyui:v2.72.1` (the extra column is ignored by older versions).
+
+### Changed
+
+- **A proxy host save no longer silently overwrites someone else's edit.** Every proxy host now carries an edit counter. A save (edit form, API, on/off and maintenance switches, bulk actions, apply defaults, fleet sync) only writes the row if nobody changed it since it was read. On the edit form a clash returns **409** and shows the form again with your typed values and the message that the host was changed by someone else, so reload it first. If old DNS records were already removed when a late clash is detected, the host is flagged with a DNS problem and its records are recreated on its next save. (T-1168, #265)
+- **API: proxy hosts expose `row_version`.** `GET` returns it; `PUT /api/v1/proxy-hosts/{id}` accepts an optional `row_version` and answers **409** if the host was edited since. Clients that don't send it keep working as before. (T-1168, #265)
+- **API: proxy host update bodies are capped at 1 MiB.** Larger requests get **413**. (T-1168, #265)
+
+## [2.72.1] - 2026-12-07 - Security: password reset mails only the account's own address
+
+Security release. It fixes an account takeover through the forgot-password form on MariaDB installs (see Security). SQLite installs are not affected, but upgrading is still recommended. Nothing else changes from v2.72.0: no schema change, no setting change, and `applegater/caddyui-caddy` is unchanged since v2.69.12, so keep the current `:stable` image.
+
+### Security
+
+- **A password reset link is only mailed to the account's own address.** The forgot-password form looked the account up with the database's comparison rules, then mailed the link to the address that had been typed. On MariaDB, whose `utf8mb4_unicode_ci` collation folds case, accents and character width, a request for `admin@exämple.com` found the account `admin@example.com` and mailed its reset link to `admin@exämple.com`: anyone who registered such a look-alike domain could take over any account without signing in. The submitted address must now equal the account's stored address exactly, and the link always goes to the stored address. SQLite installs were not affected. Affects MariaDB installs on **v2.19.0 through v2.72.0**.
+
+### Changed
+
+- **CI runs the MariaDB server tests.** The MariaDB job now also runs the `internal/server` tests that need a real MariaDB (names ending in `MariaDB`), so collation-dependent account lookups are tested against MariaDB on every pull request.
+
+## [2.72.0] - 2026-12-07 - CNAME default for redirections and Advanced routes
+
+Small feature release: redirections and Advanced routes now follow a server's **Settings → DNS** record default (A or CNAME), like proxy hosts since v2.70.0 (#179, #264). **CaddyUI only:** `applegater/caddyui-caddy` is unchanged and stays at v2.69.12. Five new database columns are added on start (SQLite and MariaDB) and default to empty, so existing rows keep their A records. Rollback: `applegater/caddyui:v2.71.0`.
+
+### Changed
+
+- **Redirections and Advanced routes follow the server's DNS record default, like proxy hosts.** Until now only proxy hosts used a server's **Settings → DNS** default (A at the public IP, or a CNAME to a DDNS name). Redirections and Advanced routes always wrote A records, and on a CNAME-only server (no public IP) they got no managed record at all. They now get the same record type and CNAME target as proxy hosts, through the same code: the same per-row override (an administrator sets type and target; anyone else picks the type only where the server allows it, never the target), the same apex rules (an inherited CNAME at a zone apex falls back to A where the provider can't flatten it, Cloudflare can), the same refusal while a name holds a record CaddyUI didn't create, and the same lifecycle (switching A ↔ CNAME deletes only the row's own records, a refused edit deletes nothing, a record that can't be removed stays on the row and is retried, a change of the server default re-points the rows that inherit it, an IP change leaves CNAMEs alone). Problems show on the form, on the Advanced-route deploying page, under **Settings → DNS** and in the Activity Log. Existing rows keep their A records exactly as they are; new database columns are added on start (SQLite and MariaDB). Clones, imports and fleet copies carry none of it. (#179)
+- **Redirections' managed A records now follow a server IP change**, as proxy hosts' and Advanced routes' always did. (#179)
 
 ## [2.71.0] - 2026-12-07 - Default middleware profile
 
