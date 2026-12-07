@@ -15,6 +15,8 @@ func TestT1105SnippetBodyPlaceholderWithheld(t *testing.T) {
 		"(b64) {\n\theader X-B { HTTP.Request.Body_Base64 }\n}\n" +
 		"(respbody) {\n\tlog_append resp {http.response.body}\n}\n" +
 		"(wrap) {\n\timport reqbody\n}\n" +
+		"(argn) {\n\theader X-B {http.request.{args[0]}}\n}\n" +
+		"(argm) {\n\theader X-B {HTTP.{args[0]}.body}\n}\n" +
 		"(ok) {\n\theader X-S 1\n}\n" +
 		"(escaped) {\n\theader X-E \\{http.request.method\\}\n}\n"
 	set := tenantSnippetSetFrom(caddy.CaddyfileSnippets(admin))
@@ -25,6 +27,11 @@ func TestT1105SnippetBodyPlaceholderWithheld(t *testing.T) {
 	}
 	if w := set["wrap"].Withheld; !strings.Contains(w, `"reqbody"`) {
 		t.Errorf("wrap: want withheld for importing reqbody, got %q", w)
+	}
+	for _, n := range []string{"argn", "argm"} {
+		if w := set[n].Withheld; !strings.Contains(w, "arguments") {
+			t.Errorf("%s: want withheld for an args-built http placeholder, got %q", n, w)
+		}
 	}
 	for _, n := range []string{"ok", "escaped"} {
 		if w := set[n].Withheld; w != "" {
