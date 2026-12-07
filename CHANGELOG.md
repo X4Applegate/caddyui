@@ -9,6 +9,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ### Changed
 - **French:** the French catalog is filled in for the onboarding page and more of the UI. Text added in v2.70–v2.74 that has no French yet still shows in English. Thanks to @Thibault-MTZ (#258).
+- **Dependencies:** Go module updates from Dependabot: `cel.dev/cel-go` 0.32.0 → 0.33.4, `go-sql-driver/mysql` 1.10.2 → 1.11.0, `aws-sdk-go-v2` 1.48.0 → 1.48.2 (with `credentials` 1.21.5 and `service/route53` 1.73.2). No change in behaviour: CaddyUI only uses CEL's parser, and mysql's new options are off by default. MariaDB 11.4, the version CaddyUI is tested with, is supported. `applegater/caddyui-caddy` is not affected. (#267)
 
 ### Fixed
 - **Getting Started:** the progress banner counted against a fixed 4 steps, so it could never reach 100% now that 3 foundations are required. It now uses the real required count, and its remaining English text is translatable. Thanks to @Thibault-MTZ (#258).
