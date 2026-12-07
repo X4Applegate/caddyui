@@ -75,8 +75,9 @@
 #               never blocks publish: a stale plugin is not a reason to refuse
 #               an Alpine security fix, and conflating the two would mean one
 #               stale pin held every future refresh hostage.
-#   alert       Opens exactly ONE issue when a human is needed, and comments
-#               on it instead of opening a second.
+#   alert       Writes a private verdict (needs_human yes/no + reasons) to the
+#               job summary and a `caddy-refresh-verdict` artefact. It never
+#               opens or comments on a GitHub issue (T-1196).
 #
 # The strict-subset gate
 # ----------------------
@@ -128,8 +129,8 @@ on:
         required: false
         type: boolean
         default: false
-      force_alert:
-        description: "Open/comment on the alert issue even if the scan is clean (test the alert path)"
+      alert_test:
+        description: "Mark this run's verdict needs_human=yes to test the private alert path (no issue is ever opened)"
         required: false
         type: boolean
         default: false
@@ -1227,12 +1228,28 @@ jobs:
           esac
 
   # ---------------------------------------------------------------------------
-  # 3. alert — exactly ONE issue, ever. Comment on it, never open a second.
+  # 3. alert — a PRIVATE verdict, never a GitHub issue (T-1196).
+  #
+  # This job used to open (or comment on) one public issue, "Caddy image
+  # refresh needs a look". Richard asked for that to stop (T-1196): the alert
+  # now goes to his own task board. This job only decides whether a human is
+  # needed and records the answer in two places:
+  #   - the job summary (for a person reading the run), and
+  #   - an artefact `caddy-refresh-verdict` holding verdict.json:
+  #       {needs_human: "yes"|"no", reasons: [...], run_id, run_attempt,
+  #        event, alert_test, pin_verdict, ...counts}
+  # An `openclaw cron` job (agent ops, Mondays 08:00 America/Los_Angeles)
+  # reads the latest scheduled run's artefact with `gh` and files one card
+  # when needs_human is "yes". No `issues: write` anywhere in this workflow.
+  #
+  # It runs on every run (`always()`), so a clean week produces
+  # needs_human=no rather than no artefact: an absent verdict is the reader's
+  # "could not establish", never a quiet all-clear.
   # ---------------------------------------------------------------------------
   alert:
-    name: Alert
+    name: Alert verdict
     needs: [build-scan, watch-pins]
-    # Only when the gate blocked, when build-scan itself failed, when a
+    # needs_human=yes only when the gate blocked, when build-scan itself failed, when a
     # published advisory matches a PINNED plugin version, or when explicitly
     # testing the alert path.
     #
@@ -1307,129 +1324,76 @@ jobs:
     # the pin. So `unknown` is excluded from the count clause and
     # `toolchain_unknown` is its own clause with its own wording -- the same
     # split `advisory_unknown` uses above, and for the same reason.
-    if: >-
-      always() && (
-        needs.build-scan.result == 'failure' ||
-        needs.build-scan.outputs.verdict == 'blocked' ||
-        needs.watch-pins.outputs.verdict == 'advisory' ||
-        (needs.watch-pins.outputs.advisory_unknown != '0' &&
-         needs.watch-pins.outputs.advisory_unknown != '') ||
-        (needs.watch-pins.outputs.image_findings != '0' &&
-         needs.watch-pins.outputs.image_findings != '') ||
-        (needs.watch-pins.outputs.image_unswept != '0' &&
-         needs.watch-pins.outputs.image_unswept != '') ||
-        (needs.watch-pins.outputs.toolchain_advisories != '0' &&
-         needs.watch-pins.outputs.toolchain_advisories != '' &&
-         needs.watch-pins.outputs.toolchain_advisories != 'unknown') ||
-        (needs.watch-pins.outputs.toolchain_unknown != '0' &&
-         needs.watch-pins.outputs.toolchain_unknown != '') ||
-        (github.event_name == 'workflow_dispatch' && inputs.force_alert)
-      )
+    if: always()
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      issues: write
     steps:
-      - name: Open or update the single alert issue
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+      - name: Work out whether a human is needed
         env:
           VERDICT: ${{ needs.build-scan.outputs.verdict }}
           RESULT: ${{ needs.build-scan.result }}
+          PIN_RESULT: ${{ needs.watch-pins.result }}
           PATCH_TAG: ${{ needs.build-scan.outputs.patch_tag }}
-          SUMMARY: ${{ needs.build-scan.outputs.summary }}
           PIN_VERDICT: ${{ needs.watch-pins.outputs.verdict }}
-          PIN_REPORT: ${{ needs.watch-pins.outputs.report }}
+          ADV_UNKNOWN: ${{ needs.watch-pins.outputs.advisory_unknown }}
+          IMAGE_FINDINGS: ${{ needs.watch-pins.outputs.image_findings }}
+          IMAGE_UNSWEPT: ${{ needs.watch-pins.outputs.image_unswept }}
           TOOLCHAIN_ADVISORIES: ${{ needs.watch-pins.outputs.toolchain_advisories }}
           TOOLCHAIN_PINNED: ${{ needs.watch-pins.outputs.toolchain_pinned }}
           TOOLCHAIN_UNKNOWN: ${{ needs.watch-pins.outputs.toolchain_unknown }}
+          ALERT_TEST: ${{ github.event_name == 'workflow_dispatch' && inputs.alert_test && 'true' || 'false' }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          EVENT: ${{ github.event_name }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          reasons=()
+          nz() { [ -n "$1" ] && [ "$1" != 0 ]; }
+          [ "$RESULT" = failure ] && reasons+=("build-and-scan job failed: nothing was compared and nothing can publish")
+          [ "$VERDICT" = blocked ] && reasons+=("image gate blocked publish (new finding, or the Caddy module set changed)")
+          [ "$PIN_VERDICT" = advisory ] && reasons+=("a published advisory matches a pinned plugin version (not covered by a pin-watch accept directive)")
+          nz "$ADV_UNKNOWN" && reasons+=("advisory status could not be established for ${ADV_UNKNOWN} pin(s)")
+          nz "$IMAGE_FINDINGS" && reasons+=("${IMAGE_FINDINGS} advisory record(s) cover a version the image or go.mod ships")
+          nz "$IMAGE_UNSWEPT" && reasons+=("${IMAGE_UNSWEPT} image component(s) could not be swept for advisories")
+          if nz "$TOOLCHAIN_ADVISORIES" && [ "$TOOLCHAIN_ADVISORIES" != unknown ]; then
+            reasons+=("a published Go advisory covers the pinned toolchain (${TOOLCHAIN_PINNED:-unknown})")
+          fi
+          nz "$TOOLCHAIN_UNKNOWN" && reasons+=("the Go toolchain watch could not establish advisory status (${TOOLCHAIN_PINNED:-unknown})")
+          # A watch job that did not finish produced no counts at all, which
+          # must not read as "nothing to report".
+          [ "$PIN_RESULT" != success ] && reasons+=("the pin-watch job did not complete (result: ${PIN_RESULT:-none})")
+          [ "$ALERT_TEST" = true ] && reasons+=("alert_test: alert path exercised by hand; nothing is wrong")
+          if [ "${#reasons[@]}" -gt 0 ]; then needs=yes; else needs=no; fi
+          mkdir -p verdict
+          printf '%s\n' "${reasons[@]+"${reasons[@]}"}" | jq -R . | jq -s \
+            --arg needs "$needs" --arg run_id "$RUN_ID" --arg attempt "$RUN_ATTEMPT" \
+            --arg event "$EVENT" --arg sha "$HEAD_SHA" --arg alert_test "$ALERT_TEST" \
+            --arg patch_tag "$PATCH_TAG" --arg gate "$VERDICT" --arg pin "$PIN_VERDICT" \
+            --arg build "$RESULT" \
+            '{needs_human:$needs, reasons:map(select(length>0)), run_id:$run_id,
+              run_attempt:$attempt, event:$event, head_sha:$sha,
+              alert_test:($alert_test=="true"), patch_tag:$patch_tag,
+              build_scan:$build, gate_verdict:$gate, pin_verdict:$pin}' \
+            > verdict/verdict.json
+          cat verdict/verdict.json
+          {
+            echo "### Alert verdict: needs a human = **$needs**"
+            echo
+            if [ "$needs" = yes ]; then
+              for r in "${reasons[@]}"; do echo "- $r"; done
+            else
+              echo "Nothing needs a human this week. Accepted advisories (\`# pin-watch: accept\`) are listed in the pin-watch summary and do not count."
+            fi
+            echo
+            echo "No GitHub issue is opened. The verdict is the \`caddy-refresh-verdict\` artefact, read by a private cron job."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the verdict
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          script: |
-            const LABEL = 'caddy-image-refresh';
-            const TITLE = 'Caddy image refresh needs a look';
-            const { VERDICT, RESULT, PATCH_TAG, SUMMARY, PIN_VERDICT, PIN_REPORT,
-                    TOOLCHAIN_ADVISORIES, TOOLCHAIN_PINNED,
-                    TOOLCHAIN_UNKNOWN } = process.env;
-            const runUrl =
-              `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}` +
-              `/actions/runs/${context.runId}`;
-
-            const pinAdvisory = PIN_VERDICT === 'advisory';
-
-            // More than one of these can be true at once, so they are
-            // collected rather than selected: an advisory must not hide a
-            // failed build, and a failed build must not hide an advisory.
-            const reasons = [];
-            if (RESULT === 'failure') {
-              reasons.push('The build-and-scan job **failed**, so nothing was compared and nothing can publish. The scheduled refresh is not running until this is fixed.');
-            }
-            if (VERDICT === 'blocked') {
-              reasons.push('The gate **blocked publish**: either the rebuild introduces a vulnerability the published image does not have, or the Caddy module set changed (a plugin re-resolved, which is a release-level change rather than a base-layer refresh). The per-arch detail is below.');
-            }
-            if (pinAdvisory) {
-              reasons.push('A **published advisory matches a pinned plugin version** — i.e. the version the six boxes are running, not merely something in that module\'s history. Pins do not move on their own, so this needs a deliberate bump in `Dockerfile.caddy` and a release. The pin table is below.');
-            }
-            // Counted, not a verdict: see this job's `if`. An empty string
-            // means the watch produced no count, which is reported in the
-            // job summary rather than asserted here as zero.
-            if (TOOLCHAIN_UNKNOWN && TOOLCHAIN_UNKNOWN !== '0') {
-              reasons.push(`The **Go toolchain watch could not establish** whether an advisory covers the pinned toolchain (\`${TOOLCHAIN_PINNED || 'unknown'}\`). This is NOT a report that an advisory applies, and it is NOT a clean result: the check reached its could-not-run status (exit 3), most often an unreachable \`go.dev/dl\` or \`vuln.go.dev\`, or one advisory record it could not fetch or parse. Re-run the workflow; if it persists, read the \`toolchain-watch/\` artefact for the reason it gave.`);
-            }
-
-            if (TOOLCHAIN_ADVISORIES && TOOLCHAIN_ADVISORIES !== '0' && TOOLCHAIN_ADVISORIES !== 'unknown') {
-              reasons.push(`A **published Go advisory covers the pinned toolchain** (\`${TOOLCHAIN_PINNED || 'unknown'}\`, ${TOOLCHAIN_ADVISORIES} advisory/advisories). This is fixed by a one-line change: raise the \`toolchain\` directive in \`go.mod\` to a release at or above one of the fixed versions in the job summary. CI reads that line through \`go-version-file: go.mod\`, so the bump is the whole fix. Nothing else in this pipeline watches the toolchain — Dependabot tracks module requirements, and the image gate compares a rebuild against the previous image.`);
-            }
-            if (reasons.length === 0) {
-              reasons.push('Alert path exercised by hand (`force_alert`). Nothing is wrong.');
-            }
-
-            const body = [
-              `**${PATCH_TAG || 'refresh'}** — [run](${runUrl})`,
-              '',
-              reasons.map((r) => `- ${r}`).join('\n'),
-              '',
-              SUMMARY || '_No scan summary was produced._',
-              ...(pinAdvisory && PIN_REPORT ? ['', PIN_REPORT] : []),
-              '',
-              '---',
-              '',
-              'This is the one standing issue for Caddy image refreshes. Later runs **comment here** rather than opening another, so close it once the cause is resolved and the next problem will open a fresh one.',
-            ].join('\n');
-
-            // The label may not exist yet on a first run; create it rather
-            // than letting the search silently match nothing.
-            try {
-              await github.rest.issues.getLabel({ ...context.repo, name: LABEL });
-            } catch (e) {
-              if (e.status !== 404) throw e;
-              await github.rest.issues.createLabel({
-                ...context.repo,
-                name: LABEL,
-                color: 'b60205',
-                description: 'Scheduled applegater/caddyui-caddy base-layer refresh needs a human',
-              });
-            }
-
-            // Listed by label, not searched: code search is eventually
-            // consistent and would open a duplicate on a close-following run.
-            const open = await github.paginate(github.rest.issues.listForRepo, {
-              ...context.repo, state: 'open', labels: LABEL, per_page: 100,
-            });
-
-            if (open.length > 0) {
-              const issue = open[0];
-              await github.rest.issues.createComment({
-                ...context.repo, issue_number: issue.number, body,
-              });
-              core.notice(`commented on existing alert issue #${issue.number}`);
-              if (open.length > 1) {
-                core.warning(
-                  `${open.length} open '${LABEL}' issues exist; commented on the oldest (#${issue.number}). ` +
-                  'Close the extras so this stays a single standing issue.');
-              }
-              return;
-            }
-
-            const created = await github.rest.issues.create({
-              ...context.repo, title: TITLE, body, labels: [LABEL],
-            });
-            core.notice(`opened alert issue #${created.data.number}`);
+          name: caddy-refresh-verdict
+          path: verdict/verdict.json
+          retention-days: 30
+          if-no-files-found: error
