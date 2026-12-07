@@ -2543,6 +2543,36 @@ func migrate(db *sql.DB) error {
 	}
 	migrationStep(db, `CREATE UNIQUE INDEX IF NOT EXISTS idx_caddy_servers_log_source_id ON caddy_servers(log_source_id)`)
 
+	// Issue #179: managed CNAME records. Every default is the empty string or
+	// 0, which means "A record at the server's public IP" — what every
+	// existing server and proxy host did before — so an upgrade changes no
+	// record. caddy_servers carries the admin's per-server default (record
+	// type, CNAME target, whether non-admin accounts may pick the type);
+	// proxy_hosts carries the optional per-host override (dns_record_type,
+	// dns_cname_target) and what CaddyUI actually wrote for the record IDs in
+	// dns_record_id (dns_managed_type, dns_managed_target), which the update,
+	// IP-retarget and reconcile paths compare against.
+	for _, col := range []struct{ table, name, ddl string }{
+		{"caddy_servers", "dns_record_type", `ALTER TABLE caddy_servers ADD COLUMN dns_record_type TEXT NOT NULL DEFAULT ''`},
+		{"caddy_servers", "dns_cname_target", `ALTER TABLE caddy_servers ADD COLUMN dns_cname_target TEXT NOT NULL DEFAULT ''`},
+		{"caddy_servers", "dns_tenant_record_type", `ALTER TABLE caddy_servers ADD COLUMN dns_tenant_record_type INTEGER NOT NULL DEFAULT 0`},
+		{"proxy_hosts", "dns_record_type", `ALTER TABLE proxy_hosts ADD COLUMN dns_record_type TEXT NOT NULL DEFAULT ''`},
+		{"proxy_hosts", "dns_cname_target", `ALTER TABLE proxy_hosts ADD COLUMN dns_cname_target TEXT NOT NULL DEFAULT ''`},
+		{"proxy_hosts", "dns_managed_type", `ALTER TABLE proxy_hosts ADD COLUMN dns_managed_type TEXT NOT NULL DEFAULT ''`},
+		{"proxy_hosts", "dns_managed_target", `ALTER TABLE proxy_hosts ADD COLUMN dns_managed_target TEXT NOT NULL DEFAULT ''`},
+		// Review round 2: why the managed records are incomplete ("" = fine).
+		{"proxy_hosts", "dns_record_problem", `ALTER TABLE proxy_hosts ADD COLUMN dns_record_problem TEXT NOT NULL DEFAULT ''`},
+	} {
+		if !columnExists2(db, col.table, col.name) {
+			migrationStep(db, col.ddl)
+		}
+	}
+	// Issue #179 review: copies made by Clone (proxy hosts v2.10.0–v2.69.12,
+	// redirections v2.12.2–v2.69.12) carry their source's DNS record IDs, so
+	// deleting the copy deleted the source's live record. Once, the copies
+	// forget those IDs; see migrateSharedDNSRecordIDs.
+	migrateSharedDNSRecordIDs(db)
+
 	// Issue #158: link an account to one stable identity at the identity
 	// provider (issuer + subject), so SSO matches the account by that identity
 	// rather than by whatever email the provider reports. sso_link_key is the
@@ -2581,6 +2611,20 @@ func migrate(db *sql.DB) error {
 	// Analytics LAN / WAN / All filter. See access_lan.go.
 	if err := migrateAccessClientLAN(db); err != nil {
 		return err
+	}
+
+	// Issue #183: per-route CrowdSec choices. crowdsec_skip leaves the
+	// route out of the server's CrowdSec IP blocking (only an administrator
+	// sets it); appsec_enabled sends the route's requests to the CrowdSec
+	// AppSec component. Both 0 on every existing row, so every route keeps
+	// the server's CrowdSec policy and nothing is inspected by AppSec until
+	// an operator ticks a box.
+	for _, table := range []string{"proxy_hosts", "redirection_hosts", "raw_routes"} {
+		for _, col := range []string{"crowdsec_skip", "appsec_enabled"} {
+			if !columnExists2(db, table, col) {
+				migrationStep(db, `ALTER TABLE `+table+` ADD COLUMN `+col+` INTEGER NOT NULL DEFAULT 0`)
+			}
+		}
 	}
 
 	// One loud summary rather than leaving the operator to spot individual

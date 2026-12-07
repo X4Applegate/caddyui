@@ -97,8 +97,8 @@
   }
 (function() {
   var routeID     = {{.Route.ID}};
-  var firstDomain = {{.FirstDomain | printf "%q"}};
-  var expectedIP  = {{.ExpectedIP | printf "%q"}};
+  var firstDomain = {{.FirstDomain}};
+  var expectedIP  = {{.ExpectedIP}};
 
   var POLL_INTERVAL_MS = 3000;
   var TIMEOUT_MS       = 120000;

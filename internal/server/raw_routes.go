@@ -153,6 +153,8 @@ func (s *Server) parseRawRouteForm(r *http.Request) (*models.RawRoute, string) {
 		DNSZoneName:         zoneName,
 		DNSProfileID:        profileID,
 		DNSSkipRecord:       provider != "" && r.FormValue("dns_create_record") != "on",
+		// Issue #183: CrowdSecSkip is the handler's (crowdSecSkipFromForm).
+		AppSecEnabled: r.FormValue("appsec_enabled") == "on",
 	}, ""
 }
 
@@ -474,9 +476,9 @@ func (s *Server) validateProposedConfig(serverID int64, proxies []models.ProxyHo
 		previewRoutes = sortRoutesBySpecificity(previewRoutes) // v2.61.3 (issue #129): wildcard certificate routes after exact hosts
 		previewRoutes = s.withFallbackRoute(previewRoutes)     // v2.59.4 (issue #123)
 		httpRoutes := s.buildHTTPRoutesG(tg, proxies, redirs, raws)
-		crowdSecCfg := loadCrowdSecConfig(s.DB) // as syncCaddyInner (T-0966)
-		previewRoutes = protectRoutesWithCrowdSec(previewRoutes, crowdSecCfg, serverID)
-		httpRoutes = protectRoutesWithCrowdSec(httpRoutes, crowdSecCfg, serverID)
+		crowdSecCfg := s.crowdSecConfigForSync() // as syncCaddyInner (T-0966)
+		previewRoutes = protectRoutesWithCrowdSec(previewRoutes, crowdSecCfg, serverID, tg)
+		httpRoutes = protectRoutesWithCrowdSec(httpRoutes, crowdSecCfg, serverID, tg)
 		// issue #100: mirror the global blocklist prepend so preview validation
 		// matches what sync would push.
 		if gb := caddy.BuildGlobalBlocklistRoute(mustGetSetting(s.DB, settingGlobalIPBlocklist)); gb != nil {
@@ -490,7 +492,7 @@ func (s *Server) validateProposedConfig(serverID int64, proxies []models.ProxyHo
 		rawListenServers := s.buildRawListenServersG(tg, raws)
 		for name, srv := range rawListenServers {
 			if routes, ok := srv["routes"].([]any); ok {
-				srv["routes"] = protectRoutesWithCrowdSec(routes, crowdSecCfg, serverID)
+				srv["routes"] = protectRoutesWithCrowdSec(routes, crowdSecCfg, serverID, tg)
 			}
 			rawListenServers[name] = srv
 		}
@@ -542,6 +544,8 @@ func (s *Server) createRawRoute(w http.ResponseWriter, r *http.Request) {
 		s.renderRawRouteFormError(w, r, rr, errMsg)
 		return
 	}
+	// Issue #183: an administrator's choice.
+	rr.CrowdSecSkip, _ = crowdSecSkipFromForm(r, s.currentUser(r), false, false)
 	if errMsg := s.validateRawRouteForUser(s.currentUser(r), rr); errMsg != "" { // v2.57.1 — see tenant_guard.go
 		s.renderRawRouteFormError(w, r, rr, errMsg)
 		return
@@ -583,7 +587,18 @@ func (s *Server) createRawRoute(w http.ResponseWriter, r *http.Request) {
 		s.renderRawRouteFormError(w, r, rr, errMsg)
 		return
 	}
+	// Review round 3: with a zone allow-list, the zone ID must be the
+	// allowed zone the name says (no allowed name + excluded zone ID).
+	if _, errMsg := s.verifiedDNSZone(rr.DNSProvider, rr.DNSProfileID, rr.DNSZoneID, rr.DNSZoneName); errMsg != "" {
+		s.renderRawRouteFormError(w, r, rr, errMsg)
+		return
+	}
 	if errMsg := s.validateManagedDNSRecordTarget(s.currentServerID(r), rr.DNSProvider, rr.DNSZoneID, rr.DNSSkipRecord); errMsg != "" && len(rawRouteHosts(*rr)) > 0 {
+		s.renderRawRouteFormError(w, r, rr, errMsg)
+		return
+	}
+	// Issue #179 review: no managed record for a non-admin at a DDNS target name.
+	if errMsg := s.tenantDDNSNameProblem(s.currentUser(r), rawRouteHosts(*rr), rr.DNSProvider != "" && rr.DNSZoneID != "" && !rr.DNSSkipRecord, ""); errMsg != "" {
 		s.renderRawRouteFormError(w, r, rr, errMsg)
 		return
 	}
@@ -591,6 +606,13 @@ func (s *Server) createRawRoute(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
+	}
+	// Issue #183: only an administrator's save writes crowdsec_skip.
+	if isAdminUser(cu) && rr.CrowdSecSkip {
+		if err := models.SetRawRouteCrowdSecSkip(s.DB, id, true); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
 	}
 	// v2.5.6: Managed DNS parity with proxy hosts — auto-create the A
 	// record when the user picked a provider + zone. No-op otherwise.
@@ -650,8 +672,18 @@ func (s *Server) renderRawRouteFormError(w http.ResponseWriter, r *http.Request,
 			DNSZoneName:         zoneName,
 			DNSProfileID:        strings.TrimSpace(r.FormValue("dns_profile_id")),
 			DNSSkipRecord:       provider != "" && r.FormValue("dns_create_record") != "on",
+			AppSecEnabled:       r.FormValue("appsec_enabled") == "on", // issue #183
 		}
 		s.applyRawDNSFormSelection(rr)
+		// Issue #183: what this save would store (the stored value for a
+		// non-admin).
+		stored, changed := false, false
+		if id, _ := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64); id != 0 {
+			if cur, err := models.GetRawRoute(s.DB, id); err == nil && cur != nil {
+				stored, changed = cur.CrowdSecSkip, rawCrowdSecScopeChanged(cur, rr)
+			}
+		}
+		rr.CrowdSecSkip, _ = crowdSecSkipFromForm(r, s.currentUser(r), stored, changed)
 	}
 	id, _ := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	if id != 0 {
@@ -712,6 +744,17 @@ func (s *Server) updateRawRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rr.ID = id
+	// Issue #183: an administrator's choice; anyone else's save keeps what
+	// is stored.
+	// A non-admin's save that changes the routes or listen addresses removes
+	// the exclusion (crowdSecSkipOnSave).
+	storedSkip := false
+	var storedRow *models.RawRoute
+	if cur, err := models.GetRawRoute(s.DB, id); err == nil && cur != nil {
+		storedSkip, storedRow = cur.CrowdSecSkip, cur
+	}
+	var skipDropped bool
+	rr.CrowdSecSkip, skipDropped = crowdSecSkipFromForm(r, cu, storedSkip, rawCrowdSecScopeChanged(storedRow, rr))
 	if errMsg := s.validateRawRouteForUser(s.currentUser(r), rr); errMsg != "" { // v2.57.1 — see tenant_guard.go
 		s.renderRawRouteFormError(w, r, rr, errMsg)
 		return
@@ -727,7 +770,18 @@ func (s *Server) updateRawRoute(w http.ResponseWriter, r *http.Request) {
 		s.renderRawRouteFormError(w, r, rr, errMsg)
 		return
 	}
+	// Review round 3: with a zone allow-list, the zone ID must be the
+	// allowed zone the name says (no allowed name + excluded zone ID).
+	if _, errMsg := s.verifiedDNSZone(rr.DNSProvider, rr.DNSProfileID, rr.DNSZoneID, rr.DNSZoneName); errMsg != "" {
+		s.renderRawRouteFormError(w, r, rr, errMsg)
+		return
+	}
 	if errMsg := s.validateManagedDNSRecordTarget(s.currentServerID(r), rr.DNSProvider, rr.DNSZoneID, rr.DNSSkipRecord); errMsg != "" && len(rawRouteHosts(*rr)) > 0 {
+		s.renderRawRouteFormError(w, r, rr, errMsg)
+		return
+	}
+	// Issue #179 review: no managed record for a non-admin at a DDNS target name.
+	if errMsg := s.tenantDDNSNameProblem(s.currentUser(r), rawRouteHosts(*rr), rr.DNSProvider != "" && rr.DNSZoneID != "" && !rr.DNSSkipRecord, ""); errMsg != "" {
 		s.renderRawRouteFormError(w, r, rr, errMsg)
 		return
 	}
@@ -768,7 +822,9 @@ func (s *Server) updateRawRoute(w http.ResponseWriter, r *http.Request) {
 	needDelete := old != nil && old.DNSRecordID != "" &&
 		(rr.DNSProvider == "" || rr.DNSSkipRecord || providerChanged || profileChanged || zoneChanged || fqdnChanged || recordModeChanged)
 	if needDelete {
-		s.dnsDeleteRecord(old.DNSProvider, old.DNSProfileID, old.DNSZoneID, old.DNSZoneName, old.DNSRecordID)
+		// Issue #179 review: the records themselves go only after the
+		// preview below accepts the change (before, a refused edit deleted
+		// them first: v2.42.1–v2.69.12).
 		rr.DNSRecordID = ""
 	} else if old != nil {
 		// Preserve existing record ID when nothing routing-relevant
@@ -790,7 +846,31 @@ func (s *Server) updateRawRoute(w http.ResponseWriter, r *http.Request) {
 	}
 	resync := s.resyncAfterPreview(s.currentServerID(r)) // T-0965: an accepted preview is already live
 	defer resync.unlessSynced()
+	// Issue #183: an exclusion this save removes (an administrator clearing
+	// it, or a non-admin changing which requests the route answers) is
+	// cleared before the route itself changes (clearCrowdSecSkipFirst).
+	if err := clearCrowdSecSkipFirst(s.DB, models.SetRawRouteCrowdSecSkip, rr.ID, storedSkip, rr.CrowdSecSkip); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if needDelete {
+		rawServer, _ := s.claimServerID(claimRaw, id, s.currentServerID(r))
+		kept, problem := s.dnsDeleteRecords(old.DNSProvider, old.DNSProfileID, old.DNSZoneID, old.DNSZoneName, old.DNSRecordID, s.serverIPFor(rawServer))
+		if len(kept) > 0 && rr.DNSProvider != "" && old.DNSProvider == rr.DNSProvider && old.DNSProfileID == rr.DNSProfileID && old.DNSZoneID == rr.DNSZoneID {
+			rr.DNSRecordID = strings.Join(kept, ",") // still CaddyUI's: retried when the route changes again
+			needCreate = false
+		} else if len(kept) > 0 {
+			problem = joinProblems(problem, fmt.Sprintf("%d DNS record(s) CaddyUI created for this route are still at the provider; remove them by hand in the provider's console.", len(kept)))
+		}
+		s.logDNSProblem(rawServer, s.currentUserEmail(r), fmt.Sprintf("raw:%d", id), rr.Label, problem)
+	}
 	if err := models.UpdateRawRoute(s.DB, rr); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	// Issue #183: an exclusion an administrator sets is written after the
+	// save (setCrowdSecSkipAfter).
+	if err := setCrowdSecSkipAfter(s.DB, models.SetRawRouteCrowdSecSkip, rr.ID, storedSkip, rr.CrowdSecSkip); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -823,11 +903,15 @@ func (s *Server) updateRawRoute(w http.ResponseWriter, r *http.Request) {
 	// host matcher or the backing service is the same "did it come back
 	// up on HTTPS?" question the create flow asks. Routes without a host
 	// matcher skip the page as in create.
+	notice := ""
+	if skipDropped {
+		notice = crowdSecNoticeRemoved
+	}
 	if newFQDN != "" && !rawRouteHTTPOnly(rr) { // issue #121: an http:// route has no certificate to wait for
-		http.Redirect(w, r, withDeployProblems(fmt.Sprintf("/raw-routes/%d/deploying", id), deployProblems), http.StatusSeeOther)
+		http.Redirect(w, r, withDeployProblems(withCrowdSecNotice(fmt.Sprintf("/raw-routes/%d/deploying", id), notice), deployProblems), http.StatusSeeOther)
 		return
 	}
-	http.Redirect(w, r, withDeployProblems("/raw-routes", deployProblems), http.StatusSeeOther)
+	http.Redirect(w, r, withDeployProblems(withCrowdSecNotice("/raw-routes", notice), deployProblems), http.StatusSeeOther)
 }
 
 // jsonEqual reports whether two JSON strings encode the same value (whitespace-insensitive).
@@ -858,7 +942,9 @@ func (s *Server) deleteRawRoute(w http.ResponseWriter, r *http.Request) {
 	// v2.5.6: remove the managed DNS record before deleting the row so we
 	// don't orphan it at the provider. No-op when the route has none.
 	if old != nil && old.DNSRecordID != "" {
-		s.dnsDeleteRecord(old.DNSProvider, old.DNSProfileID, old.DNSZoneID, old.DNSZoneName, old.DNSRecordID)
+		sid, _ := s.claimServerID(claimRaw, id, s.currentServerID(r))
+		s.dnsDeleteRecordsOfRow(sid, s.currentUserEmail(r), fmt.Sprintf("raw:%d", id), old.Label,
+			old.DNSProvider, old.DNSProfileID, old.DNSZoneID, old.DNSZoneName, old.DNSRecordID, s.serverIPFor(sid))
 	}
 	note := s.noteFleetDeletion(models.FleetResourceRawRoute, id, "")
 	if old != nil {
@@ -1440,7 +1526,7 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool, iso *
 	}
 
 	accessLogCfg := loadFleetAccessLogConfig(s.DB)
-	crowdSecCfg := loadCrowdSecConfig(s.DB)
+	crowdSecCfg := s.crowdSecConfigForSync() // issue #183: a refused AppSec URL never reaches Caddy
 	// One guard for the whole sync: one lookup per host name, one budget,
 	// and the Activity Log notes of non-admin rows (T-1004).
 	// T-1044 item 3: an isolation pass's trials and final run reuse the
@@ -1466,8 +1552,8 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool, iso *
 	routes = sortRoutesBySpecificity(routes) // v2.61.3 (issue #129): wildcard certificate routes after exact hosts
 	routes = s.withFallbackRoute(routes)     // v2.59.4 (issue #123)
 	httpRoutes := s.buildHTTPRoutesG(tg, proxies, redirs, raws)
-	routes = protectRoutesWithCrowdSec(routes, crowdSecCfg, serverID)
-	httpRoutes = protectRoutesWithCrowdSec(httpRoutes, crowdSecCfg, serverID)
+	routes = protectRoutesWithCrowdSec(routes, crowdSecCfg, serverID, tg)
+	httpRoutes = protectRoutesWithCrowdSec(httpRoutes, crowdSecCfg, serverID, tg)
 	// issue #100: fleet-wide IP blocklist — a top-level 403 route ahead of all
 	// host routing, on both the HTTPS and (when present) the plain :80 server.
 	if gb := caddy.BuildGlobalBlocklistRoute(mustGetSetting(s.DB, settingGlobalIPBlocklist)); gb != nil {
@@ -1481,7 +1567,7 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool, iso *
 	rawListenServers := s.buildRawListenServersG(tg, raws)
 	for name, srv := range rawListenServers {
 		if routes, ok := srv["routes"].([]any); ok {
-			srv["routes"] = protectRoutesWithCrowdSec(routes, crowdSecCfg, serverID)
+			srv["routes"] = protectRoutesWithCrowdSec(routes, crowdSecCfg, serverID, tg)
 		}
 		rawListenServers[name] = srv
 	}
@@ -1975,7 +2061,11 @@ func (s *Server) renderProxyHostFormError(w http.ResponseWriter, r *http.Request
 	if r.Method != http.MethodPost && p != nil {
 		selectedProfile = models.ProxyHostProfileID(s.DB, p.ID)
 	}
-	s.render(w, r, "proxy_host_form.html", s.withProfileViewData(s.applyDNSViewData(s.currentServerID(r), map[string]any{
+	viewServer := s.currentServerID(r)
+	if p != nil && p.ServerID > 0 { // issue #179 review: an edit shows the host's own server's DNS defaults
+		viewServer = p.ServerID
+	}
+	s.render(w, r, "proxy_host_form.html", s.withProfileViewData(s.applyDNSViewData(viewServer, map[string]any{
 		"User":         s.currentUser(r),
 		"Host":         p,
 		"Certificates": certs,

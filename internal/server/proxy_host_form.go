@@ -764,6 +764,10 @@ func parseProxyHostForm(r *http.Request) (*models.ProxyHost, error) {
 	// internal CA instead of ACME. Only meaningful with Auto TLS (no custom
 	// certificate selected); buildInternalTLSAutomationPolicies enforces that.
 	ph.InternalTLS = r.FormValue("internal_tls") == "on"
+	// Issue #183: inspect this host's requests with CrowdSec AppSec. The
+	// "Exclude this route from CrowdSec IP blocking" box is the handler's: an administrator's
+	// choice (crowdSecSkipFromForm).
+	ph.AppSecEnabled = r.FormValue("appsec_enabled") == "on"
 	// v2.51.0 (issue #102): per-host rate limiting (caddy-ratelimit).
 	ph.RateLimitEnabled = r.FormValue("rate_limit_enabled") == "on"
 	// T-1091: at most caddy.MaxRateLimitEvents for every account (each

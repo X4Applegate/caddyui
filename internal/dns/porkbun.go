@@ -28,6 +28,7 @@ func init() {
 		ID:          Porkbun,
 		DisplayName: "Porkbun",
 		DocsAnchor:  "porkbun",
+		CNAME:       true, // issue #179; a CNAME at the apex is refused (ApexCNAME false)
 		Credentials: []CredentialField{
 			{
 				Key:         "pb_api_key",
@@ -90,6 +91,7 @@ func (p *porkbunProvider) CreateRecord(zone Zone, fqdn, content, rtype string, t
 	if ttl < 600 {
 		ttl = 600 // PB's documented TTL floor — the API silently clamps otherwise
 	}
+	content = recordContent(rtype, content, false) // issue #179: bare host name
 	rec, err := p.client.CreateRecord(zone.ID, rtype, sub, content, ttl)
 	if err != nil {
 		return nil, err

@@ -81,9 +81,21 @@ type CaddyServer struct {
 	// so a node provisioned outside CaddyUI can be configured before its row
 	// exists. Lower-case, unique, never all digits; "" = not set (stored as
 	// NULL). See log_source.go for the format and resolution rules.
-	LogSourceID   string
-	LastContactAt sql.NullTime
-	CreatedAt     time.Time
+	LogSourceID string
+	// Issue #179: managed DNS record defaults for proxy hosts on THIS server,
+	// set by an administrator under Settings → DNS. DNSRecordType is "" or
+	// "A" (an A record at PublicIP — the behaviour before this existed) or
+	// "CNAME" (a CNAME pointing at DNSCNAMETarget, typically a host name an
+	// external DDNS client keeps current, so PublicIP is not needed).
+	// DNSTenantRecordType lets non-admin accounts pick A or CNAME on their own
+	// hosts; they can never pick the target. Written only by
+	// SetCaddyServerDNSDefaults, never by Create/UpdateCaddyServer, so the
+	// server edit form cannot clear them.
+	DNSRecordType       string
+	DNSCNAMETarget      string
+	DNSTenantRecordType bool
+	LastContactAt       sql.NullTime
+	CreatedAt           time.Time
 
 	// IsDefaultDeployTarget is view state, never stored: set on the entries of
 	// a resource form's "Also deploy to" list when that server is one of the
@@ -142,13 +154,13 @@ func (c CaddyServer) TagList() []string {
 	return out
 }
 
-const caddyServerCols = `id, name, admin_url, type, tags, status, COALESCE(version,''), COALESCE(admin_username,''), COALESCE(admin_password,''), COALESCE(public_ip,''), COALESCE(ingest_target,''), COALESCE(data_dir,''), COALESCE(layer4_caddyfile,''), COALESCE(default_deploy_targets,''), COALESCE(propagate_deletions,0), COALESCE(log_source_id,''), last_contact_at, created_at`
+const caddyServerCols = `id, name, admin_url, type, tags, status, COALESCE(version,''), COALESCE(admin_username,''), COALESCE(admin_password,''), COALESCE(public_ip,''), COALESCE(ingest_target,''), COALESCE(data_dir,''), COALESCE(layer4_caddyfile,''), COALESCE(default_deploy_targets,''), COALESCE(propagate_deletions,0), COALESCE(log_source_id,''), COALESCE(dns_record_type,''), COALESCE(dns_cname_target,''), COALESCE(dns_tenant_record_type,0), last_contact_at, created_at`
 
 func scanCaddyServer(s interface {
 	Scan(dest ...any) error
 }) (CaddyServer, error) {
 	var c CaddyServer
-	err := s.Scan(&c.ID, &c.Name, &c.AdminURL, &c.Type, &c.Tags, &c.Status, &c.Version, &c.AdminUsername, &c.AdminPassword, &c.PublicIP, &c.IngestTarget, &c.DataDir, &c.Layer4Caddyfile, &c.DefaultDeployTargets, &c.PropagateDeletions, &c.LogSourceID, &c.LastContactAt, &c.CreatedAt)
+	err := s.Scan(&c.ID, &c.Name, &c.AdminURL, &c.Type, &c.Tags, &c.Status, &c.Version, &c.AdminUsername, &c.AdminPassword, &c.PublicIP, &c.IngestTarget, &c.DataDir, &c.Layer4Caddyfile, &c.DefaultDeployTargets, &c.PropagateDeletions, &c.LogSourceID, &c.DNSRecordType, &c.DNSCNAMETarget, &c.DNSTenantRecordType, &c.LastContactAt, &c.CreatedAt)
 	return c, err
 }
 
@@ -298,6 +310,19 @@ func SetCaddyServerPublicIP(db *sql.DB, id int64, ip string) (old string, err er
 	}
 	_, err = db.Exec(`UPDATE caddy_servers SET public_ip=? WHERE id=?`, strings.TrimSpace(ip), id)
 	return old, err
+}
+
+// SetCaddyServerDNSDefaults stores a server's managed DNS record defaults
+// (issue #179) and returns the previous values, so the caller can tell
+// whether the proxy hosts that inherit them need their records re-pointed.
+// recordType is stored as given; callers normalise and validate it first.
+func SetCaddyServerDNSDefaults(db *sql.DB, id int64, recordType, cnameTarget string, tenantChoice bool) (oldType, oldTarget string, err error) {
+	if err := db.QueryRow(`SELECT COALESCE(dns_record_type,''), COALESCE(dns_cname_target,'') FROM caddy_servers WHERE id=?`, id).Scan(&oldType, &oldTarget); err != nil {
+		return "", "", err
+	}
+	_, err = db.Exec(`UPDATE caddy_servers SET dns_record_type=?, dns_cname_target=?, dns_tenant_record_type=? WHERE id=?`,
+		strings.TrimSpace(recordType), strings.TrimSpace(cnameTarget), tenantChoice, id)
+	return oldType, oldTarget, err
 }
 
 func DeleteCaddyServer(db *sql.DB, id int64) error {

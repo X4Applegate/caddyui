@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -41,6 +42,17 @@ func init() {
 		ID:          GoDaddy,
 		DisplayName: "GoDaddy",
 		DocsAnchor:  "godaddy",
+		CNAME:       true, // issue #179; a CNAME at the apex is refused (ApexCNAME false)
+		// Record IDs name a type+name set (issue #179 review).
+		NameScopedIDs: true,
+		RecordSet: func(recordID, zoneName string) (string, string, bool) {
+			parts := strings.SplitN(recordID, "|", 2) // "TYPE|name", see CreateRecord
+			if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+				return "", "", false
+			}
+			fqdn, ok := recordSetName(parts[1], zoneName)
+			return fqdn, strings.ToUpper(parts[0]), ok
+		},
 		Credentials: []CredentialField{
 			{
 				Key:         "gd_api_key",
@@ -155,6 +167,7 @@ func (g *godaddyProvider) CreateRecord(zone Zone, fqdn, content, rtype string, t
 	}
 	name := SubdomainOf(fqdn, zone.Name)
 	rtype = strings.ToUpper(rtype)
+	content = recordContent(rtype, content, false) // issue #179: bare host name
 	payload := []map[string]any{{
 		"type": rtype,
 		"name": name,
@@ -193,6 +206,9 @@ func (g *godaddyProvider) DeleteRecord(zone Zone, recordID string) error {
 // us to pre-pick a type. Listing all of them and filtering client-side is
 // simpler and keeps parity with how CreateRecord decides which type to use
 // (A by default).
+// godaddyLookupLimit is the most records one zone listing returns.
+const godaddyLookupLimit = 500
+
 func (g *godaddyProvider) FindRecord(zone Zone, fqdn string) ([]Record, error) {
 	var raw []struct {
 		Type string `json:"type"`
@@ -200,8 +216,13 @@ func (g *godaddyProvider) FindRecord(zone Zone, fqdn string) ([]Record, error) {
 		Data string `json:"data"`
 		TTL  int    `json:"ttl"`
 	}
-	if err := g.do("GET", "/domains/"+url.PathEscape(zone.ID)+"/records?limit=500", nil, &raw); err != nil {
+	if err := g.do("GET", "/domains/"+url.PathEscape(zone.ID)+"/records?limit="+strconv.Itoa(godaddyLookupLimit), nil, &raw); err != nil {
 		return nil, err
+	}
+	// Issue #179 review: a full page means records may be missing from the
+	// answer. Refuse instead of reporting a taken name as free.
+	if len(raw) >= godaddyLookupLimit {
+		return nil, errZoneTooLarge("godaddy", zone.Name)
 	}
 	want := SubdomainOf(fqdn, zone.Name)
 	out := []Record{}
