@@ -990,6 +990,8 @@ func (s *Server) Routes() http.Handler {
 			r.Post("/users/{id}", s.updateUser)
 			r.Post("/users/{id}/delete", s.deleteUser)
 			r.Post("/users/{id}/sso-unlink", s.postUnlinkUserSSO) // issue #158
+			r.Get("/users/sso-bulk-unlink", s.getSSOBulkUnlink)   // T-1163
+			r.Post("/users/sso-bulk-unlink", s.postSSOBulkUnlink) // T-1163
 
 			// v2.7.4: group CRUD. Admin puts user-role accounts into a shared
 			// group; members then see each other's rows (proxy/redirect/raw/
@@ -7103,6 +7105,25 @@ func (s *Server) listUsers(w http.ResponseWriter, r *http.Request) {
 	if e := r.URL.Query().Get("error"); e != "" {
 		data["Error"] = e
 	}
+	// T-1163: bulk SSO unlink result, and whether the filters have anything.
+	if n := r.URL.Query().Get("sso_bulk_unlinked"); n != "" {
+		if v, err := strconv.Atoi(n); err == nil && v >= 0 {
+			data["SSOBulkUnlinked"] = v
+			data["SSOBulkDone"] = true
+		}
+	}
+	issuer := s.oidcConfig().Issuer
+	var otherIssuer, unverified int
+	for _, u := range users {
+		if m, _ := ssoBulkMatches(ssoBulkFilterOtherIssuer, issuer, u); m {
+			otherIssuer++
+		}
+		if m, _ := ssoBulkMatches(ssoBulkFilterUnverified, issuer, u); m {
+			unverified++
+		}
+	}
+	data["SSOBulkOtherIssuer"] = otherIssuer
+	data["SSOBulkUnverified"] = unverified
 	s.render(w, r, "users.html", data)
 }
 
