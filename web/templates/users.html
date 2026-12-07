@@ -28,7 +28,8 @@
 {{end}}
 
 {{if .SSOBulkDone}}
-<div data-toast="success" data-sso-bulk-result class="bg-green-50 border border-green-200 text-green-800 px-3 py-2 rounded-lg mb-4 text-sm">{{t $ "page.users.sso_bulk.done"}} {{.SSOBulkUnlinked}}</div>
+{{if .SSOBulkUnlinked}}<div data-toast="success" data-sso-bulk-result class="bg-green-50 border border-green-200 text-green-800 px-3 py-2 rounded-lg mb-4 text-sm">{{t $ "page.users.sso_bulk.done"}} {{.SSOBulkUnlinked}}</div>
+{{else}}<div data-sso-bulk-result class="bg-amber-50 border border-amber-200 text-amber-800 px-3 py-2 rounded-lg mb-4 text-sm">{{t $ "page.users.sso_bulk.none_done"}}</div>{{end}}
 {{end}}
 {{/* T-1163: bulk SSO unlink. Shown only when a filter selects someone. */}}
 {{if or .SSOBulkOtherIssuer .SSOBulkUnverified}}

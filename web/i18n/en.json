@@ -879,6 +879,7 @@
   "page.users.sso_bulk.button": "Unlink these accounts",
   "page.users.sso_bulk.confirm": "Unlink every account listed on this page from its single sign-on identity?",
   "page.users.sso_bulk.done": "Single sign-on accounts unlinked:",
+  "page.users.sso_bulk.none_done": "No account was unlinked: every listed account's link changed after the list was shown. Open the list again to review it.",
   "page.groups.put_user_role_accounts_into_a_shared_group_so_th": "Put user-role accounts into a shared group so they can view each other's proxy hosts, redirects, raw routes, and certificates. Editing and deleting stays owner-scoped — group membership grants visibility only.",
   "page.groups.new_group": "New group",
   "page.groups.no_groups_yet": "No groups yet",

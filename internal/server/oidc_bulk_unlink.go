@@ -130,7 +130,7 @@ func (s *Server) postSSOBulkUnlink(w http.ResponseWriter, r *http.Request) {
 		}
 		done++
 		_ = models.LogActivity(s.DB, 0, actor, "user_sso_unlink", u.Email,
-			fmt.Sprintf("bulk unlink (%s): was linked to subject %q at %s", filter, u.SSOLinkSubject, u.SSOLinkIssuer), true)
+			fmt.Sprintf("bulk unlink (%s): was linked to subject %q at %q", filter, u.SSOLinkSubject, u.SSOLinkIssuer), true)
 	}
 	http.Redirect(w, r, "/users?sso_bulk_unlinked="+strconv.Itoa(done), http.StatusSeeOther)
 }

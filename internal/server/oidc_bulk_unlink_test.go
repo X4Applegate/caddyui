@@ -216,3 +216,22 @@ func TestSSOBulkUnlinkCSRF(t *testing.T) {
 		t.Errorf("%d audit rows after refused requests", n)
 	}
 }
+
+// The conditional UPDATE is the guard that closes the read-to-write window:
+// it must refuse a key the account is not linked to, and an empty key.
+func TestUnlinkUserSSOIfLinkedToKeyGuard(t *testing.T) {
+	e := bulkEnv(t)
+	before, _ := models.GetUserByID(e.db, e.ids["alice"])
+	for _, key := range []string{"", "not-the-key", models.SSOLinkKey(bulkNewIssuer, "sub-alice")} {
+		changed, err := models.UnlinkUserSSOIfLinkedTo(e.db, e.ids["alice"], key)
+		if err != nil || changed {
+			t.Errorf("key %q: changed=%v err=%v", key, changed, err)
+		}
+	}
+	if after, _ := models.GetUserByID(e.db, e.ids["alice"]); after.SSOLinkKey != before.SSOLinkKey || after.SSOLinkSubject != "sub-alice" {
+		t.Error("a wrong key changed the link")
+	}
+	if changed, err := models.UnlinkUserSSOIfLinkedTo(e.db, e.ids["alice"], before.SSOLinkKey); err != nil || !changed {
+		t.Fatalf("right key: changed=%v err=%v", changed, err)
+	}
+}
