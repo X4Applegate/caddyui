@@ -104,6 +104,7 @@ var proxyDefaultsExcluded = map[string]string{
 	"DNSCNAMETarget":   pdPlacement,
 	"DNSManagedType":   pdState,
 	"DNSManagedTarget": pdState,
+	"RowVersion":       pdState, // T-1168: the edit counter
 	"DNSRecordProblem": pdState,
 
 	"Enabled":                   pdState,
@@ -327,7 +328,30 @@ type proxyDefaults struct {
 	Version    int
 	UpdatedBy  string
 	UpdatedAt  string
+
+	// ProfileID is the default middleware profile (T-1162), 0 for none.
+	// loadProxyDefaults sets it only while the profile exists: a stored ID
+	// whose profile was deleted since reads as none (StaleProfileID keeps
+	// it for the defaults page), so nothing ever fails on it.
+	ProfileID      int64
+	Profile        *models.MiddlewareProfile
+	StaleProfileID int64
 }
+
+// Access to the default middleware profile (T-1162). Middleware profiles
+// are global: models.MiddlewareProfile has no owner, there is no per-account
+// sharing table (middleware_profile.go has only middleware_profiles and the
+// proxy_host_profiles attachment), only administrators can create, edit or
+// delete one (the /middleware-profiles routes are admin-only), and the host
+// form lets every account, non-admins included, attach any existing profile
+// (hostProfileFromForm only checks that it exists). tenant_guard.go has no
+// profile rule either: what a profile adds to a non-admin's host is checked
+// where the host's routes are, when the config is built and previewed. So
+// the default profile is given to a host (a new one, or one "apply
+// defaults" changes) on exactly the terms the host form gives any profile:
+// it must still exist, and when it turns the WAF on the server's Caddy must
+// have the Coraza module (wafPreflight). Nothing else is required of a
+// non-admin's host, because there is nothing else the form requires.
 
 // proxyDefaultsDoc is the stored form.
 type proxyDefaultsDoc struct {
@@ -335,10 +359,37 @@ type proxyDefaultsDoc struct {
 	Fields    map[string]json.RawMessage `json:"fields"`
 	UpdatedBy string                     `json:"updated_by,omitempty"`
 	UpdatedAt string                     `json:"updated_at,omitempty"`
+	// MiddlewareProfileID is the default middleware profile (T-1162).
+	// Absent in documents written before it, which read as none; an older
+	// release ignores it. No schema version change: it is a new optional key.
+	MiddlewareProfileID int64 `json:"middleware_profile_id,omitempty"`
 }
 
 // Empty reports whether no defaults are set.
-func (d proxyDefaults) Empty() bool { return len(d.Values) == 0 }
+func (d proxyDefaults) Empty() bool { return len(d.Values) == 0 && d.ProfileID == 0 }
+
+// proxyDefaultProfileField is the name the default middleware profile goes
+// by among the defaults on the apply page (its field picker, the changes of
+// each host and the confirmation fingerprint). It is not a ProxyHost field:
+// the profile is an attachment (proxy_host_profiles), not a column.
+const proxyDefaultProfileField = "MiddlewareProfile"
+
+// Count is how many defaults are set, the middleware profile included.
+func (d proxyDefaults) Count() int {
+	n := len(d.Values)
+	if d.ProfileID != 0 {
+		n++
+	}
+	return n
+}
+
+// ProfileName is the default profile's name, "" for none.
+func (d proxyDefaults) ProfileName() string {
+	if d.Profile == nil {
+		return ""
+	}
+	return d.Profile.Name
+}
 
 // Names returns the default fields in form order.
 func (d proxyDefaults) Names() []string {
@@ -377,6 +428,18 @@ func loadProxyDefaults(db *sql.DB) proxyDefaults {
 	// field all the same: field names and value types are what both sides
 	// share, and whatever this release does not know is listed as ignored.
 	d.Version, d.UpdatedBy, d.UpdatedAt = doc.Version, doc.UpdatedBy, doc.UpdatedAt
+	if doc.MiddlewareProfileID > 0 {
+		prof, err := models.GetMiddlewareProfile(db, doc.MiddlewareProfileID)
+		switch {
+		case err != nil:
+			log.Printf("proxy defaults: read middleware profile %d: %v", doc.MiddlewareProfileID, err)
+		case prof == nil:
+			// Deleted since it was made the default: none (T-1162).
+			d.StaleProfileID = doc.MiddlewareProfileID
+		default:
+			d.ProfileID, d.Profile = prof.ID, prof
+		}
+	}
 	for name, rawVal := range doc.Fields {
 		f, ok := proxyDefaultFieldByName(name)
 		if !ok {
@@ -394,17 +457,28 @@ func loadProxyDefaults(db *sql.DB) proxyDefaults {
 	return d
 }
 
-// saveProxyDefaults stores values (field name -> value) as the defaults;
-// an empty set removes the row.
+// saveProxyDefaults stores values (field name -> value) as the defaults,
+// with no default middleware profile; an empty set removes the row.
 func saveProxyDefaults(db *sql.DB, values map[string]any, actor string) error {
-	if len(values) == 0 {
+	return saveProxyDefaultsWithProfile(db, values, 0, actor)
+}
+
+// saveProxyDefaultsWithProfile stores values and the default middleware
+// profile (0 for none; the caller has checked that it exists). No values
+// and no profile removes the row.
+func saveProxyDefaultsWithProfile(db *sql.DB, values map[string]any, profileID int64, actor string) error {
+	if len(values) == 0 && profileID <= 0 {
 		return models.DeleteSetting(db, settingProxyHostDefaults)
 	}
+	if profileID < 0 {
+		profileID = 0
+	}
 	doc := proxyDefaultsDoc{
-		Version:   proxyDefaultsSchemaVersion,
-		Fields:    map[string]json.RawMessage{},
-		UpdatedBy: actor,
-		UpdatedAt: time.Now().UTC().Format(time.RFC3339),
+		Version:             proxyDefaultsSchemaVersion,
+		Fields:              map[string]json.RawMessage{},
+		UpdatedBy:           actor,
+		UpdatedAt:           time.Now().UTC().Format(time.RFC3339),
+		MiddlewareProfileID: profileID,
 	}
 	for name, val := range values {
 		if _, ok := proxyDefaultFieldByName(name); !ok {
@@ -477,6 +551,9 @@ type proxyDefaultRow struct {
 // Rows lists the defaults in form order with readable labels and values.
 func (d proxyDefaults) Rows() []proxyDefaultRow {
 	var out []proxyDefaultRow
+	if d.Profile != nil {
+		out = append(out, proxyDefaultRow{Field: proxyDefaultProfileField, Label: proxyFieldLabel(proxyDefaultProfileField), Value: d.Profile.Name})
+	}
 	for _, name := range d.Names() {
 		out = append(out, proxyDefaultRow{Field: name, Label: proxyFieldLabel(name), Value: proxyDefaultDisplay(d.Values[name])})
 	}
@@ -509,6 +586,7 @@ func proxyDefaultDisplay(v any) string {
 
 // proxyFieldLabelOverrides are labels the generic rule reads badly.
 var proxyFieldLabelOverrides = map[string]string{
+	proxyDefaultProfileField: "Middleware profile",
 	"UpstreamTLSCAPEMFile":   "Upstream TLS CA PEM file",
 	"UpstreamTLSCAPEMInline": "Upstream TLS CA PEM (inline)",
 }

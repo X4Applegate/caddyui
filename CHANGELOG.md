@@ -7,6 +7,45 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+## [2.73.0] - 2026-12-07 - Proxy host saves never overwrite a concurrent edit
+
+Small feature release. **CaddyUI only:** `applegater/caddyui-caddy` is unchanged and stays at v2.69.12. One new database column (`proxy_hosts.row_version`, default 0) is added on start (SQLite and MariaDB); existing rows are unaffected. Rollback: `applegater/caddyui:v2.72.1` (the extra column is ignored by older versions).
+
+### Changed
+
+- **A proxy host save no longer silently overwrites someone else's edit.** Every proxy host now carries an edit counter. A save (edit form, API, on/off and maintenance switches, bulk actions, apply defaults, fleet sync) only writes the row if nobody changed it since it was read. On the edit form a clash returns **409** and shows the form again with your typed values and the message that the host was changed by someone else, so reload it first. If old DNS records were already removed when a late clash is detected, the host is flagged with a DNS problem and its records are recreated on its next save. (T-1168, #265)
+- **API: proxy hosts expose `row_version`.** `GET` returns it; `PUT /api/v1/proxy-hosts/{id}` accepts an optional `row_version` and answers **409** if the host was edited since. Clients that don't send it keep working as before. (T-1168, #265)
+- **API: proxy host update bodies are capped at 1 MiB.** Larger requests get **413**. (T-1168, #265)
+
+## [2.72.1] - 2026-12-07 - Security: password reset mails only the account's own address
+
+Security release. It fixes an account takeover through the forgot-password form on MariaDB installs (see Security). SQLite installs are not affected, but upgrading is still recommended. Nothing else changes from v2.72.0: no schema change, no setting change, and `applegater/caddyui-caddy` is unchanged since v2.69.12, so keep the current `:stable` image.
+
+### Security
+
+- **A password reset link is only mailed to the account's own address.** The forgot-password form looked the account up with the database's comparison rules, then mailed the link to the address that had been typed. On MariaDB, whose `utf8mb4_unicode_ci` collation folds case, accents and character width, a request for `admin@exämple.com` found the account `admin@example.com` and mailed its reset link to `admin@exämple.com`: anyone who registered such a look-alike domain could take over any account without signing in. The submitted address must now equal the account's stored address exactly, and the link always goes to the stored address. SQLite installs were not affected. Affects MariaDB installs on **v2.19.0 through v2.72.0**.
+
+### Changed
+
+- **CI runs the MariaDB server tests.** The MariaDB job now also runs the `internal/server` tests that need a real MariaDB (names ending in `MariaDB`), so collation-dependent account lookups are tested against MariaDB on every pull request.
+
+## [2.72.0] - 2026-12-07 - CNAME default for redirections and Advanced routes
+
+Small feature release: redirections and Advanced routes now follow a server's **Settings → DNS** record default (A or CNAME), like proxy hosts since v2.70.0 (#179, #264). **CaddyUI only:** `applegater/caddyui-caddy` is unchanged and stays at v2.69.12. Five new database columns are added on start (SQLite and MariaDB) and default to empty, so existing rows keep their A records. Rollback: `applegater/caddyui:v2.71.0`.
+
+### Changed
+
+- **Redirections and Advanced routes follow the server's DNS record default, like proxy hosts.** Until now only proxy hosts used a server's **Settings → DNS** default (A at the public IP, or a CNAME to a DDNS name). Redirections and Advanced routes always wrote A records, and on a CNAME-only server (no public IP) they got no managed record at all. They now get the same record type and CNAME target as proxy hosts, through the same code: the same per-row override (an administrator sets type and target; anyone else picks the type only where the server allows it, never the target), the same apex rules (an inherited CNAME at a zone apex falls back to A where the provider can't flatten it, Cloudflare can), the same refusal while a name holds a record CaddyUI didn't create, and the same lifecycle (switching A ↔ CNAME deletes only the row's own records, a refused edit deletes nothing, a record that can't be removed stays on the row and is retried, a change of the server default re-points the rows that inherit it, an IP change leaves CNAMEs alone). Problems show on the form, on the Advanced-route deploying page, under **Settings → DNS** and in the Activity Log. Existing rows keep their A records exactly as they are; new database columns are added on start (SQLite and MariaDB). Clones, imports and fleet copies carry none of it. (#179)
+- **Redirections' managed A records now follow a server IP change**, as proxy hosts' and Advanced routes' always did. (#179)
+
+## [2.71.0] - 2026-12-07 - Default middleware profile
+
+Small feature release: the proxy host defaults page (v2.70.0, #209) can now pick a default middleware profile for new hosts and for **Apply defaults** (T-1162). **CaddyUI only:** `applegater/caddyui-caddy` is unchanged and stays at v2.69.12. No database schema change; nothing changes until an administrator picks a default profile. Rollback: `applegater/caddyui:v2.70.0`.
+
+### Added
+
+- **Default middleware profile** (T-1162, refs #209, #263). The defaults page also picks a middleware profile that new hosts start with: the create form and the guided workflow preselect it, and `POST /api/v1/proxy-hosts` attaches it when the request has no `middleware_profile_id` (unless `"apply_defaults": false`) and lists `middleware_profile_id` in `defaults_applied`. Imports do not use it. Saving checks that the profile exists; a default profile deleted later counts as none everywhere, and the defaults page says so. **Apply defaults** includes it like any other default: the preview shows the old and new profile by name, you can untick it, and the confirmation is invalidated when the default profile is changed or edited after the preview. Caddy checks each host with the new profile applied. A host whose server's Caddy lacks the Coraza module is skipped with the reason when the profile turns the WAF on, and the rest of the batch is applied. The Activity Log names the profile change. Middleware profiles are global and any account can already attach one on the host form, so non-admin accounts' hosts get the default on the same terms: the profile must exist, and the WAF check must pass.
+
 ## [2.70.0] - 2026-12-06 - Proxy host defaults, Entra ID sign-in, CNAME records, per-route CrowdSec and AppSec
 
 Feature release covering four GitHub issues: proxy host defaults (#209), an SSO email-verification policy with identity linking for Microsoft Entra ID (#158), managed CNAME records for a DDNS host name (#179), and per-route CrowdSec exclusion and AppSec inspection (#183, design by @Thibault-MTZ). It also fixes two SSO sign-in weaknesses in earlier releases (see Security). **CaddyUI only:** `Dockerfile.caddy` and `caddymodules/` are unchanged, so `applegater/caddyui-caddy` stays at v2.69.12, which already has the CrowdSec AppSec handler. New database columns are added on start (SQLite and MariaDB), and every new setting starts off or at the previous behaviour. Read **Changed** and the SSO upgrade note before upgrading: API creates now take the proxy host defaults, OIDC log lines carry the verification policy, and SSO users whose provider email is not plain ASCII must sign in with their password. Rollback: `applegater/caddyui:v2.69.12`.

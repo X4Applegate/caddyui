@@ -124,8 +124,8 @@ func forgetSharedDNSRecordIDs(db *sql.DB, table string) (int, error) {
 		}
 		q := fmt.Sprintf(`UPDATE %s SET dns_record_id = ? WHERE id = ?`, table)
 		args := []any{strings.Join(keep, ","), r.id}
-		if table == "proxy_hosts" && len(keep) == 0 && columnExists2(db, table, "dns_managed_type") {
-			q = `UPDATE proxy_hosts SET dns_record_id = ?, dns_managed_type = '', dns_managed_target = '' WHERE id = ?`
+		if len(keep) == 0 && columnExists2(db, table, "dns_managed_type") {
+			q = fmt.Sprintf(`UPDATE %s SET dns_record_id = ?, dns_managed_type = '', dns_managed_target = '' WHERE id = ?`, table)
 		}
 		if _, err := db.Exec(q, args...); err != nil {
 			return changed, err

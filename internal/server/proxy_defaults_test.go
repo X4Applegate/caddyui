@@ -475,7 +475,9 @@ func TestProxyDefaultsFormShowsOnlyDefaultableFields(t *testing.T) {
 	seen := map[string]bool{}
 	for _, c := range controls {
 		key := c.name + "\x00" + c.typ
-		if seen[key] || c.typ == "hidden" {
+		// The default middleware profile (T-1162) is not a ProxyHost
+		// field; TestProxyDefaultProfileSavedAndValidated covers it.
+		if seen[key] || c.typ == "hidden" || c.name == "default_middleware_profile_id" {
 			continue
 		}
 		seen[key] = true
@@ -992,7 +994,7 @@ func TestAPIProxyHostInputFieldsAreProxyHostFields(t *testing.T) {
 	in := reflect.TypeOf(apiProxyHostInput{})
 	for i := 0; i < in.NumField(); i++ {
 		name := in.Field(i).Name
-		if name == "ApplyDefaults" {
+		if name == "ApplyDefaults" || name == "MiddlewareProfileID" { // not ProxyHost columns
 			continue
 		}
 		if _, ok := host.FieldByName(name); !ok {
@@ -1207,6 +1209,10 @@ func TestBulkApplyProxyDefaultsPreviewThenApply(t *testing.T) {
 	}
 	wantA := before[a]
 	wantA.SecurityHeadersEnabled, wantA.RobotsTxtDisallowAll, wantA.RequestBuffersKB, wantA.UpdatedAt = true, true, 4096, ha.UpdatedAt
+	if ha.RowVersion != wantA.RowVersion+1 {
+		t.Errorf("A row_version %d, want %d (T-1168)", ha.RowVersion, wantA.RowVersion+1)
+	}
+	wantA.RowVersion = ha.RowVersion
 	if !reflect.DeepEqual(wantA, ha) {
 		t.Errorf("applying changed more than the listed fields on A")
 	}
@@ -1272,6 +1278,8 @@ type applyEnv struct {
 	// refuse decides a /load; onLoad runs on each one (n counts from 1).
 	refuse func(body string) bool
 	onLoad func(n int)
+	// noWAF makes the fake Caddy lack the Coraza module (T-1162).
+	noWAF bool
 }
 
 func newApplyEnv(t *testing.T, refuse func(body string) bool) *applyEnv {
@@ -1281,6 +1289,9 @@ func newApplyEnv(t *testing.T, refuse func(body string) bool) *applyEnv {
 		switch {
 		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/config"):
 			_, _ = w.Write([]byte(`{"apps":{"http":{"servers":{"srv0":{"listen":[":443"],"routes":[]}}}}}`))
+		case r.URL.Path == "/adapt" && a.noWAF:
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":"Caddyfile:4: unrecognized directive: coraza_waf - not a registered directive"}`))
 		case r.URL.Path == "/load":
 			body, _ := io.ReadAll(r.Body)
 			a.mu.Lock()

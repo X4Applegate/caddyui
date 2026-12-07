@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -31,22 +32,28 @@ func (s *Server) getProxyHostDefaults(w http.ResponseWriter, r *http.Request) {
 	}
 	d := loadProxyDefaults(s.DB)
 	host := newProxyHostFromDefaults(d, s.currentUser(r))
-	s.renderProxyDefaultsForm(w, r, &host, d, "", r.URL.Query().Get("saved") == "1")
+	s.renderProxyDefaultsForm(w, r, &host, d, d.ProfileID, "", r.URL.Query().Get("saved") == "1")
 }
 
-func (s *Server) renderProxyDefaultsForm(w http.ResponseWriter, r *http.Request, host *models.ProxyHost, d proxyDefaults, errMsg string, saved bool) {
+// renderProxyDefaultsForm shows the defaults page; profileID is the default
+// middleware profile the picker shows selected (T-1162).
+func (s *Server) renderProxyDefaultsForm(w http.ResponseWriter, r *http.Request, host *models.ProxyHost, d proxyDefaults, profileID int64, errMsg string, saved bool) {
+	profiles, _ := models.ListMiddlewareProfiles(s.DB)
 	s.render(w, r, "proxy_host_form.html", map[string]any{
-		"User":              s.currentUser(r),
-		"Host":              host,
-		"DefaultsMode":      true,
-		"DefaultsRows":      d.Rows(),
-		"DefaultsIgnored":   d.Ignored,
-		"DefaultsBroken":    d.Unreadable,
-		"DefaultsUpdatedBy": d.UpdatedBy,
-		"DefaultsUpdatedAt": d.UpdatedAt,
-		"DefaultsSaved":     saved,
-		"Error":             errMsg,
-		"Section":           "proxy",
+		"Profiles":             profiles,
+		"DefaultProfileID":     profileID,
+		"DefaultsStaleProfile": d.StaleProfileID,
+		"User":                 s.currentUser(r),
+		"Host":                 host,
+		"DefaultsMode":         true,
+		"DefaultsRows":         d.Rows(),
+		"DefaultsIgnored":      d.Ignored,
+		"DefaultsBroken":       d.Unreadable,
+		"DefaultsUpdatedBy":    d.UpdatedBy,
+		"DefaultsUpdatedAt":    d.UpdatedAt,
+		"DefaultsSaved":        saved,
+		"Error":                errMsg,
+		"Section":              "proxy",
 	})
 }
 
@@ -68,6 +75,17 @@ func (s *Server) postProxyHostDefaults(w http.ResponseWriter, r *http.Request) {
 	// parser needs a port all the same.
 	r.Form.Set("forward_port", "0")
 	stored := loadProxyDefaults(s.DB)
+	// T-1162: the default middleware profile. 0 or empty is none; any other
+	// value must name a profile that exists now.
+	var profileID int64
+	if raw := strings.TrimSpace(r.FormValue("default_middleware_profile_id")); raw != "" {
+		id, perr := strconv.ParseInt(raw, 10, 64)
+		if perr != nil || id < 0 {
+			profileID = -1
+		} else {
+			profileID = id
+		}
+	}
 	p, err := parseProxyHostForm(r)
 	if err != nil {
 		// Keep what was typed: parse again without the field that failed
@@ -75,19 +93,32 @@ func (s *Server) postProxyHostDefaults(w http.ResponseWriter, r *http.Request) {
 		msg := err.Error()
 		r.Form.Set("client_auth_mode", "")
 		if again, err2 := parseProxyHostForm(r); err2 == nil {
-			s.renderProxyDefaultsForm(w, r, again, stored, msg, false)
+			s.renderProxyDefaultsForm(w, r, again, stored, profileID, msg, false)
 			return
 		}
 		host := newProxyHostFromDefaults(stored, cu)
-		s.renderProxyDefaultsForm(w, r, &host, stored, msg, false)
+		s.renderProxyDefaultsForm(w, r, &host, stored, profileID, msg, false)
 		return
 	}
 	if msg := s.proxyDefaultsValueProblem(r, p); msg != "" {
-		s.renderProxyDefaultsForm(w, r, p, stored, msg, false)
+		s.renderProxyDefaultsForm(w, r, p, stored, profileID, msg, false)
 		return
 	}
+	var profileName string
+	if profileID != 0 {
+		prof, perr := models.GetMiddlewareProfile(s.DB, profileID)
+		if perr != nil {
+			http.Error(w, "read middleware profile: "+perr.Error(), http.StatusInternalServerError)
+			return
+		}
+		if prof == nil {
+			s.renderProxyDefaultsForm(w, r, p, stored, 0, s.tr(r, "proxy_defaults.error.profile_missing"), false)
+			return
+		}
+		profileName = prof.Name
+	}
 	values := proxyDefaultsFromHost(p)
-	if err := saveProxyDefaults(s.DB, values, cu.Email); err != nil {
+	if err := saveProxyDefaultsWithProfile(s.DB, values, profileID, cu.Email); err != nil {
 		http.Error(w, "save proxy host defaults: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -96,6 +127,9 @@ func (s *Server) postProxyHostDefaults(w http.ResponseWriter, r *http.Request) {
 		if _, ok := values[f.Name]; ok {
 			names = append(names, f.Name)
 		}
+	}
+	if profileID != 0 {
+		names = append([]string{fmt.Sprintf("middleware profile %q", profileName)}, names...)
 	}
 	_ = models.LogActivity(s.DB, s.currentServerID(r), cu.Email, "proxy_defaults_update", "proxy-host-defaults",
 		fmt.Sprintf("%d default(s)%s", len(names), fieldListSuffix(names)), true)
@@ -197,8 +231,12 @@ type proxyDefaultsChange struct {
 	Label string
 	From  string
 	To    string
-	// from and to are the field values (string, bool or int64).
+	// from and to are the field values (string, bool or int64); for the
+	// middleware profile (proxyDefaultProfileField) the profile IDs.
 	from, to any
+	// stamp is the new profile's last change (T-1162), so the confirmation
+	// fingerprint changes when the default profile is edited.
+	stamp string
 }
 
 // proxyDefaultsHostPlan is what applying the defaults does to one host.
@@ -214,6 +252,11 @@ type proxyDefaultsHostPlan struct {
 	// base is the host as it was read for the plan, updated the same host
 	// with the changes, as the checks and Caddy saw it.
 	base, updated *models.ProxyHost
+	// baseProfile is the host's middleware profile when it was read;
+	// newProfile the one it gets, when the profile is among the changes
+	// (profileChange), as Caddy is asked about it.
+	baseProfile, newProfile int64
+	profileChange           bool
 }
 
 // Ready reports whether the host has changes and passed every check.
@@ -320,6 +363,9 @@ func parseBulkIDs(raw []string) []int64 {
 // (fields_chosen=1), then exactly the ticked ones that are still defaults.
 func selectedProxyDefaultFields(r *http.Request, d proxyDefaults) []string {
 	all := d.Names()
+	if d.ProfileID != 0 {
+		all = append([]string{proxyDefaultProfileField}, all...)
+	}
 	if r.FormValue("fields_chosen") != "1" {
 		return all
 	}
@@ -357,7 +403,12 @@ func (s *Server) planProxyDefaults(r *http.Request, admin *models.User, serverID
 			continue
 		}
 		updated := *ph
+		plan.baseProfile = models.ProxyHostProfileID(s.DB, id)
 		for _, name := range fields {
+			if name == proxyDefaultProfileField {
+				s.planProxyDefaultProfile(r, plan, d)
+				continue
+			}
 			f, ok := proxyDefaultFieldByName(name)
 			want, set := d.Values[name]
 			if !ok || !set {
@@ -377,9 +428,38 @@ func (s *Server) planProxyDefaults(r *http.Request, admin *models.User, serverID
 		}
 		if msg := s.proxyDefaultsHostProblem(r, admin, &updated); msg != "" {
 			plan.Skip = msg
+			continue
+		}
+		// T-1162: the host form's check for a profile with the WAF on: the
+		// server's Caddy must have the Coraza module. Only this host is
+		// skipped; the batch goes on.
+		if plan.profileChange && s.profileWAFOn(plan.newProfile) {
+			if msg := s.wafPreflight([]int64{serverID}); msg != "" {
+				plan.Skip = msg
+			}
 		}
 	}
 	return plans
+}
+
+// planProxyDefaultProfile adds the default middleware profile to plan when
+// the host has another one (or none). A stale default (profile deleted
+// since) was read as none by loadProxyDefaults, so it changes nothing.
+func (s *Server) planProxyDefaultProfile(r *http.Request, plan *proxyDefaultsHostPlan, d proxyDefaults) {
+	if d.Profile == nil || d.ProfileID == plan.baseProfile {
+		return
+	}
+	from := s.tr(r, "proxy_defaults.profile_none")
+	if plan.baseProfile != 0 {
+		from = fmt.Sprintf("#%d", plan.baseProfile)
+		if prof, _ := models.GetMiddlewareProfile(s.DB, plan.baseProfile); prof != nil {
+			from = prof.Name
+		}
+	}
+	plan.Changes = append(plan.Changes, proxyDefaultsChange{Field: proxyDefaultProfileField, Label: proxyFieldLabel(proxyDefaultProfileField),
+		From: from, To: d.Profile.Name, from: plan.baseProfile, to: d.ProfileID,
+		stamp: d.Profile.UpdatedAt.UTC().Format("2006-01-02T15:04:05.000000000Z")})
+	plan.newProfile, plan.profileChange = d.ProfileID, true
 }
 
 // proxyOwnerLabel is the owner column of the apply page.
@@ -446,7 +526,7 @@ func proxyDefaultsPlanHash(plans []*proxyDefaultsHostPlan) string {
 		for _, c := range p.Changes {
 			from, _ := json.Marshal(c.from)
 			to, _ := json.Marshal(c.to)
-			fmt.Fprintf(h, "%s %s %s\n", c.Field, from, to)
+			fmt.Fprintf(h, "%s %s %s %s\n", c.Field, from, to, c.stamp)
 		}
 	}
 	return hex.EncodeToString(h.Sum(nil))
@@ -501,6 +581,9 @@ func (s *Server) applyProxyDefaultsPlan(r *http.Request, admin *models.User, ser
 			names := make([]string, len(p.Changes))
 			for i, c := range p.Changes {
 				names[i] = c.Field
+				if c.Field == proxyDefaultProfileField {
+					names[i] = fmt.Sprintf("middleware profile %q → %q", c.From, c.To)
+				}
 			}
 			_ = models.LogActivity(s.DB, serverID, admin.Email, "proxy_defaults_apply", fmt.Sprintf("proxy:%d", p.ID),
 				p.Domains+fieldListSuffix(names), true)
@@ -522,9 +605,16 @@ func (s *Server) saveProxyDefaultsHost(r *http.Request, p *proxyDefaultsHostPlan
 		p.Skip = s.tr(r, "proxy_defaults.skip.not_found")
 		return
 	}
-	if !reflect.DeepEqual(*cur, *p.base) {
+	if !reflect.DeepEqual(*cur, *p.base) || models.ProxyHostProfileID(s.DB, p.ID) != p.baseProfile {
 		p.Skip = s.tr(r, "proxy_defaults.skip.edited")
 		return
+	}
+	if p.profileChange {
+		// The profile Caddy accepted must still be there (T-1162).
+		if prof, _ := models.GetMiddlewareProfile(s.DB, p.newProfile); prof == nil {
+			p.Skip = s.tr(r, "proxy_defaults.skip.profile_missing")
+			return
+		}
 	}
 	for _, c := range p.Changes {
 		if f, ok := proxyDefaultFieldByName(c.Field); ok {
@@ -532,9 +622,20 @@ func (s *Server) saveProxyDefaultsHost(r *http.Request, p *proxyDefaultsHostPlan
 		}
 	}
 	if err := models.UpdateProxyHost(s.DB, cur); err != nil {
+		if errors.Is(err, models.ErrProxyHostChanged) { // T-1168: edited between the re-read and the save
+			p.Skip = s.tr(r, "proxy_defaults.skip.edited")
+			return
+		}
 		log.Printf("apply proxy defaults: update %d: %v", p.ID, err)
 		p.Skip = "could not save: " + err.Error()
 		return
+	}
+	if p.profileChange {
+		if err := models.SetProxyHostProfile(s.DB, p.ID, p.newProfile); err != nil {
+			log.Printf("apply proxy defaults: middleware profile of %d: %v", p.ID, err)
+			p.Skip = "could not save: " + err.Error()
+			return
+		}
 	}
 	p.Applied, p.updated = true, cur
 }
@@ -568,10 +669,14 @@ func (s *Server) checkProxyDefaultsWithCaddy(r *http.Request, serverID int64, re
 	validate := func(group []*proxyDefaultsHostPlan) string {
 		loads++
 		rows := make([]models.ProxyHost, len(group))
+		profiles := map[int64]int64{}
 		for i, p := range group {
 			rows[i] = *p.updated
+			if p.profileChange {
+				profiles[p.ID] = p.newProfile
+			}
 		}
-		return s.previewProxyHostsValidate(serverID, rows)
+		return s.previewProxyHostsValidate(serverID, rows, profiles)
 	}
 	// stop is why no more loads may be made, or "".
 	stop := func(refused string) string {
@@ -625,8 +730,9 @@ func (s *Server) checkProxyDefaultsWithCaddy(r *http.Request, serverID int64, re
 }
 
 // previewProxyHostsValidate is previewProxyHostValidate for several stored
-// hosts changed at once.
-func (s *Server) previewProxyHostsValidate(serverID int64, rows []models.ProxyHost) string {
+// hosts changed at once. profiles (host ID -> profile ID) are middleware
+// profiles the hosts would have instead of their stored ones (T-1162).
+func (s *Server) previewProxyHostsValidate(serverID int64, rows []models.ProxyHost, profiles map[int64]int64) string {
 	proxies, redirs, raws, certs, ok := s.serverResources(serverID)
 	if !ok {
 		return ""
@@ -646,7 +752,7 @@ func (s *Server) previewProxyHostsValidate(serverID int64, rows []models.ProxyHo
 		}
 		proxies[i] = row
 	}
-	return friendlyCaddyRejection(s.validateProposedConfig(serverID, proxies, redirs, raws, certs), certs)
+	return friendlyCaddyRejection(s.validateProposedConfigProfiles(serverID, proxies, redirs, raws, certs, profiles), certs)
 }
 
 // --- REST API ----------------------------------------------------------------

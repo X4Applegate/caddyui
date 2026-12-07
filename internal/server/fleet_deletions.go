@@ -184,13 +184,13 @@ func (s *Server) cleanupFleetCopy(p models.FleetPendingDeletion) (forceTLS bool)
 	case models.FleetResourceRedirect:
 		if old, _ := models.GetRedirectionHost(s.DB, p.TargetResourceID); old != nil {
 			s.dnsDeleteRecordsOfRow(p.TargetServerID, "system", fmt.Sprintf("redirect:%d", old.ID), old.Domains,
-				old.DNSProvider, old.DNSProfileID, old.DNSZoneID, old.DNSZoneName, old.DNSRecordID, s.serverIPFor(p.TargetServerID))
+				old.DNSProvider, old.DNSProfileID, old.DNSZoneID, old.DNSZoneName, old.DNSRecordID, s.managedContentOf(redirectDNSRow(old, p.TargetServerID)))
 			return old.CertificateID != 0
 		}
 	case models.FleetResourceRawRoute:
 		if old, _ := models.GetRawRoute(s.DB, p.TargetResourceID); old != nil {
 			s.dnsDeleteRecordsOfRow(p.TargetServerID, "system", fmt.Sprintf("raw:%d", old.ID), old.Label,
-				old.DNSProvider, old.DNSProfileID, old.DNSZoneID, old.DNSZoneName, old.DNSRecordID, s.serverIPFor(p.TargetServerID))
+				old.DNSProvider, old.DNSProfileID, old.DNSZoneID, old.DNSZoneName, old.DNSRecordID, s.managedContentOf(rawDNSRow(old, p.TargetServerID)))
 			return old.CertificateID != 0
 		}
 	}
