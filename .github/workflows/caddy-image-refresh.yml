@@ -1354,14 +1354,27 @@ jobs:
           [ "$RESULT" != success ] && reasons+=("build-and-scan job did not succeed (result: ${RESULT:-none}): nothing was compared and nothing can publish")
           case "$VERDICT" in unchanged|improved|blocked) ;; *) reasons+=("the image gate produced no recognised verdict (${VERDICT:-none})") ;; esac
           [ "$VERDICT" = blocked ] && reasons+=("image gate blocked publish (new finding, or the Caddy module set changed)")
-          [ "$PIN_VERDICT" = advisory ] && reasons+=("a published advisory matches a pinned plugin version (not covered by a pin-watch accept directive)")
-          nz "$ADV_UNKNOWN" && reasons+=("advisory status could not be established for ${ADV_UNKNOWN} pin(s)")
-          nz "$IMAGE_FINDINGS" && reasons+=("${IMAGE_FINDINGS} advisory record(s) cover a version the image or go.mod ships")
-          nz "$IMAGE_UNSWEPT" && reasons+=("${IMAGE_UNSWEPT} image component(s) could not be swept for advisories")
+          case "$PIN_VERDICT" in
+            advisory) reasons+=("a published advisory matches a pinned plugin version (not covered by a pin-watch accept directive)") ;;
+            ok|attention) ;;
+            # error covers a malformed/unmatched/stale accept or floor directive
+            *) reasons+=("the pin watch could not establish its result (verdict: ${PIN_VERDICT:-none})") ;;
+          esac
+          # A count must be a number; empty or `unknown` is "not established".
+          cnt() { # $1 value, $2 reason-if-nonzero, $3 name
+            case "$1" in
+              0) ;;
+              ''|*[!0-9]*) reasons+=("$3 was not reported (value: ${1:-empty})") ;;
+              *) reasons+=("$2") ;;
+            esac
+          }
+          cnt "$ADV_UNKNOWN" "advisory status could not be established for ${ADV_UNKNOWN} pin(s)" advisory_unknown
+          cnt "$IMAGE_FINDINGS" "${IMAGE_FINDINGS} advisory record(s) cover a version the image or go.mod ships" image_findings
+          cnt "$IMAGE_UNSWEPT" "${IMAGE_UNSWEPT} image component(s) could not be swept for advisories" image_unswept
           if nz "$TOOLCHAIN_ADVISORIES" && [ "$TOOLCHAIN_ADVISORIES" != unknown ]; then
             reasons+=("a published Go advisory covers the pinned toolchain (${TOOLCHAIN_PINNED:-unknown})")
           fi
-          nz "$TOOLCHAIN_UNKNOWN" && reasons+=("the Go toolchain watch could not establish advisory status (${TOOLCHAIN_PINNED:-unknown})")
+          cnt "$TOOLCHAIN_UNKNOWN" "the Go toolchain watch could not establish advisory status (${TOOLCHAIN_PINNED:-unknown})" toolchain_unknown
           # A watch job that did not finish produced no counts at all, which
           # must not read as "nothing to report".
           [ "$PIN_RESULT" != success ] && reasons+=("the pin-watch job did not complete (result: ${PIN_RESULT:-none})")
