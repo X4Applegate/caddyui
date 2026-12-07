@@ -43,7 +43,13 @@ func seedPreCNAME(t *testing.T, conn *sql.DB) (serverID, hostID int64) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, c := range cnameColumns {
+	// Columns a later migration adds to the same tables go too, so that the
+	// re-run adds every column back in a fresh install's order: the MariaDB
+	// schema test compares column order with SQLite on the shared database.
+	later := []struct{ table, column string }{
+		{"proxy_hosts", "crowdsec_skip"}, {"proxy_hosts", "appsec_enabled"}, // issue #183
+	}
+	for _, c := range append(append([]struct{ table, column string }{}, cnameColumns...), later...) {
 		if _, err := conn.Exec(`ALTER TABLE ` + c.table + ` DROP COLUMN ` + c.column); err != nil {
 			t.Fatalf("roll %s.%s back: %v", c.table, c.column, err)
 		}
