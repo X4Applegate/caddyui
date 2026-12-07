@@ -30,6 +30,7 @@
 #                           [--gomod PATH|auto]
 #                           [--offline-fixture FILE]
 #                           [--binary PATH|image:REF] [--also module@version]...
+#   check-pinned-modules.sh --accept-fingerprint ID   # range= for an accept directive
 #
 #   --binary  the built caddy binary (or `image:<ref>` to extract one from a
 #             container image) whose module graph is swept for advisories, in
@@ -109,6 +110,18 @@
 # exclusion — there is no way to say "ignore this module", because the
 # distinction that matters is between "we looked and chose this" and "we have
 # not looked", and only the first is allowed to be quiet. See T-0651.
+#
+# Accepted advisories: an advisory OSV matches on a pinned version that was
+# read and judged not to apply is declared the same way, and may sit beside
+# that pin's floor/security directive (T-1196):
+#
+#   # pin-watch: accept advisory=CVE-2026-122132 pin=v5.5.0 range=01a5ba6b0c5c fixed=none ref=T-1196 reason=<why>
+#   --with github.com/go-chi/chi/v5@v5.5.0 \
+#
+# It takes exactly that advisory off exactly that pin's count (so it cannot by
+# itself produce exit 2 or the weekly issue), shows it as `accepted`, and
+# re-arms on its own when the pin, the advisory's affected ranges, or (with
+# fixed=none) upstream's newest tag moves. Full semantics above accept_parse.
 #
 # Advisory beats behind: exit 2 is returned even if some pins are merely stale,
 # because the two call for different urgency and the caller should see the
@@ -375,6 +388,8 @@ die() {
       echo "advisory_partial=unknown"
       echo "floors_acknowledged=unknown"
       echo "floors_expired=unknown"
+      echo "advisories_accepted=unknown"
+      echo "accepts_rearmed=unknown"
       echo "github_only=unknown"
       # Not 0 for the same reason as advisory_unknown above: nothing about the
       # image was established either, and a 0 here would read as "the base
@@ -429,6 +444,30 @@ die() {
 # hang rather than a typo. Verified: `--out-dir` with no value looped until
 # killed. So a missing value is rejected explicitly and every branch shifts a
 # fixed, safe amount.
+# The affected-range fingerprint of one OSV record, read from a file. Prints
+# nothing (and returns 1) for a body that is not an OSV record with an
+# `affected` array -- the caller treats that as "cannot verify".
+accept_fingerprint_of() {
+  jq -e 'type == "object" and (.affected | type) == "array"' "$1" >/dev/null 2>&1 || return 1
+  jq -S -c '[.affected[]? | {package: (.package // null),
+              ranges: [(.ranges // [])[] | {type, repo: (.repo // null), events}],
+              imports: (.ecosystem_specific.imports // null)}]' "$1" 2>/dev/null \
+    | sha256sum | cut -c1-12
+}
+
+# Fetch one OSV record into $2. Offline (--offline-fixture) runs read
+# $PINWATCH_OSV_RECORDS/<id>.json instead and never touch the network; with
+# no such file the record is simply unavailable, which is the fail-closed path.
+accept_fetch_record() { # $1 id, $2 out file
+  printf '%s' "$1" | grep -qE '^[A-Z][A-Z0-9]*-[A-Za-z0-9-]+$' || return 1
+  if [ -n "$FIXTURE" ]; then
+    [ -n "${PINWATCH_OSV_RECORDS:-}" ] && [ -f "${PINWATCH_OSV_RECORDS}/$1.json" ] || return 1
+    cp "${PINWATCH_OSV_RECORDS}/$1.json" "$2"
+  else
+    curl -fsS --max-time 25 --retry 2 --retry-delay 2 "$OSV/v1/vulns/$1" -o "$2" 2>/dev/null
+  fi
+}
+
 need_value() {
   [ -n "${2+set}" ] || die "option $1 requires a value"
   [ -n "$2" ] || die "option $1 requires a non-empty value"
@@ -443,6 +482,14 @@ while [ $# -gt 0 ]; do
     --also)       need_value "$1" "${2+$2}"; EXTRA_TARGETS="${EXTRA_TARGETS:+$EXTRA_TARGETS }$2"; shift; shift ;;
     --gomod)      need_value "$1" "${2+$2}"; GOMOD="$2";   shift; shift ;;
     --json)       EMIT_JSON=1;         shift ;;
+    # Print the `range=` fingerprint a `# pin-watch: accept` directive needs
+    # for an advisory id, from OSV's live record, and exit (T-1196).
+    --accept-fingerprint)
+      need_value "$1" "${2+$2}"
+      af_tmp="$(mktemp)" || die "cannot create a temp file"
+      accept_fetch_record "$2" "$af_tmp" || { rm -f "$af_tmp"; die "could not fetch the OSV record for $2"; }
+      accept_fingerprint_of "$af_tmp" || { rm -f "$af_tmp"; die "the OSV record for $2 has no affected array"; }
+      rm -f "$af_tmp"; exit 0 ;;
     # Ends at the separator before the "three traps" essay, which is
     # commentary for a maintainer rather than usage. A fixed upper bound was
     # already one edit away from either truncating the exit-status list or
@@ -1018,6 +1065,135 @@ fi
 # invisible — the row simply goes back to `behind` and looks like ordinary
 # drift.
 # ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# Accepted advisories -- `# pin-watch: accept` (T-1196).
+#
+# WHY. A floor cannot silence an advisory, by design: an advisory on the
+# pinned version outranks it. That left no way at all to record "we read this
+# advisory against this exact pin and it does not apply", so two triaged rows
+# -- chi v5.5.0 / CVE-2026-122132 (RedirectSlashes in chi/v5/middleware, which
+# is not linked; chi has no fixed tag) and service/route53 v1.59.4 /
+# CVE-2026-89090 (a GIT range over the whole aws-sdk-go-v2 monorepo whose only
+# vulnerable package, aws/protocol/eventstream, is not in the binary) --
+# reopened the weekly "Caddy image refresh needs a look" issue every Monday
+# with nothing changed (#212, #272). A signal that is always on carries no
+# information, which is T-0651's argument for floors, one level up.
+#
+# SYNTAX. A comment line immediately above the pin, like a floor. It STACKS:
+# it may sit above or below the pin's `floor`/`security` directive, and a pin
+# may carry several, one per advisory.
+#
+#   # pin-watch: accept advisory=<id> pin=<version> range=<fp> fixed=<none|version> ref=<id> reason=<text>
+#
+#   advisory=  the advisory id EXACTLY as the advisories column prints it
+#              (OSV's primary id, e.g. CVE-2026-122132). One per directive.
+#   pin=       the pinned version the decision was taken for. Must equal the
+#              pin below it, or the directive is an error (as for floors).
+#   range=     a fingerprint of the advisory's affected ranges at decision
+#              time: the first 12 hex chars of sha256 over
+#                jq -S -c '[.affected[]? | {package: (.package // null),
+#                  ranges: [(.ranges // [])[] | {type, repo: (.repo // null),
+#                  events}], imports: (.ecosystem_specific.imports // null)}]'
+#              (`imports` = the Go affected packages/symbols: an accept rests
+#              on "that package is not linked", so a change there re-arms it)
+#              applied to https://api.osv.dev/v1/vulns/<id>. `versions` and
+#              `database_specific` are deliberately left out: OSV re-derives
+#              them on its own schedule, and a fingerprint that moved with them
+#              would re-arm weekly for nothing. Print the current value with
+#                check-pinned-modules.sh --accept-fingerprint <id>
+#   fixed=     `none` if no fixed version existed when the decision was taken,
+#              or the version that fixes it and was deliberately declined.
+#   ref=       the task/issue id holding the evidence. REQUIRED here (it is
+#              optional on floors): an accepted advisory is a security
+#              decision, and its audit trail is the point.
+#   reason=    prose, to the end of the line. REQUIRED.
+#
+# SEMANTICS. A matching, current directive takes that ONE advisory id off that
+# ONE pin's row: it is not counted in `advisories`, so by itself it can never
+# produce verdict=advisory or the workflow's "needs a human" issue. The row
+# still shows it, as `accepted: <id>`, and an "Accepted advisories" table
+# repeats every directive with its status and reason. Any OTHER advisory on
+# the same pin is untouched.
+#
+# IT RE-ARMS ON ITS OWN -- the row goes back to ADVISORY with the reason
+# stated -- when any fact the decision rested on changes:
+#   - the pin moves (`pin=` no longer matches: an error, as for floors);
+#   - the advisory's affected ranges change (fingerprint differs): a fix was
+#     recorded, the range widened or narrowed, a package was added;
+#   - fixed=none and upstream has tagged a version newer than the pin: the new
+#     tag may be outside the affected range (i.e. carry the fix) before OSV
+#     says so, and either way the "there is no fix" premise needs re-reading;
+#   - fixed=<v> and OSV's record changes: covered by the fingerprint, since a
+#     different fix is a different range.
+#
+# AN ACCEPT THAT CANNOT BE CHECKED IS NOT HONOURED. If the OSV record cannot
+# be fetched or has no `affected` array, the advisory stays counted and an
+# error is recorded: an unverifiable acceptance is an exclusion.
+#
+# A DIRECTIVE THAT MATCHES NOTHING IS AN ERROR, not a no-op -- same rule as
+# floors. An accept whose pin is not in the file, or whose advisory OSV did
+# not report for that pin on a run where OSV was asked and answered, is a
+# stale claim; delete it.
+#
+# NOT in assert-floor-versions.sh's count: an accept asserts nothing about the
+# built binary, so FLOOR_MIN (floor|security only) is unaffected. That script
+# recognises the kind and skips it, so it neither errors nor displaces the
+# pin's own floor/security directive.
+# ---------------------------------------------------------------------------
+accept_parse() { # $1 body after `accept`, $2 line, $3 arg, $4 mod, $5 ver
+  local body="$1" line="$2" arg="$3" mod="$4" ver="$5"
+  local a_id a_pin a_range a_fixed a_ref a_reason missing=""
+  case "$arg" in
+    *@*) ;;
+    *) echo "the \`# pin-watch: accept\` directive at line $line of $DOCKERFILE sits above an UNPINNED --with/--replace argument; an advisory can only be accepted on a pinned version" >> "$errors"
+       return ;;
+  esac
+  a_id="$(printf '%s' "$body" | grep -oE '(^|[[:space:]])advisory=[^[:space:]]+' | head -1 | cut -d= -f2-)"
+  a_pin="$(printf '%s' "$body" | grep -oE '(^|[[:space:]])pin=[^[:space:]]+' | head -1 | cut -d= -f2-)"
+  a_range="$(printf '%s' "$body" | grep -oE '(^|[[:space:]])range=[^[:space:]]+' | head -1 | cut -d= -f2-)"
+  a_fixed="$(printf '%s' "$body" | grep -oE '(^|[[:space:]])fixed=[^[:space:]]+' | head -1 | cut -d= -f2-)"
+  a_ref="$(printf '%s' "$body" | grep -oE '(^|[[:space:]])ref=[^[:space:]]+' | head -1 | cut -d= -f2-)"
+  a_reason="$(printf '%s' "$body" | sed -n 's/.*reason=//p')"
+  a_reason="${a_reason%\\}"
+  a_reason="${a_reason%"${a_reason##*[![:space:]]}"}"
+  a_id="$(clean_scalar "$a_id")"; a_pin="$(clean_scalar "$a_pin")"
+  a_range="$(clean_scalar "$a_range")"; a_fixed="$(clean_scalar "$a_fixed")"
+  a_ref="$(clean_scalar "$a_ref")"; a_reason="$(clean_reason "$a_reason")"
+  [ -n "$a_id" ]     || missing="$missing advisory="
+  [ -n "$a_pin" ]    || missing="$missing pin="
+  [ -n "$a_range" ]  || missing="$missing range="
+  [ -n "$a_fixed" ]  || missing="$missing fixed="
+  [ -n "$a_ref" ]    || missing="$missing ref="
+  [ -n "$a_reason" ] || missing="$missing reason="
+  if [ -n "$missing" ]; then
+    echo "the \`# pin-watch: accept\` directive for \`$mod\` at line $line of $DOCKERFILE is missing$missing; an acceptance without every field is an exclusion, and this script does not do exclusions" >> "$errors"
+    return
+  fi
+  if ! printf '%s' "$a_id" | grep -qE '^[A-Z][A-Z0-9]*-[A-Za-z0-9-]+$'; then
+    echo "the \`# pin-watch: accept\` directive for \`$mod\` at line $line of $DOCKERFILE has advisory=$a_id, which is not an advisory id; it is not honoured" >> "$errors"
+    return
+  fi
+  if ! printf '%s' "$a_range" | grep -qE '^[0-9a-f]{12}$'; then
+    echo "the \`# pin-watch: accept\` directive for \`$mod\` at line $line of $DOCKERFILE has range=$a_range, which is not a 12-hex-digit fingerprint (see --accept-fingerprint); it is not honoured" >> "$errors"
+    return
+  fi
+  if [ "$a_fixed" != none ] \
+     && ! printf '%s' "$a_fixed" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z._-]+)?$'; then
+    echo "the \`# pin-watch: accept\` directive for \`$mod\` at line $line of $DOCKERFILE has fixed=$a_fixed, which is neither \`none\` nor a Go version; it is not honoured" >> "$errors"
+    return
+  fi
+  if [ "$a_pin" != "$ver" ]; then
+    echo "the \`# pin-watch: accept\` directive at line $line of $DOCKERFILE accepts $a_id for \`$mod@$a_pin\` but the pin below it is now \`$ver\`; the pin moved and the acceptance did not follow it, so it is not honoured" >> "$errors"
+    return
+  fi
+  if awk -F'\t' -v m="$mod" -v v="$ver" -v i="$a_id" '$1==m && $2==v && $3==i {f=1} END{exit !f}' "$accepts_file"; then
+    echo "two \`# pin-watch: accept\` directives for $a_id on \`$mod@$ver\` (second at line $line of $DOCKERFILE); write one" >> "$errors"
+    return
+  fi
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+    "$mod" "$ver" "$a_id" "$a_range" "$a_fixed" "$a_ref" "$line" "$a_reason" >> "$accepts_file"
+}
+
 floors_file="$OUT_DIR/floors.tsv"
 : > "$floors_file"
 # `# pin-watch: security` pins — security MINIMUMS asserted against the built
@@ -1027,6 +1203,14 @@ floors_file="$OUT_DIR/floors.tsv"
 # security pin is still subject to the staleness comparison.
 security_file="$OUT_DIR/security-pins.tsv"
 : > "$security_file"
+
+# `# pin-watch: accept` directives (T-1196). See the block above `accept_parse`
+# for the semantics. One row per directive:
+#   arg \t pinned \t advisory \t range \t fixed \t ref \t line \t reason
+accepts_file="$OUT_DIR/accepts.tsv"
+: > "$accepts_file"
+accept_pending=()
+accept_pending_lines=()
 
 # module \t pinned \t against \t ref \t reason  (reason last: free text)
 floor_pending=""
@@ -1056,6 +1240,19 @@ while IFS= read -r fl_raw; do
         pin-watch:*) ;;
         *) continue ;;
       esac
+      # `accept` STACKS: it is a statement about one ADVISORY on this pin,
+      # not about the pin, so it may sit beside a `floor`/`security`
+      # directive (chi and service/route53 both carry a `security` one) and
+      # several may describe one pin. Held in its own pending list so the
+      # one-floor-or-security-per-pin rule below is untouched.
+      fl_akind="${fl_marker#*pin-watch:}"
+      fl_akind="${fl_akind#"${fl_akind%%[![:space:]]*}"}"
+      case "$fl_akind" in
+        accept|accept' '*|accept$'\t'*)
+          accept_pending+=("${fl_akind#accept}")
+          accept_pending_lines+=("$floor_lineno")
+          continue ;;
+      esac
       if [ -n "$floor_pending" ]; then
         echo "two \`# pin-watch:\` directives in a row at line $floor_lineno of $DOCKERFILE with no --with/--replace between them; the first declared no pin" >> "$errors"
         floor_pending=""
@@ -1082,7 +1279,7 @@ while IFS= read -r fl_raw; do
     *--with*|*--replace*) ;;
     *) continue ;;
   esac
-  [ -n "$floor_pending" ] || continue
+  [ -n "$floor_pending" ] || [ "${#accept_pending[@]}" -gt 0 ] || continue
 
   # Extract the pin on this line with the SAME normalisation the pin parser
   # uses, so a floor cannot be declared against a spelling the watch records
@@ -1117,6 +1314,14 @@ while IFS= read -r fl_raw; do
   fi
   fl_mod="${fl_arg%@*}"
   fl_ver="${fl_arg##*@}"
+  if [ "${#accept_pending[@]}" -gt 0 ]; then
+    for ap_i in "${!accept_pending[@]}"; do
+      accept_parse "${accept_pending[$ap_i]}" "${accept_pending_lines[$ap_i]}" "$fl_arg" "$fl_mod" "$fl_ver"
+    done
+    accept_pending=()
+    accept_pending_lines=()
+  fi
+  [ -n "$floor_pending" ] || continue
   fl_dir="$floor_pending"
   fl_dir_line="$floor_pending_line"
   floor_pending=""
@@ -1221,6 +1426,9 @@ done < "$DOCKERFILE"
 if [ -n "$floor_pending" ]; then
   echo "the \`# pin-watch:\` directive at line $floor_pending_line of $DOCKERFILE is not followed by any --with/--replace argument; it acknowledges nothing" >> "$errors"
 fi
+for ap_l in "${accept_pending_lines[@]+"${accept_pending_lines[@]}"}"; do
+  echo "the \`# pin-watch: accept\` directive at line $ap_l of $DOCKERFILE is not followed by any --with/--replace argument; it accepts nothing" >> "$errors"
+done
 
 # A floor must name a pin that exists, at the version it was declared for. A
 # floor left behind by a re-pin is the dangerous case: the pin moved, the
@@ -1510,6 +1718,15 @@ while IFS=$'\t' read -r arg pinned; do
     latest="$(printf '%s' "$line" | cut -f3)"
     printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
       "$arg" "$pinned" "${module:-$arg}" "${latest:-unknown}" "-" "tag" "$pinned" "" "" >> "$rows"
+    # Optional 4th fixture column (T-1196): the OSV ids the VERSION query
+    # returns for this pin, comma-separated, `-` for "asked and clean". Lets
+    # the offline suites exercise advisory handling (accept directives) with
+    # no network. Absent column = not asked, exactly as before.
+    fx_adv="$(printf '%s' "$line" | awk -F'\t' 'NF>=4 {print $4}')"
+    if [ -n "$fx_adv" ]; then
+      [ "$fx_adv" = "-" ] && fx_adv=""
+      printf 'v\t%s\t%s\t%s\n' "${module:-$arg}" "$pinned" "$fx_adv" >> "$OUT_DIR/osv-fixture-hits.tsv"
+    fi
     continue
   fi
 
@@ -1748,6 +1965,7 @@ fi
 # Map the batch results back onto module+version in query order.
 osv_hits="$OUT_DIR/osv-hits.tsv"
 : > "$osv_hits"
+[ -n "$FIXTURE" ] && [ -s "$OUT_DIR/osv-fixture-hits.tsv" ] && cp "$OUT_DIR/osv-fixture-hits.tsv" "$osv_hits"
 if [ "$osv_failed" -eq 0 ] && [ -z "$FIXTURE" ]; then
   # The response SHAPE is validated before it is trusted, because `paste` fails
   # silently in the dangerous direction. A 200 whose body lacks `.results` --
@@ -1818,6 +2036,16 @@ fi
 # failure never downgrades an OSV finding. GH_TOKEN/GITHUB_TOKEN is used when
 # present purely for rate limits.
 # ---------------------------------------------------------------------------
+# A RENAMED REPOSITORY ANSWERS 301, not the advisory list (T-1196). GitHub
+# redirects `/repos/<old>/<name>/...` to `/repositories/<id>/...`; without
+# following it the body is `{"message":"Moved Permanently"}`, which is
+# correctly read as "not a list" and counted unswept -- and so one renamed
+# dependency (nlnwa/whatwg-url, in the shipped graph) put `image_unswept=1`,
+# verdict=error and the weekly alert on every run. Redirects are followed
+# only over https, at most twice; curl sends a custom Authorization header to
+# the ORIGINAL host only (no --location-trusted), so a token cannot leave
+# api.github.com, and the body is still required to be a JSON array.
+GH_REDIRECT_OPTS=(-L --max-redirs 2 --proto-redir "=https")
 gh_extra="$OUT_DIR/gh-extra.tsv"
 : > "$gh_extra"
 gh_checked=0
@@ -1867,12 +2095,12 @@ if [ -z "$FIXTURE" ] && [ "${PINWATCH_SKIP_GITHUB:-0}" != "1" ]; then
     # `../..`. Not reachable from a network response today — the module path
     # comes from resolve_module walking the Dockerfile argument, so forging it
     # needs commit access, and curl normalises the traversal server-side while
-    # the scheme and host are literal with no -L anywhere — but a path
+    # the scheme and host are literal — but a path
     # component that can climb has no business reaching a URL regardless.
     printf '%s' "$g_owner/$g_repo" | grep -qE '^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$' || continue
     case "$g_owner/$g_repo" in *..*) continue ;; esac
 
-    g_body="$(curl -fsS --max-time 25 \
+    g_body="$(curl -fsS --max-time 25 "${GH_REDIRECT_OPTS[@]}" \
       -H 'Accept: application/vnd.github+json' \
       -H 'X-GitHub-Api-Version: 2022-11-28' \
       "${gh_auth[@]+"${gh_auth[@]}"}" \
@@ -2327,8 +2555,39 @@ if [ -n "$BINARY" ] && [ -z "$FIXTURE" ]; then
         # Only github.com modules have a repo-scoped endpoint to ask, and only
         # a plain semver version can be range-compared. Everything else is
         # counted as unswept below rather than quietly skipped.
-        awk '($1=="dep"||$1=="mod") && $2 ~ /^github\.com\// && $3 ~ /^v[0-9]+\.[0-9]+\.[0-9]+$/ \
-             { printf "%s\t%s\tmodule graph\n", $2, $3 }' "$graph_raw" >> "$img_targets"
+        #
+        # A module REPLACED BY A LOCAL PATH is excluded (T-1196). It is built
+        # from this repository's own tree (`dep <mod> v0.0.0` followed by
+        # `=> /src/... (devel)`), so `v0.0.0` is a placeholder rather than a
+        # version, and asking its repository's endpoint answers for the CaddyUI
+        # APP: guardedtransport (T-1035) lives in X4Applegate/caddyui, and
+        # every one of that repo's 17 app advisories matched `v0.0.0` and
+        # reached `image_findings` -- an issue every week about advisories the
+        # report's own "In-tree modules" paragraph says do not describe this
+        # binary. Its DEPENDENCIES are separate graph rows and are still swept.
+        # Recorded in intree-graph.txt and checked below against the in-tree
+        # list, so this cannot quietly widen into "skip anything replaced".
+        awk -F'\t' '
+            { k=1; if ($1=="") k=2; typ=$k; mod=$(k+1); ver=$(k+2) }
+            typ=="=>" && held!="" && mod ~ /^[\/.]/ { print held }
+            { held = ((typ=="dep"||typ=="mod") ? mod : "") }' "$graph_raw" \
+          | sort -u > "$OUT_DIR/intree-graph.txt"
+        # FILENAME, not NR==FNR: with an EMPTY skip list (every binary
+        # without an in-tree module) NR==FNR holds for the whole graph, which
+        # would read every graph row as a skip entry and sweep nothing.
+        awk -F'\t' 'FILENAME == ARGV[1] { skip[$1]=1; next }
+             { k=1; if ($1=="") k=2; typ=$k; mod=$(k+1); ver=$(k+2) }
+             (typ=="dep"||typ=="mod") && !(mod in skip) && mod ~ /^github\.com\// && ver ~ /^v[0-9]+\.[0-9]+\.[0-9]+$/ \
+             { printf "%s\t%s\tmodule graph\n", mod, ver }' \
+          "$OUT_DIR/intree-graph.txt" "$graph_raw" >> "$img_targets"
+        # A locally-replaced module that is NOT a declared in-tree `--with`
+        # is not excused: it is reported as an error rather than skipped.
+        while IFS= read -r ig_mod; do
+          [ -n "$ig_mod" ] || continue
+          if ! awk -F'\t' -v m="$ig_mod" '$1==m {f=1} END{exit !f}' "$intree_file"; then
+            echo "the built binary replaces \`$ig_mod\` with a local path, but $DOCKERFILE declares no such in-tree --with; it was NOT swept" >> "$errors"
+          fi
+        done < "$OUT_DIR/intree-graph.txt"
         # Everything the filter above dropped is OUT OF SCOPE, not unswept:
         # a module not on github.com has no per-repository advisory endpoint,
         # and one without a plain semver version cannot be range-compared.
@@ -2493,7 +2752,7 @@ if [ -s "$img_targets" ] && [ -z "$FIXTURE" ] && [ "${PINWATCH_SKIP_GITHUB:-0}" 
       || { img_out_of_scope=$((img_out_of_scope+1)); continue; }
     case "$i_owner/$i_repo" in *..*) img_out_of_scope=$((img_out_of_scope+1)); continue ;; esac
 
-    i_body="$(curl -fsS --max-time 25 \
+    i_body="$(curl -fsS --max-time 25 "${GH_REDIRECT_OPTS[@]}" \
       -H 'Accept: application/vnd.github+json' \
       -H 'X-GitHub-Api-Version: 2022-11-28' \
       "${i_gh_auth[@]+"${i_gh_auth[@]}"}" \
@@ -2692,6 +2951,13 @@ linked_version_of() {
 
 behind=0; advisories=0; unresolved=0; moved=0; adv_unknown=0; adv_partial=0
 floors_ack=0; floors_expired=0
+accepts_ok=0; accepts_expired=0
+accepts_report="$OUT_DIR/accepts-report.tsv"
+: > "$accepts_report"
+accepts_matched="$OUT_DIR/accepts-matched.tsv"
+: > "$accepts_matched"
+accepts_asked="$OUT_DIR/accepts-asked.tsv"
+: > "$accepts_asked"
 # Set only when the all-clear is actually entitled to mention go.mod.
 gomod_clause=""
 
@@ -2782,6 +3048,65 @@ while [ "$row_i" -lt "${#row_toks[@]}" ]; do
           | grep -v '^$' | sort -u | paste -sd, -)"
       fi
     fi
+  fi
+  # -------------------------------------------------------------------------
+  # Accepted advisories (T-1196). Each id OSV reported for this pin that a
+  # `# pin-watch: accept` directive covers is checked against the facts the
+  # decision rested on; a current one is moved from `adv` to `adv_accepted`
+  # and so is not counted below. See the block above accept_parse.
+  adv_accepted=""
+  # BOTH questions must have been answered before an accept may be called
+  # unmatched: route53's CVE-2026-89090 comes only from the commit query, so
+  # a version-only answer would wrongly tell a human to delete a valid accept.
+  [ "$osv_failed" -eq 0 ] && { [ "$asked" -ge 2 ] || { [ -n "$FIXTURE" ] && [ "$asked" -gt 0 ]; }; } \
+    && printf '%s\t%s\n' "$arg" "$pinned" >> "$accepts_asked"
+  if [ -n "$adv" ] && [ -s "$accepts_file" ] && [ "$osv_failed" -eq 0 ]; then
+    adv_keep=""
+    for a_id in ${adv//,/ }; do
+      a_hit="$(awk -F'\t' -v m="$arg" -v v="$pinned" -v i="$a_id" \
+        '$1==m && $2==v && $3==i {print; exit}' "$accepts_file")"
+      if [ -z "$a_hit" ]; then
+        adv_keep="${adv_keep:+$adv_keep,}$a_id"; continue
+      fi
+      printf '%s\t%s\t%s\n' "$arg" "$pinned" "$a_id" >> "$accepts_matched"
+      a_range="$(printf '%s' "$a_hit" | cut -f4)"
+      a_fixed="$(printf '%s' "$a_hit" | cut -f5)"
+      a_ref="$(printf '%s' "$a_hit" | cut -f6)"
+      a_reason="$(printf '%s' "$a_hit" | cut -f8)"
+      a_why=""
+      a_rec="$OUT_DIR/osv-record-$a_id.json"
+      a_now=""
+      if accept_fetch_record "$a_id" "$a_rec" && a_now="$(accept_fingerprint_of "$a_rec")" && [ -n "$a_now" ]; then
+        if [ "$a_now" != "$a_range" ]; then
+          a_why="the advisory's affected ranges changed (recorded range=$a_range, now $a_now)"
+        fi
+        if [ "$a_fixed" = none ] && [ "$kind" = tag ] && [ "$latest" != unknown ] && [ "$latest" != "$pinned" ]; then
+          case "$latest" in
+            *-*) ;;
+            *)
+              if [ "$(printf '%s\n%s\n' "$pinned" "$latest" | sort -V | tail -1)" = "$latest" ]; then
+                a_why="${a_why:+$a_why; }upstream tagged $latest after the pin and the decision recorded no fix (fixed=none), so the new tag may be outside the affected range"
+              fi ;;
+          esac
+        fi
+      else
+        a_now=""
+        a_why="the OSV record for $a_id could not be fetched or read, so the acceptance cannot be checked"
+        echo "the \`# pin-watch: accept\` directive for $a_id on \`$arg@$pinned\` could not be verified (OSV record unavailable); the advisory is counted" >> "$errors"
+      fi
+      if [ -z "$a_why" ]; then
+        adv_accepted="${adv_accepted:+$adv_accepted,}$a_id"
+        accepts_ok=$((accepts_ok+1))
+        printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$arg" "$pinned" "$a_id" "accepted" "-" \
+          "${a_ref:+[$a_ref] }$a_reason" >> "$accepts_report"
+      else
+        adv_keep="${adv_keep:+$adv_keep,}$a_id"
+        accepts_expired=$((accepts_expired+1))
+        printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$arg" "$pinned" "$a_id" "expired" "$a_why" \
+          "${a_ref:+[$a_ref] }$a_reason" >> "$accepts_report"
+      fi
+    done
+    adv="$adv_keep"
   fi
   state="ok"
   case "$kind" in
@@ -2902,6 +3227,10 @@ while [ "$row_i" -lt "${#row_toks[@]}" ]; do
     adv_unknown=$((adv_unknown+1))
   elif [ -n "$adv" ]; then
     adv_cell="$adv"
+    [ -n "$adv_accepted" ] && adv_cell="$adv_cell; accepted: ${adv_accepted//,/, }"
+  elif [ -n "$adv_accepted" ]; then
+    # Never the em dash: the advisory IS there, and was decided on.
+    adv_cell="accepted: ${adv_accepted//,/, }"
   elif [ "$asked" -lt 2 ]; then
     if [ -z "$osv_commit" ]; then
       adv_cell="partial (no GIT-range query)"
@@ -2973,6 +3302,25 @@ while [ "$row_i" -lt "${#row_toks[@]}" ]; do
     "$arg" "$pinned" "$linked_cell" "$up" "$adv_cell" >> "$report"
 done
 
+# An accept directive that matched nothing is an error, never a no-op
+# (T-1196, same rule as floors). Two shapes:
+#   - its pin is not in the file at all (renamed, removed);
+#   - OSV was asked about that pin, answered, and did not report the advisory
+#     (withdrawn, or the range moved off the pin) -- the claim is stale.
+# A pin OSV could not be asked about is NOT reported here: that is already an
+# error of its own, and "unmatched" would misdescribe it.
+while IFS=$'\t' read -r am_mod am_ver am_id _am_range _am_fixed _am_ref am_line _am_reason; do
+  [ -n "$am_mod" ] || continue
+  if ! awk -F'\t' -v m="$am_mod" -v v="$am_ver" '$1==m && $2==v {f=1} END{exit !f}' "$pins_file"; then
+    echo "a \`# pin-watch: accept\` directive (line $am_line) accepts $am_id on \`$am_mod@$am_ver\`, but no such pin is in $DOCKERFILE; the acceptance did not follow the pin" >> "$errors"
+  elif awk -F'\t' -v m="$am_mod" -v v="$am_ver" '$1==m && $2==v {f=1} END{exit !f}' "$accepts_asked" \
+       && ! awk -F'\t' -v m="$am_mod" -v v="$am_ver" -v i="$am_id" '$1==m && $2==v && $3==i {f=1} END{exit !f}' "$accepts_matched"; then
+    echo "a \`# pin-watch: accept\` directive (line $am_line) accepts $am_id on \`$am_mod@$am_ver\`, but OSV no longer reports $am_id for that pin; the acceptance matches nothing, so delete it (or the advisory id is misspelt)" >> "$errors"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$am_mod" "$am_ver" "$am_id" "unmatched" \
+      "OSV did not report this advisory for the pin" "${_am_ref:+[$_am_ref] }$_am_reason" >> "$accepts_report"
+  fi
+done < "$accepts_file"
+
 {
   echo
   if [ "$advisories" -gt 0 ]; then
@@ -3021,6 +3369,26 @@ done
       printf '| `%s` | `%s` | %s | `%s` | %s | %s |\n' \
         "$f_mod" "$f_pin" "$f_up" "$f_against" "$f_show" "$f_reason"
     done < "$floors_report"
+    echo
+  fi
+  if [ -s "$accepts_report" ]; then
+    if [ "$accepts_expired" -gt 0 ]; then
+      echo "**$accepts_expired accepted advisory/advisories have RE-ARMED and are counted again.** A fact the acceptance rested on has changed (stated per row below). Re-read the advisory, then update the directive's \`range=\`/\`fixed=\`/\`pin=\`, or move the pin."
+      echo
+    fi
+    echo "**Accepted advisories.** An advisory OSV matches on a pinned version, read and judged not to apply, recorded next to the pin as a \`# pin-watch: accept\` directive (T-1196). An accepted row is **not** counted as an advisory, so it cannot open the weekly issue on its own — but it re-arms if the pin moves, if the advisory's affected ranges change, or (when no fix was recorded) if upstream tags a newer version:"
+    echo
+    echo "| module | pinned | advisory | status | reason |"
+    echo "| --- | --- | --- | --- | --- |"
+    while IFS=$'\t' read -r x_mod x_pin x_id x_state x_why x_reason; do
+      case "$x_state" in
+        accepted)  x_show="accepted" ;;
+        expired)   x_show="**RE-ARMED**: $x_why" ;;
+        unmatched) x_show="**UNMATCHED**: $x_why" ;;
+        *)         x_show="$x_state" ;;
+      esac
+      printf '| `%s` | `%s` | %s | %s | %s |\n' "$x_mod" "$x_pin" "$x_id" "$x_show" "$x_reason"
+    done < "$accepts_report"
     echo
   fi
   [ "$moved"  -gt 0 ] && { echo "**$moved untagged pin(s) no longer at upstream HEAD.** These are compared by commit because upstream has no usable tag."; echo; }
@@ -3397,6 +3765,7 @@ if [ "$EMIT_JSON" -eq 1 ]; then
         --argjson m "$moved" --argjson u "$unresolved" \
         --argjson au "$adv_unknown" --argjson ap "$adv_partial" \
         --argjson fa "$floors_ack" --argjson fe "$floors_expired" \
+        --argjson aa "$accepts_ok" --argjson ae "$accepts_expired" \
         --argjson gx "$(wc -l < "$gh_extra" | tr -d ' ')" \
         --argjson gc "$gh_checked" \
         --argjson gs "$(wc -l < "$gh_skipped" | tr -d ' ')" \
@@ -3415,6 +3784,7 @@ if [ "$EMIT_JSON" -eq 1 ]; then
         '{verdict:$v, behind:$b, advisories:$a, moved:$m, unresolved:$u,
           advisory_unknown:$au, advisory_partial:$ap,
           floors_acknowledged:$fa, floors_expired:$fe,
+          advisories_accepted:$aa, accepts_rearmed:$ae,
           github_only:$gx, github_modules_checked:$gc,
           github_modules_skipped:$gs,
           image_findings:$ix, image_unswept:$iu, image_swept:$isw,
@@ -3440,6 +3810,8 @@ if [ -n "${GITHUB_OUTPUT:-}" ]; then
     echo "advisory_partial=$adv_partial"
     echo "floors_acknowledged=$floors_ack"
     echo "floors_expired=$floors_expired"
+    echo "advisories_accepted=$accepts_ok"
+    echo "accepts_rearmed=$accepts_expired"
     echo "github_only=$(wc -l < "$gh_extra" | tr -d ' ')"
     echo "github_modules_checked=$gh_checked"
     echo "github_modules_skipped=$(wc -l < "$gh_skipped" | tr -d ' ')"

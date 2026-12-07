@@ -308,7 +308,8 @@ echo "=== 17. against the REAL Dockerfile and the REAL measured graph ==="
 # it since T-1035, so the published binary links it), and T-1101 added six
 # `security` floors on the OTLP exporters (otlptrace/otlpmetric grpc+http at
 # v1.48.0, otlplog grpc+http at v0.24.0; GitHub-only advisories) and raised
-# the x/net pin v0.62.0 -> v0.63.0, which those exporters require. Because a floor whose module has no
+# the x/net pin v0.62.0 -> v0.63.0, which those exporters require, and T-1196
+# raised crowdsec to v1.8.3 and go-openapi jsonpointer/validate to v1.0.4. Because a floor whose module has no
 # row in the graph is a hard error rather than a pass — correctly, that is the
 # fail-open shape assert-floor-versions.sh exists to remove — each drift
 # surfaced as failures here rather than as a silent miscount. Keeping this case
@@ -321,7 +322,7 @@ echo "=== 17. against the REAL Dockerfile and the REAL measured graph ==="
 # divergence left and passes under --strict — which is the condition the
 # publish paths now depend on, asserted here against the real file.
 mk_graph "$WORK/G17" <<EOF
-github.com/crowdsecurity/crowdsec	v1.8.1
+github.com/crowdsecurity/crowdsec	v1.8.3
 golang.org/x/net	v0.63.0
 github.com/go-chi/chi/v5	v5.5.0
 github.com/go-jose/go-jose/v4	v4.1.9
@@ -330,9 +331,9 @@ github.com/caddy-dns/route53	v1.6.2
 go.opentelemetry.io/otel/sdk/log	v1.48.0
 golang.org/x/crypto	v0.60.0
 github.com/corazawaf/libinjection-go	v0.3.7
-github.com/go-openapi/jsonpointer	v1.0.3
+github.com/go-openapi/jsonpointer	v1.0.4
 github.com/go-openapi/jsonreference	v1.0.3
-github.com/go-openapi/validate	v1.0.3
+github.com/go-openapi/validate	v1.0.4
 go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc	v1.48.0
 go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp	v1.48.0
 go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc	v1.48.0
@@ -364,7 +365,7 @@ echo "=== 17b. T-0840's two floors are asserted by directive, not by grep (T-090
 # false-fail, because ver_cmp compares numerically.
 mk_g17() { # $1=dest $2=sdk/log version $3=x/crypto version
   mk_graph "$1" <<EOG
-github.com/crowdsecurity/crowdsec	v1.8.1
+github.com/crowdsecurity/crowdsec	v1.8.3
 golang.org/x/net	v0.63.0
 github.com/go-chi/chi/v5	v5.5.0
 github.com/go-jose/go-jose/v4	v4.1.9
@@ -373,9 +374,9 @@ github.com/caddy-dns/route53	v1.6.2
 go.opentelemetry.io/otel/sdk/log	$2
 golang.org/x/crypto	$3
 github.com/corazawaf/libinjection-go	v0.3.7
-github.com/go-openapi/jsonpointer	v1.0.3
+github.com/go-openapi/jsonpointer	v1.0.4
 github.com/go-openapi/jsonreference	v1.0.3
-github.com/go-openapi/validate	v1.0.3
+github.com/go-openapi/validate	v1.0.4
 go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc	v1.48.0
 go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp	v1.48.0
 go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc	v1.48.0
@@ -417,7 +418,7 @@ echo "=== 17c. T-0973's four floors hold against the PRE-FIX graph (GitHub-only 
 # be named; all four together must give four violations, not one.
 mk_g17c() { # $1=dest $2=libinjection $3=jsonpointer $4=jsonreference $5=validate
   mk_graph "$1" <<EOG
-github.com/crowdsecurity/crowdsec	v1.8.1
+github.com/crowdsecurity/crowdsec	v1.8.3
 golang.org/x/net	v0.63.0
 github.com/go-chi/chi/v5	v5.5.0
 github.com/go-jose/go-jose/v4	v4.1.9
@@ -437,25 +438,25 @@ go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc	v0.24.0
 go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp	v0.24.0
 EOG
 }
-mk_g17c "$WORK/G17c1" v0.3.3 v1.0.3 v1.0.3 v1.0.3
+mk_g17c "$WORK/G17c1" v0.3.3 v1.0.4 v1.0.3 v1.0.4
 run "$REPO/Dockerfile.caddy" "$WORK/G17c1"
 check "17c libinjection-go back at v0.3.3 -> rc=1"     "1" "$(rc)"
 check "17c names libinjection-go as [VIOLATED]"        "1" "$(out | grep '\[VIOLATED\]' | grep -c 'libinjection-go')"
 # One below the pin, not just the old version: v0.3.4 cleared the HIGH but not
 # the IsXSS bypass, so a floor that accepted it would be half a fix.
-mk_g17c "$WORK/G17c2" v0.3.6 v1.0.3 v1.0.3 v1.0.3
+mk_g17c "$WORK/G17c2" v0.3.6 v1.0.4 v1.0.3 v1.0.4
 run "$REPO/Dockerfile.caddy" "$WORK/G17c2"
 check "17c libinjection-go v0.3.6 (XSS bypass still open) -> rc=1" "1" "$(rc)"
 check "17c names libinjection-go v0.3.6 as [VIOLATED]"  "1" "$(out | grep '\[VIOLATED\]' | grep -c 'libinjection-go')"
-mk_g17c "$WORK/G17c3" v0.3.7 v1.0.1 v1.0.3 v1.0.3
+mk_g17c "$WORK/G17c3" v0.3.7 v1.0.1 v1.0.3 v1.0.4
 run "$REPO/Dockerfile.caddy" "$WORK/G17c3"
 check "17c jsonpointer back at v1.0.1 -> rc=1"          "1" "$(rc)"
 check "17c names jsonpointer as [VIOLATED]"             "1" "$(out | grep '\[VIOLATED\]' | grep -c 'go-openapi/jsonpointer')"
-mk_g17c "$WORK/G17c4" v0.3.7 v1.0.3 v1.0.1 v1.0.3
+mk_g17c "$WORK/G17c4" v0.3.7 v1.0.4 v1.0.1 v1.0.4
 run "$REPO/Dockerfile.caddy" "$WORK/G17c4"
 check "17c jsonreference back at v1.0.1 -> rc=1"        "1" "$(rc)"
 check "17c names jsonreference as [VIOLATED]"           "1" "$(out | grep '\[VIOLATED\]' | grep -c 'go-openapi/jsonreference')"
-mk_g17c "$WORK/G17c5" v0.3.7 v1.0.3 v1.0.3 v1.0.0
+mk_g17c "$WORK/G17c5" v0.3.7 v1.0.4 v1.0.3 v1.0.0
 run "$REPO/Dockerfile.caddy" "$WORK/G17c5"
 check "17c validate back at v1.0.0 -> rc=1"             "1" "$(rc)"
 check "17c names validate as [VIOLATED]"                "1" "$(out | grep '\[VIOLATED\]' | grep -c 'go-openapi/validate')"
@@ -465,7 +466,7 @@ check "17c the whole pre-fix graph -> rc=1"            "1" "$(rc)"
 check "17c ...with all four counted, not one"          "4" "$(out | grep -c '\[VIOLATED\]')"
 # Control: the same helper at the pinned versions passes under --strict, so
 # the violations above come from the versions and not from the fixture.
-mk_g17c "$WORK/G17c7" v0.3.7 v1.0.3 v1.0.3 v1.0.3
+mk_g17c "$WORK/G17c7" v0.3.7 v1.0.4 v1.0.3 v1.0.4
 run "$REPO/Dockerfile.caddy" "$WORK/G17c7" --strict
 check "17c control at the pins -> rc=0 under --strict" "0" "$(rc)"
 
@@ -480,7 +481,7 @@ echo "=== 17d. T-1101's six exporter floors hold against the PRE-FIX graph (GitH
 # six must give six violations, each one named.
 mk_g17d() { # $1=dest $2=tracegrpc $3=tracehttp $4=metricgrpc $5=metrichttp $6=loggrpc $7=loghttp
   mk_graph "$1" <<EOG
-github.com/crowdsecurity/crowdsec	v1.8.1
+github.com/crowdsecurity/crowdsec	v1.8.3
 golang.org/x/net	v0.63.0
 github.com/go-chi/chi/v5	v5.5.0
 github.com/go-jose/go-jose/v4	v4.1.9
@@ -489,9 +490,9 @@ github.com/caddy-dns/route53	v1.6.2
 go.opentelemetry.io/otel/sdk/log	v1.48.0
 golang.org/x/crypto	v0.60.0
 github.com/corazawaf/libinjection-go	v0.3.7
-github.com/go-openapi/jsonpointer	v1.0.3
+github.com/go-openapi/jsonpointer	v1.0.4
 github.com/go-openapi/jsonreference	v1.0.3
-github.com/go-openapi/validate	v1.0.3
+github.com/go-openapi/validate	v1.0.4
 go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc	$2
 go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp	$3
 go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc	$4
@@ -537,8 +538,18 @@ if "$REPO/scripts/check-pinned-modules.sh" --dockerfile "$REPO/Dockerfile.caddy"
 # compares "0\n0" against "0". Count through wc instead, which always exits 0.
 check "no unknown-kind error" "0" \
   "$(grep 'unknown .*pin-watch' "$WORK/w18/errors.txt" 2>/dev/null | wc -l | tr -d ' ')"
-check "16 security pins recorded" "16" \
+# 17 since T-1196 moved crowdsec from a `floor` to a `security` pin (the
+# T-0753 floor expired when upstream tagged v1.8.3, and the pin went there).
+check "17 security pins recorded" "17" \
   "$(wc -l < "$WORK/w18/security-pins.tsv" 2>/dev/null | tr -d ' ')"
+check "1 floor recorded (caddy-dns/route53)" "1" \
+  "$(wc -l < "$WORK/w18/floors.tsv" 2>/dev/null | tr -d ' ')"
+# The two `accept` directives (T-1196) parse in the watcher without error and
+# without displacing the `security` directive beside each of them.
+check "2 accept directives recorded" "2" \
+  "$(wc -l < "$WORK/w18/accepts.tsv" 2>/dev/null | tr -d ' ')"
+check "no accept/pairing error on the live file" "0" \
+  "$(grep -E 'accept|in a row' "$WORK/w18/errors.txt" 2>/dev/null | wc -l | tr -d ' ')"
 
 echo
 echo "=== 18b. --expect catches reading a DIFFERENT file than was built ==="
