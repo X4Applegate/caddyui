@@ -26,8 +26,10 @@
           <div class="text-xs text-ink-500 mt-0.5">Public A-record creation skipped; ACME TXT records use zone <span class="font-mono">{{.Route.DNSZoneName}}</span></div>
           {{else}}
           <div class="text-sm font-medium text-ink-800">DNS record created in {{.ProviderName}}</div>
-          <div class="text-xs text-ink-500 mt-0.5">A record added to zone <span class="font-mono">{{.Route.DNSZoneName}}</span>{{if .Route.DNSRecordID}} &middot; record ID <span class="font-mono">{{.Route.DNSRecordID}}</span>{{end}}</div>
+          <div class="text-xs text-ink-500 mt-0.5">{{if .CNAMETarget}}{{t $ "proxy.deploying.cname_added"}} <span class="font-mono">{{.CNAMETarget}}</span>, zone{{else}}A record added to zone{{end}} <span class="font-mono">{{.Route.DNSZoneName}}</span>{{if .Route.DNSRecordID}} &middot; record ID <span class="font-mono">{{.Route.DNSRecordID}}</span>{{end}}</div>
           {{end}}
+          {{/* T-1167 (#179): what the last DNS write left undone. */}}
+          <div id="dns-problem" class="text-xs text-amber-700 mt-1{{if not .DNSProblem}} hidden{{end}}">⚠ <span id="dns-problem-text">{{.DNSProblem}}</span></div>
         </div>
       </li>
       {{end}}
@@ -99,6 +101,7 @@
   var routeID     = {{.Route.ID}};
   var firstDomain = {{.FirstDomain}};
   var expectedIP  = {{.ExpectedIP}};
+  var cnameTarget = {{.CNAMETarget}}; // T-1167 (#179): a CNAME resolves to its target's addresses
 
   var POLL_INTERVAL_MS = 3000;
   var TIMEOUT_MS       = 120000;
@@ -160,6 +163,14 @@
           else redirectSlow();
           return;
         }
+        // T-1167 (#179): show a DNS write problem as soon as it is known
+        // (textContent only: it is text, never markup).
+        var problemBox = document.getElementById('dns-problem');
+        var problemText = document.getElementById('dns-problem-text');
+        if (problemBox && problemText) {
+          problemText.textContent = data.dns_problem || '';
+          problemBox.classList.toggle('hidden', !data.dns_problem);
+        }
         var ips = data.resolved_ips || [];
         if (data.dns_ready) {
           setState(dnsStep, 'ready');
@@ -176,7 +187,7 @@
           setState(dnsStep, 'loading');
           if (dnsDetail) {
             if (ips.length > 0) {
-              var want = data.proxied ? 'any A record via Cloudflare' : expectedIP;
+              var want = data.proxied ? 'any A record via Cloudflare' : (cnameTarget ? 'the addresses of ' + cnameTarget : expectedIP);
               dnsDetail.textContent = 'Got ' + ips.join(', ') + ' — waiting for ' + want;
             } else {
               dnsDetail.textContent = 'No A record yet via 1.1.1.1 — retrying (' + Math.round(elapsed/1000) + 's elapsed)';

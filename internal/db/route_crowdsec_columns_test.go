@@ -94,8 +94,16 @@ func checkRouteCrowdSecColumns(t *testing.T, conn *sql.DB, reopen func() *sql.DB
 	}
 
 	// An install from before #183: the columns do not exist yet.
+	// Columns a later migration adds to the same tables go too (T-1167's
+	// managed-record columns on redirections and Advanced routes), so the
+	// re-run adds every column back in a fresh install's order: the MariaDB
+	// schema test compares column order with SQLite on the shared database.
 	for _, table := range []string{"proxy_hosts", "redirection_hosts", "raw_routes"} {
-		for _, col := range []string{"crowdsec_skip", "appsec_enabled"} {
+		cols := []string{"crowdsec_skip", "appsec_enabled"}
+		if table != "proxy_hosts" {
+			cols = append(cols, routeDNSRecordColumns...)
+		}
+		for _, col := range cols {
 			if _, err := conn.Exec(`ALTER TABLE ` + table + ` DROP COLUMN ` + col); err != nil {
 				t.Fatalf("drop %s.%s: %v", table, col, err)
 			}

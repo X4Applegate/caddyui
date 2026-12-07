@@ -2063,22 +2063,45 @@ func (s *Server) applyDNSViewData(serverID int64, m map[string]any) map[string]a
 	m["DNSRecordTypeChoice"] = isDNSRecordAdmin(u) || tenantChoice
 	m["DNSCNAMETargetEditable"] = isDNSRecordAdmin(u)
 	hostType, hostTarget, hostNote := defType, defTarget, ""
-	if h, ok := m["Host"].(*models.ProxyHost); ok && h != nil {
-		if t, ok := normalizeDNSRecordType(h.DNSRecordType); ok && t != "" {
+	// T-1167: the proxy-host form's "Host", the redirection form's "Host"
+	// and the Advanced-route form's "Row" all get the same record view.
+	var h *dnsManagedRow
+	switch v := m["Host"].(type) {
+	case *models.ProxyHost:
+		h = proxyDNSRow(v)
+	case *models.RedirectionHost:
+		h = redirectDNSRow(v, serverID)
+	}
+	if v, ok := m["Row"].(*models.RawRoute); ok {
+		h = rawDNSRow(v, serverID)
+	}
+	if h != nil {
+		h.ServerID = serverID
+		if t, ok := normalizeDNSRecordType(h.RecordType); ok && t != "" {
 			hostType = t
 		}
-		if t := dns.NormalizeHostname(h.DNSCNAMETarget); t != "" {
+		if t := dns.NormalizeHostname(h.CNAMETarget); t != "" {
 			hostTarget = t
 		}
-		if h.DNSProvider != "" && h.DNSZoneID != "" {
+		if h.Provider != "" && h.ZoneID != "" {
 			// Review round 2: the record the host really gets, including
 			// the apex fallback to A, and why.
-			spec := s.proxyDNSRecordSpec(serverID, h)
+			spec := s.dnsRecordSpecFor(h)
 			hostType, hostNote = spec.Type, spec.Note
 			if spec.Type == dns.RecordTypeCNAME {
 				hostTarget = spec.Content
 			}
 		}
+	}
+	if h != nil {
+		// T-1167: the row's own override and state, for the shared
+		// dns_record_controls partial (redirection and Advanced-route forms).
+		m["DNSRowRecordType"] = h.RecordType
+		m["DNSRowCNAMETarget"] = h.CNAMETarget
+		m["DNSRowProvider"] = h.Provider
+		m["DNSRowProblem"] = h.Problem
+		m["DNSRowManagedType"] = h.ManagedType
+		m["DNSRowManagedTarget"] = h.ManagedTarget
 	}
 	m["DNSHostRecordType"] = hostType // what this host gets with the form as stored
 	m["DNSHostCNAMETarget"] = hostTarget
@@ -2196,7 +2219,7 @@ func (s *Server) createProxyHost(w http.ResponseWriter, r *http.Request) {
 	// Issue #179: a CNAME can't share its name with any record, so look
 	// before writing one and refuse while a name holds someone else's.
 	if p.DNSProvider != "" && p.DNSZoneID != "" && !p.DNSSkipRecord && s.proxyDNSRecordSpec(s.currentServerID(r), p).Type == dns.RecordTypeCNAME {
-		if errMsg := s.cnameConflictProblem(p, nil); errMsg != "" {
+		if errMsg := s.cnameConflictProblem(proxyDNSRow(p), nil); errMsg != "" {
 			s.renderProxyHostFormError(w, r, p, errMsg)
 			return
 		}

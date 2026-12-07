@@ -12,7 +12,6 @@ import (
 	"net/url"
 	"os"
 	"reflect"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -562,6 +561,11 @@ func (s *Server) createRawRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.applyRawDNSFormSelection(rr)
+	// T-1167 (#179): record type / CNAME target, under the proxy-host rules.
+	if errMsg := s.applyRawDNSRecordPrefs(r, s.currentServerID(r), nil, rr); errMsg != "" {
+		s.renderRawRouteFormError(w, r, rr, errMsg)
+		return
+	}
 	cu := s.currentUser(r)
 	var rrOwnerID int64
 	if cu != nil && cu.Role != models.RoleAdmin {
@@ -600,12 +604,20 @@ func (s *Server) createRawRoute(w http.ResponseWriter, r *http.Request) {
 		s.renderRawRouteFormError(w, r, rr, errMsg)
 		return
 	}
-	if errMsg := s.validateManagedDNSRecordTarget(s.currentServerID(r), rr.DNSProvider, rr.DNSZoneID, rr.DNSSkipRecord); errMsg != "" && len(rawRouteHosts(*rr)) > 0 {
+	// T-1167 (#179): A needs the server IP, CNAME a target (routes without
+	// a host matcher get no record and skip this).
+	// Issue #179 review: no managed record for a non-admin at a DDNS target name.
+	if errMsg := s.tenantDDNSNameProblem(s.currentUser(r), rawRouteHosts(*rr), rr.DNSProvider != "" && rr.DNSZoneID != "" && !rr.DNSSkipRecord, rr.DNSCNAMETarget); errMsg != "" {
 		s.renderRawRouteFormError(w, r, rr, errMsg)
 		return
 	}
-	// Issue #179 review: no managed record for a non-admin at a DDNS target name.
-	if errMsg := s.tenantDDNSNameProblem(s.currentUser(r), rawRouteHosts(*rr), rr.DNSProvider != "" && rr.DNSZoneID != "" && !rr.DNSSkipRecord, ""); errMsg != "" {
+	// T-1167: checked after the DDNS-name guard, whose refusal is the more specific one.
+	if errMsg := s.validateDNSRecord(rawDNSRow(rr, s.currentServerID(r))); errMsg != "" {
+		s.renderRawRouteFormError(w, r, rr, errMsg)
+		return
+	}
+	// T-1167 (#179): a CNAME can't share its name with any record.
+	if errMsg := s.cnamePreflight(rawDNSRow(rr, s.currentServerID(r)), nil); errMsg != "" {
 		s.renderRawRouteFormError(w, r, rr, errMsg)
 		return
 	}
@@ -624,8 +636,14 @@ func (s *Server) createRawRoute(w http.ResponseWriter, r *http.Request) {
 	// v2.5.6: Managed DNS parity with proxy hosts — auto-create the A
 	// record when the user picked a provider + zone. No-op otherwise.
 	// Skipped for routes without a host matcher (no FQDN to target).
+	if err := models.SetDNSRecordPrefs(s.DB, models.DNSTableRaw, id, rr.DNSRecordType, rr.DNSCNAMETarget); err != nil { // T-1167
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	if rr.DNSProvider != "" && rr.DNSZoneID != "" && !rr.DNSSkipRecord && firstRawRouteHost(rr.JSONData) != "" {
-		s.dnsCreateRecordForRaw(s.currentServerID(r), id, rr)
+		if problem := s.dnsCreateRecordForRaw(s.currentServerID(r), id, rr); problem != "" { // T-1167: A or CNAME by the record spec
+			s.logDNSProblem(s.currentServerID(r), s.currentUserEmail(r), fmt.Sprintf("raw:%d", id), rr.Label, problem)
+		}
 	}
 	_ = models.LogActivity(s.DB, s.currentServerID(r), s.currentUserEmail(r), "raw_create", fmt.Sprintf("raw:%d", id), rr.Label, true)
 	resync.synced()
@@ -696,7 +714,8 @@ func (s *Server) renderRawRouteFormError(w http.ResponseWriter, r *http.Request,
 	if id != 0 {
 		rr.ID = id
 	}
-	s.render(w, r, "raw_route_form.html", s.applyDNSViewData(s.currentServerID(r), map[string]any{
+	viewServer, _ := s.claimServerID(claimRaw, id, s.currentServerID(r)) // T-1167: the row's own server's DNS defaults
+	s.render(w, r, "raw_route_form.html", s.applyDNSViewData(viewServer, map[string]any{
 		"User":         s.currentUser(r),
 		"Row":          rr,
 		"Certificates": certs,
@@ -723,7 +742,8 @@ func (s *Server) editRawRoute(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	certs, _ := s.certListForRequest(r)
-	s.render(w, r, "raw_route_form.html", s.applyDNSViewData(s.currentServerID(r), map[string]any{
+	viewServer, _ := s.claimServerID(claimRaw, rr.ID, s.currentServerID(r)) // T-1167: the row's own server's DNS defaults
+	s.render(w, r, "raw_route_form.html", s.applyDNSViewData(viewServer, map[string]any{
 		"User":         s.currentUser(r),
 		"Row":          rr,
 		"Certificates": certs,
@@ -771,6 +791,18 @@ func (s *Server) updateRawRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.applyRawDNSFormSelection(rr)
+	// T-1167 (#179): every DNS rule uses the route's own server.
+	rawServer, err := s.claimServerID(claimRaw, id, s.currentServerID(r))
+	if err != nil {
+		s.renderRawRouteFormError(w, r, rr, "Could not read this route's server: "+err.Error())
+		return
+	}
+	// T-1167 (#179): record type / CNAME target under the proxy-host rules;
+	// what the requester may not change keeps its stored value.
+	if errMsg := s.applyRawDNSRecordPrefs(r, rawServer, storedRow, rr); errMsg != "" {
+		s.renderRawRouteFormError(w, r, rr, errMsg)
+		return
+	}
 	// v2.7.8: zone/hostname match — same as create path. Routes with no host
 	// matcher skip the check (rawRouteHosts returns nil → validator returns "").
 	if errMsg := validateZoneMatchesHostname(rr.DNSProvider, rr.DNSZoneID, rr.DNSZoneName, rawRouteHosts(*rr)); errMsg != "" {
@@ -783,12 +815,8 @@ func (s *Server) updateRawRoute(w http.ResponseWriter, r *http.Request) {
 		s.renderRawRouteFormError(w, r, rr, errMsg)
 		return
 	}
-	if errMsg := s.validateManagedDNSRecordTarget(s.currentServerID(r), rr.DNSProvider, rr.DNSZoneID, rr.DNSSkipRecord); errMsg != "" && len(rawRouteHosts(*rr)) > 0 {
-		s.renderRawRouteFormError(w, r, rr, errMsg)
-		return
-	}
 	// Issue #179 review: no managed record for a non-admin at a DDNS target name.
-	if errMsg := s.tenantDDNSNameProblem(s.currentUser(r), rawRouteHosts(*rr), rr.DNSProvider != "" && rr.DNSZoneID != "" && !rr.DNSSkipRecord, ""); errMsg != "" {
+	if errMsg := s.tenantDDNSNameProblem(s.currentUser(r), rawRouteHosts(*rr), rr.DNSProvider != "" && rr.DNSZoneID != "" && !rr.DNSSkipRecord, rr.DNSCNAMETarget); errMsg != "" {
 		s.renderRawRouteFormError(w, r, rr, errMsg)
 		return
 	}
@@ -806,41 +834,25 @@ func (s *Server) updateRawRoute(w http.ResponseWriter, r *http.Request) {
 		forceTLS = old.CertificateID != rr.CertificateID
 	}
 
-	// v2.5.6: Managed DNS lifecycle. Same rules as proxy-host update —
-	// replace records when the provider, zone, or set of match[].host[]
-	// entries changes. v2.5.10: comparison widened from the first host
-	// to the full list so adding/removing a secondary hostname actually
-	// provisions/removes the matching A record.
-	var oldHosts []string
-	if old != nil {
-		oldHosts = rawRouteHosts(*old)
-	}
+	// v2.5.6: Managed DNS lifecycle. T-1167 (#179): the one shared with
+	// proxy hosts (planDNSUpdate): records are replaced when the provider,
+	// profile, zone, record mode, any match[].host[] name, the record type or
+	// the CNAME target changes, or when the last attempt left them
+	// incomplete. A requested record that can't be written refuses the save
+	// (A without an IP replaces the old v2.5.6 check). The old records are
+	// deleted only after the preview accepts the change.
 	newHosts := rawRouteHosts(*rr)
-	fqdnChanged := !slices.Equal(oldHosts, newHosts)
 	newFQDN := ""
 	if len(newHosts) > 0 {
 		newFQDN = newHosts[0]
 	}
-
-	providerChanged := old != nil && old.DNSProvider != rr.DNSProvider
-	profileChanged := old != nil && old.DNSProfileID != rr.DNSProfileID
-	zoneChanged := old != nil && old.DNSZoneID != rr.DNSZoneID
-	recordModeChanged := old != nil && old.DNSSkipRecord != rr.DNSSkipRecord
-	needDelete := old != nil && old.DNSRecordID != "" &&
-		(rr.DNSProvider == "" || rr.DNSSkipRecord || providerChanged || profileChanged || zoneChanged || fqdnChanged || recordModeChanged)
-	if needDelete {
-		// Issue #179 review: the records themselves go only after the
-		// preview below accepts the change (before, a refused edit deleted
-		// them first: v2.42.1–v2.69.12).
-		rr.DNSRecordID = ""
-	} else if old != nil {
-		// Preserve existing record ID when nothing routing-relevant
-		// changed. The form doesn't resubmit record IDs, so without this
-		// the DB save would clear it.
-		rr.DNSRecordID = old.DNSRecordID
+	dnsRow := rawDNSRow(rr, rawServer)
+	dnsPlan, errMsg := s.planDNSUpdate(rawDNSRow(old, rawServer), dnsRow)
+	rr.DNSRecordID = dnsRow.RecordID
+	if errMsg != "" {
+		s.renderRawRouteFormError(w, r, rr, errMsg)
+		return
 	}
-	needCreate := rr.DNSProvider != "" && rr.DNSZoneID != "" && !rr.DNSSkipRecord && len(newHosts) > 0 &&
-		(rr.DNSRecordID == "" || providerChanged || profileChanged || zoneChanged || fqdnChanged || recordModeChanged)
 
 	// T-1079 review H1: the preview builds the row as its owner's: the
 	// stored owner (previewOwner), or the one an administrator assigns.
@@ -860,17 +872,8 @@ func (s *Server) updateRawRoute(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	if needDelete {
-		rawServer, _ := s.claimServerID(claimRaw, id, s.currentServerID(r))
-		kept, problem := s.dnsDeleteRecords(old.DNSProvider, old.DNSProfileID, old.DNSZoneID, old.DNSZoneName, old.DNSRecordID, s.serverIPFor(rawServer))
-		if len(kept) > 0 && rr.DNSProvider != "" && old.DNSProvider == rr.DNSProvider && old.DNSProfileID == rr.DNSProfileID && old.DNSZoneID == rr.DNSZoneID {
-			rr.DNSRecordID = strings.Join(kept, ",") // still CaddyUI's: retried when the route changes again
-			needCreate = false
-		} else if len(kept) > 0 {
-			problem = joinProblems(problem, fmt.Sprintf("%d DNS record(s) CaddyUI created for this route are still at the provider; remove them by hand in the provider's console.", len(kept)))
-		}
-		s.logDNSProblem(rawServer, s.currentUserEmail(r), fmt.Sprintf("raw:%d", id), rr.Label, problem)
-	}
+	dnsDeleteProblem := s.dnsDeleteOld(dnsPlan, dnsRow)
+	rr.DNSRecordID = dnsRow.RecordID
 	if err := models.UpdateRawRoute(s.DB, rr); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -895,9 +898,11 @@ func (s *Server) updateRawRoute(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if needCreate {
-		s.dnsCreateRecordForRaw(s.currentServerID(r), rr.ID, rr)
+	if err := models.SetDNSRecordPrefs(s.DB, models.DNSTableRaw, rr.ID, rr.DNSRecordType, rr.DNSCNAMETarget); err != nil { // T-1167
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
 	}
+	s.dnsFinish(dnsPlan, dnsRow, s.currentUserEmail(r), dnsDeleteProblem)
 	_ = models.LogActivity(s.DB, s.currentServerID(r), s.currentUserEmail(r), "raw_update", fmt.Sprintf("raw:%d", id), rr.Label, true)
 	resync.synced()
 	s.trySyncCaddy(s.currentServerID(r), forceTLS)
@@ -951,7 +956,7 @@ func (s *Server) deleteRawRoute(w http.ResponseWriter, r *http.Request) {
 	if old != nil && old.DNSRecordID != "" {
 		sid, _ := s.claimServerID(claimRaw, id, s.currentServerID(r))
 		s.dnsDeleteRecordsOfRow(sid, s.currentUserEmail(r), fmt.Sprintf("raw:%d", id), old.Label,
-			old.DNSProvider, old.DNSProfileID, old.DNSZoneID, old.DNSZoneName, old.DNSRecordID, s.serverIPFor(sid))
+			old.DNSProvider, old.DNSProfileID, old.DNSZoneID, old.DNSZoneName, old.DNSRecordID, s.managedContentOf(rawDNSRow(old, sid)))
 	}
 	note := s.noteFleetDeletion(models.FleetResourceRawRoute, id, "")
 	if old != nil {
@@ -1842,7 +1847,11 @@ func validateSSLFlags(enabled, forced bool, certID int64) string {
 
 func (s *Server) renderRedirectionHostFormError(w http.ResponseWriter, r *http.Request, rh *models.RedirectionHost, errMsg string) {
 	certs, _ := s.certListForRequest(r)
-	s.render(w, r, "redirection_host_form.html", s.applyDNSViewData(s.currentServerID(r), map[string]any{
+	viewServer := s.currentServerID(r)
+	if rh != nil && rh.ID != 0 { // T-1167: an edit shows the row's own server's DNS defaults
+		viewServer, _ = s.claimServerID(claimRedirect, rh.ID, viewServer)
+	}
+	s.render(w, r, "redirection_host_form.html", s.applyDNSViewData(viewServer, map[string]any{
 		"User":         s.currentUser(r),
 		"Host":         rh,
 		"Certificates": certs,

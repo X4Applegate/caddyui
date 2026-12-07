@@ -128,66 +128,23 @@ func (s *Server) dnsCreateRecord(serverID, hostID int64, p *models.ProxyHost, ow
 	return s.dnsCreateProxyRecords(serverID, hostID, p, owned, nil)
 }
 
-// dnsCreateRecordForRedirection — v2.12.2: creates an A record per hostname
-// in the redirection host's Domains CSV, mirroring dnsCreateRecord on the
-// proxy-host side. Persists the comma-separated provider IDs to the
-// redirection_hosts row via UpdateRedirectionHostDNSRecord.
-func (s *Server) dnsCreateRecordForRedirection(serverID, hostID int64, rh *models.RedirectionHost) {
-	domains := rh.DomainList()
-	if len(domains) == 0 {
-		return
-	}
-	var ids []string
-	var zname string
-	for _, fqdn := range domains {
-		recID, zn := s.dnsCreateRecordForFQDN(serverID, rh.DNSProvider, rh.DNSProfileID, rh.DNSZoneID, rh.DNSZoneName, fqdn)
-		if recID == "" {
-			continue
-		}
-		ids = append(ids, recID)
-		if zname == "" {
-			zname = zn
-		}
-	}
-	if len(ids) == 0 {
-		return
-	}
-	if err := models.UpdateRedirectionHostDNSRecord(s.DB, hostID, rh.DNSProvider, rh.DNSZoneID, zname, strings.Join(ids, ",")); err != nil {
-		log.Printf("DNS %s: store record IDs for redirection %d: %v", rh.DNSProvider, hostID, err)
-	}
+// dnsCreateRecordForRedirection creates the managed records of a
+// redirection on serverID (v2.12.2: one per name in Domains). T-1167: the
+// record type follows the redirection's record spec, exactly as for proxy
+// hosts (dnsCreateRecords). It returns the problem stored on the row.
+func (s *Server) dnsCreateRecordForRedirection(serverID, hostID int64, rh *models.RedirectionHost) string {
+	n := redirectDNSRow(rh, serverID)
+	n.ID = hostID
+	return s.dnsCreateRecords(n, nil, nil)
 }
 
-// dnsCreateRecordForRaw is the raw-route twin of dnsCreateRecord.
-// v2.5.6: raw routes don't carry a Domains CSV, so hostnames are pulled
-// from the JSON blob's match.host[] via rawRouteHosts.
-// v2.5.9: creates a record for EVERY hostname in match[].host[] rather than
-// only the first — so an advanced route covering `example.com, *.example.com`
-// gets both A records provisioned. Record IDs are persisted to the raw_routes
-// row as a comma-separated string via models.UpdateRawRouteDNSRecord. No-op
-// when DNS fields are unset or the JSON has no host matcher.
-func (s *Server) dnsCreateRecordForRaw(serverID, routeID int64, rr *models.RawRoute) {
-	hosts := rawRouteHosts(*rr)
-	if len(hosts) == 0 {
-		return
-	}
-	var ids []string
-	var zname string
-	for _, fqdn := range hosts {
-		recID, zn := s.dnsCreateRecordForFQDN(serverID, rr.DNSProvider, rr.DNSProfileID, rr.DNSZoneID, rr.DNSZoneName, fqdn)
-		if recID == "" {
-			continue
-		}
-		ids = append(ids, recID)
-		if zname == "" {
-			zname = zn
-		}
-	}
-	if len(ids) == 0 {
-		return
-	}
-	if err := models.UpdateRawRouteDNSRecord(s.DB, routeID, rr.DNSProvider, rr.DNSZoneID, zname, strings.Join(ids, ",")); err != nil {
-		log.Printf("DNS %s: store record IDs for raw route %d: %v", rr.DNSProvider, routeID, err)
-	}
+// dnsCreateRecordForRaw is the Advanced-route twin (v2.5.6/v2.5.9: one
+// record per match[].host[] name, via rawRouteHosts). No-op without a host
+// matcher. It returns the problem stored on the row.
+func (s *Server) dnsCreateRecordForRaw(serverID, routeID int64, rr *models.RawRoute) string {
+	n := rawDNSRow(rr, serverID)
+	n.ID = routeID
+	return s.dnsCreateRecords(n, nil, nil)
 }
 
 // dnsDeleteRecordsOfRow removes the managed records of a row that is being
@@ -223,15 +180,10 @@ func (s *Server) dnsDeleteRecordsOfRow(serverID int64, actor, target, label, pro
 func (s *Server) dnsUpdateAllRecords(serverID int64, oldIP, newIP string) {
 	dnsJobMu.Lock()
 	defer dnsJobMu.Unlock()
-	hosts, err := models.ListProxyHostsWithDNSRecords(s.DB, serverID)
-	if err != nil {
-		log.Printf("DNS: list managed hosts for IP update: %v", err)
-	}
-	rawRoutes, err := models.ListRawRoutesWithDNSRecords(s.DB, serverID)
-	if err != nil {
-		log.Printf("DNS: list managed raw routes for IP update: %v", err)
-	}
-	if len(hosts) == 0 && len(rawRoutes) == 0 {
+	// T-1167: proxy hosts, redirections and Advanced routes alike (before,
+	// redirections' A records were never moved to a new IP).
+	rows := s.dnsManagedRowsOn(serverID, false)
+	if len(rows) == 0 {
 		return
 	}
 	clients := map[string]dns.Provider{}
@@ -244,7 +196,7 @@ func (s *Server) dnsUpdateAllRecords(serverID int64, oldIP, newIP string) {
 		clients[key] = c
 		return c
 	}
-	log.Printf("DNS: retargeting %d proxy-host record(s) + %d raw-route record(s) to %s", len(hosts), len(rawRoutes), newIP)
+	log.Printf("DNS: retargeting the managed records of %d row(s) to %s", len(rows), newIP)
 
 	// retarget is the shared delete-then-create worker. kind is a tag for
 	// the log line ("proxy"/"raw"); persist stores the row's new record IDs
@@ -318,39 +270,23 @@ func (s *Server) dnsUpdateAllRecords(serverID int64, oldIP, newIP string) {
 		s.logDNSProblem(rowServer, "system", target, label, problem)
 	}
 
-	for _, h := range hosts {
-		h := h
+	for _, n := range rows {
+		n := n
 		// Issue #179: a CNAME points at a host name, not at this IP — an
 		// IP change leaves it alone (its DDNS target follows the address).
-		if managedDNSRecordSpec(&h).Type == dns.RecordTypeCNAME {
+		if n.managedSpec().Type == dns.RecordTypeCNAME {
 			continue
 		}
-		expect := h.DNSState()
-		retarget("proxy", h.ID, h.ServerID, h.Domains, h.DNSProvider, h.DNSProfileID, h.DNSZoneID, h.DNSZoneName, h.DNSRecordID,
-			h.DomainList(),
+		expect := n.state()
+		retarget(n.kind, n.ID, n.ServerID, n.Label, n.Provider, n.ProfileID, n.ZoneID, n.ZoneName, n.RecordID, n.Names,
 			func(recordIDs, problem string) bool {
 				managedType := dns.RecordTypeA
 				if recordIDs == "" {
 					managedType = ""
 				}
-				ok, err := models.UpdateProxyHostDNSManagedRecordIf(s.DB, h.ID, expect, h.DNSProvider, h.DNSZoneID, h.DNSZoneName, recordIDs, managedType, "", problem)
+				ok, err := models.UpdateDNSManagedRecordIf(s.DB, n.table, n.ID, expect, n.Provider, n.ZoneID, n.ZoneName, recordIDs, managedType, "", problem)
 				if err != nil {
-					log.Printf("DNS: store retargeted records for host %d: %v", h.ID, err)
-				}
-				return ok
-			})
-	}
-	for _, rr := range rawRoutes {
-		rr := rr
-		rawServer, _ := s.claimServerID(claimRaw, rr.ID, serverID)
-		retarget("raw", rr.ID, rawServer, rr.Label, rr.DNSProvider, rr.DNSProfileID, rr.DNSZoneID, rr.DNSZoneName, rr.DNSRecordID,
-			rawRouteHosts(rr),
-			func(recordIDs, _ string) bool {
-				// Advanced routes have no problem column: a route left with
-				// no record ID gets its records again on its next save.
-				ok, err := models.UpdateRawRouteDNSRecordIf(s.DB, rr.ID, rr.DNSProvider, rr.DNSZoneID, rr.DNSRecordID, rr.DNSProvider, rr.DNSZoneID, rr.DNSZoneName, recordIDs)
-				if err != nil {
-					log.Printf("DNS: store retargeted records for raw route %d: %v", rr.ID, err)
+					log.Printf("DNS: store retargeted records for %s %d: %v", n.noun, n.ID, err)
 				}
 				return ok
 			})
@@ -1015,8 +951,16 @@ func (s *Server) apiRawRouteDeployStatus(w http.ResponseWriter, r *http.Request)
 		}
 	}
 	fqdn := firstRawRouteHost(rr.JSONData)
-	serverID := s.currentServerID(r)
+	serverID, _ := s.claimServerID(claimRaw, rr.ID, s.currentServerID(r)) // T-1167: the route's own server
 	expectedIP := s.serverIPFor(serverID)
+	// T-1167 (#179): a managed CNAME resolves to whatever its target
+	// resolves to (a DDNS name), not necessarily the server IP.
+	cnameTarget := ""
+	if rr.DNSRecordID != "" {
+		if applied := managedRecordSpec(rr.DNSManagedType, rr.DNSManagedTarget); applied.Type == dns.RecordTypeCNAME {
+			cnameTarget, expectedIP = applied.Content, ""
+		}
+	}
 	// Raw routes are always HTTPS-capable in Caddy (automatic_https is
 	// on by default) unless the user manually carved it out — we treat
 	// SSL as always-on for the cert check. A custom cert (CertificateID > 0)
@@ -1024,6 +968,8 @@ func (s *Server) apiRawRouteDeployStatus(w http.ResponseWriter, r *http.Request)
 	resp := map[string]any{
 		"fqdn":         fqdn,
 		"expected_ip":  expectedIP,
+		"cname_target": cnameTarget,
+		"dns_problem":  rr.DNSRecordProblem, // T-1167: what the last DNS write left undone
 		"ssl_enabled":  true,
 		"proxied":      false,
 		"dns_ready":    false,
@@ -1053,6 +999,11 @@ func (s *Server) apiRawRouteDeployStatus(w http.ResponseWriter, r *http.Request)
 			if looksLikeCloudflareEdge(got) {
 				resp["proxied"] = true
 				resp["dns_ready"] = len(got) > 0
+			} else if cnameTarget != "" {
+				resp["dns_ready"] = len(got) > 0
+				if want, err := s.resolveVerifyA(cnameTarget); err == nil && len(want) > 0 {
+					resp["dns_ready"] = sharesAddress(got, want)
+				}
 			} else if expectedIP != "" {
 				for _, ip := range got {
 					if ip == expectedIP {
@@ -1102,13 +1053,21 @@ func (s *Server) rawRouteDeploying(w http.ResponseWriter, r *http.Request) {
 	if d, ok := dns.Lookup(rr.DNSProvider); ok {
 		providerName = d.DisplayName
 	}
-	serverID := s.currentServerID(r)
+	serverID, _ := s.claimServerID(claimRaw, rr.ID, s.currentServerID(r)) // T-1167: the route's own server
+	expectedIP, cnameTarget := s.serverIPFor(serverID), ""
+	if rr.DNSRecordID != "" {
+		if applied := managedRecordSpec(rr.DNSManagedType, rr.DNSManagedTarget); applied.Type == dns.RecordTypeCNAME {
+			expectedIP, cnameTarget = "", applied.Content
+		}
+	}
 	s.render(w, r, "raw_route_deploying.html", map[string]any{
 		"User":         cu,
 		"Route":        rr,
 		"FirstDomain":  fqdn,
 		"ProviderName": providerName,
-		"ExpectedIP":   s.serverIPFor(serverID),
+		"ExpectedIP":   expectedIP,
+		"CNAMETarget":  cnameTarget,         // T-1167
+		"DNSProblem":   rr.DNSRecordProblem, // T-1167
 		"Section":      "raw",
 	})
 }
