@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -621,6 +622,10 @@ func (s *Server) saveProxyDefaultsHost(r *http.Request, p *proxyDefaultsHostPlan
 		}
 	}
 	if err := models.UpdateProxyHost(s.DB, cur); err != nil {
+		if errors.Is(err, models.ErrProxyHostChanged) { // T-1168: edited between the re-read and the save
+			p.Skip = s.tr(r, "proxy_defaults.skip.edited")
+			return
+		}
 		log.Printf("apply proxy defaults: update %d: %v", p.ID, err)
 		p.Skip = "could not save: " + err.Error()
 		return

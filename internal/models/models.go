@@ -801,9 +801,17 @@ type ProxyHost struct {
 	// every account may set it.
 	CrowdSecSkip  bool
 	AppSecEnabled bool
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
+	// RowVersion (T-1168) goes up by one on every edit of the row. A save
+	// only writes the row when the stored version is still the one it read,
+	// so an edit that lands in between is never silently overwritten.
+	RowVersion int64
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
 }
+
+// ErrProxyHostChanged is returned by UpdateProxyHost when the row was edited
+// after it was read (T-1168): the caller reloads and tries again.
+var ErrProxyHostChanged = errors.New("this proxy host was changed by someone else since it was loaded; reload it and try again")
 
 // ClientAuthCAFileList splits ClientAuthCAFiles into individual PEM paths,
 // accepting newline- or comma-separated input and dropping blanks.
@@ -2289,7 +2297,8 @@ const proxyHostBaseCols = `ph.id, ph.server_id, ph.domains, ph.forward_scheme, p
     COALESCE(ph.dns_record_type,''), COALESCE(ph.dns_cname_target,''),
     COALESCE(ph.dns_managed_type,''), COALESCE(ph.dns_managed_target,''),
     COALESCE(ph.dns_record_problem,''),
-    COALESCE(ph.crowdsec_skip,0), COALESCE(ph.appsec_enabled,0)`
+    COALESCE(ph.crowdsec_skip,0), COALESCE(ph.appsec_enabled,0),
+    COALESCE(ph.row_version,0)`
 
 // scanProxyHost pulls a single row into the struct. Centralises the
 // bool-int unpack so each query site doesn't repeat it.
@@ -2621,6 +2630,7 @@ func scanProxyHost(s interface {
 		&p.DNSManagedType, &p.DNSManagedTarget,
 		&p.DNSRecordProblem,
 		&crowdSecSkip, &appSec, // issue #183
+		&p.RowVersion, // T-1168
 	}
 	if ownerEmail != nil {
 		dst = append(dst, ownerEmail)
@@ -3245,7 +3255,7 @@ func UpdateProxyHost(db *sql.DB, p *ProxyHost) error {
 	if p.URLRewrites == "" {
 		p.URLRewrites = "[]"
 	}
-	_, err := db.Exec(`
+	res, err := db.Exec(`
         UPDATE proxy_hosts SET domains=?, forward_scheme=?, forward_host=?, forward_port=?,
             websocket_support=?, block_common_exploits=?, ssl_enabled=?, ssl_forced=?,
             http2_support=?, advanced_config=?, enabled=?, certificate_id=?,
@@ -3550,8 +3560,9 @@ func UpdateProxyHost(db *sql.DB, p *ProxyHost) error {
             rate_limit_enabled=?, rate_limit_events=?, rate_limit_window_sec=?,
             client_auth_mode=?, client_auth_ca_files=?,
             appsec_enabled=?,
+            row_version=row_version+1,
             updated_at=CURRENT_TIMESTAMP
-        WHERE id = ?`,
+        WHERE id = ? AND row_version = ?`,
 		p.Domains, p.ForwardScheme, p.ForwardHost, p.ForwardPort,
 		boolInt(p.WebsocketSupport), boolInt(p.BlockCommonExploits),
 		boolInt(p.SSLEnabled), boolInt(p.SSLForced), boolInt(p.HTTP2Support),
@@ -3861,11 +3872,23 @@ func UpdateProxyHost(db *sql.DB, p *ProxyHost) error {
 		boolInt(p.RateLimitEnabled), p.RateLimitEvents, p.RateLimitWindowSec, // v2.51.0
 		p.ClientAuthMode, p.ClientAuthCAFiles, // v2.64.0 (discussion #137)
 		boolInt(p.AppSecEnabled), // issue #183; crowdsec_skip: SetProxyHostCrowdSecSkip
-		p.ID,
+		p.ID, p.RowVersion,       // T-1168: only the version this save read
 	)
 	if err != nil {
 		return err
 	}
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n == 0 {
+		// No row matched: the host is gone, or another edit committed
+		// after this one read it (T-1168).
+		var one int
+		if err := db.QueryRow(`SELECT 1 FROM proxy_hosts WHERE id = ?`, p.ID).Scan(&one); err != nil {
+			return err
+		}
+		return ErrProxyHostChanged
+	}
+	p.RowVersion++
 	return UpdateProxyHostDNSSkipRecord(db, p.ID, p.DNSSkipRecord)
 }
 
@@ -3876,7 +3899,7 @@ func UpdateProxyHost(db *sql.DB, p *ProxyHost) error {
 // edit path — which is callable by a user-role account — can never alter
 // ownership. Handler enforces the role gate before calling this.
 func SetProxyHostOwner(db *sql.DB, id int64, ownerID int64) error {
-	_, err := db.Exec(`UPDATE proxy_hosts SET owner_id=?, updated_at=CURRENT_TIMESTAMP WHERE id=?`,
+	_, err := db.Exec(`UPDATE proxy_hosts SET owner_id=?, row_version=row_version+1, updated_at=CURRENT_TIMESTAMP WHERE id=?`,
 		nilIfZero(ownerID), id)
 	return err
 }
@@ -4108,7 +4131,7 @@ func UpdateProxyHostDNSSkipRecord(db *sql.DB, id int64, skip bool) error {
 // CIDRs). Used by the one-click "block from analytics" action (issue #100).
 func UpdateProxyHostIPBlocklist(db *sql.DB, id int64, blocklist string) error {
 	_, err := db.Exec(`UPDATE proxy_hosts
-		SET ip_blocklist=?, updated_at=CURRENT_TIMESTAMP
+		SET ip_blocklist=?, row_version=row_version+1, updated_at=CURRENT_TIMESTAMP
 		WHERE id=?`, blocklist, id)
 	return err
 }
@@ -4253,7 +4276,7 @@ func ListRawRoutesDNSState(db *sql.DB, serverID int64, withProblems bool) ([]Raw
 
 // ToggleProxyHost flips the enabled flag on a proxy host and returns the new state.
 func ToggleProxyHost(db *sql.DB, id int64) (bool, error) {
-	if _, err := db.Exec(`UPDATE proxy_hosts SET enabled = 1 - enabled, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, id); err != nil {
+	if _, err := db.Exec(`UPDATE proxy_hosts SET enabled = 1 - enabled, row_version = row_version + 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, id); err != nil {
 		return false, err
 	}
 	var en int

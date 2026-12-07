@@ -5,6 +5,7 @@ package server
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -1036,7 +1037,7 @@ func (s *Server) toggleMaintenanceMode(w http.ResponseWriter, r *http.Request) {
 	}
 	ph.MaintenanceMode = !ph.MaintenanceMode
 	if err := models.UpdateProxyHost(s.DB, ph); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		http.Error(w, err.Error(), proxyHostSaveStatus(err))
 		return
 	}
 	if err := s.syncCaddy(ph.ServerID, false); err != nil {
@@ -2410,6 +2411,22 @@ func (s *Server) updateProxyHost(w http.ResponseWriter, r *http.Request) {
 	}
 	s.applyDNSFormSelection(p)
 	old, _ := models.GetProxyHost(s.DB, id)
+	// T-1168: the save writes the row only while it is still the version
+	// the form was loaded from (or, without that field, the one read here).
+	if old != nil {
+		p.RowVersion = old.RowVersion
+	}
+	if v := r.FormValue("row_version"); v != "" {
+		if n, err := strconv.ParseInt(v, 10, 64); err == nil {
+			p.RowVersion = n
+		}
+	}
+	if old != nil && p.RowVersion != old.RowVersion {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(http.StatusConflict)
+		s.renderProxyHostFormError(w, r, p, models.ErrProxyHostChanged.Error())
+		return
+	}
 	// Issue #179 review: the DNS defaults, IP and tenant policy are the
 	// host's own server's, never the server selected in the UI (a cookie).
 	hostServer := s.currentServerID(r)
@@ -2541,6 +2558,12 @@ func (s *Server) updateProxyHost(w http.ResponseWriter, r *http.Request) {
 	// record that can't be removed stays on the row and is retried.
 	dnsDeleteProblem := s.proxyDNSDeleteOld(dnsPlan, p)
 	if err := models.UpdateProxyHost(s.DB, p); err != nil {
+		if errors.Is(err, models.ErrProxyHostChanged) {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.WriteHeader(http.StatusConflict)
+			s.renderProxyHostFormError(w, r, p, err.Error())
+			return
+		}
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}

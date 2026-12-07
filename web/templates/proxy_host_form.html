@@ -224,6 +224,7 @@ document.addEventListener('DOMContentLoaded', function() {
 </style>
 
 <form id="proxy-host-form" method="post" action="{{if .DefaultsMode}}/proxy-hosts/defaults{{else if .Host.ID}}/proxy-hosts/{{.Host.ID}}{{else}}/proxy-hosts{{end}}" class="{{if .Guided}}proxy-form--guided{{else}}bg-white border border-ink-200 rounded-xl shadow-card p-6 space-y-5 max-w-3xl{{end}}">
+{{if and .Host.ID (not .DefaultsMode)}}<input type="hidden" name="row_version" value="{{.Host.RowVersion}}">{{end}}
   {{if .Guided}}<input type="hidden" name="guided" value="1"><div id="guided-workflow-panels"></div>{{end}}
   <div data-workflow-section="source" class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
 {{if not $.DefaultsMode}}

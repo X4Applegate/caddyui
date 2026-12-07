@@ -104,6 +104,7 @@ var proxyDefaultsExcluded = map[string]string{
 	"DNSCNAMETarget":   pdPlacement,
 	"DNSManagedType":   pdState,
 	"DNSManagedTarget": pdState,
+	"RowVersion":       pdState, // T-1168: the edit counter
 	"DNSRecordProblem": pdState,
 
 	"Enabled":                   pdState,
