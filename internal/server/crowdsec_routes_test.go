@@ -1073,3 +1073,65 @@ func TestSavePreviewAppliesPerRouteCrowdSecChoices(t *testing.T) {
 		}
 	}
 }
+
+// T-1169: the server's excluded hosts are matched against the host matcher
+// only of routes CaddyUI wrote it for. A non-admin's Advanced route that
+// names an excluded host in its own JSON keeps IP blocking; an
+// administrator's Advanced route and a proxy host on that name are still
+// excluded, and a tenant row an administrator excluded itself stays out.
+func TestCrowdSecExcludedHostsIgnoreTenantRouteJSON(t *testing.T) {
+	f := newCrowdSecSyncFixture(t)
+	f.enableCrowdSec(t, "")
+	p := models.ProxyHost{Domains: "excluded.example.test", ForwardScheme: "http", ForwardHost: "203.0.113.10", ForwardPort: 8080, Enabled: true, SSLEnabled: true}
+	if _, err := models.CreateProxyHost(f.conn, f.sid, 0, &p); err != nil {
+		t.Fatal(err)
+	}
+	mk := func(owner int64, label, hosts string) models.RawRoute {
+		rr := models.RawRoute{Label: label, Enabled: true, JSONData: `{"match":[{"host":[` + hosts + `]}],"handle":[{"handler":"static_response","body":"` + label + `"}]}`}
+		id, err := models.CreateRawRoute(f.conn, f.sid, owner, &rr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rr.ID = id
+		return rr
+	}
+	mk(f.tenant.ID, "tenant", `"tenant-own.example.test","excluded2.example.test"`)
+	mk(0, "admin", `"excluded2.example.test"`)
+	skipped := mk(f.tenant.ID, "tenant-skip", `"excluded2.example.test"`)
+	if err := models.SetRawRouteCrowdSecSkip(f.conn, skipped.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	proxies, _ := models.ListProxyHosts(f.conn, f.sid, 0, true, nil)
+	redirs, _ := models.ListRedirectionHosts(f.conn, f.sid, 0, true, nil)
+	raws, _ := models.ListRawRoutes(f.conn, f.sid, 0, true, nil)
+	crowd := loadCrowdSecConfig(f.conn)
+	crowd.ExcludedHosts = map[string]bool{"excluded.example.test": true, "excluded2.example.test": true}
+	g := f.s.newTenantGuard(false)
+	routes := protectRoutesWithCrowdSec(f.s.buildMergedRoutesG(g, proxies, redirs, httpsRawRoutes(raws)), crowd, f.sid, g)
+	got := map[string][]string{}
+	for _, r := range routes {
+		m, _ := r.(map[string]any)
+		b, _ := json.Marshal(m)
+		names := handlerNames(m)
+		for _, label := range []string{"tenant-skip", "tenant", "admin"} {
+			if strings.Contains(string(b), `"body":"`+label+`"`) {
+				got[label] = names
+			}
+		}
+		if strings.Contains(string(b), `"excluded.example.test"`) && strings.Contains(string(b), "reverse_proxy") {
+			got["proxy"] = names
+		}
+	}
+	if names := got["tenant"]; len(names) == 0 || names[0] != "crowdsec" {
+		t.Errorf("tenant Advanced route naming an excluded host = %v, want crowdsec first", names)
+	}
+	if names := got["admin"]; len(names) == 0 || strings.Contains(strings.Join(names, ","), "crowdsec") {
+		t.Errorf("admin Advanced route on an excluded host = %v, want no crowdsec", names)
+	}
+	if names := got["tenant-skip"]; len(names) == 0 || strings.Contains(strings.Join(names, ","), "crowdsec") {
+		t.Errorf("tenant route an admin excluded = %v, want no crowdsec", names)
+	}
+	if names := got["proxy"]; len(names) == 0 || names[0] == "crowdsec" {
+		t.Errorf("proxy host on an excluded host = %v, want no crowdsec", names)
+	}
+}

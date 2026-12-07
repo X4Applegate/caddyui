@@ -863,6 +863,10 @@ func applyLayer4App(cfg map[string]any, layer4App map[string]any) {
 // gets no crowdsec handler; one that opted in to AppSec gets the appsec
 // handler. Every other route (and every route when g is nil) is wrapped as
 // before: the server's excluded hosts are the only routes left alone.
+//
+// T-1169: the excluded hosts are matched against the host matcher only of
+// routes CaddyUI wrote the matcher for (from the row's domains). A
+// non-admin's Advanced route entry is never excluded by host.
 func protectRoutesWithCrowdSec(routes []any, crowd crowdSecConfig, serverID int64, g *tenantGuard) []any {
 	if !crowd.enabledFor(serverID) {
 		return routes
@@ -877,7 +881,7 @@ func protectRoutesWithCrowdSec(routes []any, crowd crowdSecConfig, serverID int6
 		}
 		policy := g.crowdSecPolicyOf(route)
 		var front []any
-		if !policy.Skip && !crowdSecRouteExcluded(route, crowd.ExcludedHosts) {
+		if !policy.Skip && !(g.crowdSecHostsTrusted(route) && crowdSecRouteExcluded(route, crowd.ExcludedHosts)) {
 			front = append(front, crowdSecGuard(crowd.ExcludedPaths))
 		}
 		if policy.AppSec && appSec {
