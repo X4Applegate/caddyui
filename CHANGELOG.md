@@ -7,6 +7,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+## [2.72.0] - 2026-12-07 - CNAME default for redirections and Advanced routes
+
+Small feature release: redirections and Advanced routes now follow a server's **Settings → DNS** record default (A or CNAME), like proxy hosts since v2.70.0 (#179, #264). **CaddyUI only:** `applegater/caddyui-caddy` is unchanged and stays at v2.69.12. Five new database columns are added on start (SQLite and MariaDB) and default to empty, so existing rows keep their A records. Rollback: `applegater/caddyui:v2.71.0`.
+
 ### Changed
 
 - **Redirections and Advanced routes follow the server's DNS record default, like proxy hosts.** Until now only proxy hosts used a server's **Settings → DNS** default (A at the public IP, or a CNAME to a DDNS name). Redirections and Advanced routes always wrote A records, and on a CNAME-only server (no public IP) they got no managed record at all. They now get the same record type and CNAME target as proxy hosts, through the same code: the same per-row override (an administrator sets type and target; anyone else picks the type only where the server allows it, never the target), the same apex rules (an inherited CNAME at a zone apex falls back to A where the provider can't flatten it, Cloudflare can), the same refusal while a name holds a record CaddyUI didn't create, and the same lifecycle (switching A ↔ CNAME deletes only the row's own records, a refused edit deletes nothing, a record that can't be removed stays on the row and is retried, a change of the server default re-points the rows that inherit it, an IP change leaves CNAMEs alone). Problems show on the form, on the Advanced-route deploying page, under **Settings → DNS** and in the Activity Log. Existing rows keep their A records exactly as they are; new database columns are added on start (SQLite and MariaDB). Clones, imports and fleet copies carry none of it. (#179)
