@@ -3503,12 +3503,13 @@ func (s *Server) createRedirectionHost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// T-1167 (#179): A needs the server IP, CNAME a target.
-	if errMsg := s.validateDNSRecord(redirectDNSRow(rh, s.currentServerID(r))); errMsg != "" {
+	// Issue #179 review: no managed record for a non-admin at a DDNS target name.
+	if errMsg := s.tenantDDNSNameProblem(s.currentUser(r), rh.DomainList(), rh.DNSProvider != "" && rh.DNSZoneID != "" && !rh.DNSSkipRecord, rh.DNSCNAMETarget); errMsg != "" {
 		s.renderRedirectionHostFormError(w, r, rh, errMsg)
 		return
 	}
-	// Issue #179 review: no managed record for a non-admin at a DDNS target name.
-	if errMsg := s.tenantDDNSNameProblem(s.currentUser(r), rh.DomainList(), rh.DNSProvider != "" && rh.DNSZoneID != "" && !rh.DNSSkipRecord, rh.DNSCNAMETarget); errMsg != "" {
+	// T-1167: checked after the DDNS-name guard, whose refusal is the more specific one.
+	if errMsg := s.validateDNSRecord(redirectDNSRow(rh, s.currentServerID(r))); errMsg != "" {
 		s.renderRedirectionHostFormError(w, r, rh, errMsg)
 		return
 	}

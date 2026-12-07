@@ -606,12 +606,13 @@ func (s *Server) createRawRoute(w http.ResponseWriter, r *http.Request) {
 	}
 	// T-1167 (#179): A needs the server IP, CNAME a target (routes without
 	// a host matcher get no record and skip this).
-	if errMsg := s.validateDNSRecord(rawDNSRow(rr, s.currentServerID(r))); errMsg != "" {
+	// Issue #179 review: no managed record for a non-admin at a DDNS target name.
+	if errMsg := s.tenantDDNSNameProblem(s.currentUser(r), rawRouteHosts(*rr), rr.DNSProvider != "" && rr.DNSZoneID != "" && !rr.DNSSkipRecord, rr.DNSCNAMETarget); errMsg != "" {
 		s.renderRawRouteFormError(w, r, rr, errMsg)
 		return
 	}
-	// Issue #179 review: no managed record for a non-admin at a DDNS target name.
-	if errMsg := s.tenantDDNSNameProblem(s.currentUser(r), rawRouteHosts(*rr), rr.DNSProvider != "" && rr.DNSZoneID != "" && !rr.DNSSkipRecord, rr.DNSCNAMETarget); errMsg != "" {
+	// T-1167: checked after the DDNS-name guard, whose refusal is the more specific one.
+	if errMsg := s.validateDNSRecord(rawDNSRow(rr, s.currentServerID(r))); errMsg != "" {
 		s.renderRawRouteFormError(w, r, rr, errMsg)
 		return
 	}
