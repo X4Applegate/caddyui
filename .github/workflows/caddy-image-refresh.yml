@@ -496,6 +496,7 @@ jobs:
       # ignored: it counts components of the image whose advisory status was
       # never established, which is the condition the `--with`-only watch was
       # silently in for its whole life.
+      accepts_rearmed: ${{ steps.check.outputs.accepts_rearmed }}
       image_findings: ${{ steps.check.outputs.image_findings }}
       image_unswept: ${{ steps.check.outputs.image_unswept }}
       # Reported, never alerted on: see the `alert` job's `if`. A module with
@@ -1336,6 +1337,7 @@ jobs:
           PIN_RESULT: ${{ needs.watch-pins.result }}
           PATCH_TAG: ${{ needs.build-scan.outputs.patch_tag }}
           PIN_VERDICT: ${{ needs.watch-pins.outputs.verdict }}
+          ACCEPTS_REARMED: ${{ needs.watch-pins.outputs.accepts_rearmed }}
           ADV_UNKNOWN: ${{ needs.watch-pins.outputs.advisory_unknown }}
           IMAGE_FINDINGS: ${{ needs.watch-pins.outputs.image_findings }}
           IMAGE_UNSWEPT: ${{ needs.watch-pins.outputs.image_unswept }}
@@ -1368,6 +1370,7 @@ jobs:
               *) reasons+=("$2") ;;
             esac
           }
+          cnt "${ACCEPTS_REARMED:-0}" "${ACCEPTS_REARMED} pin-watch accept directive(s) RE-ARMED (pin, advisory range or upstream moved): re-read the advisory" accepts_rearmed
           cnt "$ADV_UNKNOWN" "advisory status could not be established for ${ADV_UNKNOWN} pin(s)" advisory_unknown
           cnt "$IMAGE_FINDINGS" "${IMAGE_FINDINGS} advisory record(s) cover a version the image or go.mod ships" image_findings
           cnt "$IMAGE_UNSWEPT" "${IMAGE_UNSWEPT} image component(s) could not be swept for advisories" image_unswept

@@ -3055,7 +3055,10 @@ while [ "$row_i" -lt "${#row_toks[@]}" ]; do
   # decision rested on; a current one is moved from `adv` to `adv_accepted`
   # and so is not counted below. See the block above accept_parse.
   adv_accepted=""
-  [ "$osv_failed" -eq 0 ] && [ "$asked" -gt 0 ] \
+  # BOTH questions must have been answered before an accept may be called
+  # unmatched: route53's CVE-2026-89090 comes only from the commit query, so
+  # a version-only answer would wrongly tell a human to delete a valid accept.
+  [ "$osv_failed" -eq 0 ] && { [ "$asked" -ge 2 ] || { [ -n "$FIXTURE" ] && [ "$asked" -gt 0 ]; }; } \
     && printf '%s\t%s\n' "$arg" "$pinned" >> "$accepts_asked"
   if [ -n "$adv" ] && [ -s "$accepts_file" ] && [ "$osv_failed" -eq 0 ]; then
     adv_keep=""
