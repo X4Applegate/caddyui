@@ -7,6 +7,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+### Changed
+
+- **CrowdSec: the server's excluded-hosts list no longer exempts a non-admin's Advanced route.** CaddyUI decided whether a route skips the CrowdSec handler by matching the server's **excluded hosts** against the host names in the route's JSON. A non-administrator writes their own Advanced route JSON, so naming an excluded host took their whole route out of IP blocking. A non-administrator's Advanced routes now always get the CrowdSec handler, whatever hosts their JSON names. **Behaviour change on upgrade:** a tenant's Advanced route that relied on the excluded-hosts list to skip CrowdSec is checked by CrowdSec again. To keep it out, an administrator ticks that route's own **Exclude this route from CrowdSec IP blocking** option (added in v2.70.0, #183). Administrator-owned Advanced routes and the proxy and redirect routes CaddyUI builds follow the excluded-hosts list as before. (#266)
+
 ## [2.73.0] - 2026-12-07 - Proxy host saves never overwrite a concurrent edit
 
 Small feature release. **CaddyUI only:** `applegater/caddyui-caddy` is unchanged and stays at v2.69.12. One new database column (`proxy_hosts.row_version`, default 0) is added on start (SQLite and MariaDB); existing rows are unaffected. Rollback: `applegater/caddyui:v2.72.1` (the extra column is ignored by older versions).
