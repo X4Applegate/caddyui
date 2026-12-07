@@ -2627,6 +2627,19 @@ func migrate(db *sql.DB) error {
 		}
 	}
 
+	// Issue #179 follow-up (T-1167): redirections and Advanced routes follow
+	// the server's managed-record default like proxy hosts. The same five
+	// columns as on proxy_hosts; every default is the empty string, which
+	// reads as "A record at the server's public IP" — what every existing
+	// row did — so an upgrade changes no record.
+	for _, table := range []string{"redirection_hosts", "raw_routes"} {
+		for _, col := range []string{"dns_record_type", "dns_cname_target", "dns_managed_type", "dns_managed_target", "dns_record_problem"} {
+			if !columnExists2(db, table, col) {
+				migrationStep(db, `ALTER TABLE `+table+` ADD COLUMN `+col+` TEXT NOT NULL DEFAULT ''`)
+			}
+		}
+	}
+
 	// One loud summary rather than leaving the operator to spot individual
 	// failures scattered through a long startup log.
 	if migrationFailures > 0 {
