@@ -938,6 +938,12 @@ func (s *Server) Routes() http.Handler {
 			// keys and DNS API tokens from /caddy-config and a customer-level
 			// user could download the whole database from /backup.
 			r.Get("/caddy-config", s.getCaddyConfig)
+			// Issue #209: the values a new proxy host starts with, and copying
+			// them onto existing hosts (after a preview and a confirmation).
+			r.Get("/proxy-hosts/defaults", s.getProxyHostDefaults)
+			r.Post("/proxy-hosts/defaults", s.postProxyHostDefaults)
+			r.Post("/proxy-hosts/defaults/reset", s.postProxyHostDefaultsReset)
+			r.Post("/proxy-hosts/bulk-apply-defaults", s.bulkApplyProxyDefaults)
 			// v2.58.0 (issue #122): Layer4 (TCP/UDP) proxies. Admin-only — a
 			// layer4 listener opens a port on the host and forwards to anything
 			// the host can reach.

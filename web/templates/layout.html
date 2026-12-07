@@ -1077,11 +1077,13 @@ if ('serviceWorker' in navigator) {
      change "Exclude this route from CrowdSec IP blocking"; for anyone else
      it is shown, disabled, and the server ignores a submitted value, and a
      save that changes which requests the route answers removes it
-     (crowdSecSkipOnSave). */}}
+     (crowdSecSkipOnSave). "NoSkip" true hides that box: the proxy host
+     Defaults page, where an exclusion is never a default. */}}
 {{define "crowdsecRouteOptions"}}
 <div id="route-crowdsec" class="rounded-xl border border-ink-200 bg-white p-4" data-crowdsec-route-options>
   <div class="text-sm font-semibold text-ink-900">{{t $ "route.crowdsec.title"}}</div>
   {{if not .V.CrowdSecOn}}<p class="mt-1 text-xs text-amber-700" data-crowdsec-off>{{t $ "route.crowdsec.off_note"}}</p>{{end}}
+  {{if not .NoSkip}}
   <label class="mt-3 pt-3 border-t border-ink-100 flex items-start gap-2.5 {{if .V.CanSkip}}cursor-pointer{{else}}cursor-not-allowed opacity-70{{end}}">
     <input type="checkbox" name="crowdsec_skip" {{if .Skip}}checked{{end}} {{if not .V.CanSkip}}disabled{{end}} class="mt-0.5 rounded border-ink-300 text-brand-600 focus:ring-brand-500" />
     <span>
@@ -1090,6 +1092,7 @@ if ('serviceWorker' in navigator) {
       {{if and .Skip (not .V.CanSkip)}}<span class="block text-xs text-amber-700 mt-0.5" data-crowdsec-scope-hint>{{t $ "route.crowdsec.skip_scope_hint"}}</span>{{end}}
     </span>
   </label>
+  {{end}}
   <label class="mt-3 pt-3 border-t border-ink-100 flex items-start gap-2.5 cursor-pointer">
     <input type="checkbox" name="appsec_enabled" {{if .AppSec}}checked{{end}} class="mt-0.5 rounded border-ink-300 text-brand-600 focus:ring-brand-500" />
     <span>

@@ -2067,14 +2067,20 @@ func (s *Server) newProxyHost(w http.ResponseWriter, r *http.Request) {
 	// operators can opt into the full several-hundred-field editor explicitly;
 	// edit routes remain advanced so existing configuration is never hidden.
 	guided := r.URL.Query().Get("mode") != "advanced"
+	// Issue #209: the form starts from the administrator's proxy host
+	// defaults, for every account (within a non-admin's limits). With no
+	// defaults this is the built-in starting host, as before.
+	defaults := loadProxyDefaults(s.DB)
+	host := newProxyHostFromDefaults(defaults, s.currentUser(r))
 	s.render(w, r, "proxy_host_form.html", s.withProfileViewData(s.applyDNSViewData(s.currentServerID(r), map[string]any{
-		"User":         s.currentUser(r),
-		"Host":         &models.ProxyHost{Enabled: true, SSLEnabled: true, SSLForced: true, HTTP2Support: true, ForwardScheme: "http"},
-		"Certificates": certs,
-		"Users":        s.adminUserList(r),
-		"OtherServers": s.otherManagedServers(r),
-		"Guided":       guided,
-		"Section":      "proxy",
+		"User":          s.currentUser(r),
+		"Host":          &host,
+		"Certificates":  certs,
+		"Users":         s.adminUserList(r),
+		"OtherServers":  s.otherManagedServers(r),
+		"Guided":        guided,
+		"Section":       "proxy",
+		"DefaultsCount": len(defaults.Values),
 	}), 0))
 }
 
