@@ -1541,6 +1541,7 @@ func (s *Server) getOnboarding(w http.ResponseWriter, r *http.Request) {
 		"TOTPEnabled":     cu.TOTPEnabled,
 		"ProxyCount":      proxyCount,
 		"CompletedSteps":  completed,
+		"RequiredSteps":   requiredReadinessStepCount,
 		"Section":         "onboarding",
 	})
 }
