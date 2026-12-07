@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -63,7 +64,17 @@ func (s *Server) apiV1ListServers(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// apiProxyHostMaxBody caps a proxy host create request's body (1 MiB).
+// proxyHostSaveStatus is the HTTP status for a failed UpdateProxyHost: 409
+// when another edit landed first (T-1168), 500 otherwise.
+func proxyHostSaveStatus(err error) int {
+	if errors.Is(err, models.ErrProxyHostChanged) {
+		return http.StatusConflict
+	}
+	return http.StatusInternalServerError
+}
+
+// apiProxyHostMaxBody caps a proxy host create or update request's body
+// (1 MiB; update since T-1168).
 const apiProxyHostMaxBody = 1 << 20
 
 // apiProxyHostInput is the JSON request body for create / update.
@@ -123,6 +134,10 @@ type apiProxyHostInput struct {
 	// profile; 0 is none. Absent, the default middleware profile is used
 	// unless apply_defaults is false.
 	MiddlewareProfileID *int64 `json:"middleware_profile_id,omitempty"`
+	// RowVersion (T-1168, update only, optional): the row_version the client
+	// read. When sent and the host has been edited since, the update is
+	// refused with 409 instead of overwriting that edit.
+	RowVersion *int64 `json:"row_version,omitempty"`
 }
 
 // proxyHostToAPIMap converts a ProxyHost to a JSON-serialisable map.
@@ -180,6 +195,7 @@ func proxyHostToAPIMap(p *models.ProxyHost) map[string]any {
 		// Issue #183: read-only here; set in the form.
 		"crowdsec_skip":  p.CrowdSecSkip,
 		"appsec_enabled": p.AppSecEnabled,
+		"row_version":    p.RowVersion, // T-1168
 	}
 }
 
@@ -465,9 +481,19 @@ func (s *Server) apiV1UpdateProxyHost(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusForbidden, "forbidden")
 		return
 	}
+	// T-1168: the same 1 MiB cap as create.
 	var inp apiProxyHostInput
-	if err := json.NewDecoder(r.Body).Decode(&inp); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, apiProxyHostMaxBody)).Decode(&inp); err != nil {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			writeJSONError(w, http.StatusRequestEntityTooLarge, "request body too large")
+			return
+		}
 		writeJSONError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return
+	}
+	if inp.RowVersion != nil && *inp.RowVersion != existing.RowVersion {
+		writeJSONError(w, http.StatusConflict, models.ErrProxyHostChanged.Error())
 		return
 	}
 	stored := *existing // issue #183: the row before this update
@@ -621,7 +647,7 @@ func (s *Server) apiV1UpdateProxyHost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := models.UpdateProxyHost(s.DB, existing); err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		writeJSONError(w, proxyHostSaveStatus(err), err.Error())
 		return
 	}
 	_ = models.LogActivity(s.DB, existing.ServerID, s.currentUserEmail(r), "proxy_update", fmt.Sprintf("proxy:%d", id), existing.Domains, true)
@@ -706,7 +732,7 @@ func (s *Server) apiV1ToggleProxyHost(w http.ResponseWriter, r *http.Request) {
 	defer resync.unlessSynced()
 	ph.Enabled = !ph.Enabled
 	if err := models.UpdateProxyHost(s.DB, ph); err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		writeJSONError(w, proxyHostSaveStatus(err), err.Error())
 		return
 	}
 	resync.synced()
@@ -734,7 +760,7 @@ func (s *Server) apiV1ToggleMaintenanceProxyHost(w http.ResponseWriter, r *http.
 	var body struct {
 		Maintenance *bool `json:"maintenance"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&body)
+	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&body)
 	want := !ph.MaintenanceMode
 	if body.Maintenance != nil {
 		want = *body.Maintenance
@@ -757,7 +783,7 @@ func (s *Server) apiV1ToggleMaintenanceProxyHost(w http.ResponseWriter, r *http.
 	defer resync.unlessSynced()
 	ph.MaintenanceMode = want
 	if err := models.UpdateProxyHost(s.DB, ph); err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		writeJSONError(w, proxyHostSaveStatus(err), err.Error())
 		return
 	}
 	resync.synced()

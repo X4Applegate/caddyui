@@ -1209,6 +1209,10 @@ func TestBulkApplyProxyDefaultsPreviewThenApply(t *testing.T) {
 	}
 	wantA := before[a]
 	wantA.SecurityHeadersEnabled, wantA.RobotsTxtDisallowAll, wantA.RequestBuffersKB, wantA.UpdatedAt = true, true, 4096, ha.UpdatedAt
+	if ha.RowVersion != wantA.RowVersion+1 {
+		t.Errorf("A row_version %d, want %d (T-1168)", ha.RowVersion, wantA.RowVersion+1)
+	}
+	wantA.RowVersion = ha.RowVersion
 	if !reflect.DeepEqual(wantA, ha) {
 		t.Errorf("applying changed more than the listed fields on A")
 	}

@@ -148,6 +148,7 @@ func preserveProxyTargetPolicy(copy *models.ProxyHost, existing *models.ProxyHos
 	copy.OwnerEmail = ""
 	copy.CreatedAt = time.Time{}
 	copy.UpdatedAt = time.Time{}
+	copy.RowVersion = 0 // T-1168: set to the target row's own edit counter below
 	if existing == nil {
 		copy.ID = 0
 		copy.CertificateID = 0
@@ -164,6 +165,7 @@ func preserveProxyTargetPolicy(copy *models.ProxyHost, existing *models.ProxyHos
 		return
 	}
 	copy.ID = existing.ID
+	copy.RowVersion = existing.RowVersion
 	copy.CertificateID = existing.CertificateID
 	copy.DNSProvider = existing.DNSProvider
 	copy.DNSProfileID = existing.DNSProfileID

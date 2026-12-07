@@ -2640,6 +2640,13 @@ func migrate(db *sql.DB) error {
 		}
 	}
 
+	// T-1168: an edit counter on proxy hosts. Every edit adds one, and a save
+	// writes the row only while the counter is still the one it read, so a
+	// concurrent edit is reported instead of silently overwritten.
+	if !columnExists2(db, "proxy_hosts", "row_version") {
+		migrationStep(db, `ALTER TABLE proxy_hosts ADD COLUMN row_version INTEGER NOT NULL DEFAULT 0`)
+	}
+
 	// One loud summary rather than leaving the operator to spot individual
 	// failures scattered through a long startup log.
 	if migrationFailures > 0 {

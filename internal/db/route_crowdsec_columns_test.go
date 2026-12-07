@@ -109,6 +109,11 @@ func checkRouteCrowdSecColumns(t *testing.T, conn *sql.DB, reopen func() *sql.DB
 			}
 		}
 	}
+	// T-1168's later column goes too, so the upgrade re-adds the columns in
+	// a fresh install's order.
+	if _, err := conn.Exec(`ALTER TABLE proxy_hosts DROP COLUMN row_version`); err != nil {
+		t.Fatalf("drop proxy_hosts.row_version: %v", err)
+	}
 	conn = reopen()
 	skips, appsecs = read(conn)
 	if skips != [3]bool{} || appsecs != [3]bool{} {

@@ -102,6 +102,7 @@ var routeFieldNoRoute = map[string]string{
 	"ClientAuthCAFiles": "TLS connection policy", "DNSProvider": "DNS record management", "DNSZoneID": "DNS", "DNSZoneName": "DNS",
 	"DNSRecordID": "DNS", "DNSProfileID": "DNS", "DNSSkipRecord": "DNS", "CFDNSRecordID": "DNS", "CFZoneID": "DNS",
 	"PBDNSRecordID": "DNS", "PBDomain": "DNS", "AdvancedConfig": "merged by the sync, not BuildProxyRoute",
+	"RowVersion":    "edit counter (T-1168)",
 	"DNSRecordType": "DNS record type (issue #179)", "DNSCNAMETarget": "DNS record content (issue #179)",
 	"DNSManagedType": "DNS record bookkeeping (issue #179)", "DNSManagedTarget": "DNS record bookkeeping (issue #179)",
 	"DNSRecordProblem": "DNS record bookkeeping (issue #179 review)",
