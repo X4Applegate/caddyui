@@ -612,3 +612,62 @@ func TestAppSecURLMayNotReachACaddyAdminAPI(t *testing.T) {
 		t.Fatalf("the route lost its crowdsec handler: %v", names)
 	}
 }
+
+// Round 3: an excluded wildcard with more labels than every wildcard of
+// the protected :80 redirect sorts ahead of it (a route ranks by its least
+// specific name). A protected host under the excluded wildcard must keep
+// crowdsec on its redirect, so the wildcard's redirect stays protected.
+func TestExcludedWildcardDoesNotUnprotectAHostUnderIt(t *testing.T) {
+	f := newCrowdSecSyncFixture(t)
+	f.enableCrowdSec(t, "")
+	proxy := func(domains string, skip bool) {
+		t.Helper()
+		p := models.ProxyHost{Domains: domains, ForwardScheme: "http", ForwardHost: "203.0.113.10", ForwardPort: 8080,
+			Enabled: true, SSLEnabled: true, SSLForced: true}
+		id, err := models.CreateProxyHost(f.conn, f.sid, 0, &p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if skip {
+			excludeProxy(t, f, id)
+		}
+	}
+	proxy("*.a.example.test", true)  // excluded, 4 labels
+	proxy("x.a.example.test", false) // protected, under it
+	proxy("*.example.test", false)   // protected wildcard with fewer labels
+	proxy("*.w.example.net", true)   // excluded; a protected wildcard under it
+	proxy("*.v.w.example.net", false)
+	proxy("*.solo.example.org", true) // excluded, nothing protected under it
+	if err := f.s.syncCaddy(f.sid, false); err != nil {
+		t.Fatal(err)
+	}
+	got := redirectProtection(t, f.lastLoad(t))
+	for host, protected := range map[string]bool{
+		"*.a.example.test": true, "x.a.example.test": true, "*.example.test": true,
+		"*.w.example.net": true, "*.v.w.example.net": true,
+		"*.solo.example.org": false,
+	} {
+		p, ok := got[host]
+		if !ok {
+			t.Fatalf("no :80 redirect for %s (have %v)", host, got)
+		}
+		if p != protected {
+			t.Errorf("%s: redirect protected=%v, want %v", host, p, protected)
+		}
+	}
+	hs := hostSet{"x.a.example.test": true, "*.v.w.example.net": true, "*.example.org": true}
+	for d, want := range map[string]bool{
+		"*.a.example.test": true, "*.w.example.net": true, "*.example.test": true,
+		"*.b.example.test": false, "a.example.test": false, "y.example.org": true,
+		"*.solo.example.org": false, "x.a.example.test": true,
+	} {
+		if got := hs.covers(d); got != want {
+			t.Errorf("covers(%s) = %v, want %v", d, got, want)
+		}
+	}
+	// The bare name is not under its wildcard (Caddy's *.a.example.test
+	// does not match a.example.test).
+	if (hostSet{"a.example.test": true}).covers("*.a.example.test") {
+		t.Error("an apex name counted as under its wildcard")
+	}
+}

@@ -274,9 +274,18 @@ func isCrowdSecRouteForm(name string) bool { return crowdSecRouteForms[strings.T
 // hostSet is a set of normalized host names.
 type hostSet map[string]bool
 
-// covers reports whether a request for host d may be answered by a route
-// on one of the names: the same name, or a wildcard (*.example.com) whose
-// one label covers it.
+// covers reports whether host d shares requests with one of the names, so
+// that a redirect matching d could answer for a route on one of them: the
+// same name; a wildcard (*.example.com) whose one label covers d; or, when d
+// is itself a wildcard, any name or wildcard under it (x.a.example.com or
+// *.x.a.example.com under *.a.example.com). The last is deliberately wider
+// than Caddy's one-label match: it only keeps more redirects protected.
+//
+// Round 3: an excluded wildcard with more labels than every wildcard of the
+// protected :80 redirect sorts ahead of that redirect (sortRoutesBySpecificity
+// ranks a route by its least specific name), so without the last case a
+// protected x.a.example.com got its redirect from the excluded
+// *.a.example.com route, without crowdsec.
 func (hs hostSet) covers(d string) bool {
 	d = models.NormalizeHostname(d)
 	if d == "" {
@@ -285,7 +294,16 @@ func (hs hostSet) covers(d string) bool {
 	if hs[d] {
 		return true
 	}
-	if i := strings.IndexByte(d, '.'); i > 0 && !strings.HasPrefix(d, "*.") {
+	if strings.HasPrefix(d, "*.") {
+		under := d[1:] // ".a.example.com"
+		for h := range hs {
+			if strings.HasSuffix(h, under) {
+				return true
+			}
+		}
+		return false
+	}
+	if i := strings.IndexByte(d, '.'); i > 0 {
 		return hs["*"+d[i:]]
 	}
 	return false
