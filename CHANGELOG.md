@@ -7,6 +7,18 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+## [2.72.1] - 2026-12-07 - Security: password reset mails only the account's own address
+
+Security release. It fixes an account takeover through the forgot-password form on MariaDB installs (see Security). SQLite installs are not affected, but upgrading is still recommended. Nothing else changes from v2.72.0: no schema change, no setting change, and `applegater/caddyui-caddy` is unchanged since v2.69.12, so keep the current `:stable` image.
+
+### Security
+
+- **A password reset link is only mailed to the account's own address.** The forgot-password form looked the account up with the database's comparison rules, then mailed the link to the address that had been typed. On MariaDB, whose `utf8mb4_unicode_ci` collation folds case, accents and character width, a request for `admin@exämple.com` found the account `admin@example.com` and mailed its reset link to `admin@exämple.com`: anyone who registered such a look-alike domain could take over any account without signing in. The submitted address must now equal the account's stored address exactly, and the link always goes to the stored address. SQLite installs were not affected. Affects MariaDB installs on **v2.19.0 through v2.72.0**.
+
+### Changed
+
+- **CI runs the MariaDB server tests.** The MariaDB job now also runs the `internal/server` tests that need a real MariaDB (names ending in `MariaDB`), so collation-dependent account lookups are tested against MariaDB on every pull request.
+
 ## [2.72.0] - 2026-12-07 - CNAME default for redirections and Advanced routes
 
 Small feature release: redirections and Advanced routes now follow a server's **Settings → DNS** record default (A or CNAME), like proxy hosts since v2.70.0 (#179, #264). **CaddyUI only:** `applegater/caddyui-caddy` is unchanged and stays at v2.69.12. Five new database columns are added on start (SQLite and MariaDB) and default to empty, so existing rows keep their A records. Rollback: `applegater/caddyui:v2.71.0`.

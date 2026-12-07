@@ -7825,6 +7825,17 @@ func (s *Server) postForgotPassword(w http.ResponseWriter, r *http.Request) {
 	}
 	// Look up user — don't reveal if email exists.
 	u, _ := models.GetUserByEmail(s.DB, email)
+	// Security: the database decides what "equal" means, and MariaDB's
+	// utf8mb4_unicode_ci collation folds case, accents and character width
+	// and ignores trailing spaces: admin@exämple.com finds the account
+	// admin@example.com. Only an exact match counts, and the link is mailed
+	// to the account's stored address, never to the address typed into this
+	// unauthenticated form — otherwise the reset link for admin@example.com
+	// would go to whoever owns exämple.com.
+	if u != nil && u.Email != email {
+		log.Printf("forgot-password: %q matches an account only under the database's case or accent folding; no reset sent", email)
+		u = nil
+	}
 	if u != nil {
 		// Generate token.
 		raw := make([]byte, 32)
@@ -7844,12 +7855,16 @@ func (s *Server) postForgotPassword(w http.ResponseWriter, r *http.Request) {
 				"%s\n\n"+
 				"If you did not request this, you can safely ignore this email.\n\n"+
 				"— CaddyUI", u.Name, resetURL)
-		if err := sendEmailTo(s.DB, email, "CaddyUI password reset", body); err != nil {
-			log.Printf("forgot-password: sendEmail to %s: %v", sanitizeForLog(email), err)
+		if err := sendPasswordResetEmail(s.DB, u.Email, "CaddyUI password reset", body); err != nil {
+			log.Printf("forgot-password: sendEmail to %s: %v", sanitizeForLog(u.Email), err)
 		}
 	}
 	http.Redirect(w, r, "/forgot-password?sent=1", http.StatusSeeOther)
 }
+
+// sendPasswordResetEmail sends the reset link. A variable so tests can see
+// where a reset link would be mailed without an SMTP server.
+var sendPasswordResetEmail = sendEmailTo
 
 // getResetPassword renders the new-password form for a valid reset token.
 func (s *Server) getResetPassword(w http.ResponseWriter, r *http.Request) {

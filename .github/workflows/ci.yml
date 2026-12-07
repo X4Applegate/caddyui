@@ -513,6 +513,15 @@ jobs:
           CADDYUI_TEST_MARIADB_DSN: caddyui:test-password@tcp(127.0.0.1:3306)/caddyui_test
         run: go test ./internal/db -v
 
+      # Server-package tests that need a real MariaDB (names end in MariaDB),
+      # e.g. collation-sensitive lookups. A separate step, not one `go test`
+      # with ./internal/db: both packages reset the same database, and go
+      # test runs packages in parallel.
+      - name: Run MariaDB server tests
+        env:
+          CADDYUI_TEST_MARIADB_DSN: caddyui:test-password@tcp(127.0.0.1:3306)/caddyui_test
+        run: go test ./internal/server -run 'MariaDB$' -count=1 -v
+
   # ---------------------------------------------------------------------------
   # pin-watch regression suites (T-0712).
   #
