@@ -2556,9 +2556,25 @@ func (s *Server) updateProxyHost(w http.ResponseWriter, r *http.Request) {
 	// Issue #179 (review): the old records are deleted only now, after every
 	// refusal above, so a save that is turned away leaves DNS as it was. A
 	// record that can't be removed stays on the row and is retried.
+	// T-1178 review: the checks above can take a while (preview, provider
+	// lookups), so the version is checked once more right before any record
+	// is deleted; a save that is already stale deletes nothing.
+	if cur, err := models.GetProxyHost(s.DB, id); err == nil && cur != nil && cur.RowVersion != p.RowVersion {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(http.StatusConflict)
+		s.renderProxyHostFormError(w, r, p, models.ErrProxyHostChanged.Error())
+		return
+	}
 	dnsDeleteProblem := s.proxyDNSDeleteOld(dnsPlan, p)
 	if err := models.UpdateProxyHost(s.DB, p); err != nil {
 		if errors.Is(err, models.ErrProxyHostChanged) {
+			// T-1178 review: an edit landed while the old records were
+			// being deleted. The row may still name them, so it is marked
+			// incomplete: the problem list shows it and the next save of
+			// the host redoes its records.
+			if dnsPlan.needDelete && dnsPlan.old != nil {
+				_ = models.SetProxyHostDNSRecordProblem(s.DB, p.ID, "DNS records were removed by a save that conflicted with another edit; save the host again to recreate them")
+			}
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.WriteHeader(http.StatusConflict)
 			s.renderProxyHostFormError(w, r, p, err.Error())
