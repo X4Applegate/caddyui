@@ -7,12 +7,20 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+## [2.74.0] - 2026-12-07 - Bulk unlink of stale SSO links
+
+Small feature release. **CaddyUI only:** `applegater/caddyui-caddy` is unchanged and stays at v2.69.12. No schema change and no setting change. Rollback: `applegater/caddyui:v2.73.0`.
+
+### Added
+
+- **Users: administrators can unlink SSO accounts in bulk.** A new **Bulk unlink SSO** page on the Users screen lists accounts whose SSO link came from another issuer than the one now configured, or was made from an unverified email address. The administrator sees the count and the list before confirming; only the accounts shown, and only if their link is unchanged since, are unlinked. Each unlink writes its own Activity Log entry. There is no "unlink all": the other-issuer filter is refused while no issuer is configured. Unlinked users sign in with their password or link again on next SSO sign-in. Admin-only and CSRF-protected. (T-1163, follow-up to #158 / #260, #269)
+
 ### Changed
 
 - **CrowdSec: the server's excluded-hosts list no longer exempts a non-admin's Advanced route.** CaddyUI decided whether a route skips the CrowdSec handler by matching the server's **excluded hosts** against the host names in the route's JSON. A non-administrator writes their own Advanced route JSON, so naming an excluded host took their whole route out of IP blocking. A non-administrator's Advanced routes now always get the CrowdSec handler, whatever hosts their JSON names. **Behaviour change on upgrade:** a tenant's Advanced route that relied on the excluded-hosts list to skip CrowdSec is checked by CrowdSec again. To keep it out, an administrator ticks that route's own **Exclude this route from CrowdSec IP blocking** option (added in v2.70.0, #183). Administrator-owned Advanced routes and the proxy and redirect routes CaddyUI builds follow the excluded-hosts list as before. (#266)
 
 ### Fixed
-- A new proxy host is now checked against Caddy with the middleware profile it is saved with (picked on the form, or the default profile on API create). Before, the new host had no ID yet, so the check ran without its profile and a profile Caddy refuses could still be saved. Editing a host likewise checks the profile picked on the form instead of the stored one.
+- A new proxy host is now checked against Caddy with the middleware profile it is saved with (picked on the form, or the default profile on API create). Before, the new host had no ID yet, so the check ran without its profile and a profile Caddy refuses could still be saved. Editing a host likewise checks the profile picked on the form instead of the stored one. (T-1181, #268)
 
 ## [2.73.0] - 2026-12-07 - Proxy host saves never overwrite a concurrent edit
 
