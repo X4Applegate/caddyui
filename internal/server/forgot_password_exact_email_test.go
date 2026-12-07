@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	appdb "github.com/X4Applegate/caddyui/internal/db"
@@ -23,9 +24,14 @@ import (
 
 func forgotPassword(t *testing.T, s *Server, email string) []string {
 	t.Helper()
-	var sent []string
+	var (
+		mu   sync.Mutex
+		sent []string
+	)
 	prev := sendPasswordResetEmail
 	sendPasswordResetEmail = func(_ *sql.DB, to, _, _ string) error {
+		mu.Lock()
+		defer mu.Unlock()
 		sent = append(sent, to)
 		return nil
 	}
@@ -38,6 +44,9 @@ func forgotPassword(t *testing.T, s *Server, email string) []string {
 	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/forgot-password?sent=1" {
 		t.Fatalf("forgot-password: %d %q", rec.Code, rec.Header().Get("Location"))
 	}
+	resetMailWG.Wait() // T-1186: the mail is sent off the request
+	mu.Lock()
+	defer mu.Unlock()
 	return sent
 }
 

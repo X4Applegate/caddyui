@@ -7855,33 +7855,99 @@ func (s *Server) postForgotPassword(w http.ResponseWriter, r *http.Request) {
 	// unauthenticated form — otherwise the reset link for admin@example.com
 	// would go to whoever owns exämple.com.
 	if u != nil && u.Email != email {
-		log.Printf("forgot-password: %q matches an account only under the database's case or accent folding; no reset sent", email)
+		log.Printf("forgot-password: %q matches an account only under the database's case or accent folding; no reset sent", sanitizeForLog(email))
 		u = nil
 	}
+	// T-1186: every request leaves an Activity Log row so an install can tell
+	// whether its accounts were probed or reset. Known and unknown addresses
+	// get the same single insert, so the row adds no timing difference. The
+	// IP is the one the login limiter uses (forwarded headers only from a
+	// trusted proxy), so a visitor cannot write an address of their choosing.
+	clientIP := s.rateLimitClientIP(r)
 	if u != nil {
-		// Generate token.
-		raw := make([]byte, 32)
-		_, _ = rand.Read(raw)
-		token := hex.EncodeToString(raw)
-		hash := fmt.Sprintf("%x", sha256.Sum256([]byte(token)))
-		expires := time.Now().Add(time.Hour).Unix()
-		// Store token hash in settings: key=pw_reset_<hash>, value=<userID>:<expires>
-		_ = models.SetSetting(s.DB, "pw_reset_"+hash, fmt.Sprintf("%d:%d", u.ID, expires))
+		_ = models.LogActivity(s.DB, 0, u.Email, "password_reset_request", "ip:"+clientIP, "reset link mailed", true)
+	} else {
+		_ = models.LogActivity(s.DB, 0, truncateForActivity(email), "password_reset_request", "ip:"+clientIP, "no matching account", false)
+	}
+	if u != nil {
 		// Security (v2.57.1): the link's origin is a configured value, never the
 		// request's Host header — this endpoint is unauthenticated, so a forged
 		// Host would otherwise be mailed to the victim as a working reset link.
-		resetURL := fmt.Sprintf("%s/reset-password?token=%s", s.publicBaseURL(r), token)
-		body := fmt.Sprintf(
-			"Hello %s,\n\nA password reset was requested for your CaddyUI account.\n\n"+
-				"Click the link below to set a new password (expires in 1 hour):\n\n"+
-				"%s\n\n"+
-				"If you did not request this, you can safely ignore this email.\n\n"+
-				"— CaddyUI", u.Name, resetURL)
-		if err := sendPasswordResetEmail(s.DB, u.Email, "CaddyUI password reset", body); err != nil {
-			log.Printf("forgot-password: sendEmail to %s: %v", sanitizeForLog(u.Email), err)
-		}
+		base := s.publicBaseURL(r)
+		user := *u
+		// T-1166 follow-up (T-1186): token storage and the SMTP round trip
+		// happen off the request. Done inline they made a known address answer
+		// 40-76 ms slower than an unknown one (far more with a real relay),
+		// which told an attacker which accounts exist.
+		s.startResetMail(func() { s.issueResetMail(user, base) })
 	}
 	http.Redirect(w, r, "/forgot-password?sent=1", http.StatusSeeOther)
+}
+
+// resetMailSlots bounds how many reset mails are in flight at once, so a flood
+// of POST /forgot-password for a real address cannot pile up goroutines and
+// SMTP connections. When every slot is busy the request is dropped (and
+// logged): answering slower instead would bring the timing oracle back.
+var resetMailSlots = make(chan struct{}, 4)
+
+// resetMailWG lets tests wait for queued reset mail.
+var resetMailWG sync.WaitGroup
+
+func (s *Server) startResetMail(fn func()) {
+	select {
+	case resetMailSlots <- struct{}{}:
+	default:
+		log.Printf("forgot-password: %d reset mails already in flight; request dropped", cap(resetMailSlots))
+		return
+	}
+	resetMailWG.Add(1)
+	go func() {
+		defer resetMailWG.Done()
+		defer func() { <-resetMailSlots }()
+		defer func() {
+			if p := recover(); p != nil {
+				log.Printf("forgot-password: reset mail panicked: %v", p)
+			}
+		}()
+		fn()
+	}()
+}
+
+// issueResetMail stores a fresh one-hour reset token for u and mails the link.
+func (s *Server) issueResetMail(u models.User, base string) {
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		log.Printf("forgot-password: token: %v", err)
+		return
+	}
+	token := hex.EncodeToString(raw)
+	hash := fmt.Sprintf("%x", sha256.Sum256([]byte(token)))
+	expires := time.Now().Add(time.Hour).Unix()
+	// Store token hash in settings: key=pw_reset_<hash>, value=<userID>:<expires>
+	if err := models.SetSetting(s.DB, "pw_reset_"+hash, fmt.Sprintf("%d:%d", u.ID, expires)); err != nil {
+		log.Printf("forgot-password: store token: %v", err)
+		return
+	}
+	resetURL := fmt.Sprintf("%s/reset-password?token=%s", base, token)
+	body := fmt.Sprintf(
+		"Hello %s,\n\nA password reset was requested for your CaddyUI account.\n\n"+
+			"Click the link below to set a new password (expires in 1 hour):\n\n"+
+			"%s\n\n"+
+			"If you did not request this, you can safely ignore this email.\n\n"+
+			"— CaddyUI", u.Name, resetURL)
+	if err := sendPasswordResetEmail(s.DB, u.Email, "CaddyUI password reset", body); err != nil {
+		log.Printf("forgot-password: sendEmail to %s: %v", sanitizeForLog(u.Email), err)
+	}
+}
+
+// truncateForActivity caps an unauthenticated, user-typed value before it is
+// stored in the Activity Log (an email address is at most 254 characters).
+func truncateForActivity(v string) string {
+	v = sanitizeForLog(v)
+	if r := []rune(v); len(r) > 254 {
+		v = string(r[:254])
+	}
+	return v
 }
 
 // sendPasswordResetEmail sends the reset link. A variable so tests can see
@@ -7954,6 +8020,12 @@ func (s *Server) postResetPassword(w http.ResponseWriter, r *http.Request) {
 	}
 	// Consume the token.
 	_ = models.SetSetting(s.DB, "pw_reset_"+hash, "")
+	// T-1186: record the completed reset against the account's stored address.
+	actor := fmt.Sprintf("user:%d", userID)
+	if ru, err := models.GetUserByID(s.DB, userID); err == nil && ru != nil {
+		actor = ru.Email
+	}
+	_ = models.LogActivity(s.DB, 0, actor, "password_reset", "ip:"+s.rateLimitClientIP(r), "password set from reset link", true)
 	http.Redirect(w, r, "/login?reset=1", http.StatusSeeOther)
 }
 
