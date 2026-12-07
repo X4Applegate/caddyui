@@ -7,6 +7,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+## [2.73.0] - 2026-12-07 - Proxy host saves never overwrite a concurrent edit
+
+Small feature release. **CaddyUI only:** `applegater/caddyui-caddy` is unchanged and stays at v2.69.12. One new database column (`proxy_hosts.row_version`, default 0) is added on start (SQLite and MariaDB); existing rows are unaffected. Rollback: `applegater/caddyui:v2.72.1` (the extra column is ignored by older versions).
+
+### Changed
+
+- **A proxy host save no longer silently overwrites someone else's edit.** Every proxy host now carries an edit counter. A save (edit form, API, on/off and maintenance switches, bulk actions, apply defaults, fleet sync) only writes the row if nobody changed it since it was read. On the edit form a clash returns **409** and shows the form again with your typed values and the message that the host was changed by someone else, so reload it first. If old DNS records were already removed when a late clash is detected, the host is flagged with a DNS problem and its records are recreated on its next save. (T-1168, #265)
+- **API: proxy hosts expose `row_version`.** `GET` returns it; `PUT /api/v1/proxy-hosts/{id}` accepts an optional `row_version` and answers **409** if the host was edited since. Clients that don't send it keep working as before. (T-1168, #265)
+- **API: proxy host update bodies are capped at 1 MiB.** Larger requests get **413**. (T-1168, #265)
+
 ## [2.72.1] - 2026-12-07 - Security: password reset mails only the account's own address
 
 Security release. It fixes an account takeover through the forgot-password form on MariaDB installs (see Security). SQLite installs are not affected, but upgrading is still recommended. Nothing else changes from v2.72.0: no schema change, no setting change, and `applegater/caddyui-caddy` is unchanged since v2.69.12, so keep the current `:stable` image.
