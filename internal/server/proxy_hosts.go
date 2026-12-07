@@ -2273,7 +2273,7 @@ func (s *Server) createProxyHost(w http.ResponseWriter, r *http.Request) {
 	// T-1079: the preview builds the new host as the sync will, as its
 	// owner's (unguarded as an administrator's before; the preview is live).
 	p.OwnerID = sql.NullInt64{Int64: ownerID, Valid: ownerID != 0}
-	if errMsg := s.previewMessageFor(r, s.previewProxyHostValidate(s.currentServerID(r), p)); errMsg != "" {
+	if errMsg := s.previewMessageFor(r, s.previewProxyHostValidateProfile(s.currentServerID(r), p, s.hostProfileFromForm(r))); errMsg != "" {
 		s.renderProxyHostFormError(w, r, p, errMsg)
 		return
 	}
@@ -2540,7 +2540,7 @@ func (s *Server) updateProxyHost(w http.ResponseWriter, r *http.Request) {
 	if o, ok := formOwnerChoice(r, isAdmin); ok {
 		p.OwnerID = o
 	}
-	if errMsg := s.previewMessageFor(r, s.previewProxyHostValidate(s.currentServerID(r), p)); errMsg != "" { // v2.42.1 (issue #74)
+	if errMsg := s.previewMessageFor(r, s.previewProxyHostValidateProfile(s.currentServerID(r), p, s.hostProfileFromForm(r))); errMsg != "" { // v2.42.1 (issue #74)
 		s.renderProxyHostFormError(w, r, p, errMsg)
 		return
 	}
