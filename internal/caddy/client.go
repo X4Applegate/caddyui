@@ -4934,6 +4934,51 @@ func (c *Client) HasCrowdSecModule() (present, known bool) {
 	return false, false
 }
 
+// AppSecProbeOptions are the AppSec options of the crowdsec app CaddyUI is
+// about to push (issue #183); HasAppSecModule asks Caddy about those it uses.
+type AppSecProbeOptions struct {
+	MaxBody  bool // appsec_max_body_bytes
+	Timeout  bool // appsec_timeout
+	FailOpen bool // appsec_fail_open
+}
+
+// appSecProbeCaddyfile adapts only when this Caddy's CrowdSec bouncer has
+// the AppSec options in opts and the http.handlers.appsec handler
+// (caddy-crowdsec-bouncer v0.15 has all of them). Like
+// crowdSecProbeCaddyfile, /adapt does not provision, so the placeholder
+// addresses are never contacted.
+func appSecProbeCaddyfile(opts AppSecProbeOptions) string {
+	var b strings.Builder
+	b.WriteString("{\n\tcrowdsec {\n\t\tapi_url http://127.0.0.1:8080\n\t\tapi_key caddyui-module-probe\n\t\tappsec_url http://127.0.0.1:7422\n")
+	if opts.MaxBody {
+		b.WriteString("\t\tappsec_max_body_bytes 1024\n")
+	}
+	if opts.Timeout {
+		b.WriteString("\t\tappsec_timeout 2s\n")
+	}
+	if opts.FailOpen {
+		b.WriteString("\t\tappsec_fail_open\n")
+	}
+	b.WriteString("\t}\n}\n:65531 {\n\troute {\n\t\tcrowdsec\n\t\tappsec\n\t}\n}\n")
+	return b.String()
+}
+
+// HasAppSecModule reports whether this Caddy has the CrowdSec AppSec handler
+// and the AppSec app options in opts, asking through /adapt only, as
+// HasCrowdSecModule does. known is false when Caddy could not be asked.
+func (c *Client) HasAppSecModule(opts AppSecProbeOptions) (present, known bool) {
+	_, err := c.Adapt(appSecProbeCaddyfile(opts))
+	if err == nil {
+		return true, true
+	}
+	msg := err.Error()
+	if strings.Contains(msg, "not a registered directive") || strings.Contains(msg, "unrecognized directive") ||
+		strings.Contains(msg, "unrecognized global option") || strings.Contains(msg, "invalid configuration token") {
+		return false, true
+	}
+	return false, false
+}
+
 // maxSanitizedCaddyError is the most of a Caddy error SanitizeCaddyError
 // keeps.
 const maxSanitizedCaddyError = 600

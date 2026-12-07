@@ -170,6 +170,11 @@ type guardShared struct {
 	// sync_isolate.go). Reset at the start of each run.
 	outMu   sync.Mutex
 	outputs map[string]*rowOutput
+	// cs is the per-row CrowdSec choices of the routes this run built,
+	// keyed on the route map (issue #183; crowdsec_routes.go). Reset with
+	// outputs.
+	csMu sync.Mutex
+	cs   map[uintptr]crowdSecRouteEntry
 }
 
 // guardLookup is a guard's lookup of one name: the shared lookup and when

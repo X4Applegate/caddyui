@@ -88,7 +88,7 @@ func TestProtectRoutesWithCrowdSec(t *testing.T) {
 		ExcludedHosts: map[string]bool{"health.example.com": true},
 		ExcludedPaths: []string{"/health*"},
 	}
-	protected := protectRoutesWithCrowdSec(routes, crowd, 1)
+	protected := protectRoutesWithCrowdSec(routes, crowd, 1, nil)
 	first := protected[0].(map[string]any)["handle"].([]any)
 	guard := first[0].(map[string]any)
 	if guard["handler"] != "subroute" {

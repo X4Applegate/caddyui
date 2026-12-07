@@ -3,9 +3,11 @@
 package server
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -60,6 +62,9 @@ func (s *Server) apiV1ListServers(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+// apiProxyHostMaxBody caps a proxy host create request's body (1 MiB).
+const apiProxyHostMaxBody = 1 << 20
+
 // apiProxyHostInput is the JSON request body for create / update.
 type apiProxyHostInput struct {
 	Domains                string `json:"domains"`
@@ -109,6 +114,10 @@ type apiProxyHostInput struct {
 	UpstreamRetries        int    `json:"upstream_retries"`
 	ForceHTTP1             bool   `json:"force_http1"`
 	ProxyProtocol          string `json:"proxy_protocol"`
+	// ApplyDefaults (issue #209, create only): false creates the host from
+	// the request alone; absent or true fills every field the request does
+	// not send with the proxy host defaults.
+	ApplyDefaults *bool `json:"apply_defaults,omitempty"`
 }
 
 // proxyHostToAPIMap converts a ProxyHost to a JSON-serialisable map.
@@ -163,6 +172,9 @@ func proxyHostToAPIMap(p *models.ProxyHost) map[string]any {
 		"owner_email":               p.OwnerEmail,
 		"created_at":                p.CreatedAt,
 		"updated_at":                p.UpdatedAt,
+		// Issue #183: read-only here; set in the form.
+		"crowdsec_skip":  p.CrowdSecSkip,
+		"appsec_enabled": p.AppSecEnabled,
 	}
 }
 
@@ -239,8 +251,20 @@ func (s *Server) apiV1CreateProxyHost(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
+	// Issue #209: the body is kept to tell which fields the request sent
+	// (the proxy host defaults fill the others). A proxy host is a few KB
+	// of JSON; more than apiProxyHostMaxBody is refused, not buffered.
+	body, err := io.ReadAll(io.LimitReader(r.Body, apiProxyHostMaxBody+1))
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return
+	}
+	if len(body) > apiProxyHostMaxBody {
+		writeJSONError(w, http.StatusRequestEntityTooLarge, "request body too large")
+		return
+	}
 	var inp apiProxyHostInput
-	if err := json.NewDecoder(r.Body).Decode(&inp); err != nil {
+	if err := json.NewDecoder(bytes.NewReader(body)).Decode(&inp); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
 		return
 	}
@@ -301,14 +325,28 @@ func (s *Server) apiV1CreateProxyHost(w http.ResponseWriter, r *http.Request) {
 		BasicAuthRealm: "Restricted", CustomReqHeaders: "{}", CustomRespHeaders: "{}",
 		URLRewrites: "[]",
 	}
+	// Issue #209: the fields the proxy host defaults filled. A validation
+	// error below names them (apiDefaultsHint), as the caller did not send
+	// those values.
+	var defaulted []string
+	if inp.ApplyDefaults == nil || *inp.ApplyDefaults {
+		defaulted = s.applyProxyDefaultsForAPI(ph, cu, body)
+		// A default can supply the client certificate mode or its CA files,
+		// so the pair is checked again; without defaults the request's own
+		// pair was checked above.
+		if err := validateClientAuthInput(ph.ClientAuthMode, ph.ClientAuthCAFiles); err != nil {
+			writeJSONError(w, http.StatusBadRequest, apiDefaultsHint(err.Error(), defaulted))
+			return
+		}
+	}
 	// SSRF guard (GHSA-r4wm-rgc5-q834): non-admins may not point an upstream at
 	// loopback/link-local/internal management addresses (e.g. the Caddy admin API).
 	if msg := s.pathMatcherError(r, ph); msg != "" { // T-1010
-		writeJSONError(w, http.StatusBadRequest, msg)
+		writeJSONError(w, http.StatusBadRequest, apiDefaultsHint(msg, defaulted))
 		return
 	}
 	if msg := s.validateProxyUpstreamsForUser(cu, ph); msg != "" {
-		writeJSONError(w, http.StatusForbidden, msg)
+		writeJSONError(w, http.StatusForbidden, apiDefaultsHint(msg, defaulted))
 		return
 	}
 	serverID := s.currentServerID(r)
@@ -335,7 +373,7 @@ func (s *Server) apiV1CreateProxyHost(w http.ResponseWriter, r *http.Request) {
 	// non-admin's host is tried on Caddy before it is stored.
 	resync, msg := s.apiProxyHostPreview(r, cu, serverID, ph)
 	if msg != "" {
-		writeJSONError(w, http.StatusBadRequest, msg)
+		writeJSONError(w, http.StatusBadRequest, apiDefaultsHint(msg, defaulted))
 		return
 	}
 	defer resync.unlessSynced()
@@ -353,7 +391,13 @@ func (s *Server) apiV1CreateProxyHost(w http.ResponseWriter, r *http.Request) {
 	if created == nil {
 		created = ph
 	}
-	writeJSON(w, http.StatusCreated, proxyHostToAPIMap(created))
+	out := proxyHostToAPIMap(created)
+	if len(defaulted) > 0 {
+		// Issue #209: which fields came from the proxy host defaults, by
+		// the API's JSON keys (apiProxyFieldKey). Absent when none did.
+		out["defaults_applied"] = defaulted
+	}
+	writeJSON(w, http.StatusCreated, out)
 }
 
 // PUT /api/v1/proxy-hosts/{id}
@@ -378,6 +422,7 @@ func (s *Server) apiV1UpdateProxyHost(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
 		return
 	}
+	stored := *existing // issue #183: the row before this update
 	// Merge: any field not supplied keeps the existing value.
 	if inp.Domains != "" {
 		existing.Domains = inp.Domains
@@ -511,12 +556,22 @@ func (s *Server) apiV1UpdateProxyHost(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusConflict, msg)
 		return
 	}
+	// Issue #183: the API does not set the exclusion; a non-admin's update
+	// that changes the domains removes it (crowdSecSkipOnSave), before the
+	// preview, which is applied.
+	var skipDropped bool
+	existing.CrowdSecSkip, skipDropped = crowdSecSkipOnSave(cu, nil, stored.CrowdSecSkip, proxyCrowdSecScopeChanged(&stored, existing))
 	resync, msg := s.apiProxyHostPreview(r, cu, existing.ServerID, existing) // T-1103
 	if msg != "" {
 		writeJSONError(w, http.StatusBadRequest, msg)
 		return
 	}
 	defer resync.unlessSynced()
+	// Issue #183: cleared before the route changes (clearCrowdSecSkipFirst).
+	if err := clearCrowdSecSkipFirst(s.DB, models.SetProxyHostCrowdSecSkip, existing.ID, stored.CrowdSecSkip, existing.CrowdSecSkip); err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 	if err := models.UpdateProxyHost(s.DB, existing); err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -528,7 +583,11 @@ func (s *Server) apiV1UpdateProxyHost(w http.ResponseWriter, r *http.Request) {
 	if updated == nil {
 		updated = existing
 	}
-	writeJSON(w, http.StatusOK, proxyHostToAPIMap(updated))
+	out := proxyHostToAPIMap(updated)
+	if skipDropped {
+		out["crowdsec_exclusion_removed"] = true
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // DELETE /api/v1/proxy-hosts/{id}
@@ -677,6 +736,9 @@ func redirectionHostToAPIMap(r *models.RedirectionHost) map[string]any {
 		"owner_email":       r.OwnerEmail,
 		"created_at":        r.CreatedAt,
 		"updated_at":        r.UpdatedAt,
+		// Issue #183: read-only here; set in the form.
+		"crowdsec_skip":  r.CrowdSecSkip,
+		"appsec_enabled": r.AppSecEnabled,
 	}
 }
 
@@ -833,6 +895,7 @@ func (s *Server) apiV1UpdateRedirectionHost(w http.ResponseWriter, r *http.Reque
 		writeJSONError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
 		return
 	}
+	stored := *existing // issue #183: the row before this update
 	if inp.Domains != "" {
 		existing.Domains = inp.Domains
 	}
@@ -875,12 +938,20 @@ func (s *Server) apiV1UpdateRedirectionHost(w http.ResponseWriter, r *http.Reque
 		writeJSONError(w, http.StatusConflict, msg)
 		return
 	}
+	// Issue #183: see apiV1UpdateProxyHost.
+	var skipDropped bool
+	existing.CrowdSecSkip, skipDropped = crowdSecSkipOnSave(s.currentUser(r), nil, stored.CrowdSecSkip, redirectCrowdSecScopeChanged(&stored, existing))
 	resync, msg := s.apiRedirectPreview(r, s.currentUser(r), s.currentServerID(r), existing) // T-1103
 	if msg != "" {
 		writeJSONError(w, http.StatusBadRequest, msg)
 		return
 	}
 	defer resync.unlessSynced()
+	// Issue #183: cleared before the route changes (clearCrowdSecSkipFirst).
+	if err := clearCrowdSecSkipFirst(s.DB, models.SetRedirectionHostCrowdSecSkip, existing.ID, stored.CrowdSecSkip, existing.CrowdSecSkip); err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 	if err := models.UpdateRedirectionHost(s.DB, existing); err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -892,7 +963,11 @@ func (s *Server) apiV1UpdateRedirectionHost(w http.ResponseWriter, r *http.Reque
 	if updated == nil {
 		updated = existing
 	}
-	writeJSON(w, http.StatusOK, redirectionHostToAPIMap(updated))
+	out := redirectionHostToAPIMap(updated)
+	if skipDropped {
+		out["crowdsec_exclusion_removed"] = true
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // DELETE /api/v1/redirection-hosts/{id}
@@ -983,6 +1058,9 @@ func rawRouteToAPIMap(r *models.RawRoute) map[string]any {
 		"owner_email":           r.OwnerEmail,
 		"created_at":            r.CreatedAt,
 		"updated_at":            r.UpdatedAt,
+		// Issue #183: read-only here; set in the form.
+		"crowdsec_skip":  r.CrowdSecSkip,
+		"appsec_enabled": r.AppSecEnabled,
 	}
 }
 
@@ -1153,6 +1231,7 @@ func (s *Server) apiV1UpdateRawRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	storedJSON := existing.JSONData
+	stored := *existing // issue #183: the row before this update
 	if inp.Label != "" {
 		existing.Label = inp.Label
 	}
@@ -1184,12 +1263,20 @@ func (s *Server) apiV1UpdateRawRoute(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, msg)
 		return
 	}
+	// Issue #183: see apiV1UpdateProxyHost.
+	var skipDropped bool
+	existing.CrowdSecSkip, skipDropped = crowdSecSkipOnSave(s.currentUser(r), nil, stored.CrowdSecSkip, rawCrowdSecScopeChanged(&stored, existing))
 	resync, msg := s.apiRawRoutePreview(r, s.currentUser(r), s.currentServerID(r), existing) // T-1079
 	if msg != "" {
 		writeJSONError(w, http.StatusBadRequest, msg)
 		return
 	}
 	defer resync.unlessSynced()
+	// Issue #183: cleared before the route changes (clearCrowdSecSkipFirst).
+	if err := clearCrowdSecSkipFirst(s.DB, models.SetRawRouteCrowdSecSkip, existing.ID, stored.CrowdSecSkip, existing.CrowdSecSkip); err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 	if err := models.UpdateRawRoute(s.DB, existing); err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -1206,7 +1293,11 @@ func (s *Server) apiV1UpdateRawRoute(w http.ResponseWriter, r *http.Request) {
 	if updated == nil {
 		updated = existing
 	}
-	writeJSON(w, http.StatusOK, rawRouteToAPIMap(updated))
+	out := rawRouteToAPIMap(updated)
+	if skipDropped {
+		out["crowdsec_exclusion_removed"] = true
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // DELETE /api/v1/raw-routes/{id}

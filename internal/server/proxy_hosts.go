@@ -2095,14 +2095,20 @@ func (s *Server) newProxyHost(w http.ResponseWriter, r *http.Request) {
 	// operators can opt into the full several-hundred-field editor explicitly;
 	// edit routes remain advanced so existing configuration is never hidden.
 	guided := r.URL.Query().Get("mode") != "advanced"
+	// Issue #209: the form starts from the administrator's proxy host
+	// defaults, for every account (within a non-admin's limits). With no
+	// defaults this is the built-in starting host, as before.
+	defaults := loadProxyDefaults(s.DB)
+	host := newProxyHostFromDefaults(defaults, s.currentUser(r))
 	s.render(w, r, "proxy_host_form.html", s.withProfileViewData(s.applyDNSViewData(s.currentServerID(r), map[string]any{
-		"User":         s.currentUser(r),
-		"Host":         &models.ProxyHost{Enabled: true, SSLEnabled: true, SSLForced: true, HTTP2Support: true, ForwardScheme: "http"},
-		"Certificates": certs,
-		"Users":        s.adminUserList(r),
-		"OtherServers": s.otherManagedServers(r),
-		"Guided":       guided,
-		"Section":      "proxy",
+		"User":          s.currentUser(r),
+		"Host":          &host,
+		"Certificates":  certs,
+		"Users":         s.adminUserList(r),
+		"OtherServers":  s.otherManagedServers(r),
+		"Guided":        guided,
+		"Section":       "proxy",
+		"DefaultsCount": len(defaults.Values),
 	}), 0))
 }
 
@@ -2112,6 +2118,7 @@ func (s *Server) createProxyHost(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	p.CrowdSecSkip, _ = crowdSecSkipFromForm(r, s.currentUser(r), false, false) // issue #183: an administrator's choice
 	// Issue #184 round 8: a non-admin's oversized Advanced config is a form
 	// error that keeps what was typed, before any adapt.
 	if errMsg := s.advancedConfigSizeRefusal(r); errMsg != "" {
@@ -2253,6 +2260,13 @@ func (s *Server) createProxyHost(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	// Issue #183: only an administrator's save writes crowdsec_skip.
+	if isAdminUser(cu) && p.CrowdSecSkip {
+		if err := models.SetProxyHostCrowdSecSkip(s.DB, id, true); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+	}
 	p.ID = id
 	p.ServerID = s.currentServerID(r)
 	_ = models.SetProxyHostProfile(s.DB, id, s.hostProfileFromForm(r)) // v2.60.0 (issue #124)
@@ -2352,6 +2366,17 @@ func (s *Server) updateProxyHost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p.ID = id
+	// Issue #183: an administrator's choice; anyone else's save keeps what
+	// is stored.
+	// A non-admin's save that changes the host's domains or path removes
+	// the exclusion (crowdSecSkipOnSave).
+	storedSkip := false
+	var storedRow *models.ProxyHost
+	if cur, err := models.GetProxyHost(s.DB, id); err == nil && cur != nil {
+		storedSkip, storedRow = cur.CrowdSecSkip, cur
+	}
+	var skipDropped bool
+	p.CrowdSecSkip, skipDropped = crowdSecSkipFromForm(r, cu, storedSkip, proxyCrowdSecScopeChanged(storedRow, p))
 	// Issue #184 round 8: a non-admin's oversized Advanced config is a form
 	// error that keeps what was typed, before any adapt.
 	if errMsg := s.advancedConfigSizeRefusal(r); errMsg != "" {
@@ -2481,11 +2506,24 @@ func (s *Server) updateProxyHost(w http.ResponseWriter, r *http.Request) {
 	}
 	resync := s.resyncAfterPreview(s.currentServerID(r)) // T-0965: an accepted preview is already live
 	defer resync.unlessSynced()
+	// Issue #183: an exclusion this save removes (an administrator clearing
+	// it, or a non-admin changing which requests the route answers) is
+	// cleared before the route itself changes (clearCrowdSecSkipFirst).
+	if err := clearCrowdSecSkipFirst(s.DB, models.SetProxyHostCrowdSecSkip, p.ID, storedSkip, p.CrowdSecSkip); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	// Issue #179 (review): the old records are deleted only now, after every
 	// refusal above, so a save that is turned away leaves DNS as it was. A
 	// record that can't be removed stays on the row and is retried.
 	dnsDeleteProblem := s.proxyDNSDeleteOld(dnsPlan, p)
 	if err := models.UpdateProxyHost(s.DB, p); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	// Issue #183: an exclusion an administrator sets is written after the
+	// save (setCrowdSecSkipAfter).
+	if err := setCrowdSecSkipAfter(s.DB, models.SetProxyHostCrowdSecSkip, p.ID, storedSkip, p.CrowdSecSkip); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -2535,11 +2573,15 @@ func (s *Server) updateProxyHost(w http.ResponseWriter, r *http.Request) {
 	// Managed DNS, or provider / zone / first-domain changed), show the
 	// deploying page so the user can watch DNS + cert come up. A plain
 	// edit that left DNS untouched goes back to the list as before.
+	notice := ""
+	if skipDropped {
+		notice = crowdSecNoticeRemoved
+	}
 	if dnsPlan.needCreate || dnsProblem != "" {
-		http.Redirect(w, r, withDeployProblems(fmt.Sprintf("/proxy-hosts/%d/deploying", p.ID), deployProblems), http.StatusSeeOther)
+		http.Redirect(w, r, withDeployProblems(withCrowdSecNotice(fmt.Sprintf("/proxy-hosts/%d/deploying", p.ID), notice), deployProblems), http.StatusSeeOther)
 		return
 	}
-	http.Redirect(w, r, withDeployProblems("/proxy-hosts", deployProblems), http.StatusSeeOther)
+	http.Redirect(w, r, withDeployProblems(withCrowdSecNotice("/proxy-hosts", notice), deployProblems), http.StatusSeeOther)
 }
 
 func (s *Server) deleteProxyHost(w http.ResponseWriter, r *http.Request) {
@@ -2642,5 +2684,16 @@ func (s *Server) cloneProxyHost(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = models.UpdateProxyHostDNSProfile(s.DB, newID, clone.DNSProfileID)
 	_ = models.SetProxyHostProfile(s.DB, newID, models.ProxyHostProfileID(s.DB, src.ID)) // v2.60.0 (issue #124)
-	http.Redirect(w, r, fmt.Sprintf("/proxy-hosts/%d/edit", newID), http.StatusSeeOther)
+	// Issue #183: an administrator's copy keeps "Exclude this route from
+	// CrowdSec IP blocking"; anyone else's starts protected (CreateProxyHost
+	// never writes it), and the copy's page says so.
+	notice := ""
+	if src.CrowdSecSkip {
+		if isAdminUser(cu) {
+			_ = models.SetProxyHostCrowdSecSkip(s.DB, newID, true)
+		} else {
+			notice = crowdSecNoticeNotCopied
+		}
+	}
+	http.Redirect(w, r, withCrowdSecNotice(fmt.Sprintf("/proxy-hosts/%d/edit", newID), notice), http.StatusSeeOther)
 }

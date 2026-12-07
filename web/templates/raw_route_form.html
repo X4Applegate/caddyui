@@ -244,6 +244,10 @@
     </div>
   </div>
 
+  {{/* Issue #183: per-route CrowdSec / AppSec (layout.html). For a finer
+       split inside one Advanced route, see docs/crowdsec.md. */}}
+  {{template "crowdsecRouteOptions" (dict "V" $.CrowdSecRoute "Skip" .Row.CrowdSecSkip "AppSec" .Row.AppSecEnabled "Lang" $.Lang)}}
+
   {{/* v2.27.0 (issue #38): "Also deploy to" parity with proxy hosts and
        redirects. Before this, mirroring an advanced route onto a second node
        meant running a full fleet sync against that node, which overwrote

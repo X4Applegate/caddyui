@@ -2579,6 +2579,20 @@ func migrate(db *sql.DB) error {
 		return err
 	}
 
+	// Issue #183: per-route CrowdSec choices. crowdsec_skip leaves the
+	// route out of the server's CrowdSec IP blocking (only an administrator
+	// sets it); appsec_enabled sends the route's requests to the CrowdSec
+	// AppSec component. Both 0 on every existing row, so every route keeps
+	// the server's CrowdSec policy and nothing is inspected by AppSec until
+	// an operator ticks a box.
+	for _, table := range []string{"proxy_hosts", "redirection_hosts", "raw_routes"} {
+		for _, col := range []string{"crowdsec_skip", "appsec_enabled"} {
+			if !columnExists2(db, table, col) {
+				migrationStep(db, `ALTER TABLE `+table+` ADD COLUMN `+col+` INTEGER NOT NULL DEFAULT 0`)
+			}
+		}
+	}
+
 	// One loud summary rather than leaving the operator to spot individual
 	// failures scattered through a long startup log.
 	if migrationFailures > 0 {
