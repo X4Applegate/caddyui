@@ -50,6 +50,9 @@ type secEnv struct {
 	reqs   []string // "METHOD path :: body" seen by the fake Caddy admin API
 	// adaptResponse, when set, is what the fake Caddy returns from /adapt.
 	adaptResponse string
+	// loadError, when set, makes the fake Caddy refuse every /load with it
+	// (the save preview then turns the save away).
+	loadError string
 }
 
 func newSecEnv(t *testing.T) *secEnv {
@@ -72,6 +75,9 @@ func newSecEnv(t *testing.T) *secEnv {
 		switch {
 		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/config"):
 			fmt.Fprintf(w, `{"apps":{"tls":{"certificates":{"load_pem":[{"certificate":"CERT","key":"%s"}]},"automation":{"policies":[{"issuers":[{"module":"acme","challenges":{"dns":{"provider":{"name":"cloudflare","api_token":"%s"}}}}]}]}},"http":{"servers":{"srv0":{"routes":[]}}}}}`, secKeyMaterial, secDNSToken)
+		case r.URL.Path == "/load" && e.loadErrorNow() != "":
+			w.WriteHeader(http.StatusBadRequest)
+			fmt.Fprintf(w, `{"error":%q}`, e.loadErrorNow())
 		case r.URL.Path == "/adapt":
 			e.mu.Lock()
 			resp := e.adaptResponse
@@ -111,6 +117,12 @@ func newSecEnv(t *testing.T) *secEnv {
 		e.tokens[u.name] = tok
 	}
 	return e
+}
+
+func (e *secEnv) loadErrorNow() string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.loadError
 }
 
 // do performs a request as one of the fixture accounts through the real router.

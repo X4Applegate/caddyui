@@ -98,6 +98,13 @@ var proxyDefaultsExcluded = map[string]string{
 	"CFZoneID":      pdPlacement,
 	"PBDNSRecordID": pdPlacement,
 	"PBDomain":      pdPlacement,
+	// Issue #179: the record type and CNAME target have a per-server
+	// default of their own (Settings -> DNS); the rest is record state.
+	"DNSRecordType":    pdPlacement,
+	"DNSCNAMETarget":   pdPlacement,
+	"DNSManagedType":   pdState,
+	"DNSManagedTarget": pdState,
+	"DNSRecordProblem": pdState,
 
 	"Enabled":                   pdState,
 	"MaintenanceMode":           pdState,

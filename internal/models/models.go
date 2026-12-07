@@ -105,6 +105,29 @@ type ProxyHost struct {
 	DNSRecordID   string // record ID returned by the provider after create
 	DNSProfileID  string // optional credential profile ID; empty uses legacy provider settings
 	DNSSkipRecord bool   // use provider for DNS-01 but do not create public A records
+	// Issue #179: per-host record override. DNSRecordType "" inherits the
+	// server's default (A unless an administrator chose CNAME); "A" or
+	// "CNAME" overrides it. DNSCNAMETarget "" inherits the server's CNAME
+	// target; only an administrator can set it. Neither is written by
+	// CreateProxyHost/UpdateProxyHost: SetProxyHostDNSRecordPrefs is the one
+	// writer, called by the form handlers after their role checks, so an
+	// import, clone, API or fleet copy can never carry a target in.
+	DNSRecordType  string
+	DNSCNAMETarget string
+	// What CaddyUI wrote for the record IDs in DNSRecordID: "" (rows from
+	// before issue #179) and "A" mean A records at the server IP, "CNAME"
+	// means CNAMEs pointing at DNSManagedTarget. Written together with the
+	// record IDs by UpdateProxyHostDNSManagedRecord.
+	DNSManagedType   string
+	DNSManagedTarget string
+	// DNSRecordProblem (issue #179 review) is why the managed records are
+	// not what they should be: a name with no record after a failed create,
+	// an old record that could not be removed, or a re-point that was kept
+	// back. Empty when the records are complete. A host with a problem is
+	// redone on its next save, by the re-point job and by "Retry re-point";
+	// the text is shown on the form, the deploying page and Settings → DNS.
+	// It never carries a provider's raw error (those go to the server log).
+	DNSRecordProblem string
 	// Legacy CF/PB columns. Kept for rollback safety — the v2.3.0 migration
 	// copies these into the unified columns above. New writes only touch
 	// the unified columns, so these stay frozen at whatever the last v2.2.x
@@ -2078,6 +2101,9 @@ const proxyHostBaseCols = `ph.id, ph.server_id, ph.domains, ph.forward_scheme, p
     COALESCE(ph.rate_limit_window_sec,0),
     COALESCE(ph.client_auth_mode,''),
     COALESCE(ph.client_auth_ca_files,''),
+    COALESCE(ph.dns_record_type,''), COALESCE(ph.dns_cname_target,''),
+    COALESCE(ph.dns_managed_type,''), COALESCE(ph.dns_managed_target,''),
+    COALESCE(ph.dns_record_problem,''),
     COALESCE(ph.crowdsec_skip,0), COALESCE(ph.appsec_enabled,0)`
 
 // scanProxyHost pulls a single row into the struct. Centralises the
@@ -2406,6 +2432,9 @@ func scanProxyHost(s interface {
 		&internalTLS,                                                 // v2.46.0
 		&rateLimitEnabled, &p.RateLimitEvents, &p.RateLimitWindowSec, // v2.51.0
 		&p.ClientAuthMode, &p.ClientAuthCAFiles, // v2.64.0 (discussion #137)
+		&p.DNSRecordType, &p.DNSCNAMETarget, // issue #179
+		&p.DNSManagedType, &p.DNSManagedTarget,
+		&p.DNSRecordProblem,
 		&crowdSecSkip, &appSec, // issue #183
 	}
 	if ownerEmail != nil {
@@ -3703,6 +3732,103 @@ func UpdateProxyHostDNSRecord(db *sql.DB, id int64, provider, zoneID, zoneName, 
 	return err
 }
 
+// UpdateProxyHostDNSManagedRecord is UpdateProxyHostDNSRecord plus what the
+// record IDs hold (issue #179): managedType "A" or "CNAME", and for a CNAME
+// the target it points at. One statement, so the IDs and their description
+// can never disagree.
+//
+// problem is the host's DNSRecordProblem after this write ("" = complete).
+func UpdateProxyHostDNSManagedRecord(db *sql.DB, id int64, provider, zoneID, zoneName, recordID, managedType, managedTarget, problem string) error {
+	_, err := db.Exec(`UPDATE proxy_hosts
+		SET dns_provider=?, dns_zone_id=?, dns_zone_name=?, dns_record_id=?,
+		    dns_managed_type=?, dns_managed_target=?, dns_record_problem=?,
+		    updated_at=CURRENT_TIMESTAMP
+		WHERE id=?`,
+		provider, zoneID, zoneName, recordID, managedType, managedTarget, problem, id)
+	return err
+}
+
+// DNSRowState is a proxy host's managed-record columns as a background DNS
+// job read them (issue #179 review round 3). The job writes back only while
+// the row still holds exactly this, so a save that ran meanwhile wins.
+type DNSRowState struct {
+	Provider, ZoneID, RecordID, ManagedType, ManagedTarget, Problem string
+}
+
+// DNSState returns p's managed-record columns.
+func (p *ProxyHost) DNSState() DNSRowState {
+	return DNSRowState{Provider: p.DNSProvider, ZoneID: p.DNSZoneID, RecordID: p.DNSRecordID,
+		ManagedType: p.DNSManagedType, ManagedTarget: p.DNSManagedTarget, Problem: p.DNSRecordProblem}
+}
+
+// UpdateProxyHostDNSManagedRecordIf is UpdateProxyHostDNSManagedRecord for
+// background jobs: it writes only while the row still holds expect, and
+// reports whether the row now holds the new values. false means a save
+// changed the host's DNS records meanwhile; the row is left as the save set it.
+func UpdateProxyHostDNSManagedRecordIf(db *sql.DB, id int64, expect DNSRowState, provider, zoneID, zoneName, recordID, managedType, managedTarget, problem string) (bool, error) {
+	res, err := db.Exec(`UPDATE proxy_hosts
+		SET dns_provider=?, dns_zone_id=?, dns_zone_name=?, dns_record_id=?,
+		    dns_managed_type=?, dns_managed_target=?, dns_record_problem=?,
+		    updated_at=CURRENT_TIMESTAMP
+		WHERE id=? AND COALESCE(dns_provider,'')=? AND COALESCE(dns_zone_id,'')=? AND COALESCE(dns_record_id,'')=?
+		  AND COALESCE(dns_managed_type,'')=? AND COALESCE(dns_managed_target,'')=? AND COALESCE(dns_record_problem,'')=?`,
+		provider, zoneID, zoneName, recordID, managedType, managedTarget, problem, id,
+		expect.Provider, expect.ZoneID, expect.RecordID, expect.ManagedType, expect.ManagedTarget, expect.Problem)
+	if err != nil {
+		return false, err
+	}
+	if n, err := res.RowsAffected(); err == nil && n > 0 {
+		return true, nil
+	}
+	// MariaDB counts changed rows, not matched ones: an UPDATE that wrote
+	// the values the row already had reports 0. Compare to tell that apart
+	// from a row a save changed.
+	var got DNSRowState
+	if err := db.QueryRow(`SELECT COALESCE(dns_provider,''), COALESCE(dns_zone_id,''), COALESCE(dns_record_id,''),
+		COALESCE(dns_managed_type,''), COALESCE(dns_managed_target,''), COALESCE(dns_record_problem,'')
+		FROM proxy_hosts WHERE id=?`, id).Scan(&got.Provider, &got.ZoneID, &got.RecordID, &got.ManagedType, &got.ManagedTarget, &got.Problem); err != nil {
+		return false, nil
+	}
+	return got == DNSRowState{Provider: provider, ZoneID: zoneID, RecordID: recordID, ManagedType: managedType, ManagedTarget: managedTarget, Problem: problem}, nil
+}
+
+// SetProxyHostDNSRecordProblem records why a host's managed records are
+// incomplete or were kept back ("" clears it), without touching the records.
+func SetProxyHostDNSRecordProblem(db *sql.DB, id int64, problem string) error {
+	_, err := db.Exec(`UPDATE proxy_hosts SET dns_record_problem=? WHERE id=?`, problem, id)
+	return err
+}
+
+// ListProxyHostCNAMETargets returns every per-host CNAME target override
+// (issue #179 review): names hosts point at, which a non-admin account must
+// not take over.
+func ListProxyHostCNAMETargets(db *sql.DB) ([]string, error) {
+	rows, err := db.Query(`SELECT DISTINCT dns_cname_target FROM proxy_hosts WHERE COALESCE(dns_cname_target,'') != ''`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var t string
+		if err := rows.Scan(&t); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+// SetProxyHostDNSRecordPrefs stores a host's record-type and CNAME-target
+// override (issue #179). Callers enforce who may set what: the target is
+// administrator-only, the type needs the server's tenant permission.
+func SetProxyHostDNSRecordPrefs(db *sql.DB, id int64, recordType, cnameTarget string) error {
+	_, err := db.Exec(`UPDATE proxy_hosts
+		SET dns_record_type=?, dns_cname_target=?, updated_at=CURRENT_TIMESTAMP
+		WHERE id=?`, strings.TrimSpace(recordType), strings.TrimSpace(cnameTarget), id)
+	return err
+}
+
 // UpdateProxyHostDNSProfile persists the credential profile selected for
 // managed DNS without touching the provider-returned record metadata.
 func UpdateProxyHostDNSProfile(db *sql.DB, id int64, profileID string) error {
@@ -3748,9 +3874,22 @@ func UpdateRedirectionHostIPBlocklist(db *sql.DB, id int64, blocklist string) er
 // Pass serverID > 0 to restrict to that Caddy server (for per-server IP
 // retargeting); 0 means "all servers".
 func ListProxyHostsWithDNSRecords(db *sql.DB, serverID int64) ([]ProxyHost, error) {
-	q := `SELECT id, server_id, domains, dns_provider, dns_zone_id, dns_zone_name, dns_record_id, COALESCE(dns_profile_id,'')
+	return listProxyHostsDNS(db, serverID, `dns_provider != '' AND dns_record_id != ''`)
+}
+
+// ListProxyHostsDNSState is ListProxyHostsWithDNSRecords plus the hosts
+// whose managed records are incomplete (issue #179 review): the re-point
+// job and Settings → DNS work on both.
+func ListProxyHostsDNSState(db *sql.DB, serverID int64) ([]ProxyHost, error) {
+	return listProxyHostsDNS(db, serverID, `dns_provider != '' AND (dns_record_id != '' OR COALESCE(dns_record_problem,'') != '')`)
+}
+
+func listProxyHostsDNS(db *sql.DB, serverID int64, where string) ([]ProxyHost, error) {
+	q := `SELECT id, server_id, domains, dns_provider, dns_zone_id, dns_zone_name, dns_record_id, COALESCE(dns_profile_id,''),
+		COALESCE(dns_skip_record,0), COALESCE(dns_record_type,''), COALESCE(dns_cname_target,''),
+		COALESCE(dns_managed_type,''), COALESCE(dns_managed_target,''), COALESCE(dns_record_problem,'')
 		FROM proxy_hosts
-		WHERE dns_provider != '' AND dns_record_id != ''`
+		WHERE ` + where
 	args := []any{}
 	if serverID > 0 {
 		q += ` AND server_id = ?`
@@ -3765,9 +3904,12 @@ func ListProxyHostsWithDNSRecords(db *sql.DB, serverID int64) ([]ProxyHost, erro
 	var out []ProxyHost
 	for rows.Next() {
 		var p ProxyHost
-		if err := rows.Scan(&p.ID, &p.ServerID, &p.Domains, &p.DNSProvider, &p.DNSZoneID, &p.DNSZoneName, &p.DNSRecordID, &p.DNSProfileID); err != nil {
+		var skip int
+		if err := rows.Scan(&p.ID, &p.ServerID, &p.Domains, &p.DNSProvider, &p.DNSZoneID, &p.DNSZoneName, &p.DNSRecordID, &p.DNSProfileID,
+			&skip, &p.DNSRecordType, &p.DNSCNAMETarget, &p.DNSManagedType, &p.DNSManagedTarget, &p.DNSRecordProblem); err != nil {
 			return nil, err
 		}
+		p.DNSSkipRecord = skip == 1
 		out = append(out, p)
 	}
 	return out, rows.Err()
@@ -4448,6 +4590,29 @@ func UpdateRawRouteDNSRecord(db *sql.DB, id int64, provider, zoneID, zoneName, r
         WHERE id=?`,
 		provider, zoneID, zoneName, recordID, id)
 	return err
+}
+
+// UpdateRawRouteDNSRecordIf is UpdateRawRouteDNSRecord for the IP-retarget
+// job (issue #179 review round 3): it writes only while the row still holds
+// expectProvider/expectZoneID/expectRecordID, and reports whether the row
+// now holds the new values.
+func UpdateRawRouteDNSRecordIf(db *sql.DB, id int64, expectProvider, expectZoneID, expectRecordID, provider, zoneID, zoneName, recordID string) (bool, error) {
+	res, err := db.Exec(`UPDATE raw_routes
+        SET dns_provider=?, dns_zone_id=?, dns_zone_name=?, dns_record_id=?,
+            updated_at=CURRENT_TIMESTAMP
+        WHERE id=? AND COALESCE(dns_provider,'')=? AND COALESCE(dns_zone_id,'')=? AND COALESCE(dns_record_id,'')=?`,
+		provider, zoneID, zoneName, recordID, id, expectProvider, expectZoneID, expectRecordID)
+	if err != nil {
+		return false, err
+	}
+	if n, err := res.RowsAffected(); err == nil && n > 0 {
+		return true, nil
+	}
+	var gp, gz, gr string
+	if err := db.QueryRow(`SELECT COALESCE(dns_provider,''), COALESCE(dns_zone_id,''), COALESCE(dns_record_id,'') FROM raw_routes WHERE id=?`, id).Scan(&gp, &gz, &gr); err != nil {
+		return false, nil
+	}
+	return gp == provider && gz == zoneID && gr == recordID, nil
 }
 
 func UpdateRawRouteDNSProfile(db *sql.DB, id int64, profileID string) error {

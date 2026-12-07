@@ -608,7 +608,8 @@ func (s *Server) apiV1DeleteProxyHost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if ph.DNSRecordID != "" {
-		s.dnsDeleteRecord(ph.DNSProvider, ph.DNSProfileID, ph.DNSZoneID, ph.DNSZoneName, ph.DNSRecordID)
+		s.dnsDeleteRecordsOfRow(ph.ServerID, s.currentUserEmail(r), fmt.Sprintf("proxy:%d", id), ph.Domains,
+			ph.DNSProvider, ph.DNSProfileID, ph.DNSZoneID, ph.DNSZoneName, ph.DNSRecordID, s.managedDNSContentOf(ph, ph.ServerID))
 	}
 	note := s.noteFleetDeletion(models.FleetResourceProxy, id, ph.Domains)
 	if err := models.DeleteProxyHost(s.DB, id); err != nil {

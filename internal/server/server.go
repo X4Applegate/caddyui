@@ -1033,6 +1033,7 @@ func (s *Server) Routes() http.Handler {
 			r.Get("/settings", s.getSettings)
 			r.Get("/settings/{section}", s.getSettings) // v2.44.0
 			r.Post("/settings", s.postSettings)
+			r.Post("/settings/dns/repoint", s.postDNSRepoint)              // issue #179 review: "Retry re-point"
 			r.Post("/settings/analytics/prune", s.pruneAnalyticsHandler)   // v2.43.0
 			r.Post("/settings/analytics/vacuum", s.vacuumAnalyticsHandler) // v2.43.0
 			r.Post("/settings/backup/run", s.postBackupRun)                // v2.52.0 (issue #104)
@@ -1907,7 +1908,12 @@ func (s *Server) dnsClientFor(providerID, profileID string) dns.Provider {
 	if strings.TrimSpace(providerID) == "" {
 		return nil
 	}
-	return dns.Build(providerID, s.dnsCredsFor(providerID, profileID))
+	p := dns.Build(providerID, s.dnsCredsFor(providerID, profileID))
+	if p == nil {
+		return nil
+	}
+	// Issue #179 review: one provider call at a time per provider+zone.
+	return serializedDNSProvider{p}
 }
 
 func (s *Server) zoneAllowlistFor(providerID, profileID string) []string {
@@ -3412,7 +3418,18 @@ func (s *Server) createRedirectionHost(w http.ResponseWriter, r *http.Request) {
 		s.renderRedirectionHostFormError(w, r, rh, errMsg)
 		return
 	}
+	// Review round 3: with a zone allow-list, the zone ID must be the
+	// allowed zone the name says (no allowed name + excluded zone ID).
+	if _, errMsg := s.verifiedDNSZone(rh.DNSProvider, rh.DNSProfileID, rh.DNSZoneID, rh.DNSZoneName); errMsg != "" {
+		s.renderRedirectionHostFormError(w, r, rh, errMsg)
+		return
+	}
 	if errMsg := s.validateManagedDNSRecordTarget(s.currentServerID(r), rh.DNSProvider, rh.DNSZoneID, rh.DNSSkipRecord); errMsg != "" {
+		s.renderRedirectionHostFormError(w, r, rh, errMsg)
+		return
+	}
+	// Issue #179 review: no managed record for a non-admin at a DDNS target name.
+	if errMsg := s.tenantDDNSNameProblem(s.currentUser(r), rh.DomainList(), rh.DNSProvider != "" && rh.DNSZoneID != "" && !rh.DNSSkipRecord, ""); errMsg != "" {
 		s.renderRedirectionHostFormError(w, r, rh, errMsg)
 		return
 	}
@@ -3552,7 +3569,18 @@ func (s *Server) updateRedirectionHost(w http.ResponseWriter, r *http.Request) {
 		s.renderRedirectionHostFormError(w, r, rh, errMsg)
 		return
 	}
+	// Review round 3: with a zone allow-list, the zone ID must be the
+	// allowed zone the name says (no allowed name + excluded zone ID).
+	if _, errMsg := s.verifiedDNSZone(rh.DNSProvider, rh.DNSProfileID, rh.DNSZoneID, rh.DNSZoneName); errMsg != "" {
+		s.renderRedirectionHostFormError(w, r, rh, errMsg)
+		return
+	}
 	if errMsg := s.validateManagedDNSRecordTarget(s.currentServerID(r), rh.DNSProvider, rh.DNSZoneID, rh.DNSSkipRecord); errMsg != "" {
+		s.renderRedirectionHostFormError(w, r, rh, errMsg)
+		return
+	}
+	// Issue #179 review: no managed record for a non-admin at a DDNS target name.
+	if errMsg := s.tenantDDNSNameProblem(s.currentUser(r), rh.DomainList(), rh.DNSProvider != "" && rh.DNSZoneID != "" && !rh.DNSSkipRecord, ""); errMsg != "" {
 		s.renderRedirectionHostFormError(w, r, rh, errMsg)
 		return
 	}
@@ -3605,12 +3633,22 @@ func (s *Server) updateRedirectionHost(w http.ResponseWriter, r *http.Request) {
 		domainChanged := !slices.Equal(old.DomainList(), rh.DomainList())
 		recordModeChanged := old.DNSSkipRecord != rh.DNSSkipRecord
 		if oldKey != newKey || domainChanged || recordModeChanged {
+			keptOld := false
 			if old.DNSRecordID != "" {
-				s.dnsDeleteRecord(old.DNSProvider, old.DNSProfileID, old.DNSZoneID, old.DNSZoneName, old.DNSRecordID)
-				_ = models.UpdateRedirectionHostDNSRecord(s.DB, rh.ID, rh.DNSProvider, rh.DNSZoneID, rh.DNSZoneName, "")
+				// Issue #179 review: a record that can't be removed stays
+				// on the row (same zone) and is retried; otherwise it is
+				// reported in the Activity log.
+				kept, problem := s.dnsDeleteRecords(old.DNSProvider, old.DNSProfileID, old.DNSZoneID, old.DNSZoneName, old.DNSRecordID, s.serverIPFor(rhServer))
 				rh.DNSRecordID = ""
+				if len(kept) > 0 && rh.DNSProvider != "" && oldKey == newKey {
+					rh.DNSRecordID, keptOld = strings.Join(kept, ","), true
+				} else if len(kept) > 0 {
+					problem = joinProblems(problem, fmt.Sprintf("%d DNS record(s) CaddyUI created for this redirection are still at the provider; remove them by hand in the provider's console.", len(kept)))
+				}
+				_ = models.UpdateRedirectionHostDNSRecord(s.DB, rh.ID, rh.DNSProvider, rh.DNSZoneID, rh.DNSZoneName, rh.DNSRecordID)
+				s.logDNSProblem(rhServer, s.currentUserEmail(r), fmt.Sprintf("redirect:%d", rh.ID), rh.Domains, problem)
 			}
-			if rh.DNSProvider != "" && rh.DNSZoneID != "" && !rh.DNSSkipRecord {
+			if !keptOld && rh.DNSProvider != "" && rh.DNSZoneID != "" && !rh.DNSSkipRecord {
 				s.dnsCreateRecordForRedirection(s.currentServerID(r), rh.ID, rh)
 			}
 		} else if rh.DNSProvider != "" && rh.DNSZoneID != "" && !rh.DNSSkipRecord && rh.DNSRecordID == "" {
@@ -3657,13 +3695,15 @@ func (s *Server) deleteRedirectionHost(w http.ResponseWriter, r *http.Request) {
 	if old != nil {
 		note.label = old.Domains
 	}
+	redirectServer, _ := s.claimServerID(claimRedirect, id, s.currentServerID(r)) // read before the row goes
 	if err := models.DeleteRedirectionHost(s.DB, id); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	// v2.12.2: drop the auto-created A record(s) so the row leaves nothing behind in DNS.
 	if old != nil && old.DNSRecordID != "" {
-		s.dnsDeleteRecord(old.DNSProvider, old.DNSProfileID, old.DNSZoneID, old.DNSZoneName, old.DNSRecordID)
+		s.dnsDeleteRecordsOfRow(redirectServer, s.currentUserEmail(r), fmt.Sprintf("redirect:%d", id), old.Domains,
+			old.DNSProvider, old.DNSProfileID, old.DNSZoneID, old.DNSZoneName, old.DNSRecordID, s.serverIPFor(redirectServer))
 	}
 	_ = models.LogActivity(s.DB, s.currentServerID(r), s.currentUserEmail(r), "redirect_delete", fmt.Sprintf("redirect:%d", id), "", true)
 	forceTLS := old != nil && old.CertificateID != 0
@@ -3700,6 +3740,10 @@ func (s *Server) cloneRedirectionHost(w http.ResponseWriter, r *http.Request) {
 	}
 	clone := *src
 	clone.ID = 0
+	// Issue #179 review: the copy did not create the source's DNS records.
+	// Sharing the IDs meant deleting or renaming the copy deleted the
+	// source's live records (v2.12.2–v2.69.12); the copy gets its own.
+	clone.DNSRecordID = ""
 	clone.Domains = strings.Join(cloned, ",")
 	clone.Enabled = false
 	clone.MaintenanceMode = false
@@ -8074,6 +8118,9 @@ func (s *Server) importProxyHost(w http.ResponseWriter, r *http.Request) {
 	ph.DNSProvider, ph.DNSProfileID, ph.DNSZoneID, ph.DNSZoneName, ph.DNSRecordID = "", "", "", "", ""
 	ph.DNSSkipRecord = true
 	ph.CFDNSRecordID, ph.CFZoneID, ph.PBDNSRecordID, ph.PBDomain = "", "", "", ""
+	// Issue #179: a CNAME target is administrator-only and a managed-record
+	// description belongs to records CaddyUI wrote; neither comes from a file.
+	ph.DNSRecordType, ph.DNSCNAMETarget, ph.DNSManagedType, ph.DNSManagedTarget = "", "", "", ""
 	ph.CertificateID = 0
 	ph.OwnerID, ph.OwnerEmail = sql.NullInt64{}, ""
 	cu := s.currentUser(r)

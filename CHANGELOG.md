@@ -9,6 +9,35 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ### Added
 
+- **Managed DNS can write CNAME records that point at a DDNS host name.**
+  - **Server default:** under **Settings → DNS**, every Caddy server now has a default record type for its proxy hosts.
+    - **A** points each host's name at the server's public IP, as before, and stays the default.
+    - **CNAME** points each name at a host name instead, for example `home.example.com`, which an external DDNS client keeps current. A CNAME-only server needs no public IP.
+  - **Per host:** a proxy host can override the record type, and an administrator can set a different CNAME target for one host.
+  - **Lifecycle:** CaddyUI creates, re-points and removes the CNAME with the proxy host.
+    - Switching a host between A and CNAME removes the old managed record and writes the new one.
+    - Changing a server's type or target re-points the records of the hosts that inherit it. Each host's outcome goes to the Activity log.
+    - A host that can't be re-pointed keeps its records and is listed under Settings → DNS with a **Retry re-point** button.
+    - A public-IP change leaves CNAMEs alone.
+  - **Ownership:** unchanged. CaddyUI deletes only records it created, and it never writes a CNAME next to a record it doesn't recognise; such a save is refused, naming the record types found.
+  - **Validation:** the target must be a real host name. IP addresses and the host's own name are refused.
+  - **Zone apex:**
+    - Every provider can write CNAMEs below the zone apex.
+    - At the apex, a host that follows the CNAME default gets an A record at the server's IP, and the form says so. An explicit apex CNAME is refused, except on Cloudflare, which flattens it.
+    - Even on Cloudflare, an apex CNAME isn't written next to the apex's MX/TXT records.
+  - **Proxied:** Cloudflare's Proxied/DNS-only setting applies to CNAMEs too.
+  - **DNS-01:** issuance is unaffected, because its TXT records live at `_acme-challenge.<name>`.
+  - **Non-admin accounts:**
+    - They never choose a target.
+    - They may pick A or CNAME for their own hosts only where an administrator allows it per server, judged by the host's own server.
+    - They can't put a managed record at a name other hosts use as their CNAME target.
+    - The server enforces all of this, so forged form fields and imported host files are ignored.
+  - **Upgrade:** existing installs keep their A records exactly as they are.
+  - (#179)
+- **Managed DNS problems are visible and retried.**
+  - When a DNS record can't be created or removed, the host keeps the record IDs CaddyUI still owns, instead of forgetting them.
+  - The problem is shown on the proxy-host form and the deploying page, logged in the Activity log, and retried on the next save.
+  - (#179)
 - **Per-route CrowdSec options on proxy hosts, redirections and Advanced routes** (#183, design by @Thibault-MTZ). A new CrowdSec card on each form has two boxes, both unchecked by default, so every existing route keeps the server's CrowdSec policy and nothing changes on upgrade. **Exclude this route from CrowdSec IP blocking** leaves that one route, and its HTTP→HTTPS redirect, without the `crowdsec` handler. Other routes on the same hostname are not affected. **Enable AppSec inspection** sends the route's requests to CrowdSec's AppSec component, after the IP check and before the proxy or redirect. Only an administrator can exclude a route: for other accounts the box is shown disabled and the server ignores a submitted value. A non-admin's save that changes which requests the route answers (domains, path, Advanced routes, listen address), in the form or the API, removes the exclusion, and a non-admin's clone is protected; the page says so. On port 80, an excluded Force SSL row's redirect goes without CrowdSec only when no protected row uses the same host name. The sync reads the choices from the database, never from the route's JSON, so an Advanced route cannot mark itself as excluded. Any account may enable AppSec on its own routes. See [docs/crowdsec.md](docs/crowdsec.md), which also shows how to split one Advanced route with the bouncer's `crowdsec` / `appsec` Caddyfile directives.
 - **AppSec settings next to the CrowdSec bouncer settings** (#183): AppSec URL, request body sent to AppSec (1 KiB to 100 MiB, default 10 MiB; the rest still reaches the upstream), timeout, and fail-open (off by default, as in the bouncer). An AppSec URL that reaches a Caddy admin API, a link-local or metadata address, a numeric host that is not a standard dotted-quad IP (`2130706433`, `127.1`, `0x7f000001`), or an admin API path (`/load`, `/config`, `/adapt`, `/stop`, `/id`) is refused. Saving checks through `/adapt` that each selected Caddy has `http.handlers.appsec`. `applegater/caddyui-caddy` already does (caddy-crowdsec-bouncer v0.15.1), so no Caddy image change is needed. With no AppSec URL set, the pushed `crowdsec` app is the same as before. Path and method exceptions for AppSec stay in CrowdSec's own AppSec configuration.
 - The REST API returns `crowdsec_skip` and `appsec_enabled` for proxy hosts, redirections and Advanced routes (read-only) (#183).
@@ -16,6 +45,20 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
   - **New hosts** created from the form or the guided workflow are pre-filled from the defaults, for every account. A non-admin account's buffer and rate limit values are lowered to its limits, and everything else is checked by the same non-admin rules as a value the account typed: a default those rules refuse (say, forward auth to a loopback address) blocks that account's save until it is changed, so defaults are no way around them. The REST API change is under **Changed** below. Imports (JSON, Caddyfile, Caddy), clones, fleet copies and hosts the AI assistant creates do not take the defaults: they carry a complete configuration of their own.
   - **Existing hosts never change when the defaults do.** Select hosts on the list and choose **Apply defaults**: a preview shows, per host, each field that would change from its current value to the default, which hosts already match, and which would be skipped and why. You can untick defaults to apply only some of them. Nothing is saved until you confirm. The confirmation applies exactly the preview you saw: if a previewed default's value or a selected host changed in between, nothing is applied and the new preview is shown. Each host is checked as its owner's save would be (a customer's host is held to the non-admin rules), and Caddy must accept the result; a host that fails is skipped with the reason, and the others are applied. When Caddy refuses the batch, CaddyUI finds the hosts it refuses by splitting the batch in halves (about log2(n)+1 checks per refused host) and makes at most 24 checks per apply; hosts not cleared by then are skipped with a hint to apply to fewer hosts at a time. A host is re-read just before it is saved and only the previewed fields change on it; a host edited while the apply was running is skipped and keeps the edit. Every applied or skipped host and a summary line are recorded in the Activity Log. Hosts on other servers are skipped; apply defaults from each server.
   - Upgrade: nothing changes until an administrator saves defaults. With none set, the create form, the API and every existing host behave exactly as in 2.69.12. No database schema change.
+
+### Fixed
+
+- **Cloning a proxy host or a redirection no longer shares the source's DNS records.** The copy carried the source's record IDs, so deleting or renaming the copy deleted the source's live record. This affected proxy hosts in v2.10.0–v2.69.12 and redirections in v2.12.2–v2.69.12.
+  - A copy now starts without records.
+  - A one-time migration makes copies made earlier forget the IDs they share with their source. The lowest row keeps them, and nothing is deleted at the provider. GoDaddy and Gandi record IDs name a whole record set, so for those providers a row keeps a shared ID when the set is at one of its own names, as with a fleet copy on another server.
+  - (#179)
+- **A refused edit no longer deletes DNS records first.** A proxy-host edit (v2.42.1–v2.69.12) or an Advanced-route edit turned away by the config preview had already removed the managed records. For Advanced routes this dates from v2.42.1–v2.69.12; the delete had come before the checks since v2.5.6. The records are now removed only after every check has passed. (#179)
+- **GoDaddy and Gandi: CaddyUI no longer deletes a record set that also holds someone else's value.** Their record IDs name a whole type+name set, so a set is now deleted only when it holds nothing but CaddyUI's value, and is otherwise kept and reported. (#179)
+- **Hetzner, DigitalOcean and GoDaddy record lookups read the whole zone.** Before, only the first page was read, so a record on a later page went unseen. A zone too large to check completely is now refused instead. (#179)
+- **An IP change no longer drops a host's managed DNS when the new record can't be created.** Before, the provider and zone were cleared, so the host silently stopped being managed. They now stay, and the problem is stored, shown and logged, so a save or **Retry re-point** restores the record. A background DNS job also no longer overwrites a host that was saved while it ran. (#179)
+- **With a DNS zone allow-list, a zone ID must match the allowed zone name it is paired with.** A crafted request could pair an allowed zone's name with an excluded zone's ID, to read that zone's records in the pre-flight check or to write a record into it on save. Both are now refused (allow-list since v2.4.7). (#179)
+- **Namecheap: two managed-DNS changes at once no longer lose one.** Namecheap rewrites the whole zone on every change; provider calls now run one at a time per zone, and background DNS jobs one at a time. (#179)
+- **The deploying page's "still verifying" link no longer wraps the domain in quotes.** (#179)
 
 ### Changed
 
