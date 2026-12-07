@@ -1517,6 +1517,24 @@ func UnlinkUserSSO(db *sql.DB, userID int64) error {
 	return err
 }
 
+// UnlinkUserSSOIfLinkedTo removes an account's identity-provider link only
+// if the account is still linked to the identity with this key. The bulk
+// unlink (T-1163) uses it so an account that re-linked, or was unlinked and
+// linked to another identity, between the preview and the confirmation is
+// left alone. It reports whether a row changed.
+func UnlinkUserSSOIfLinkedTo(db *sql.DB, userID int64, key string) (bool, error) {
+	if key == "" {
+		return false, nil
+	}
+	res, err := db.Exec(`UPDATE users SET sso_link_key = NULL, sso_link_issuer = '', sso_link_subject = '',
+		sso_link_oid = '', sso_link_tid = '', sso_linked_at = NULL, sso_link_how = '' WHERE id = ? AND sso_link_key = ?`, userID, key)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n == 1, nil
+}
+
 // UpdateUserColorTheme stores the user's preferred color theme so it
 // follows them across devices. Accepts "" (default), "orange", or any
 // future palette names — caller should validate before calling. v2.12.27.
