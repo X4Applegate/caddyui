@@ -75,8 +75,11 @@ jobs:
           fi
           echo "CADDY_BIN=$dir/caddy" >> "$GITHUB_ENV"
 
+      # internal/server alone ran ~9.5 min on GitHub runners after v2.70.0 and
+      # crossed Go's default 10m timeout with #263 (T-1173). Not a hang: locally
+      # the package passes in ~9 min.
       - name: Run tests
-        run: go test ./...
+        run: go test -timeout 25m ./...
 
       - name: Run vet
         run: go vet ./...
