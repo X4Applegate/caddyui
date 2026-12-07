@@ -3573,16 +3573,22 @@ func (s *Server) updateRedirectionHost(w http.ResponseWriter, r *http.Request) {
 	}
 	resync := s.resyncAfterPreview(s.currentServerID(r)) // T-0965: an accepted preview is already live
 	defer resync.unlessSynced()
+	// Issue #183: an exclusion this save removes (an administrator clearing
+	// it, or a non-admin changing which requests the route answers) is
+	// cleared before the route itself changes (clearCrowdSecSkipFirst).
+	if err := clearCrowdSecSkipFirst(s.DB, models.SetRedirectionHostCrowdSecSkip, rh.ID, storedSkip, rh.CrowdSecSkip); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	if err := models.UpdateRedirectionHost(s.DB, rh); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	// Issue #183: see updateProxyHost.
-	if rh.CrowdSecSkip != storedSkip {
-		if err := models.SetRedirectionHostCrowdSecSkip(s.DB, rh.ID, rh.CrowdSecSkip); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
+	// Issue #183: an exclusion an administrator sets is written after the
+	// save (setCrowdSecSkipAfter).
+	if err := setCrowdSecSkipAfter(s.DB, models.SetRedirectionHostCrowdSecSkip, rh.ID, storedSkip, rh.CrowdSecSkip); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
 	}
 	// v2.12.2: DNS provider / zone changed → drop the old A records, create
 	// fresh ones for the new triple. Same pattern as proxy hosts.

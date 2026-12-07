@@ -822,16 +822,22 @@ func (s *Server) updateRawRoute(w http.ResponseWriter, r *http.Request) {
 	}
 	resync := s.resyncAfterPreview(s.currentServerID(r)) // T-0965: an accepted preview is already live
 	defer resync.unlessSynced()
+	// Issue #183: an exclusion this save removes (an administrator clearing
+	// it, or a non-admin changing which requests the route answers) is
+	// cleared before the route itself changes (clearCrowdSecSkipFirst).
+	if err := clearCrowdSecSkipFirst(s.DB, models.SetRawRouteCrowdSecSkip, rr.ID, storedSkip, rr.CrowdSecSkip); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	if err := models.UpdateRawRoute(s.DB, rr); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	// Issue #183: see updateProxyHost.
-	if rr.CrowdSecSkip != storedSkip {
-		if err := models.SetRawRouteCrowdSecSkip(s.DB, rr.ID, rr.CrowdSecSkip); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
+	// Issue #183: an exclusion an administrator sets is written after the
+	// save (setCrowdSecSkipAfter).
+	if err := setCrowdSecSkipAfter(s.DB, models.SetRawRouteCrowdSecSkip, rr.ID, storedSkip, rr.CrowdSecSkip); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
 	}
 	// Issue #184 round 12: text adapted by this save, or JSON other than
 	// what was stored, leaves the upgrade migration nothing to do.

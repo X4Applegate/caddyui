@@ -18,9 +18,10 @@ modules that `applegater/caddyui-caddy` ships with (v0.15.1: the `crowdsec` app,
   - **AppSec URL**: the component's listen address, often `http://crowdsec:7422/`. Empty means
     AppSec is off. It authenticates with the bouncer API key above. CaddyUI refuses a URL that
     reaches a Caddy admin API (any server's admin address and port, or a loopback address on an
-    admin port or on Caddy's default `2019`), a link-local or cloud metadata address, and the admin
-    API paths `/load`, `/config`, `/adapt` and `/stop`: the bouncer POSTs each inspected request's
-    body to this URL.
+    admin port or on Caddy's default `2019`), a link-local or cloud metadata address, a numeric
+    host that is not a standard dotted-quad IP address (`2130706433`, `127.1`, `0177.0.0.1`,
+    `0x7f000001`), and the admin API paths `/load`, `/config`, `/adapt`, `/stop` and `/id`: the
+    bouncer POSTs each inspected request's body to this URL.
   - **Request body sent to AppSec (KiB)**: from 1 to 102400 (100 MiB), default 10240 (10 MiB).
     AppSec inspects this much of a request body; the rest still reaches the upstream, uninspected.
     The bouncer holds this much of every request with a body on an AppSec route in Caddy's memory
@@ -97,7 +98,8 @@ saves and clones keep the exclusion.
 On port 80, the HTTP→HTTPS redirect of an excluded Force SSL row is left without the `crowdsec`
 handler only when no protected row answers for the same host name, or for a wildcard covering it.
 The redirect matches the host name only, so an excluded `/status` route must not take the
-redirect of the rest of the site with it.
+redirect of the rest of the site with it. A host name with `*` anywhere but its first label
+(`x.*.example.com`) is treated as overlapping every other name, so its redirect keeps `crowdsec`.
 
 A non-admin's own Advanced route may still contain `crowdsec` or `appsec` handlers. CaddyUI did
 not refuse them before this change and does not now. They only add checks and cannot remove the

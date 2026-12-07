@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"path"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -1044,7 +1045,24 @@ func configValuesEqual(a, b any) bool {
 // an AppSec URL may not name: the bouncer POSTs each inspected request's
 // body to the AppSec URL, so an AppSec URL on an admin API's /load would let
 // any client of an AppSec route replace the Caddy config.
-var appSecAdminPaths = map[string]bool{"load": true, "config": true, "adapt": true, "stop": true}
+// /id/<tag> reaches the config by @id and changes it (round 3).
+var appSecAdminPaths = map[string]bool{"load": true, "config": true, "adapt": true, "stop": true, "id": true}
+
+// appSecNumericHostRe matches a host made only of decimal or 0x-hex parts
+// separated by dots: 2130706433, 0177.0.0.1, 127.1, 0x7f000001, 0x7f.1.
+// Resolvers that follow inet_aton read such names as IPv4 addresses, so
+// one that is not a standard dotted quad could reach an address the
+// checks here do not recognise (round 3).
+var appSecNumericHostRe = regexp.MustCompile(`^(?:0x[0-9a-f]*|[0-9]+)(?:\.(?:0x[0-9a-f]*|[0-9]+))*$`)
+
+// appSecNonStandardIPv4 reports whether host looks numeric but is not a
+// standard dotted-quad IPv4 address. net.ParseIP takes only four decimal
+// octets with no leading zeros, so 0177.0.0.1, 127.1, 2130706433 and
+// 0x7f000001 all fail it.
+func appSecNonStandardIPv4(host string) bool {
+	h := normalizeGuardHost(host)
+	return appSecNumericHostRe.MatchString(h) && net.ParseIP(h) == nil
+}
 
 // caddyDefaultAdminPort is where Caddy's admin API listens when nothing
 // else is configured, on the loopback interface of the Caddy that runs the
@@ -1052,8 +1070,8 @@ var appSecAdminPaths = map[string]bool{"load": true, "config": true, "adapt": tr
 const caddyDefaultAdminPort = "2019"
 
 // appSecURLShapeProblem is why an AppSec URL is refused on its own, or "":
-// not http(s), no host, a link-local or cloud metadata address, or a path
-// of the Caddy admin API.
+// not http(s), no host, a numeric host that is not a standard IP address, a
+// link-local or cloud metadata address, or a path of the Caddy admin API.
 func appSecURLShapeProblem(raw string) string {
 	if raw == "" {
 		return ""
@@ -1061,6 +1079,9 @@ func appSecURLShapeProblem(raw string) string {
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
 		return "AppSec URL must be an http:// or https:// URL such as http://crowdsec:7422/"
+	}
+	if appSecNonStandardIPv4(u.Hostname()) {
+		return "AppSec URL must use a host name or a standard IP address (such as 10.0.0.5), not a numeric form like 2130706433, 127.1 or 0x7f000001"
 	}
 	if ip := parseGuardIP(u.Hostname()); ip != nil && (ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || extraBlockedIP(ip)) {
 		return "AppSec URL may not use a link-local or cloud metadata address"

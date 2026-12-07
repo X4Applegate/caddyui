@@ -2448,18 +2448,22 @@ func (s *Server) updateProxyHost(w http.ResponseWriter, r *http.Request) {
 	}
 	resync := s.resyncAfterPreview(s.currentServerID(r)) // T-0965: an accepted preview is already live
 	defer resync.unlessSynced()
+	// Issue #183: an exclusion this save removes (an administrator clearing
+	// it, or a non-admin changing which requests the route answers) is
+	// cleared before the route itself changes (clearCrowdSecSkipFirst).
+	if err := clearCrowdSecSkipFirst(s.DB, models.SetProxyHostCrowdSecSkip, p.ID, storedSkip, p.CrowdSecSkip); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	if err := models.UpdateProxyHost(s.DB, p); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	// Issue #183: an administrator's choice, or a non-admin's save removing
-	// an exclusion (crowdSecSkipOnSave never returns true for a non-admin
-	// unless it is stored).
-	if p.CrowdSecSkip != storedSkip {
-		if err := models.SetProxyHostCrowdSecSkip(s.DB, p.ID, p.CrowdSecSkip); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
+	// Issue #183: an exclusion an administrator sets is written after the
+	// save (setCrowdSecSkipAfter).
+	if err := setCrowdSecSkipAfter(s.DB, models.SetProxyHostCrowdSecSkip, p.ID, storedSkip, p.CrowdSecSkip); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
 	}
 	_ = models.SetProxyHostProfile(s.DB, p.ID, s.hostProfileFromForm(r)) // v2.60.0 (issue #124)
 	if err := models.UpdateProxyHostDNSProfile(s.DB, p.ID, p.DNSProfileID); err != nil {

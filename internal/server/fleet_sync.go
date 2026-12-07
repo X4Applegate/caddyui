@@ -254,13 +254,17 @@ func (s *Server) upsertFleetProxyHost(sourceServerID, targetServerID int64, sour
 	if created {
 		targetID, err = models.CreateProxyHost(s.DB, targetServerID, ownerID, &copy)
 	} else if changed {
-		err = models.UpdateProxyHost(s.DB, &copy)
+		// Issue #183: an exclusion the copy loses is cleared first.
+		err = clearCrowdSecSkipFirst(s.DB, models.SetProxyHostCrowdSecSkip, copy.ID, existing.CrowdSecSkip, copy.CrowdSecSkip)
+		if err == nil {
+			err = models.UpdateProxyHost(s.DB, &copy)
+		}
 		if err == nil {
 			err = models.SetProxyHostOwner(s.DB, copy.ID, ownerID)
 		}
 	}
-	if err == nil && ((created && copy.CrowdSecSkip) || (!created && changed && existing.CrowdSecSkip != copy.CrowdSecSkip)) {
-		err = models.SetProxyHostCrowdSecSkip(s.DB, targetID, copy.CrowdSecSkip) // issue #183
+	if err == nil && (created || changed) {
+		err = setCrowdSecSkipAfter(s.DB, models.SetProxyHostCrowdSecSkip, targetID, !created && existing.CrowdSecSkip, copy.CrowdSecSkip) // issue #183
 	}
 	if err != nil {
 		return fleetUpsertResult{}, err
@@ -376,13 +380,17 @@ func (s *Server) upsertFleetRedirectionHost(sourceServerID, targetServerID int64
 	if created {
 		targetID, err = models.CreateRedirectionHost(s.DB, targetServerID, ownerID, &copy)
 	} else if changed {
-		err = models.UpdateRedirectionHost(s.DB, &copy)
+		// Issue #183: an exclusion the copy loses is cleared first.
+		err = clearCrowdSecSkipFirst(s.DB, models.SetRedirectionHostCrowdSecSkip, copy.ID, existing.CrowdSecSkip, copy.CrowdSecSkip)
+		if err == nil {
+			err = models.UpdateRedirectionHost(s.DB, &copy)
+		}
 		if err == nil {
 			err = models.SetRedirectionHostOwner(s.DB, copy.ID, ownerID)
 		}
 	}
-	if err == nil && ((created && copy.CrowdSecSkip) || (!created && changed && existing.CrowdSecSkip != copy.CrowdSecSkip)) {
-		err = models.SetRedirectionHostCrowdSecSkip(s.DB, targetID, copy.CrowdSecSkip) // issue #183
+	if err == nil && (created || changed) {
+		err = setCrowdSecSkipAfter(s.DB, models.SetRedirectionHostCrowdSecSkip, targetID, !created && existing.CrowdSecSkip, copy.CrowdSecSkip) // issue #183
 	}
 	if err != nil {
 		return fleetUpsertResult{}, err
@@ -500,13 +508,17 @@ func (s *Server) upsertFleetRawRoute(sourceServerID, targetServerID int64, sourc
 	if created {
 		targetID, err = models.CreateRawRoute(s.DB, targetServerID, ownerID, &copy)
 	} else if changed {
-		err = models.UpdateRawRoute(s.DB, &copy)
+		// Issue #183: an exclusion the copy loses is cleared first.
+		err = clearCrowdSecSkipFirst(s.DB, models.SetRawRouteCrowdSecSkip, copy.ID, existing.CrowdSecSkip, copy.CrowdSecSkip)
+		if err == nil {
+			err = models.UpdateRawRoute(s.DB, &copy)
+		}
 		if err == nil {
 			err = models.SetRawRouteOwner(s.DB, copy.ID, ownerID)
 		}
 	}
-	if err == nil && ((created && copy.CrowdSecSkip) || (!created && changed && existing.CrowdSecSkip != copy.CrowdSecSkip)) {
-		err = models.SetRawRouteCrowdSecSkip(s.DB, targetID, copy.CrowdSecSkip) // issue #183
+	if err == nil && (created || changed) {
+		err = setCrowdSecSkipAfter(s.DB, models.SetRawRouteCrowdSecSkip, targetID, !created && existing.CrowdSecSkip, copy.CrowdSecSkip) // issue #183
 	}
 	if err != nil {
 		return fleetUpsertResult{}, err

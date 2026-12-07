@@ -526,15 +526,14 @@ func (s *Server) apiV1UpdateProxyHost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer resync.unlessSynced()
-	if err := models.UpdateProxyHost(s.DB, existing); err != nil {
+	// Issue #183: cleared before the route changes (clearCrowdSecSkipFirst).
+	if err := clearCrowdSecSkipFirst(s.DB, models.SetProxyHostCrowdSecSkip, existing.ID, stored.CrowdSecSkip, existing.CrowdSecSkip); err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if skipDropped {
-		if err := models.SetProxyHostCrowdSecSkip(s.DB, existing.ID, false); err != nil {
-			writeJSONError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
+	if err := models.UpdateProxyHost(s.DB, existing); err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
 	}
 	_ = models.LogActivity(s.DB, existing.ServerID, s.currentUserEmail(r), "proxy_update", fmt.Sprintf("proxy:%d", id), existing.Domains, true)
 	resync.synced()
@@ -906,15 +905,14 @@ func (s *Server) apiV1UpdateRedirectionHost(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	defer resync.unlessSynced()
-	if err := models.UpdateRedirectionHost(s.DB, existing); err != nil {
+	// Issue #183: cleared before the route changes (clearCrowdSecSkipFirst).
+	if err := clearCrowdSecSkipFirst(s.DB, models.SetRedirectionHostCrowdSecSkip, existing.ID, stored.CrowdSecSkip, existing.CrowdSecSkip); err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if skipDropped {
-		if err := models.SetRedirectionHostCrowdSecSkip(s.DB, existing.ID, false); err != nil {
-			writeJSONError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
+	if err := models.UpdateRedirectionHost(s.DB, existing); err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
 	}
 	_ = models.LogActivity(s.DB, s.currentServerID(r), s.currentUserEmail(r), "redirect_update", fmt.Sprintf("redir:%d", id), existing.Domains, true)
 	resync.synced()
@@ -1232,15 +1230,14 @@ func (s *Server) apiV1UpdateRawRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer resync.unlessSynced()
-	if err := models.UpdateRawRoute(s.DB, existing); err != nil {
+	// Issue #183: cleared before the route changes (clearCrowdSecSkipFirst).
+	if err := clearCrowdSecSkipFirst(s.DB, models.SetRawRouteCrowdSecSkip, existing.ID, stored.CrowdSecSkip, existing.CrowdSecSkip); err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if skipDropped {
-		if err := models.SetRawRouteCrowdSecSkip(s.DB, existing.ID, false); err != nil {
-			writeJSONError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
+	if err := models.UpdateRawRoute(s.DB, existing); err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
 	}
 	// Issue #184 round 12: text adapted by this save, or JSON other than
 	// what was stored, leaves the upgrade migration nothing to do.

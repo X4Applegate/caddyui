@@ -3,6 +3,7 @@
 package server
 
 import (
+	"database/sql"
 	"net/http"
 	"net/url"
 	"reflect"
@@ -141,6 +142,31 @@ func crowdSecSkipOnSave(cu *models.User, submitted *bool, stored, scopeChanged b
 		return false, true
 	}
 	return stored, false
+}
+
+// crowdSecSkipSetter writes crowdsec_skip on one row
+// (models.Set*CrowdSecSkip).
+type crowdSecSkipSetter func(db *sql.DB, id int64, skip bool) error
+
+// clearCrowdSecSkipFirst and setCrowdSecSkipAfter order the crowdsec_skip
+// write around the save of a row's other columns (round 3): an exclusion
+// that goes away is cleared before the save, one that is set (only an
+// administrator's choice) after it. A failure between the two writes, or a
+// sync that runs between them, then finds the route protected, never a
+// route whose new domains or routes are still excluded.
+func clearCrowdSecSkipFirst(db *sql.DB, set crowdSecSkipSetter, id int64, stored, skip bool) error {
+	if stored && !skip {
+		return set(db, id, false)
+	}
+	return nil
+}
+
+// setCrowdSecSkipAfter: see clearCrowdSecSkipFirst.
+func setCrowdSecSkipAfter(db *sql.DB, set crowdSecSkipSetter, id int64, stored, skip bool) error {
+	if !stored && skip {
+		return set(db, id, true)
+	}
+	return nil
 }
 
 // crowdSecSkipFromForm is crowdSecSkipOnSave for a form save.
@@ -294,6 +320,17 @@ func (hs hostSet) covers(d string) bool {
 	if hs[d] {
 		return true
 	}
+	// Round 3: a * anywhere but a leading "*." label (x.*.example.com, a
+	// bare *) is not worked out here; either side having one counts as
+	// covering, so the redirect stays protected.
+	if irregularWildcard(d) {
+		return true
+	}
+	for h := range hs {
+		if irregularWildcard(h) {
+			return true
+		}
+	}
 	if strings.HasPrefix(d, "*.") {
 		under := d[1:] // ".a.example.com"
 		for h := range hs {
@@ -307,6 +344,12 @@ func (hs hostSet) covers(d string) bool {
 		return hs["*"+d[i:]]
 	}
 	return false
+}
+
+// irregularWildcard reports whether host has a * other than one leading
+// "*." label.
+func irregularWildcard(host string) bool {
+	return strings.Contains(strings.TrimPrefix(host, "*."), "*")
 }
 
 // crowdSecProtectedHosts is every host name an enabled row CrowdSec protects
