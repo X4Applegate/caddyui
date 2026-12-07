@@ -7,8 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
+	"net"
 	"net/http"
+	"net/url"
+	"path"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -43,6 +48,14 @@ const (
 	settingMetricsServerIDs    = "prometheus_metrics_server_ids"
 
 	fleetAccessLoggerName = "caddyui_file_access"
+)
+
+// Issue #183: the CrowdSec AppSec component. An empty URL is AppSec off.
+const (
+	settingCrowdSecAppSecURL      = "crowdsec_appsec_url"
+	settingCrowdSecAppSecMaxBody  = "crowdsec_appsec_max_body_kb"
+	settingCrowdSecAppSecTimeout  = "crowdsec_appsec_timeout"
+	settingCrowdSecAppSecFailOpen = "crowdsec_appsec_fail_open"
 )
 
 type fleetAccessLogConfig struct {
@@ -152,6 +165,46 @@ type crowdSecConfig struct {
 	ServerIDs     map[int64]bool
 	ExcludedHosts map[string]bool
 	ExcludedPaths []string
+	// Issue #183: the AppSec component of the same CrowdSec installation
+	// (caddy-crowdsec-bouncer's appsec_* app options; the bouncer API key
+	// authenticates there too). Only routes that opt in are inspected
+	// (crowdsec_routes.go). AppSecURL "" means AppSec is off.
+	AppSecURL string
+	// AppSecMaxBodyKB is how much of a request body is sent to AppSec, in
+	// KiB (1 to maxAppSecMaxBodyKB); the rest still reaches the upstream,
+	// uninspected. The bouncer reads that much of every inspected request
+	// into memory (io.ReadAll) before any handler of the route runs, the
+	// host's own request body limit included, and any account may turn
+	// AppSec on for its routes, so it is always bounded: the bouncer's own
+	// default, no limit, is never used (round 2 review).
+	AppSecMaxBodyKB int
+	// AppSecTimeout is a Go duration; "" is the bouncer's default (2s).
+	AppSecTimeout string
+	// AppSecFailOpen lets requests through when AppSec cannot be reached or
+	// answers with an error. Off is the bouncer's default: such a request
+	// fails.
+	AppSecFailOpen bool
+}
+
+// defaultAppSecMaxBodyKB is the AppSec body limit of a new install: 10 MiB,
+// the default of CrowdSec's Traefik bouncer, so a large upload is not
+// buffered whole in Caddy's memory to be inspected.
+const defaultAppSecMaxBodyKB = 10240
+
+// maxAppSecMaxBodyKB is the largest AppSec body limit accepted: 100 MiB.
+const maxAppSecMaxBodyKB = 102400
+
+// clampAppSecMaxBodyKB keeps a stored body limit within 1..100 MiB: a value
+// from an earlier save (0 once meant the whole body) or written by hand
+// never reaches Caddy as no limit, or as more than the maximum.
+func clampAppSecMaxBodyKB(kb int) int {
+	switch {
+	case kb <= 0:
+		return defaultAppSecMaxBodyKB
+	case kb > maxAppSecMaxBodyKB:
+		return maxAppSecMaxBodyKB
+	}
+	return kb
 }
 
 func loadCrowdSecConfig(db *sql.DB) crowdSecConfig {
@@ -166,6 +219,11 @@ func loadCrowdSecConfig(db *sql.DB) crowdSecConfig {
 		ExcludedHosts: parseHostSet(mustGetSetting(db, settingCrowdSecExcludeHost)),
 		ExcludedPaths: parsePathList(mustGetSetting(db, settingCrowdSecExcludePath)),
 	}
+	// Issue #183
+	cfg.AppSecURL = strings.TrimSpace(mustGetSetting(db, settingCrowdSecAppSecURL))
+	cfg.AppSecMaxBodyKB = clampAppSecMaxBodyKB(nonNegativeIntSetting(db, settingCrowdSecAppSecMaxBody, defaultAppSecMaxBodyKB))
+	cfg.AppSecTimeout = strings.TrimSpace(mustGetSetting(db, settingCrowdSecAppSecTimeout))
+	cfg.AppSecFailOpen = mustGetSetting(db, settingCrowdSecAppSecFailOpen) == "1"
 	if cfg.APIURL == "" {
 		cfg.APIURL = "http://crowdsec:8080/"
 	}
@@ -223,6 +281,18 @@ func crowdSecConfigFromForm(r *http.Request, db *sql.DB) (crowdSecConfig, error)
 		ExcludedHosts: parseHostSet(r.FormValue("crowdsec_excluded_hosts")),
 		ExcludedPaths: parsePathList(r.FormValue("crowdsec_excluded_paths")),
 	}
+	// Issue #183
+	cfg.AppSecURL = strings.TrimSpace(r.FormValue("crowdsec_appsec_url"))
+	cfg.AppSecTimeout = strings.TrimSpace(r.FormValue("crowdsec_appsec_timeout"))
+	cfg.AppSecFailOpen = formHasValue(r, "crowdsec_appsec_fail_open", "1")
+	cfg.AppSecMaxBodyKB = defaultAppSecMaxBodyKB
+	if raw := strings.TrimSpace(r.FormValue("crowdsec_appsec_max_body_kb")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > maxAppSecMaxBodyKB {
+			return cfg, fmt.Errorf("AppSec request body limit must be a number of KiB from 1 to %d (100 MiB)", maxAppSecMaxBodyKB)
+		}
+		cfg.AppSecMaxBodyKB = n
+	}
 	return cfg, validateCrowdSecConfig(cfg)
 }
 
@@ -248,7 +318,7 @@ func fleetIntegrationSettings(access fleetAccessLogConfig, crowd crowdSecConfig,
 		hosts = append(hosts, host)
 	}
 	sort.Strings(hosts)
-	return map[string]string{
+	out := map[string]string{
 		settingAccessLogEnabled:    boolString(access.Enabled),
 		settingAccessLogPath:       access.Path,
 		settingAccessLogFormat:     access.Format,
@@ -271,6 +341,12 @@ func fleetIntegrationSettings(access fleetAccessLogConfig, crowd crowdSecConfig,
 		settingMetricsCatchAll:     boolString(metrics.ObserveCatchAllHost),
 		settingMetricsServerIDs:    serverIDsCSV(mapKeys(metrics.ServerIDs)),
 	}
+	// Issue #183
+	out[settingCrowdSecAppSecURL] = crowd.AppSecURL
+	out[settingCrowdSecAppSecMaxBody] = strconv.Itoa(crowd.AppSecMaxBodyKB)
+	out[settingCrowdSecAppSecTimeout] = crowd.AppSecTimeout
+	out[settingCrowdSecAppSecFailOpen] = boolString(crowd.AppSecFailOpen)
+	return out
 }
 
 func prometheusMetricsConfigFingerprint(cfg prometheusMetricsConfig) string {
@@ -304,6 +380,8 @@ func crowdSecConfigFingerprint(cfg crowdSecConfig) string {
 		strconv.FormatBool(cfg.Streaming), cfg.Ticker,
 		strconv.FormatBool(cfg.HardFails), servers,
 		strings.Join(hosts, ","), strings.Join(cfg.ExcludedPaths, ","),
+		cfg.AppSecURL, strconv.Itoa(cfg.AppSecMaxBodyKB), cfg.AppSecTimeout,
+		strconv.FormatBool(cfg.AppSecFailOpen),
 	}, "\x00")
 }
 
@@ -311,14 +389,34 @@ func (c crowdSecConfig) enabledFor(serverID int64) bool {
 	return c.Enabled && c.ServerIDs[serverID]
 }
 
+// appSecFor reports whether routes on serverID may be inspected by AppSec:
+// CrowdSec is on there and an AppSec URL is set (issue #183).
+func (c crowdSecConfig) appSecFor(serverID int64) bool {
+	return c.enabledFor(serverID) && c.AppSecURL != ""
+}
+
 func (c crowdSecConfig) app() map[string]any {
-	return map[string]any{
+	app := map[string]any{
 		"api_url":           c.APIURL,
 		"api_key":           c.APIKey,
 		"ticker_interval":   c.Ticker,
 		"enable_streaming":  c.Streaming,
 		"enable_hard_fails": c.HardFails,
 	}
+	// Issue #183: nothing is added while AppSec is off, so an install that
+	// does not use it pushes the same app as before.
+	if c.AppSecURL != "" {
+		app["appsec_url"] = c.AppSecURL
+		// Always set: without it the bouncer reads whole bodies.
+		app["appsec_max_body_bytes"] = clampAppSecMaxBodyKB(c.AppSecMaxBodyKB) * 1024
+		if c.AppSecTimeout != "" {
+			app["appsec_timeout"] = c.AppSecTimeout
+		}
+		if c.AppSecFailOpen {
+			app["appsec_fail_open"] = true
+		}
+	}
+	return app
 }
 
 func positiveIntSetting(db *sql.DB, key string, fallback int) int {
@@ -425,6 +523,17 @@ func validateCrowdSecConfig(cfg crowdSecConfig) error {
 	}
 	if d, err := time.ParseDuration(cfg.Ticker); err != nil || d <= 0 {
 		return fmt.Errorf("CrowdSec decision refresh interval must be a positive duration such as 15s")
+	}
+	if why := appSecURLShapeProblem(cfg.AppSecURL); why != "" {
+		return errors.New(why)
+	}
+	if cfg.AppSecURL != "" && (cfg.AppSecMaxBodyKB < 1 || cfg.AppSecMaxBodyKB > maxAppSecMaxBodyKB) {
+		return fmt.Errorf("AppSec request body limit must be a number of KiB from 1 to %d (100 MiB)", maxAppSecMaxBodyKB)
+	}
+	if cfg.AppSecTimeout != "" {
+		if d, err := time.ParseDuration(cfg.AppSecTimeout); err != nil || d <= 0 {
+			return fmt.Errorf("AppSec timeout must be a positive duration such as 2s")
+		}
 	}
 	return nil
 }
@@ -744,36 +853,64 @@ func applyLayer4App(cfg map[string]any, layer4App map[string]any) {
 	}
 }
 
-func protectRoutesWithCrowdSec(routes []any, crowd crowdSecConfig, serverID int64) []any {
+// protectRoutesWithCrowdSec puts the CrowdSec handlers at the front of each
+// route on a server CrowdSec is enabled for: the crowdsec handler (IP
+// blocking, behind the server's excluded paths), then, on a route that opted
+// in, the appsec handler, so both run before anything the route does.
+//
+// Issue #183: g carries the per-row choices of the routes this sync or
+// preview built (crowdsec_routes.go). A route the row skipped CrowdSec for
+// gets no crowdsec handler; one that opted in to AppSec gets the appsec
+// handler. Every other route (and every route when g is nil) is wrapped as
+// before: the server's excluded hosts are the only routes left alone.
+func protectRoutesWithCrowdSec(routes []any, crowd crowdSecConfig, serverID int64, g *tenantGuard) []any {
 	if !crowd.enabledFor(serverID) {
 		return routes
 	}
+	appSec := crowd.appSecFor(serverID)
 	out := make([]any, 0, len(routes))
 	for _, raw := range routes {
 		route, ok := raw.(map[string]any)
-		if !ok || crowdSecRouteExcluded(route, crowd.ExcludedHosts) {
+		if !ok {
+			out = append(out, raw)
+			continue
+		}
+		policy := g.crowdSecPolicyOf(route)
+		var front []any
+		if !policy.Skip && !crowdSecRouteExcluded(route, crowd.ExcludedHosts) {
+			front = append(front, crowdSecGuard(crowd.ExcludedPaths))
+		}
+		if policy.AppSec && appSec {
+			front = append(front, map[string]any{"handler": "appsec"})
+		}
+		if len(front) == 0 {
 			out = append(out, raw)
 			continue
 		}
 		handlers, _ := route["handle"].([]any)
-		guard := any(map[string]any{"handler": "crowdsec"})
-		if len(crowd.ExcludedPaths) > 0 {
-			paths := make([]any, 0, len(crowd.ExcludedPaths))
-			for _, path := range crowd.ExcludedPaths {
-				paths = append(paths, path)
-			}
-			guard = map[string]any{
-				"handler": "subroute",
-				"routes": []any{
-					map[string]any{"match": []any{map[string]any{"path": paths}}, "terminal": true},
-					map[string]any{"handle": []any{map[string]any{"handler": "crowdsec"}}},
-				},
-			}
-		}
-		route["handle"] = append([]any{guard}, handlers...)
+		route["handle"] = append(front, handlers...)
 		out = append(out, route)
 	}
 	return out
+}
+
+// crowdSecGuard is the crowdsec handler, behind a subroute that lets the
+// server's excluded paths through when there are any.
+func crowdSecGuard(excludedPaths []string) any {
+	if len(excludedPaths) == 0 {
+		return map[string]any{"handler": "crowdsec"}
+	}
+	paths := make([]any, 0, len(excludedPaths))
+	for _, path := range excludedPaths {
+		paths = append(paths, path)
+	}
+	return map[string]any{
+		"handler": "subroute",
+		"routes": []any{
+			map[string]any{"match": []any{map[string]any{"path": paths}}, "terminal": true},
+			map[string]any{"handle": []any{map[string]any{"handler": "crowdsec"}}},
+		},
+	}
 }
 
 func crowdSecRouteExcluded(route map[string]any, excluded map[string]bool) bool {
@@ -904,6 +1041,130 @@ func configValuesEqual(a, b any) bool {
 	return errA == nil && errB == nil && string(aJSON) == string(bJSON)
 }
 
+// appSecAdminPaths are Caddy admin API endpoints (the first path segment)
+// an AppSec URL may not name: the bouncer POSTs each inspected request's
+// body to the AppSec URL, so an AppSec URL on an admin API's /load would let
+// any client of an AppSec route replace the Caddy config.
+// /id/<tag> reaches the config by @id and changes it (round 3).
+var appSecAdminPaths = map[string]bool{"load": true, "config": true, "adapt": true, "stop": true, "id": true}
+
+// appSecNumericHostRe matches a host made only of decimal or 0x-hex parts
+// separated by dots: 2130706433, 0177.0.0.1, 127.1, 0x7f000001, 0x7f.1.
+// Resolvers that follow inet_aton read such names as IPv4 addresses, so
+// one that is not a standard dotted quad could reach an address the
+// checks here do not recognise (round 3).
+var appSecNumericHostRe = regexp.MustCompile(`^(?:0x[0-9a-f]*|[0-9]+)(?:\.(?:0x[0-9a-f]*|[0-9]+))*$`)
+
+// appSecNonStandardIPv4 reports whether host looks numeric but is not a
+// standard dotted-quad IPv4 address. net.ParseIP takes only four decimal
+// octets with no leading zeros, so 0177.0.0.1, 127.1, 2130706433 and
+// 0x7f000001 all fail it.
+func appSecNonStandardIPv4(host string) bool {
+	h := normalizeGuardHost(host)
+	return appSecNumericHostRe.MatchString(h) && net.ParseIP(h) == nil
+}
+
+// caddyDefaultAdminPort is where Caddy's admin API listens when nothing
+// else is configured, on the loopback interface of the Caddy that runs the
+// bouncer: a loopback AppSec URL on this port reaches it.
+const caddyDefaultAdminPort = "2019"
+
+// appSecURLShapeProblem is why an AppSec URL is refused on its own, or "":
+// not http(s), no host, a numeric host that is not a standard IP address, a
+// link-local or cloud metadata address, or a path of the Caddy admin API.
+func appSecURLShapeProblem(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+		return "AppSec URL must be an http:// or https:// URL such as http://crowdsec:7422/"
+	}
+	if appSecNonStandardIPv4(u.Hostname()) {
+		return "AppSec URL must use a host name or a standard IP address (such as 10.0.0.5), not a numeric form like 2130706433, 127.1 or 0x7f000001"
+	}
+	if ip := parseGuardIP(u.Hostname()); ip != nil && (ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || extraBlockedIP(ip)) {
+		return "AppSec URL may not use a link-local or cloud metadata address"
+	}
+	clean := strings.ToLower(path.Clean("/" + u.Path))
+	if first := strings.SplitN(strings.TrimPrefix(clean, "/"), "/", 2)[0]; appSecAdminPaths[first] {
+		return "AppSec URL may not use the path /" + first + " of the Caddy admin API"
+	}
+	return ""
+}
+
+// appSecLoopbackHost reports whether an AppSec URL's host is the machine of
+// the Caddy that runs the bouncer: a loopback or unspecified address, or
+// the name localhost.
+func appSecLoopbackHost(h string) bool {
+	h = normalizeGuardHost(h)
+	if h == "localhost" || strings.HasSuffix(h, ".localhost") {
+		return true
+	}
+	ip := parseGuardIP(h)
+	return ip != nil && (ip.IsLoopback() || ip.IsUnspecified())
+}
+
+// appSecURLProblem is appSecURLShapeProblem plus the Caddy admin API
+// endpoints CaddyUI knows: every server's admin URL and the default one,
+// by host name or address and port, and a loopback AppSec URL on any of
+// their ports or on Caddy's default admin port (round 2 review).
+func (s *Server) appSecURLProblem(raw string) string {
+	if why := appSecURLShapeProblem(raw); why != "" || raw == "" {
+		return why
+	}
+	u, _ := url.Parse(raw)
+	host := normalizeGuardHost(u.Hostname())
+	port := u.Port()
+	if port == "" {
+		port = defaultSchemePort(u.Scheme)
+	}
+	hostIP := parseGuardIP(host)
+	refuse := "AppSec URL points at a Caddy admin API (" + net.JoinHostPort(host, port) + "); requests on AppSec routes would be sent to it"
+	if appSecLoopbackHost(host) && port == caddyDefaultAdminPort {
+		return refuse
+	}
+	var admins []string
+	if cl := s.caddyClient(); cl != nil {
+		admins = append(admins, cl.AdminURL)
+	}
+	if s.DB != nil {
+		if servers, err := models.ListCaddyServers(s.DB); err == nil {
+			for _, srv := range servers {
+				admins = append(admins, srv.AdminURL)
+			}
+		}
+	}
+	for _, a := range admins {
+		ah := normalizeGuardHost(adminHostFromURL(a))
+		if ah == "" {
+			continue // a unix socket: no URL reaches it
+		}
+		if adminURLPort(a) != port {
+			continue
+		}
+		if ah == host || appSecLoopbackHost(host) {
+			return refuse
+		}
+		if aip := parseGuardIP(ah); aip != nil && hostIP != nil && aip.Equal(hostIP) {
+			return refuse
+		}
+	}
+	return ""
+}
+
+// crowdSecConfigForSync is loadCrowdSecConfig for building a config Caddy
+// loads: an AppSec URL refused by appSecURLProblem (stored before the check
+// existed, or written by hand) turns AppSec off rather than reaching Caddy.
+func (s *Server) crowdSecConfigForSync() crowdSecConfig {
+	cfg := loadCrowdSecConfig(s.DB)
+	if why := s.appSecURLProblem(cfg.AppSecURL); why != "" {
+		log.Printf("crowdsec: AppSec is off for this sync: %s", why)
+		cfg.AppSecURL = ""
+	}
+	return cfg
+}
+
 // validateCrowdSecServers checks that each selected Caddy has the CrowdSec
 // app and HTTP handler before the settings are saved. T-0965: it asks
 // through /adapt (HasCrowdSecModule), which never changes the live config.
@@ -935,6 +1196,19 @@ func (s *Server) validateCrowdSecServers(crowd crowdSecConfig) error {
 		}
 		if !present {
 			return fmt.Errorf("Caddy server %q does not have the CrowdSec app and http.handlers.crowdsec modules; use a Caddy build with the CrowdSec bouncer, such as applegater/caddyui-caddy", srv.Name)
+		}
+		// Issue #183: the AppSec options would make Caddy refuse the
+		// crowdsec app on a bouncer that predates them.
+		if crowd.AppSecURL != "" {
+			present, known := client.HasAppSecModule(caddy.AppSecProbeOptions{
+				MaxBody: true, Timeout: crowd.AppSecTimeout != "", FailOpen: crowd.AppSecFailOpen,
+			})
+			if !known {
+				return fmt.Errorf("check CrowdSec AppSec support on %s: Caddy could not be asked (is its admin API reachable?)", srv.Name)
+			}
+			if !present {
+				return fmt.Errorf("Caddy server %q does not support CrowdSec AppSec (http.handlers.appsec and the appsec_* options of caddy-crowdsec-bouncer v0.15 or later); use applegater/caddyui-caddy, or clear the AppSec URL", srv.Name)
+			}
 		}
 	}
 	for id := range crowd.ServerIDs {

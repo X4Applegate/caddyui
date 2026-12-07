@@ -443,11 +443,13 @@
     </div>
   </details>
 
-  <details class="pt-4 border-t border-ink-100">
+  <details class="pt-4 border-t border-ink-100"{{if or .Host.CrowdSecSkip .Host.AppSecEnabled}} open{{end}}>
     <summary class="cursor-pointer select-none text-xs uppercase tracking-wider text-ink-500 hover:text-ink-700 font-medium transition">
       Access Control &amp; Maintenance <span class="font-normal normal-case">(optional)</span>
     </summary>
     <div class="mt-3 space-y-4">
+      {{/* Issue #183: per-route CrowdSec / AppSec (layout.html). */}}
+      {{template "crowdsecRouteOptions" (dict "V" $.CrowdSecRoute "Skip" .Host.CrowdSecSkip "AppSec" .Host.AppSecEnabled "Lang" $.Lang)}}
       <div>
         <label class="block text-sm font-medium text-ink-800 mb-1.5">IP Blocklist</label>
         <textarea name="ip_blocklist" rows="3" placeholder="One CIDR per line, e.g. 10.0.0.0/8&#10;192.168.1.0/24" class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition resize-y">{{.Host.IPBlocklist}}</textarea>

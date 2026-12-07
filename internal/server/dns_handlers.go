@@ -1522,6 +1522,11 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 		"CrowdSecServerSelected":  integrationServerSelection(caddyServers, crowdSecCfg.ServerIDs),
 		"CrowdSecExcludedHosts":   mustGetSetting(s.DB, settingCrowdSecExcludeHost),
 		"CrowdSecExcludedPaths":   mustGetSetting(s.DB, settingCrowdSecExcludePath),
+		// Issue #183: the AppSec component.
+		"CrowdSecAppSecURL":       crowdSecCfg.AppSecURL,
+		"CrowdSecAppSecMaxBodyKB": crowdSecCfg.AppSecMaxBodyKB,
+		"CrowdSecAppSecTimeout":   crowdSecCfg.AppSecTimeout,
+		"CrowdSecAppSecFailOpen":  crowdSecCfg.AppSecFailOpen,
 		"MetricsEnabled":          metricsCfg.Enabled,
 		"MetricsPerHost":          metricsCfg.PerHost,
 		"MetricsObserveCatchAll":  metricsCfg.ObserveCatchAllHost,
@@ -1620,6 +1625,11 @@ func (s *Server) postSettings(w http.ResponseWriter, r *http.Request) {
 		crowdSecFormCfg, err = crowdSecConfigFromForm(r, s.DB)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		// Issue #183: the AppSec URL may not reach a Caddy admin API.
+		if why := s.appSecURLProblem(crowdSecFormCfg.AppSecURL); why != "" {
+			http.Error(w, why, http.StatusBadRequest)
 			return
 		}
 		previousMetrics := metricsFormCfg

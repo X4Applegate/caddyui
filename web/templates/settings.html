@@ -1326,6 +1326,39 @@
       </div>
     </div>
 
+    {{/* Issue #183: the CrowdSec AppSec component. Routes opt in one by one
+         ("Enable AppSec inspection" on the route forms); an empty URL is
+         AppSec off. */}}
+    <div id="settings-crowdsec-appsec" class="pt-4 border-t border-ink-100 space-y-4">
+      <div>
+        <div class="text-sm font-semibold text-ink-900 mb-0.5">{{t $ "page.settings.appsec_heading"}}</div>
+        <p class="text-xs text-ink-500">{{t $ "page.settings.appsec_intro"}}</p>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div>
+          <label for="crowdsec_appsec_url" class="block text-sm font-medium text-ink-800 mb-1.5">{{t $ "page.settings.appsec_url"}}</label>
+          <input id="crowdsec_appsec_url" type="url" name="crowdsec_appsec_url" value="{{.CrowdSecAppSecURL}}" placeholder="http://crowdsec:7422/" class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white">
+          <p class="text-xs text-ink-400 mt-1">{{t $ "page.settings.appsec_url_hint"}}</p>
+        </div>
+        <div>
+          <label for="crowdsec_appsec_max_body_kb" class="block text-sm font-medium text-ink-800 mb-1.5">{{t $ "page.settings.appsec_max_body"}}</label>
+          <input id="crowdsec_appsec_max_body_kb" type="number" min="1" max="102400" name="crowdsec_appsec_max_body_kb" value="{{.CrowdSecAppSecMaxBodyKB}}" class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white">
+          <p class="text-xs text-ink-400 mt-1">{{t $ "page.settings.appsec_max_body_hint"}}</p>
+        </div>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div>
+          <label for="crowdsec_appsec_timeout" class="block text-sm font-medium text-ink-800 mb-1.5">{{t $ "page.settings.appsec_timeout"}}</label>
+          <input id="crowdsec_appsec_timeout" type="text" name="crowdsec_appsec_timeout" value="{{.CrowdSecAppSecTimeout}}" placeholder="2s" class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white">
+          <p class="text-xs text-ink-400 mt-1">{{t $ "page.settings.appsec_timeout_hint"}}</p>
+        </div>
+        <div class="pt-1">
+          <label class="flex items-start gap-2 text-sm text-ink-700 cursor-pointer"><input type="hidden" name="crowdsec_appsec_fail_open" value="0"><input type="checkbox" name="crowdsec_appsec_fail_open" value="1" {{if .CrowdSecAppSecFailOpen}}checked{{end}} class="mt-0.5 accent-amber-600"><span>{{t $ "page.settings.appsec_fail_open"}} <span class="block text-xs text-ink-400">{{t $ "page.settings.appsec_fail_open_hint"}}</span></span></label>
+        </div>
+      </div>
+      <p class="text-xs text-ink-400">{{t $ "page.settings.appsec_exceptions_hint"}}</p>
+    </div>
+
     <div class="pt-3 border-t border-ink-100">
       <button type="submit" class="inline-flex items-center bg-brand-600 hover:bg-brand-700 text-white font-medium text-sm px-4 py-2 rounded-lg shadow-sm transition">{{t $ "page.settings.validate_save_and_sync_fleet"}}</button>
     </div>

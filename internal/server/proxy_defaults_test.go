@@ -283,7 +283,7 @@ var proxyDefaultableFieldsPinned = []string{
 	"BlockAdminPaths", "AddLinkDNSPrefetch", "AddLinkPreconnect", "AddXCSPDisabled", "AddXRequestMethodOverride",
 	"DisableUpstreamCompression", "MonitorMode", "MonitorPath", "MonitorMethod", "MonitorExpectStatus",
 	"MonitorIntervalSec", "MonitorTimeoutSec", "InternalTLS", "RateLimitEnabled", "RateLimitEvents", "RateLimitWindowSec",
-	"ClientAuthMode", "ClientAuthCAFiles",
+	"ClientAuthMode", "ClientAuthCAFiles", "AppSecEnabled",
 }
 
 // proxyDefaultsSuspiciousName reports whether a field name looks like a

@@ -51,12 +51,13 @@ const proxyDefaultsSchemaVersion = 1
 
 // Why a ProxyHost field is not a default (shown nowhere; documents intent).
 const (
-	pdIdentity   = "identity: what the host answers for or where it sends traffic"
-	pdPlacement  = "placement or ownership"
-	pdState      = "state, not a setting"
-	pdCredential = "a credential, which must not be copied onto every host"
-	pdLabel      = "a per-host label"
-	pdRaw        = "raw per-host configuration"
+	pdIdentity       = "identity: what the host answers for or where it sends traffic"
+	pdPlacement      = "placement or ownership"
+	pdState          = "state, not a setting"
+	pdCredential     = "a credential, which must not be copied onto every host"
+	pdLabel          = "a per-host label"
+	pdRaw            = "raw per-host configuration"
+	pdSecurityOptOut = "an admin-only, deliberate per-route security opt-out"
 )
 
 // proxyDefaultsExcluded are the ProxyHost fields that can never be a
@@ -130,6 +131,11 @@ var proxyDefaultsExcluded = map[string]string{
 
 	"AdvancedConfig": pdRaw,
 	"Expectations":   pdRaw,
+
+	// Excluding a route from CrowdSec must be chosen per route by an
+	// administrator; as a default it would silently drop IP blocking from
+	// every new host and from each host "Apply defaults" touches.
+	"CrowdSecSkip": pdSecurityOptOut,
 }
 
 // proxyDefaultField is one ProxyHost field that can be a default.
