@@ -7,6 +7,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+## [2.74.1] - 2026-12-07 - Password resets in the Activity Log
+
+Patch release. **CaddyUI only:** `applegater/caddyui-caddy` is unchanged and stays at v2.69.12. No schema change and no setting change. Rollback: `applegater/caddyui:v2.74.0`.
+
 ### Changed
 
 - **Password resets now show in the Activity Log.** Every forgot-password request adds a `password_reset_request` row with the client IP (trusted-proxy aware): "reset link mailed" for a known account, "no matching account" for an unknown address (the typed value is capped in length). Setting a new password from a reset link adds a `password_reset` row. (T-1186)
