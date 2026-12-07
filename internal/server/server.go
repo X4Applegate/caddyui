@@ -154,6 +154,10 @@ type Server struct {
 	// pendingTOTPAttempts counts wrong second-factor codes per pending token
 	// (token → *int32) so one password check cannot buy unlimited guesses.
 	pendingTOTPAttempts sync.Map
+	// pendingSSOLink holds a first-time SSO account link (issue #158) for a
+	// pending TOTP token: the link is made only once the second factor passes.
+	// token → *oidcPendingLink, deleted with the token.
+	pendingSSOLink sync.Map
 
 	// CSRF HMAC key, loaded from (or generated into) the settings table on
 	// first use. Per-Server rather than package-level so two Servers in the
@@ -985,6 +989,7 @@ func (s *Server) Routes() http.Handler {
 			r.Get("/users/{id}/edit", s.editUser)
 			r.Post("/users/{id}", s.updateUser)
 			r.Post("/users/{id}/delete", s.deleteUser)
+			r.Post("/users/{id}/sso-unlink", s.postUnlinkUserSSO) // issue #158
 
 			// v2.7.4: group CRUD. Admin puts user-role accounts into a shared
 			// group; members then see each other's rows (proxy/redirect/raw/
@@ -2196,6 +2201,9 @@ func (s *Server) getLogin(w http.ResponseWriter, r *http.Request) {
 			// Deliberately does not name the permitted domains: this page is
 			// reachable by anyone, and the list is configuration.
 			key = "login.error.sso_domain"
+		case "sso_linked":
+			// Issue #158: the account is linked to a different identity.
+			key = "login.error.sso_linked"
 		}
 		data["Error"] = s.tr(r, key)
 	}
@@ -2507,7 +2515,22 @@ func (s *Server) getTOTPVerify(w http.ResponseWriter, r *http.Request) {
 	}
 	data := captchaTemplateData(loadCaptchaConfig(s.DB))
 	data["Token"] = tok
+	s.addSSOLinkNotice(r, tok, data)
 	s.render(w, r, "totp_verify.html", data)
+}
+
+// addSSOLinkNotice tells the TOTP page what a first-time single sign-on
+// link will do, so the person entering the code can see which identity
+// their account is about to be tied to. Issue #158. Only in the browser
+// the link is bound to: in any other, completing the code signs in without
+// linking, so there is nothing to announce.
+func (s *Server) addSSOLinkNotice(r *http.Request, tok string, data map[string]any) {
+	if v, ok := s.pendingSSOLink.Load(tok); ok {
+		if link, _ := v.(*oidcPendingLink); link != nil && link.boundTo(r) {
+			data["SSOLinkSubject"] = link.Identity.Subject
+			data["SSOLinkIssuer"] = link.Identity.Issuer
+		}
+	}
 }
 
 // postTOTPVerify validates the TOTP code and creates a session.
@@ -2527,6 +2550,7 @@ func (s *Server) postTOTPVerify(w http.ResponseWriter, r *http.Request) {
 		for k, v := range tplData {
 			data[k] = v
 		}
+		s.addSSOLinkNotice(r, tok, data) // issue #158: still pending after a wrong code
 		s.render(w, r, "totp_verify.html", data)
 	}
 
@@ -2555,6 +2579,7 @@ func (s *Server) postTOTPVerify(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.totpLockedOut(u.Email) {
 		s.pendingTOTPAttempts.Delete(tok)
+		s.pendingSSOLink.Delete(tok)
 		renderTOTPErr("Too many failed verification attempts for this account. Please wait 15 minutes and sign in again.")
 		return
 	}
@@ -2579,6 +2604,7 @@ func (s *Server) postTOTPVerify(w http.ResponseWriter, r *http.Request) {
 		_ = models.LogActivity(s.DB, 0, u.Email, "login_totp_fail", "ip:"+clientIPFromRequest(r), "invalid TOTP code", false)
 		if attempts >= maxTOTPAttemptsPerToken {
 			s.pendingTOTPAttempts.Delete(tok) // the token stays deleted
+			s.pendingSSOLink.Delete(tok)
 			renderTOTPErr("Too many incorrect codes. Please sign in again.")
 			return
 		}
@@ -2586,6 +2612,37 @@ func (s *Server) postTOTPVerify(w http.ResponseWriter, r *http.Request) {
 		s.pendingTOTP.Store(tok, userID)
 		renderTOTPErr("Invalid code. Try again.")
 		return
+	}
+
+	// Issue #158: an SSO sign-in that would link the account to its
+	// identity provider identity links it now, with both factors passed. A
+	// link that can no longer be made (the account or the identity was
+	// linked elsewhere meanwhile) refuses the sign-in.
+	//
+	// The link is made only from the browser that completed single sign-on
+	// (oidcPendingLink.boundTo). A /login/totp?t= URL handed to someone else
+	// — say by a person who signed in through SSO with that someone's
+	// address — must not let their code tie their account to the sender's
+	// identity. In any other browser the code still signs the account's
+	// owner in, just without linking.
+	if v, ok := s.pendingSSOLink.LoadAndDelete(tok); ok {
+		clearOIDCLinkCookie(w, r)
+		link, _ := v.(*oidcPendingLink)
+		switch {
+		case link == nil || link.UserID != userID:
+			http.Redirect(w, r, "/login?error=sso", http.StatusSeeOther)
+			return
+		case !link.boundTo(r):
+			log.Printf("oidc: not linking %q to subject %q at %q: the second factor was entered in a different browser from the one that completed single sign-on; signing in without linking [%s]",
+				link.Email, link.Identity.Subject, link.Identity.Issuer, link.Policy.logLabel())
+			_ = models.LogActivity(s.DB, 0, activitySystemActor, "sso_link_refused", link.Email,
+				fmt.Sprintf("not linked to subject %q at %s: the second factor was entered in a different browser; ip:%s", link.Identity.Subject, link.Identity.Issuer, clientIPFromRequest(r)), false)
+		default:
+			if err := s.completeOIDCLink(r, link); err != nil {
+				http.Redirect(w, r, "/login?error="+oidcLinkErrorCode(err), http.StatusSeeOther)
+				return
+			}
+		}
 	}
 
 	sessionTok, exp, err := auth.CreateSessionWithTTL(s.DB, userID, s.sessionTTL())
@@ -7095,6 +7152,8 @@ func (s *Server) editUser(w http.ResponseWriter, r *http.Request) {
 		"User":    s.currentUser(r),
 		"Target":  u,
 		"Section": "users",
+		// Issue #158: confirmation after unlinking the account's SSO identity.
+		"SSOUnlinked": r.URL.Query().Get("sso_unlinked") == "1",
 	})
 }
 

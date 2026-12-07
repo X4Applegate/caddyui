@@ -1549,8 +1549,15 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 		"OIDCRoleMappings":         mustGetSetting(s.DB, settingOIDCRoleMappings),
 		"OIDCAllowedDomains":       mustGetSetting(s.DB, settingOIDCAllowedDomains), // v2.67.0
 		"OIDCSuggestedRedirectURL": s.publicBaseURL(r) + "/auth/oidc/callback",
-		"Success":                  success,
-		"ClearedName":              clearedName,
+
+		// Issue #158: the email-verification policy, normalised so an
+		// unrecognised stored value renders as the default it acts as.
+		"OIDCVerificationPolicy": s.oidcConfig().Policy.Mode,
+		"OIDCVerificationClaim":  mustGetSetting(s.DB, settingOIDCVerificationClaim),
+		"OIDCVerificationValue":  mustGetSetting(s.DB, settingOIDCVerificationValue),
+
+		"Success":     success,
+		"ClearedName": clearedName,
 		// v2.7.0: analytics card
 		"AnalyticsEnabled":           analyticsCfg.Enabled,
 		"ExpectationsAutoRollback":   expectationsAutoRollbackEnabled(s), // v2.38.0
@@ -1669,6 +1676,15 @@ func (s *Server) postSettings(w http.ResponseWriter, r *http.Request) {
 			". Use one `group|role` per line, with role being admin, user or view.", http.StatusBadRequest)
 		return
 	}
+	// Issue #158: the SSO email-verification policy. An unknown policy, or
+	// a claim policy without a usable claim name and value, is refused here
+	// rather than saved and silently treated as something else at sign-in.
+	oidcPolicy, err := oidcVerificationPolicyFromForm(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	oldOIDCPolicy := s.oidcConfig().Policy
 	integrationSettingsPresent := r.FormValue("fleet_integrations_present") == "1"
 	accessLogFormCfg := loadFleetAccessLogConfig(s.DB)
 	crowdSecFormCfg := loadCrowdSecConfig(s.DB)
@@ -1909,6 +1925,12 @@ func (s *Server) postSettings(w http.ResponseWriter, r *http.Request) {
 		}(),
 		settingOIDCGroupsClaim:  strings.TrimSpace(r.FormValue("oidc_groups_claim")),
 		settingOIDCRoleMappings: strings.TrimSpace(r.FormValue("oidc_role_mappings")),
+
+		// Issue #158: the email-verification policy, validated above.
+		settingOIDCVerificationPolicy: oidcPolicy.storedMode(),
+		settingOIDCVerificationClaim:  oidcPolicy.Claim,
+		settingOIDCVerificationValue:  oidcPolicy.Value,
+
 		// v2.67.0: restrict which verified email domains may use SSO.
 		settingOIDCAllowedDomains:  strings.TrimSpace(r.FormValue("oidc_allowed_domains")),
 		settingNotifyWebhookURL:    webhookURL,
@@ -2222,6 +2244,16 @@ func (s *Server) postSettings(w http.ResponseWriter, r *http.Request) {
 		activityDetail = "page:" + settingsPage
 	}
 	_ = models.LogActivity(s.DB, s.currentServerID(r), s.currentUserEmail(r), "settings_update", activityDetail, smtpHost, true)
+	// Issue #158: a change to the SSO email-verification policy decides who
+	// can sign in as whom, so it gets its own Activity Log entry naming the
+	// old and new policy. Server 0: the policy is not per Caddy server, and
+	// the Activity Log shows server-0 entries whatever server is selected.
+	if _, written := kv[settingOIDCVerificationPolicy]; written {
+		if newPolicy := s.oidcConfig().Policy; !newPolicy.equal(oldOIDCPolicy) {
+			_ = models.LogActivity(s.DB, 0, s.currentUserEmail(r), "sso_policy_update", "SSO email verification",
+				oldOIDCPolicy.auditLabel()+" → "+newPolicy.auditLabel(), true)
+		}
+	}
 
 	// v2.7.0: push the analytics toggle through to the live ingest +
 	// Caddy admin API after saving to the settings table. Errors are

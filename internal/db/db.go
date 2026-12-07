@@ -2573,6 +2573,40 @@ func migrate(db *sql.DB) error {
 	// forget those IDs; see migrateSharedDNSRecordIDs.
 	migrateSharedDNSRecordIDs(db)
 
+	// Issue #158: link an account to one stable identity at the identity
+	// provider (issuer + subject), so SSO matches the account by that identity
+	// rather than by whatever email the provider reports. sso_link_key is the
+	// lookup and uniqueness key: a SHA-256 hex digest of the issuer and
+	// subject (models.SSOLinkKey). Hashing gives a fixed-length column MariaDB
+	// can index (VARCHAR, not TEXT), and hex sidesteps collation entirely: on
+	// MariaDB's case-insensitive utf8mb4_unicode_ci a raw subject column would
+	// make "Alice" match "alice", where OIDC subjects are case-sensitive.
+	// Nullable with no default, so every existing account starts unlinked and
+	// the unique index admits any number of unlinked accounts on both
+	// backends. The readable issuer, subject and Entra oid/tid are kept for
+	// the Users page and are never used for matching.
+	if !columnExists2(db, "users", "sso_link_key") {
+		migrationStep(db, `ALTER TABLE users ADD COLUMN sso_link_key VARCHAR(64)`)
+	}
+	migrationStep(db, `CREATE UNIQUE INDEX IF NOT EXISTS idx_users_sso_link_key ON users(sso_link_key)`)
+	for _, col := range []struct{ name, ddl string }{
+		{"sso_link_issuer", `ALTER TABLE users ADD COLUMN sso_link_issuer TEXT NOT NULL DEFAULT ''`},
+		{"sso_link_subject", `ALTER TABLE users ADD COLUMN sso_link_subject TEXT NOT NULL DEFAULT ''`},
+		{"sso_link_oid", `ALTER TABLE users ADD COLUMN sso_link_oid TEXT NOT NULL DEFAULT ''`},
+		{"sso_link_tid", `ALTER TABLE users ADD COLUMN sso_link_tid TEXT NOT NULL DEFAULT ''`},
+		// NULL until linked. Explicitly NULL: on MariaDB a bare TIMESTAMP
+		// column can be given an implicit NOT NULL default.
+		{"sso_linked_at", `ALTER TABLE users ADD COLUMN sso_linked_at TIMESTAMP NULL`},
+		// What established the email when the link was made
+		// (models.SSOLinkHow*), so links made from an unverified email can
+		// be found and reviewed.
+		{"sso_link_how", `ALTER TABLE users ADD COLUMN sso_link_how TEXT NOT NULL DEFAULT ''`},
+	} {
+		if !columnExists2(db, "users", col.name) {
+			migrationStep(db, col.ddl)
+		}
+	}
+
 	// Issue #213: LAN / WAN class of each event's client address, backing the
 	// Analytics LAN / WAN / All filter. See access_lan.go.
 	if err := migrateAccessClientLAN(db); err != nil {

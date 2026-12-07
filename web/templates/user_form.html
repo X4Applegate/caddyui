@@ -11,6 +11,9 @@
 {{if .Error}}
 <div data-toast="error" class="bg-red-50 border border-red-200 text-red-800 px-4 py-3 rounded-xl mb-4 text-sm max-w-2xl">{{.Error}}</div>
 {{end}}
+{{if .SSOUnlinked}}
+<div data-toast="success" class="bg-emerald-50 border border-emerald-200 text-emerald-800 px-4 py-3 rounded-xl mb-4 text-sm max-w-2xl">{{t $ "page.users.sso_link.unlinked"}}</div>
+{{end}}
 
 <form id="user-form" method="post" action="{{if .Target.ID}}/users/{{.Target.ID}}{{else}}/users{{end}}" class="bg-white border border-ink-200 rounded-xl shadow-card p-6 space-y-5 max-w-2xl">
   <div>
@@ -76,4 +79,48 @@
     <a href="/users" class="text-sm text-ink-500 hover:text-ink-900 transition">Cancel</a>
   </div>
 </form>
+
+{{/* Issue #158: the identity-provider identity this account is linked to.
+     Outside the form above: the unlink button posts on its own. */}}
+{{if .Target.ID}}
+<div id="sso-link" class="bg-white border border-ink-200 rounded-xl shadow-card p-6 space-y-3 max-w-2xl mt-6">
+  <div class="text-xs uppercase tracking-wider text-ink-500 font-medium">{{t $ "page.users.sso_link.title"}}</div>
+  {{if .Target.SSOLinked}}
+    <p class="text-xs text-ink-500">{{t $ "page.users.sso_link.linked_help"}}</p>
+    <dl class="grid grid-cols-1 sm:grid-cols-[10rem_1fr] gap-x-4 gap-y-1 text-xs">
+      <dt class="text-ink-500">{{t $ "page.users.sso_link.issuer"}}</dt>
+      <dd class="font-mono break-all text-ink-900">{{.Target.SSOLinkIssuer}}</dd>
+      <dt class="text-ink-500">{{t $ "page.users.sso_link.subject"}}</dt>
+      <dd class="font-mono break-all text-ink-900">{{.Target.SSOLinkSubject}}</dd>
+      {{if .Target.SSOLinkOID}}
+      <dt class="text-ink-500">{{t $ "page.users.sso_link.oid"}}</dt>
+      <dd class="font-mono break-all text-ink-900">{{.Target.SSOLinkOID}}</dd>
+      {{end}}
+      {{if .Target.SSOLinkTID}}
+      <dt class="text-ink-500">{{t $ "page.users.sso_link.tid"}}</dt>
+      <dd class="font-mono break-all text-ink-900">{{.Target.SSOLinkTID}}</dd>
+      {{end}}
+      {{if .Target.SSOLinkedAt.Valid}}
+      <dt class="text-ink-500">{{t $ "page.users.sso_link.linked_at"}}</dt>
+      <dd class="font-mono text-ink-900">{{fmtIn .Target.SSOLinkedAt.Time "2006-01-02 15:04"}}</dd>
+      {{end}}
+      {{if .Target.SSOLinkHow}}
+      <dt class="text-ink-500">{{t $ "page.users.sso_link.how"}}</dt>
+      <dd class="text-ink-900" data-sso-link-how="{{.Target.SSOLinkHow}}">{{if eq .Target.SSOLinkHow "verified_email"}}{{t $ "page.users.sso_link.how_verified_email"}}{{else if eq .Target.SSOLinkHow "claim"}}{{t $ "page.users.sso_link.how_claim"}}{{else if eq .Target.SSOLinkHow "existing_trust"}}{{t $ "page.users.sso_link.how_existing_trust"}}{{else}}{{.Target.SSOLinkHow}}{{end}}</dd>
+      {{end}}
+    </dl>
+    {{if .Target.SSOLinkFromUnverifiedEmail}}
+    <div class="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2" data-sso-link-unverified>
+      <strong>{{t $ "page.users.sso_link.unverified_badge"}}.</strong> {{t $ "page.users.sso_link.unverified_help"}}
+    </div>
+    {{end}}
+    <form method="post" action="/users/{{.Target.ID}}/sso-unlink" class="pt-2" onsubmit="return confirm({{t $ "page.users.sso_link.unlink_confirm"}})">
+      <button class="inline-flex items-center border border-red-200 text-red-700 hover:bg-red-50 font-medium text-sm px-4 py-1.5 rounded-lg transition">{{t $ "page.users.sso_link.unlink"}}</button>
+      <p class="text-xs text-ink-500 mt-1.5">{{t $ "page.users.sso_link.unlink_help"}}</p>
+    </form>
+  {{else}}
+    <p class="text-xs text-ink-500" data-sso-link="none">{{t $ "page.users.sso_link.not_linked"}}</p>
+  {{end}}
+</div>
+{{end}}
 {{end}}

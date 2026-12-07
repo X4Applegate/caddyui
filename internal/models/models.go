@@ -6,7 +6,9 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -44,7 +46,39 @@ type User struct {
 	// later used with SSO shows as both.
 	SSOLastLogin sql.NullTime
 	SSOIssuer    string // issuer URL of the provider last used, e.g. https://accounts.google.com
+
+	// Issue #158: the identity-provider identity this account is linked to.
+	// SSOLinkKey is SSOLinkKey(issuer, subject) and is what sign-in matches
+	// on; the readable fields are for the Users page only. All empty when
+	// the account is not linked.
+	SSOLinkKey     string
+	SSOLinkIssuer  string
+	SSOLinkSubject string
+	SSOLinkOID     string // Microsoft Entra ID object ID, when the token carried one
+	SSOLinkTID     string // Microsoft Entra ID tenant ID, when the token carried one
+	SSOLinkedAt    sql.NullTime
+	// SSOLinkHow records what established the email when the link was made:
+	// one of the SSOLinkHow* constants. An administrator needs to tell a link
+	// made from an unverified email (SSOLinkHowExistingTrust) from the rest,
+	// because switching the policy back does not undo it.
+	SSOLinkHow string
 }
+
+// What established the email when an account was linked. Issue #158.
+const (
+	SSOLinkHowVerifiedEmail = "verified_email" // email_verified was the JSON boolean true
+	SSOLinkHowClaim         = "claim"          // the administrator's verification claim matched
+	SSOLinkHowExistingTrust = "existing_trust" // an unverified email, trusted for an existing account
+)
+
+// SSOLinkFromUnverifiedEmail reports whether the link was made on the
+// provider's word alone, under the existing-accounts policy.
+func (u User) SSOLinkFromUnverifiedEmail() bool { return u.SSOLinkHow == SSOLinkHowExistingTrust }
+
+// SSOLinked reports whether this account is linked to an identity at an
+// identity provider. A linked account signs in through SSO only as that
+// identity. Issue #158.
+func (u User) SSOLinked() bool { return u.SSOLinkKey != "" }
 
 // UsesSSO reports whether this account has ever signed in through SSO.
 func (u User) UsesSSO() bool { return u.SSOLastLogin.Valid }
@@ -1333,14 +1367,17 @@ const userCols = `id, email, password_hash, COALESCE(name,''), is_admin,
     COALESCE(role, CASE WHEN is_admin=1 THEN 'admin' ELSE 'view' END), created_at,
     COALESCE(totp_secret,''), COALESCE(totp_enabled,0), COALESCE(totp_backup_codes,''),
     COALESCE(color_theme,''), COALESCE(locale,''),
-    sso_last_login, COALESCE(sso_issuer,'')`
+    sso_last_login, COALESCE(sso_issuer,''),
+    COALESCE(sso_link_key,''), COALESCE(sso_link_issuer,''), COALESCE(sso_link_subject,''),
+    COALESCE(sso_link_oid,''), COALESCE(sso_link_tid,''), sso_linked_at, COALESCE(sso_link_how,'')`
 
 func scanUser(s interface {
 	Scan(dest ...any) error
 }) (*User, error) {
 	u := &User{}
 	var isAdmin, totpEnabled int
-	if err := s.Scan(&u.ID, &u.Email, &u.PasswordHash, &u.Name, &isAdmin, &u.Role, &u.CreatedAt, &u.TOTPSecret, &totpEnabled, &u.BackupCodes, &u.ColorTheme, &u.Locale, &u.SSOLastLogin, &u.SSOIssuer); err != nil {
+	if err := s.Scan(&u.ID, &u.Email, &u.PasswordHash, &u.Name, &isAdmin, &u.Role, &u.CreatedAt, &u.TOTPSecret, &totpEnabled, &u.BackupCodes, &u.ColorTheme, &u.Locale, &u.SSOLastLogin, &u.SSOIssuer,
+		&u.SSOLinkKey, &u.SSOLinkIssuer, &u.SSOLinkSubject, &u.SSOLinkOID, &u.SSOLinkTID, &u.SSOLinkedAt, &u.SSOLinkHow); err != nil {
 		return nil, err
 	}
 	u.IsAdmin = isAdmin == 1
@@ -1367,6 +1404,116 @@ func UpdateUserLocale(db *sql.DB, userID int64, locale string) error {
 func RecordSSOLogin(db *sql.DB, userID int64, issuer string) error {
 	_, err := db.Exec(`UPDATE users SET sso_last_login = ?, sso_issuer = ? WHERE id = ?`,
 		time.Now().UTC(), issuer, userID)
+	return err
+}
+
+// SSOLinkKey is the lookup key for one identity at one identity provider:
+// the lowercase hex SHA-256 of a versioned, JSON-encoded [issuer, subject]
+// pair. JSON encoding makes the pair unambiguous (no separator an issuer or
+// subject could contain), and both values are hashed byte-for-byte, so the
+// comparison is exact and case-sensitive on every database backend. An
+// empty issuer or subject has no key: such an identity can never be linked.
+// Issue #158.
+func SSOLinkKey(issuer, subject string) string {
+	if issuer == "" || subject == "" {
+		return ""
+	}
+	pair, _ := json.Marshal([2]string{issuer, subject})
+	sum := sha256.Sum256(append([]byte("caddyui-sso-link-v1\x00"), pair...))
+	return hex.EncodeToString(sum[:])
+}
+
+// SSOIdentity is the identity an ID token asserted, as recorded on a link.
+type SSOIdentity struct {
+	Issuer  string
+	Subject string
+	OID     string
+	TID     string
+}
+
+// ErrSSOLinkConflict means the link was not made because the account is
+// already linked to a different identity, or the identity is already linked
+// to a different account.
+var ErrSSOLinkConflict = errors.New("sso link conflict")
+
+// ErrSSOLinkAdmin means a link from an unverified email
+// (SSOLinkHowExistingTrust) was not made because the account is an
+// administrator's. Issue #158.
+var ErrSSOLinkAdmin = errors.New("an administrator account is never linked from an unverified email")
+
+// GetUserBySSOLink returns the account linked to this identity key, or
+// sql.ErrNoRows. An empty key never matches: it would otherwise find no row
+// only by accident of how NULL compares.
+func GetUserBySSOLink(db *sql.DB, key string) (*User, error) {
+	if key == "" {
+		return nil, sql.ErrNoRows
+	}
+	return scanUser(db.QueryRow(`SELECT `+userCols+` FROM users WHERE sso_link_key = ?`, key))
+}
+
+// LinkUserSSO links an unlinked account to id. It only ever fills an empty
+// link: an account linked to another identity is left alone and
+// ErrSSOLinkConflict returned, as it is when the identity is already linked
+// to another account (the unique index refuses the write). Linking the same
+// identity to the same account again is a no-op success, so two concurrent
+// first sign-ins by one person do not fail each other.
+func LinkUserSSO(db *sql.DB, userID int64, id SSOIdentity, how string) error {
+	key := SSOLinkKey(id.Issuer, id.Subject)
+	if key == "" {
+		return fmt.Errorf("%w: no issuer or subject to link", ErrSSOLinkConflict)
+	}
+	switch how {
+	case SSOLinkHowVerifiedEmail, SSOLinkHowClaim, SSOLinkHowExistingTrust:
+	default:
+		return fmt.Errorf("sso link: unknown link origin %q", how)
+	}
+	// A link from an unverified email never lands on an administrator's
+	// account. Callers check the role first; repeating it in the UPDATE
+	// closes the window in which the account could be promoted between
+	// that check and this write. "Administrator" is read the way scanUser
+	// reads it: is_admin, or a role of admin (a NULL role on an old row
+	// falls back to is_admin).
+	notAdmin := ""
+	if how == SSOLinkHowExistingTrust {
+		notAdmin = ` AND COALESCE(is_admin, 0) = 0 AND COALESCE(role, 'view') <> 'admin'`
+	}
+	res, err := db.Exec(`UPDATE users SET sso_link_key = ?, sso_link_issuer = ?, sso_link_subject = ?,
+		sso_link_oid = ?, sso_link_tid = ?, sso_linked_at = ?, sso_link_how = ?
+		WHERE id = ? AND (sso_link_key IS NULL OR sso_link_key = '')`+notAdmin,
+		key, id.Issuer, id.Subject, id.OID, id.TID, time.Now().UTC(), how, userID)
+	if err != nil {
+		// The only constraint this UPDATE can break is the unique link key:
+		// the identity is linked to another account.
+		if existing, lerr := GetUserBySSOLink(db, key); lerr == nil && existing.ID != userID {
+			return fmt.Errorf("%w: identity already linked to another account", ErrSSOLinkConflict)
+		}
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 1 {
+		return nil
+	}
+	u, err := GetUserByID(db, userID)
+	if err != nil {
+		return err
+	}
+	if u.SSOLinkKey == key {
+		return nil
+	}
+	if u.SSOLinkKey == "" && how == SSOLinkHowExistingTrust {
+		// Unlinked, yet nothing was written: the administrator guard
+		// above refused it.
+		return ErrSSOLinkAdmin
+	}
+	return fmt.Errorf("%w: account already linked to another identity", ErrSSOLinkConflict)
+}
+
+// UnlinkUserSSO removes an account's identity-provider link, so its next
+// SSO sign-in is matched by email again under the verification policy in
+// effect, and linked to whichever identity that is. Administrator action
+// only. Issue #158.
+func UnlinkUserSSO(db *sql.DB, userID int64) error {
+	_, err := db.Exec(`UPDATE users SET sso_link_key = NULL, sso_link_issuer = '', sso_link_subject = '',
+		sso_link_oid = '', sso_link_tid = '', sso_linked_at = NULL, sso_link_how = '' WHERE id = ?`, userID)
 	return err
 }
 
@@ -1447,6 +1594,34 @@ func GetUser(db *sql.DB, userID int64) (*User, error) {
 
 func GetUserByEmail(db *sql.DB, email string) (*User, error) {
 	return scanUser(db.QueryRow(`SELECT `+userCols+` FROM users WHERE email = ?`, strings.ToLower(email)))
+}
+
+// ErrEmailOnlyFoldMatch means an account's stored email equals the address
+// looked up only under the database's comparison rules, not byte for byte.
+var ErrEmailOnlyFoldMatch = errors.New("the stored email matches only under case or accent folding")
+
+// GetUserByExactEmail returns the account whose stored email is exactly
+// email, byte for byte, or sql.ErrNoRows.
+//
+// Issue #158: GetUserByEmail compares with the database's rules. MariaDB's
+// utf8mb4_unicode_ci collation treats admin@exämple.com, ádmin@…, the
+// full-width ａdmin@… and ADMİN@… as equal to admin@example.com, and
+// GetUserByEmail's strings.ToLower maps U+0130 (İ) to i and the Kelvin sign
+// to k on every backend. Where the address comes from someone other than
+// the account's owner (an identity provider's token), that folding is an
+// impersonation path. Callers pass an address already normalised the way it
+// is stored; if the row found is not that exact address the result is
+// ErrEmailOnlyFoldMatch, which callers must treat as "no such account" or
+// refuse outright, never as a match.
+func GetUserByExactEmail(db *sql.DB, email string) (*User, error) {
+	u, err := scanUser(db.QueryRow(`SELECT `+userCols+` FROM users WHERE email = ?`, email))
+	if err != nil {
+		return nil, err
+	}
+	if u.Email != email {
+		return nil, ErrEmailOnlyFoldMatch
+	}
+	return u, nil
 }
 
 func GetUserByID(db *sql.DB, id int64) (*User, error) {
