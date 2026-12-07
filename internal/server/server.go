@@ -6100,6 +6100,7 @@ func (s *Server) tenantSafeRawEntries(g *tenantGuard, rr models.RawRoute) []any 
 		g.recordOutput(models.FleetResourceRawRoute, rr.ID, e) // T-1079 review M1
 	}
 	g.noteCrowdSecPolicyAll(out, rawCrowdSecPolicy(rr)) // issue #183: the entries as deployed
+	g.noteTenantJSONRoutes(out)                         // T-1169: no exclusion by its own host matcher
 	return out
 }
 
