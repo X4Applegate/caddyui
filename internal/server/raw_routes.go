@@ -151,7 +151,7 @@ func (s *Server) parseRawRouteForm(r *http.Request) (*models.RawRoute, string) {
 		DNSZoneID:           zoneID,
 		DNSZoneName:         zoneName,
 		DNSProfileID:        profileID,
-		DNSSkipRecord:       provider != "" && r.FormValue("dns_create_record") != "on",
+		DNSSkipRecord:       dnsSkipRecordFromForm(r),
 		// Issue #183: CrowdSecSkip is the handler's (crowdSecSkipFromForm).
 		AppSecEnabled: r.FormValue("appsec_enabled") == "on",
 	}, ""
@@ -696,7 +696,7 @@ func (s *Server) renderRawRouteFormError(w http.ResponseWriter, r *http.Request,
 			DNSZoneID:           zoneID,
 			DNSZoneName:         zoneName,
 			DNSProfileID:        strings.TrimSpace(r.FormValue("dns_profile_id")),
-			DNSSkipRecord:       provider != "" && r.FormValue("dns_create_record") != "on",
+			DNSSkipRecord:       dnsSkipRecordFromForm(r),
 			AppSecEnabled:       r.FormValue("appsec_enabled") == "on", // issue #183
 		}
 		s.applyRawDNSFormSelection(rr)
