@@ -162,6 +162,10 @@ jobs:
   build-scan:
     name: Build and scan
     runs-on: ubuntu-latest
+    # Measured 4-7 min per run (Nov 16 - Dec 7). Without this the 6h default
+    # holds a runner all day on a hung pull/build and `alert` waits behind it
+    # (T-1200). 45 min is ~6x the slowest run.
+    timeout-minutes: 45
     permissions:
       contents: read
     outputs:
@@ -1102,7 +1106,8 @@ jobs:
   #   - `continue-on-error` so a finding (exit 2) or an unreadable scan (exit
   #     3) is visible as an annotation and a summary without failing the
   #     scheduled run;
-  #   - it is NOT wired into `alert`. Measured against :stable on 2026-11-25
+  #   - its RESULT is wired into `alert` since T-1200 (below), the job still
+  #     never fails the run. History, kept for why it was off until then: Measured against :stable on 2026-11-25
   #     this job reports two linked findings — GO-2026-6974 (otel; the
   #     `go.opentelemetry.io/otel/sdk/log` module DOES have a fix, v1.47.0,
   #     and T-0851 carries the floor that takes it) and GO-2026-5932
@@ -1112,8 +1117,16 @@ jobs:
   #     the standing issue EVERY week for findings with nothing to take, which
   #     is exactly the noise that job's single-issue design exists to avoid.
   #     Acknowledge them in scripts/govulncheck-acks.txt and the count goes to
-  #     zero; THEN wiring it into `alert` is safe, and that is a decision for
-  #     Richard rather than something to switch on unasked.
+  #     zero; THEN wiring it into `alert` is safe.
+  #   - T-1200 (2026-12-07): measured the four runs since this job landed
+  #     (45748804051, 46500504172, 47911737672, 47949024869): verdict `ok`
+  #     on every one, with an empty acks file. Quiet, so `alert` now reads
+  #     `outputs.verdict`: anything other than `ok` (attention, advisory,
+  #     unknown, empty, unrecognised) or a job result other than success is
+  #     a needs_human reason. Fail-closed: a scan that did not finish is
+  #     "unchecked", never "clean". If a standing finding with nothing to
+  #     take shows up, acknowledge it in scripts/govulncheck-acks.txt rather
+  #     than unwiring this.
   #
   # BINARY MODE REPORTS SYMBOLS LINKED, NOT CALLED, and the script's summary
   # says so on every run: in T-0729 govulncheck named `huff0.ReadTable` on a
@@ -1129,6 +1142,9 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
+    outputs:
+      verdict: ${{ steps.govulncheck.outputs.verdict }}
+      called: ${{ steps.govulncheck.outputs.called }}
     steps:
       # main's checkout, not the release tag's: the question is about the
       # image the fleet is running today, and the script only exists on main.
@@ -1249,9 +1265,10 @@ jobs:
   # ---------------------------------------------------------------------------
   alert:
     name: Alert verdict
-    needs: [build-scan, watch-pins]
+    needs: [build-scan, watch-pins, govulncheck-image]
     # needs_human=yes only when the gate blocked, when build-scan itself failed, when a
-    # published advisory matches a PINNED plugin version, or when explicitly
+    # published advisory matches a PINNED plugin version, when govulncheck of
+    # the published binary is not `ok` (T-1200), or when explicitly
     # testing the alert path.
     #
     # watch-pins contributes ONLY its `advisory` verdict. Staleness is
@@ -1344,6 +1361,9 @@ jobs:
           TOOLCHAIN_ADVISORIES: ${{ needs.watch-pins.outputs.toolchain_advisories }}
           TOOLCHAIN_PINNED: ${{ needs.watch-pins.outputs.toolchain_pinned }}
           TOOLCHAIN_UNKNOWN: ${{ needs.watch-pins.outputs.toolchain_unknown }}
+          GVC_RESULT: ${{ needs.govulncheck-image.result }}
+          GVC_VERDICT: ${{ needs.govulncheck-image.outputs.verdict }}
+          GVC_CALLED: ${{ needs.govulncheck-image.outputs.called }}
           ALERT_TEST: ${{ github.event_name == 'workflow_dispatch' && inputs.alert_test && 'true' || 'false' }}
           RUN_ID: ${{ github.run_id }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
@@ -1381,6 +1401,15 @@ jobs:
           # A watch job that did not finish produced no counts at all, which
           # must not read as "nothing to report".
           [ "$PIN_RESULT" != success ] && reasons+=("the pin-watch job did not complete (result: ${PIN_RESULT:-none})")
+          # govulncheck on the published binary (T-1200). `ok` is the only
+          # quiet arm; everything else, including no verdict, is a reason.
+          case "$GVC_VERDICT" in
+            ok) ;;
+            attention|advisory) reasons+=("govulncheck: ${GVC_CALLED:-some} advisory symbol(s) linked into the published caddy binary (verdict: $GVC_VERDICT) - needs a reachability read or an ack in scripts/govulncheck-acks.txt") ;;
+            unknown) reasons+=("govulncheck could not scan the published caddy binary (verdict: unknown); unchecked is not clean") ;;
+            *) reasons+=("govulncheck of the published caddy binary produced no recognised verdict (${GVC_VERDICT:-none}, job result: ${GVC_RESULT:-none}); unchecked is not clean") ;;
+          esac
+          [ "$GVC_RESULT" != success ] && [ "$GVC_VERDICT" = ok ] && reasons+=("the govulncheck-image job did not complete (result: ${GVC_RESULT:-none})")
           [ "$ALERT_TEST" = true ] && reasons+=("alert_test: alert path exercised by hand; nothing is wrong")
           if [ "${#reasons[@]}" -gt 0 ]; then needs=yes; else needs=no; fi
           mkdir -p verdict
