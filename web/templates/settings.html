@@ -632,6 +632,23 @@
         class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition" />
       <p class="text-xs text-ink-500 mt-1">{{t $ "page.settings.dns_server_s"}} <strong>{{t $ "page.settings.caddy_itself"}}</strong> {{t $ "page.settings.uses_to_check_acme_dns_01_txt_record_propagation"}} <code class="font-mono">:53</code> {{t $ "page.settings.assumed_ipv6_as"}} <code class="font-mono">[::1]:53</code>{{t $ "page.settings.useful_for_split_horizon_dns_where_the_internal_r"}}</p>
     </div>
+    {{/* issue #278: Caddy's DNS-01 propagation wait (global; providers can override) */}}
+    <div class="pt-3 border-t border-ink-100" id="settings-acme-dns-propagation">
+      <div class="text-sm font-medium text-ink-800 mb-1">{{t $ "settings.dns.propagation.title"}} <span class="text-ink-400 font-normal">{{t $ "settings.security.optional"}}</span></div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div>
+          <label for="acme_dns_propagation_delay" class="block text-xs font-medium text-ink-700 mb-1">{{t $ "settings.dns.propagation.delay"}}</label>
+          <input id="acme_dns_propagation_delay" name="acme_dns_propagation_delay" value="{{.ACMEDNSPropagationDelay}}" type="text" autocomplete="off" placeholder="{{t $ "settings.dns.propagation.delay_placeholder"}}"
+            class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition" />
+        </div>
+        <div>
+          <label for="acme_dns_propagation_timeout" class="block text-xs font-medium text-ink-700 mb-1">{{t $ "settings.dns.propagation.timeout"}}</label>
+          <input id="acme_dns_propagation_timeout" name="acme_dns_propagation_timeout" value="{{.ACMEDNSPropagationTimeout}}" type="text" autocomplete="off" placeholder="{{t $ "settings.dns.propagation.timeout_placeholder"}}"
+            class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition" />
+        </div>
+      </div>
+      <p class="text-xs text-ink-500 mt-1">{{t $ "settings.dns.propagation.help"}}</p>
+    </div>
     {{/* T-1013: key type for certificates Caddy obtains (ACME) */}}
     <div class="pt-3 border-t border-ink-100" id="settings-certificate-key-type">
       <label class="block text-sm font-medium text-ink-800 mb-1">Certificate key type</label>
@@ -771,6 +788,28 @@
         <p class="text-xs text-ink-500">
           {{t $ "page.settings.one_base_domain_per_line_or_comma_separated_when"}} <strong>{{t $ "page.settings.only"}}</strong> {{t $ "page.settings.create_update_or_delete_dns_records_on_these_zon"}}
         </p>
+      </div>
+    </details>
+
+    {{/* issue #278: per-provider DNS-01 propagation override */}}
+    <details class="pt-3 border-t border-ink-100" {{if or .PropagationDelay .PropagationTimeout}}open{{end}}>
+      <summary class="text-xs font-medium text-ink-600 cursor-pointer hover:text-ink-800">{{t $ "settings.dns.propagation.provider_title"}}
+        {{if or .PropagationDelay .PropagationTimeout}}<span class="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-brand-50 text-brand-700">{{t $ "settings.dns.propagation.override_set"}}</span>{{end}}
+      </summary>
+      <div class="pt-2 space-y-2">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-medium text-ink-700 mb-1">{{t $ "settings.dns.propagation.delay"}}</label>
+            <input name="{{.ID}}_acme_dns_propagation_delay" value="{{.PropagationDelay}}" type="text" autocomplete="off" placeholder="{{t $ "settings.dns.propagation.inherit_placeholder"}}"
+              class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-ink-700 mb-1">{{t $ "settings.dns.propagation.timeout"}}</label>
+            <input name="{{.ID}}_acme_dns_propagation_timeout" value="{{.PropagationTimeout}}" type="text" autocomplete="off" placeholder="{{t $ "settings.dns.propagation.inherit_placeholder"}}"
+              class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition" />
+          </div>
+        </div>
+        <p class="text-xs text-ink-500">{{t $ "settings.dns.propagation.provider_help"}}</p>
       </div>
     </details>
 

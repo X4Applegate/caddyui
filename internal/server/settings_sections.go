@@ -132,12 +132,14 @@ var settingsKeySection = map[string]string{
 	settingSMTPSecurity:        "notifications",
 	settingSMTPSkipVerify:      "notifications",
 
-	settingServerIP:               "dns",
-	settingCFProxied:              "dns",
-	settingDNSVerifyResolver:      "dns",
-	settingACMEDNSResolvers:       "dns",
-	settingCertificateKeyType:     "dns", // T-1013
-	settingCertificateKeyTypeUsed: "dns",
+	settingServerIP:                  "dns",
+	settingCFProxied:                 "dns",
+	settingDNSVerifyResolver:         "dns",
+	settingACMEDNSResolvers:          "dns",
+	settingACMEDNSPropagationDelay:   "dns", // issue #278
+	settingACMEDNSPropagationTimeout: "dns",
+	settingCertificateKeyType:        "dns", // T-1013
+	settingCertificateKeyTypeUsed:    "dns",
 
 	settingRequire2FA:         "security",
 	settingRequireTOTP:        "security",
