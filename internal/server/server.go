@@ -4767,6 +4767,9 @@ func (s *Server) buildDNSAutomationPolicies(proxies []models.ProxyHost, redirs [
 		if len(resolvers) > 0 {
 			dnsChallenge["resolvers"] = resolvers
 		}
+		// issue #278: propagation_delay / propagation_timeout, per provider
+		// with a global fallback. Absent when unset (Caddy defaults).
+		s.applyACMEDNSPropagation(dnsChallenge, b.providerID)
 		policies = append(policies, map[string]any{
 			"subjects": subj,
 			"issuers": []any{map[string]any{

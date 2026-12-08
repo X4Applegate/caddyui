@@ -7,6 +7,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+### Added
+- **DNS-01 propagation wait (`propagation_delay` / `propagation_timeout`).** Settings → DNS has a new **ACME DNS-01 propagation wait** next to the ACME DNS-01 resolvers: how long Caddy waits before checking that the challenge TXT record has propagated (delay, 0s–30m), and how long it keeps checking (timeout, 10s–1h, or `-1` to skip the check). Each DNS provider card has a **DNS-01 propagation override**, so a slow provider such as Namecheap can get, for example, a 1m delay and a 10m timeout without slowing every other zone. The value is written into every DNS-01 automation policy CaddyUI generates. Blank fields keep Caddy's defaults (0 and 2m) and add nothing to the config, so existing installs are unchanged. Values are checked when saved (Go durations such as `30s`, `1m`, `10m`; bare numbers are refused), and only administrators can change them. (#278)
+- **Setup guide: "DNS-01 certificates" section.** It explains which hosts renew through DNS-01 and which through Caddy's default HTTP-01/TLS-ALPN-01 policy, how to fix "timed out waiting for record to fully propagate", and that CaddyUI rebuilds its DNS-01 policies on every sync, so hand edits to those policies in `autosave.json` are overwritten and a host's Advanced config cannot change them. (#278)
+
 ## [2.74.5] - 2026-12-07 - Fleet log-target warning only when no logs arrive
 
 Patch release. **CaddyUI only:** `applegater/caddyui-caddy` is unchanged and stays at v2.74.4. No schema change and no setting change. Rollback: `applegater/caddyui:v2.74.4`.
