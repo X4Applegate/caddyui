@@ -792,7 +792,7 @@
     </details>
 
     {{/* issue #278: per-provider DNS-01 propagation override */}}
-    <details class="pt-3 border-t border-ink-100" {{if or .PropagationDelay .PropagationTimeout}}open{{end}}>
+    <details id="settings-dns-provider-{{.ID}}-propagation" class="pt-3 border-t border-ink-100 scroll-mt-20" {{if or .PropagationDelay .PropagationTimeout}}open{{end}}>
       <summary class="text-xs font-medium text-ink-600 cursor-pointer hover:text-ink-800">{{t $ "settings.dns.propagation.provider_title"}}
         {{if or .PropagationDelay .PropagationTimeout}}<span class="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-brand-50 text-brand-700">{{t $ "settings.dns.propagation.override_set"}}</span>{{end}}
       </summary>
@@ -1745,6 +1745,13 @@
   var hash = (location.hash || '').replace(/^#/, '');
   if (hash && anchors[hash] && anchors[hash] !== {{printf "%q" .SettingsSection}}) {
     location.replace('/settings/' + anchors[hash] + '#' + hash);
+  }
+  // T-1228: the certificate propagation-timeout hint links to a provider's
+  // collapsed DNS-01 propagation override; open it so the fields show.
+  var target = hash && document.getElementById(hash);
+  if (target && target.tagName === 'DETAILS') {
+    target.open = true;
+    target.scrollIntoView();
   }
 })();
 </script>

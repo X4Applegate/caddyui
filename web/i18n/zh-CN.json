@@ -469,5 +469,9 @@
   "page.docs.dns01.propagation_body": "写入 TXT 记录后，Caddy 会等待其传播完成再请求 CA 验证：默认没有初始延迟，最多检查 2 分钟。如果证书因 \"timed out waiting for record to fully propagate\" 失败，请在 设置 → DNS → ACME DNS-01 传播等待 中设置更长的等待，例如延迟 1m、超时 10m。在提供商卡片上展开“DNS-01 传播覆盖”可仅为该提供商设置，其他区域仍使用更快的默认值。超时设为 -1 会完全跳过 Caddy 的传播检查。留空则保持 Caddy 默认值。只有管理员可以修改这些设置。",
   "page.docs.dns01.regenerated_heading": "手动修改 Caddy 的 TLS 策略。",
   "page.docs.dns01.regenerated_body": "CaddyUI 在每次同步时都会重建 DNS-01 自动化策略，并让它们对其管理的域名生效。手动添加到 Caddy autosave.json 中这些策略里的设置，或通过 Caddy 管理 API 添加的设置，会在下次同步时被覆盖；请改在 CaddyUI 中设置。CaddyUI 不管理的域名的策略，以及没有 subjects 的通用策略，会保持不变。主机的高级配置只会向该主机的路由添加处理器，因此无法更改 TLS 自动化策略。",
-  "page.docs.dns01.namecheap_tip": "证书在等待 DNS 传播时超时？请参阅“较慢的 DNS 提供商”。"
+  "page.docs.dns01.namecheap_tip": "证书在等待 DNS 传播时超时？请参阅“较慢的 DNS 提供商”。",
+  "page.certificates.propagation_hint.provider": "Caddy 等待 DNS-01 TXT 记录传播超时。请调高 {provider} 的传播超时。",
+  "page.certificates.propagation_hint.generic": "Caddy 等待 DNS-01 TXT 记录传播超时。请调高 DNS-01 传播超时。",
+  "page.certificates.propagation_hint.settings_link": "在 设置 → DNS 中修改",
+  "page.certificates.propagation_hint.docs_link": "设置指南"
 }

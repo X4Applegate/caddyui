@@ -2193,5 +2193,9 @@
   "page.docs.dns01.propagation_body": "After writing the TXT record, Caddy waits for it to propagate before asking the CA to validate: by default no initial delay and up to 2 minutes of checks. If a certificate fails with \"timed out waiting for record to fully propagate\", set a longer wait under Settings → DNS → ACME DNS-01 propagation wait, for example a delay of 1m and a timeout of 10m. Open \"DNS-01 propagation override\" on a provider's card to set it for that provider only, so other zones keep the faster default. A timeout of -1 skips Caddy's propagation check entirely. Blank fields keep Caddy's defaults. Only administrators can change these settings.",
   "page.docs.dns01.regenerated_heading": "Hand edits to Caddy's TLS policies.",
   "page.docs.dns01.regenerated_body": "CaddyUI rebuilds the DNS-01 automation policies on every sync and makes them authoritative for the names it manages. A setting added by hand to one of those policies in Caddy's autosave.json, or through Caddy's admin API, is overwritten at the next sync; set it in CaddyUI instead. Policies for names CaddyUI does not manage, and catch-all policies without subjects, are left as they are. A host's Advanced config only adds handlers to that host's route, so it cannot change the TLS automation policy.",
-  "page.docs.dns01.namecheap_tip": "Certificates time out while waiting for DNS propagation? See Slow DNS providers."
+  "page.docs.dns01.namecheap_tip": "Certificates time out while waiting for DNS propagation? See Slow DNS providers.",
+  "page.certificates.propagation_hint.provider": "Caddy gave up waiting for the DNS-01 TXT record to propagate. Raise the propagation timeout for {provider}.",
+  "page.certificates.propagation_hint.generic": "Caddy gave up waiting for the DNS-01 TXT record to propagate. Raise the DNS-01 propagation timeout.",
+  "page.certificates.propagation_hint.settings_link": "Change it in Settings → DNS",
+  "page.certificates.propagation_hint.docs_link": "Setup guide"
 }
