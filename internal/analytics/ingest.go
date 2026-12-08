@@ -87,6 +87,9 @@ type Ingest struct {
 	// locking. Surfaced on the /analytics page's "health" card so the
 	// admin can confirm the pipe is flowing.
 	stats Stats
+
+	// heard records which nodes actually delivered logs (T-1205).
+	heard heardFrom
 }
 
 // Stats is a snapshot of ingest counters since process start. Populated by
@@ -289,6 +292,10 @@ func (i *Ingest) handleConn(ctx context.Context, conn net.Conn) {
 	defer conn.Close()
 	remote := conn.RemoteAddr().String()
 	log.Printf("analytics: ingest connection from %s", remote)
+	srcIP := remoteIP(conn.RemoteAddr())
+	if i.heard.connOpened(srcIP) {
+		defer i.heard.connClosed(srcIP)
+	}
 
 	// Close the conn when the context cancels so the scanner unblocks
 	// even if Caddy is sitting idle. Otherwise Stop would hang until
@@ -316,6 +323,7 @@ func (i *Ingest) handleConn(ctx context.Context, conn net.Conn) {
 			// that contract safe if it later queues work asynchronously.
 			i.RuntimeFn(append([]byte(nil), line...))
 		}
+		i.heard.noteIP(srcIP, time.Now())
 		i.acceptAccessLine(line)
 	}
 	if err := sc.Err(); err != nil && !errors.Is(err, net.ErrClosed) {
@@ -356,6 +364,7 @@ func (i *Ingest) acceptAccessLine(line []byte) {
 	}
 	i.stats.Events.Add(1)
 	i.stats.LastEventAt.Store(ev.TS.Unix())
+	i.heard.noteServer(ev.ServerID, time.Now())
 }
 
 // isClosedConnErr detects the benign "use of closed network connection" /
