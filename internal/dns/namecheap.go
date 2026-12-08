@@ -17,25 +17,39 @@ import (
 //
 // Gotchas that drove this design:
 //
-//   - Namecheap's API is not REST. Every call is a GET with query params,
-//     and responses are XML. We parse the bits we need and ignore the rest.
+//   - Namecheap's API is not REST. Every call is one endpoint with a
+//     Command parameter, and responses are XML with Status="OK"|"ERROR"
+//     (always HTTP 200). We POST every call as a form body: Namecheap
+//     recommends POST for setHosts with many hosts, and it keeps the API key
+//     out of request URLs (issue #277).
 //   - There's no per-record CRUD. namecheap.domains.dns.setHosts replaces
 //     ALL host records on a domain in a single call. Adding one record
 //     means: fetch every existing record, append ours, post the full list
-//     back. Removing one works the same way. To keep this safe, CreateRecord
-//     locks per-domain (we serialize mutations through mu) and fetches the
-//     live record list on every call — we never trust cached state.
+//     back. Removing one works the same way. That round trip must be
+//     lossless (issue #277), so fetchHosts keeps every row verbatim
+//     (type, name, address, TTL, MXPref) and setHosts echoes it back:
+//       * Address is sent byte-for-byte as getHosts returned it: TXT with
+//         quotes, CAA "0 issue \"letsencrypt.org\"", URL/URL301/FRAME
+//         targets, MX/MXE, ALIAS, NS.
+//       * MXPref is sent for MX rows only, with the stored value.
+//       * EmailType is NOT sent. Omitting it keeps the zone's current mail
+//         mode (verified against the live API by namecheap/go-namecheap-sdk,
+//         sandbox and production 2026-10-08), whereas sending a value
+//         switches modes and, under any mode other than MX, silently drops
+//         MX rows. CaddyUI never writes MX/MXE records, so it never needs
+//         to change the mode.
+//       * HostId and AssociatedAppTitle are read-only and never sent.
+//     getHosts on a domain that isn't using Namecheap's nameservers
+//     (IsUsingOurDNS="false") is refused: the list isn't authoritative, so a
+//     write would be meaningless at best.
 //   - The API requires a "ClientIp" parameter AND requires you to whitelist
 //     that same IP in the Namecheap control panel. Mismatch → error.
-//     We ship a credential field for the IP so users can enter their
-//     server's public IP explicitly.
 //   - Zones are addressed as a (SLD, TLD) tuple, not a domain string.
 //     We split on the first dot. "example.co.uk" → SLD=example, TLD=co.uk
 //     works fine because Namecheap accepts multi-level TLDs.
-//   - Record "IDs" aren't exposed by the XML — we synthesise
+//   - Record "IDs" aren't exposed usefully — we synthesise
 //     "TYPE|NAME|VALUE" as the identifier so DeleteRecord can find the
-//     matching row in the fresh record list. Collisions (same type+name+value)
-//     would be self-inflicted and extremely rare.
+//     matching row in the fresh record list.
 //
 // API reference: https://www.namecheap.com/support/api/methods/
 
@@ -46,6 +60,7 @@ type namecheapProvider struct {
 	apiKey     string
 	userName   string
 	clientIP   string
+	endpoint   string // namecheapAPIBase; tests point it at an httptest server
 	httpClient *http.Client
 }
 
@@ -90,6 +105,7 @@ func init() {
 				apiKey:     key,
 				userName:   user, // API expects both; they're usually identical
 				clientIP:   ip,
+				endpoint:   namecheapAPIBase,
 				httpClient: &http.Client{Timeout: 20 * time.Second},
 			}
 		},
@@ -99,27 +115,35 @@ func init() {
 func (n *namecheapProvider) ID() string          { return Namecheap }
 func (n *namecheapProvider) DisplayName() string { return "Namecheap" }
 
-// do issues a GET to the Namecheap API and returns the raw XML body.
-// Every call includes the auth/IP quadruple as query params; extra keys
-// are merged in.
+// do POSTs a command to the Namecheap API and returns the raw XML body.
+// Every call includes the auth/IP quadruple as form fields; extra keys are
+// merged in.
 func (n *namecheapProvider) do(command string, extra url.Values) ([]byte, error) {
 	q := url.Values{}
+	for k, v := range extra {
+		q[k] = v
+	}
 	q.Set("ApiUser", n.apiUser)
 	q.Set("ApiKey", n.apiKey)
 	q.Set("UserName", n.userName)
 	q.Set("ClientIp", n.clientIP)
 	q.Set("Command", command)
-	for k, v := range extra {
-		q[k] = v
+	endpoint := n.endpoint
+	if endpoint == "" {
+		endpoint = namecheapAPIBase
 	}
-	resp, err := n.httpClient.Get(namecheapAPIBase + "?" + q.Encode())
+	resp, err := n.httpClient.PostForm(endpoint, q)
 	if err != nil {
+		// url.Error carries only the endpoint URL; credentials are in the body.
 		return nil, err
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 	if err != nil {
 		return nil, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("namecheap: HTTP %d from API", resp.StatusCode)
 	}
 	return body, nil
 }
@@ -138,6 +162,11 @@ type ncErr struct {
 	Message string `xml:",chardata"`
 }
 
+// ncBody holds the result element of every command we use. Go's
+// encoding/xml rejects a nested path combined with ",attr"
+// ("A>B chain not valid with attr flag"), and it rejects it for the whole
+// struct, so one bad tag here broke every Namecheap call (issue #277).
+// Attributes of a nested element need their own struct.
 type ncBody struct {
 	// getList (domains.getList)
 	Domains []struct {
@@ -145,19 +174,36 @@ type ncBody struct {
 		IsExpired string `xml:"IsExpired,attr"`
 		IsLocked  string `xml:"IsLocked,attr"`
 	} `xml:"DomainGetListResult>Domain"`
+	Paging struct {
+		TotalItems  int `xml:"TotalItems"`
+		CurrentPage int `xml:"CurrentPage"`
+		PageSize    int `xml:"PageSize"`
+	} `xml:"Paging"`
 
 	// getHosts (domains.dns.getHosts)
-	Hosts []struct {
+	GetHosts *ncGetHostsResult `xml:"DomainDNSGetHostsResult"`
+
+	// setHosts (domains.dns.setHosts)
+	SetHosts *ncSetHostsResult `xml:"DomainDNSSetHostsResult"`
+}
+
+type ncGetHostsResult struct {
+	Domain        string `xml:"Domain,attr"`
+	EmailType     string `xml:"EmailType,attr"`
+	IsUsingOurDNS string `xml:"IsUsingOurDNS,attr"`
+	Hosts         []struct {
 		HostID  string `xml:"HostId,attr"`
 		Name    string `xml:"Name,attr"`
 		Type    string `xml:"Type,attr"`
 		Address string `xml:"Address,attr"`
 		TTL     string `xml:"TTL,attr"`
 		MXPref  string `xml:"MXPref,attr"`
-	} `xml:"DomainDNSGetHostsResult>host"`
+	} `xml:"host"`
+}
 
-	// setHosts response carries only a boolean we don't actually need
-	SetHostsIsSuccess string `xml:"DomainDNSSetHostsResult>IsSuccess,attr"`
+type ncSetHostsResult struct {
+	Domain    string `xml:"Domain,attr"`
+	IsSuccess string `xml:"IsSuccess,attr"`
 }
 
 func (n *namecheapProvider) parse(body []byte) (*ncResponse, error) {
@@ -167,9 +213,9 @@ func (n *namecheapProvider) parse(body []byte) (*ncResponse, error) {
 	}
 	if r.Status != "OK" {
 		if len(r.Errors) > 0 {
-			return &r, fmt.Errorf("namecheap: %s (code %s)", r.Errors[0].Message, r.Errors[0].Number)
+			return &r, fmt.Errorf("namecheap: %s (code %s)", strings.TrimSpace(r.Errors[0].Message), r.Errors[0].Number)
 		}
-		return &r, fmt.Errorf("namecheap: status %s", r.Status)
+		return &r, fmt.Errorf("namecheap: status %q", r.Status)
 	}
 	return &r, nil
 }
@@ -193,30 +239,43 @@ func (n *namecheapProvider) Ping() (string, error) {
 	return fmt.Sprintf("ok (%d domains accessible)", len(zones)), nil
 }
 
-// ListZones calls namecheap.domains.getList, filtering out expired entries.
+// ncMaxPages bounds ListZones paging (100 per page → 5,000 domains).
+const ncMaxPages = 50
+
+// ListZones calls namecheap.domains.getList, filtering out expired entries,
+// and follows Paging until every domain is read.
 func (n *namecheapProvider) ListZones() ([]Zone, error) {
-	q := url.Values{}
-	q.Set("PageSize", "100")
-	body, err := n.do("namecheap.domains.getList", q)
-	if err != nil {
-		return nil, err
-	}
-	r, err := n.parse(body)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]Zone, 0, len(r.Inner.Domains))
-	for _, d := range r.Inner.Domains {
-		if strings.EqualFold(d.IsExpired, "true") {
-			continue
+	out := []Zone{}
+	seen := 0
+	for page := 1; page <= ncMaxPages; page++ {
+		q := url.Values{}
+		q.Set("PageSize", "100")
+		q.Set("Page", strconv.Itoa(page))
+		body, err := n.do("namecheap.domains.getList", q)
+		if err != nil {
+			return nil, err
 		}
-		out = append(out, Zone{ID: d.Name, Name: d.Name})
+		r, err := n.parse(body)
+		if err != nil {
+			return nil, err
+		}
+		for _, d := range r.Inner.Domains {
+			if strings.EqualFold(d.IsExpired, "true") {
+				continue
+			}
+			out = append(out, Zone{ID: d.Name, Name: d.Name})
+		}
+		seen += len(r.Inner.Domains)
+		if len(r.Inner.Domains) == 0 || seen >= r.Inner.Paging.TotalItems {
+			break
+		}
 	}
 	return out, nil
 }
 
-// fetchHosts returns the current record list for (sld, tld). Used by both
-// CreateRecord and DeleteRecord to build the setHosts payload.
+// fetchHosts returns the current record list for (sld, tld). Used by
+// CreateRecord, DeleteRecord and FindRecord. It refuses a domain that is
+// not on Namecheap's nameservers.
 func (n *namecheapProvider) fetchHosts(sld, tld string) ([]ncHost, error) {
 	q := url.Values{}
 	q.Set("SLD", sld)
@@ -229,8 +288,16 @@ func (n *namecheapProvider) fetchHosts(sld, tld string) ([]ncHost, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := make([]ncHost, 0, len(r.Inner.Hosts))
-	for _, h := range r.Inner.Hosts {
+	g := r.Inner.GetHosts
+	if g == nil {
+		return nil, fmt.Errorf("namecheap: getHosts for %s.%s returned no DomainDNSGetHostsResult", sld, tld)
+	}
+	if !strings.EqualFold(g.IsUsingOurDNS, "true") {
+		return nil, fmt.Errorf("namecheap: %s.%s does not use Namecheap's nameservers (IsUsingOurDNS=%q); "+
+			"manage its records at the DNS host it points to instead", sld, tld, g.IsUsingOurDNS)
+	}
+	out := make([]ncHost, 0, len(g.Hosts))
+	for _, h := range g.Hosts {
 		out = append(out, ncHost{
 			Name:    h.Name,
 			Type:    h.Type,
@@ -252,36 +319,50 @@ type ncHost struct {
 	MXPref  string
 }
 
-// setHosts replaces the entire record set for (sld, tld) with hosts.
-func (n *namecheapProvider) setHosts(sld, tld string, hosts []ncHost) error {
+// setHostsValues builds the setHosts form for hosts. Every row is echoed
+// verbatim; see the type comment for why EmailType is never sent.
+func setHostsValues(sld, tld string, hosts []ncHost) url.Values {
 	q := url.Values{}
 	q.Set("SLD", sld)
 	q.Set("TLD", tld)
 	for i, h := range hosts {
-		// Namecheap indexes from 1 on these params. Non-MX records still
-		// accept MXPref without complaint, so we default to 10 which is
-		// the shape their UI emits.
-		pref := h.MXPref
-		if pref == "" {
-			pref = "10"
-		}
-		ttl := h.TTL
-		if ttl == "" {
-			ttl = "1800"
-		}
-		idx := strconv.Itoa(i + 1)
+		idx := strconv.Itoa(i + 1) // Namecheap indexes from 1
 		q.Set("HostName"+idx, h.Name)
 		q.Set("RecordType"+idx, h.Type)
 		q.Set("Address"+idx, h.Address)
-		q.Set("MXPref"+idx, pref)
-		q.Set("TTL"+idx, ttl)
+		if h.TTL != "" {
+			q.Set("TTL"+idx, h.TTL)
+		}
+		if strings.EqualFold(h.Type, "MX") {
+			pref := h.MXPref
+			if pref == "" {
+				pref = "10"
+			}
+			q.Set("MXPref"+idx, pref)
+		}
 	}
-	body, err := n.do("namecheap.domains.dns.setHosts", q)
+	return q
+}
+
+// setHosts replaces the entire record set for (sld, tld) with hosts and
+// requires IsSuccess="true".
+func (n *namecheapProvider) setHosts(sld, tld string, hosts []ncHost) error {
+	body, err := n.do("namecheap.domains.dns.setHosts", setHostsValues(sld, tld, hosts))
 	if err != nil {
 		return err
 	}
-	_, err = n.parse(body)
-	return err
+	r, err := n.parse(body)
+	if err != nil {
+		return err
+	}
+	if r.Inner.SetHosts == nil || !strings.EqualFold(r.Inner.SetHosts.IsSuccess, "true") {
+		got := "missing"
+		if r.Inner.SetHosts != nil {
+			got = strconv.Quote(r.Inner.SetHosts.IsSuccess)
+		}
+		return fmt.Errorf("namecheap: setHosts for %s.%s was not applied (IsSuccess %s)", sld, tld, got)
+	}
+	return nil
 }
 
 // CreateRecord appends a record. We fetch existing hosts, append the new
@@ -313,7 +394,6 @@ func (n *namecheapProvider) CreateRecord(zone Zone, fqdn, content, rtype string,
 		Type:    rtype,
 		Address: content,
 		TTL:     ttlStr,
-		MXPref:  "10",
 	})
 	if err := n.setHosts(sld, tld, hosts); err != nil {
 		return nil, err

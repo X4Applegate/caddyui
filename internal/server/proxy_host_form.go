@@ -240,7 +240,7 @@ func parseProxyHostForm(r *http.Request) (*models.ProxyHost, error) {
 		DNSZoneID:              zoneID,
 		DNSZoneName:            zoneName,
 		DNSProfileID:           profileID,
-		DNSSkipRecord:          provider != "" && r.FormValue("dns_create_record") != "on",
+		DNSSkipRecord:          dnsSkipRecordFromForm(r),
 		CompressionEnabled:     r.FormValue("compression_enabled") == "on",
 		SecurityHeadersEnabled: r.FormValue("security_headers_enabled") == "on",
 		MaintenanceMode:        r.FormValue("maintenance_mode") == "on",

@@ -7,6 +7,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+### Fixed
+- **Namecheap managed DNS works.** Every Namecheap call (zone list, connection test, record create/delete) failed with "xml: DomainDNSSetHostsResult>IsSuccess chain not valid with attr flag" because of an invalid response tag added in v2.3.0, so the Zone / Domain dropdown never loaded. Responses now parse, and a setHosts answer of `IsSuccess="false"` is reported as an error. (#277)
+- **Namecheap record writes keep the rest of the zone.** Namecheap replaces every record on a domain at once, so CaddyUI now echoes each existing record exactly as Namecheap reported it (TXT and CAA quoting, URL/URL301/FRAME redirects, TTLs, MX preferences) and never sends `EmailType`, which keeps the domain's mail settings as they are. A domain that isn't on Namecheap's nameservers is refused with a clear message instead of being written. API calls are now POSTs, so the API key no longer appears in a request URL, and zone lists past 100 domains are paged. (#277)
+- **"Create public DNS records" stays unticked.** With DNS credentials selected but no zone saved, unticking the box on a proxy host, redirection or Advanced route was lost on save and the box came back ticked. The choice is now kept. (#277)
+
+### Changed
+- **Dashboard:** the "Managed DNS is incomplete" warning names the affected resources (up to three, then "and N more") and its Review DNS button opens the first one, instead of only the proxy-hosts list. (#277)
+
 ## [2.74.5] - 2026-12-07 - Fleet log-target warning only when no logs arrive
 
 Patch release. **CaddyUI only:** `applegater/caddyui-caddy` is unchanged and stays at v2.74.4. No schema change and no setting change. Rollback: `applegater/caddyui:v2.74.4`.
