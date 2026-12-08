@@ -69,6 +69,11 @@ func TestIngestTargetWarningUsesEvidence(t *testing.T) {
 	if w := s.ingestTargetWarning(remote, "caddyui:9019"); !strings.Contains(w, "10.8.0.3") {
 		t.Errorf("silent remote node handed a Docker name must still be warned, got %q", w)
 	}
+	// Lines from 127.0.0.1 must not vouch for a node at another address.
+	other := models.CaddyServer{ID: 3, Name: "Anthem", AdminURL: "http://10.8.0.18:2019", Type: "managed"}
+	if w := s.ingestTargetWarning(other, "caddyui:9019"); w == "" {
+		t.Error("traffic from one address must not hide another node's warning")
+	}
 	if w := s.ingestTargetWarning(remote, "10.8.0.1:9019"); w != "" {
 		t.Errorf("reachable target must not warn, got %q", w)
 	}

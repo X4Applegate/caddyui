@@ -293,8 +293,9 @@ func (i *Ingest) handleConn(ctx context.Context, conn net.Conn) {
 	remote := conn.RemoteAddr().String()
 	log.Printf("analytics: ingest connection from %s", remote)
 	srcIP := remoteIP(conn.RemoteAddr())
-	i.heard.connOpened(srcIP)
-	defer i.heard.connClosed(srcIP)
+	if i.heard.connOpened(srcIP) {
+		defer i.heard.connClosed(srcIP)
+	}
 
 	// Close the conn when the context cancels so the scanner unblocks
 	// even if Caddy is sitting idle. Otherwise Stop would hang until

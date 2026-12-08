@@ -94,3 +94,17 @@ func waitFor(t *testing.T, cond func() bool, what string) {
 	}
 	t.Fatalf("timed out waiting for %s", what)
 }
+
+func TestUncountedConnCannotDecrementAnother(t *testing.T) {
+	var h heardFrom
+	for n := 0; n < heardMaxEntries; n++ {
+		h.connOpened(net.IPv4(10, byte(n>>16), byte(n>>8), byte(n)))
+	}
+	newIP := net.ParseIP("192.0.2.1")
+	if h.connOpened(newIP) {
+		t.Fatal("full map must refuse a new address")
+	}
+	if len(h.open) > heardMaxEntries {
+		t.Errorf("open grew to %d", len(h.open))
+	}
+}

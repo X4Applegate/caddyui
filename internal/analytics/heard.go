@@ -29,9 +29,11 @@ type heardFrom struct {
 	open map[string]int
 }
 
-func (h *heardFrom) connOpened(ip net.IP) {
+// connOpened reports whether the connection was counted; only then may the
+// caller call connClosed, so an uncounted connection cannot decrement another.
+func (h *heardFrom) connOpened(ip net.IP) bool {
 	if ip == nil {
-		return
+		return false
 	}
 	key := canonicalIP(ip)
 	h.mu.Lock()
@@ -40,9 +42,10 @@ func (h *heardFrom) connOpened(ip net.IP) {
 		h.open = map[string]int{}
 	}
 	if _, ok := h.open[key]; !ok && len(h.open) >= heardMaxEntries {
-		return
+		return false
 	}
 	h.open[key]++
+	return true
 }
 
 func (h *heardFrom) connClosed(ip net.IP) {
@@ -113,6 +116,10 @@ func canonicalIP(ip net.IP) string {
 	return ip.String()
 }
 
+// Evidence is unauthenticated, like the ingest port itself: anyone able to
+// send to it can hide this hint for a node. The worst case is a missing UI
+// warning, and such a sender can already inject access events.
+
 // HeardWindow is how recently a node must have sent something for the fleet
 // page to treat its log target as working.
 const HeardWindow = 15 * time.Minute
@@ -144,8 +151,7 @@ func (i *Ingest) HeardFrom(ip string, serverID int64) bool {
 }
 
 func remoteIP(addr net.Addr) net.IP {
-	switch a := addr.(type) {
-	case *net.TCPAddr:
+	if a, ok := addr.(*net.TCPAddr); ok {
 		return a.IP
 	}
 	if host, _, err := net.SplitHostPort(addr.String()); err == nil {
