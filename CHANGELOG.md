@@ -7,6 +7,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+## [2.74.5] - 2026-12-07 - Fleet log-target warning only when no logs arrive
+
+Patch release. **CaddyUI only:** `applegater/caddyui-caddy` is unchanged and stays at v2.74.4. No schema change and no setting change. Rollback: `applegater/caddyui:v2.74.4`.
+
+### Fixed
+- **Caddy fleet:** the warning "this node can't reach its log target" showed for nodes whose access logs were arriving fine (for example the Primary node). It now shows only when CaddyUI has received nothing from that node: no open log-ingest connection and no log lines from its admin IP or server ID in the last 15 minutes. (T-1205, #275)
+
+### Changed
+- **Weekly Caddy image refresh:** the govulncheck result for the built image now feeds the private refresh verdict, and the build-and-scan step has a timeout. CI only; no image change. (T-1200, #274)
+
 ## [2.74.4] - 2026-12-07 - Caddy image plugin updates and a quieter weekly pin watch
 
 Patch release. **Both images:** `applegater/caddyui-caddy` is rebuilt (first change since v2.69.12) and `applegater/caddyui` gets one indirect dependency bump. Caddy stays at 2.11.9 and the list of Caddy modules is unchanged. No schema change and no setting change. Rollback: `applegater/caddyui:v2.74.3` and `applegater/caddyui-caddy:v2.69.12`.
