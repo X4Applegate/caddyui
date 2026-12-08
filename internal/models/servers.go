@@ -197,6 +197,11 @@ func LooksDockerInternalHost(hostport string) bool {
 // service name. A node reached at a bare name itself ("http://caddy:2019")
 // shares CaddyUI's Docker network, where the default target works; unix
 // sockets are left alone because their placement is ambiguous.
+//
+// This is a guess from configuration only: an IP address can also be the Caddy
+// container on CaddyUI's own Docker network (the default compose layout).
+// Callers with a running ingest listener should use the evidence-backed
+// Server.ingestTargetWarning, which drops it once logs arrive (T-1205).
 func (c CaddyServer) IngestTargetWarning(effectiveTarget string) string {
 	if !LooksDockerInternalHost(effectiveTarget) {
 		return ""
@@ -210,6 +215,16 @@ func (c CaddyServer) IngestTargetWarning(effectiveTarget string) string {
 		return ""
 	}
 	return fmt.Sprintf("This node is reached at %s but was told to send its logs to %q — a Docker service name another host cannot resolve, so CaddyUI receives nothing from it (no analytics, certificate status or runtime logs). Give it an ingest target it can reach: the CaddyUI host as seen from that node, e.g. 192.168.1.10:9019 on a LAN or 10.8.0.1:9019 over a VPN.", adminHost, effectiveTarget)
+}
+
+// AdminHost is the lower-cased host part of AdminURL, or "" for unix sockets
+// and unparseable URLs.
+func (c CaddyServer) AdminHost() string {
+	u, err := url.Parse(strings.TrimSpace(c.AdminURL))
+	if err != nil || u.Scheme == "unix" {
+		return ""
+	}
+	return strings.ToLower(u.Hostname())
 }
 
 func SetCaddyServerVersion(db *sql.DB, id int64, version string) error {

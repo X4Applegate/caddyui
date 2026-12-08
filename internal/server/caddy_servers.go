@@ -75,7 +75,7 @@ func (s *Server) listServersPage(w http.ResponseWriter, r *http.Request) {
 		}
 		target := sr.EffectiveIngestTarget(analyticsCfg.Target)
 		ingestTargets[sr.ID] = target
-		if warn := sr.IngestTargetWarning(target); warn != "" {
+		if warn := s.ingestTargetWarning(sr, target); warn != "" {
 			ingestWarnings[sr.ID] = warn
 		}
 	}
@@ -626,4 +626,20 @@ func (s *Server) pollOneServer(ctx context.Context, srv models.CaddyServer) {
 	s.healthFailures[srv.ID] = 0
 	now := time.Now()
 	_ = models.SetCaddyServerStatus(s.DB, srv.ID, models.CaddyServerStatusOnline, &now)
+}
+
+// ingestTargetWarning is sr.IngestTargetWarning backed by evidence (T-1205):
+// the configuration-only guess is dropped when the ingest listener has an open
+// connection from the node's admin address, or received log lines from that
+// address or attributed to this node within analytics.HeardWindow. Without a
+// running listener the guess stands, since nothing can confirm delivery.
+func (s *Server) ingestTargetWarning(sr models.CaddyServer, target string) string {
+	warn := sr.IngestTargetWarning(target)
+	if warn == "" || s.analyticsIngest == nil {
+		return warn
+	}
+	if s.analyticsIngest.HeardFrom(sr.AdminHost(), sr.ID) {
+		return ""
+	}
+	return warn
 }

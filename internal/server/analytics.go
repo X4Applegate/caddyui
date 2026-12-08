@@ -640,7 +640,7 @@ func (s *Server) getAnalytics(w http.ResponseWriter, r *http.Request) {
 			target := sr.EffectiveIngestTarget(cfg.Target)
 			scopeIngest = map[string]any{
 				"ServerID": sr.ID, "ServerName": sr.Name, "Target": target,
-				"Warning": sr.IngestTargetWarning(target),
+				"Warning": s.ingestTargetWarning(sr, target),
 			}
 			break
 		}
