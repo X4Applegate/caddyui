@@ -45,8 +45,7 @@ func stockCaddy(t *testing.T) string {
 // returns the listen address. The process is killed by its own PID.
 func runScratchCaddy(t *testing.T, bin string, routes []any) (listen string, logOf func() string) {
 	t.Helper()
-	listen = rateLimitE2EFreePort(t)
-	admin := rateLimitE2EFreePort(t)
+	listen, admin := rateLimitE2EListenAndAdmin(t)
 	cfg := map[string]any{
 		"admin": map[string]any{"listen": admin, "config": map[string]any{"persist": false}},
 		"apps": map[string]any{"http": map[string]any{"servers": map[string]any{"e2e": map[string]any{
