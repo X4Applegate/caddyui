@@ -1896,6 +1896,7 @@
   "js.traffic.disconnected": "Déconnecté",
   "js.traffic.resume": "Reprendre",
   "js.traffic.pause": "Mettre en pause",
+  "js.traffic.paused": "En pause",
   "docs.guide.to_skip_ticking_those_boxes_on_every_save_pick": "Pour éviter de cocher ces cases à chaque enregistrement, sélectionnez",
   "docs.guide.on_the_source_server_caddy_fleet_edit_server_form_saves_th": "sur le serveur source (Parc Caddy → modifier le serveur). Les modifications enregistrées par formulaire, les commandes rapides d’activation et de maintenance et les actions groupées sont alors répercutées sur les cibles. Pour les ressources existantes, les imports, l’API REST et les suppressions (sauf si",
   "docs.guide.is_on_do_not_so_use": "est activé), utilisez",

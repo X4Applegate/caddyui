@@ -2000,6 +2000,7 @@
   "js.traffic.disconnected": "Disconnected",
   "js.traffic.resume": "Resume",
   "js.traffic.pause": "Pause",
+  "js.traffic.paused": "Paused",
   "docs.guide.to_skip_ticking_those_boxes_on_every_save_pick": "To skip ticking those boxes on every save, pick",
   "docs.guide.on_the_source_server_caddy_fleet_edit_server_form_saves_th": "on the source server (Caddy Fleet → edit server). Form saves, the quick enable/disable and maintenance toggles, and bulk actions on that server then reach the targets on their own. Existing resources, imports, the REST API and deletions (unless",
   "docs.guide.is_on_do_not_so_use": "is on) do not, so use",
