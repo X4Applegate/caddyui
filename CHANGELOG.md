@@ -7,6 +7,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+## [2.75.1] - 2026-12-08 - Hint for the DNS-01 propagation timeout
+
+Patch release. **CaddyUI only:** `applegater/caddyui-caddy` is unchanged and stays at v2.74.4. No schema change and no change to generated Caddy config. Rollback: `applegater/caddyui:v2.75.0`.
+
 ### Added
 - **Hint for a DNS-01 propagation timeout.** When Caddy logs `timed out waiting for record to fully propagate`, the Certificates page (managed certificates and the auto-managed domains list, desktop and mobile) and the per-server status on a managed certificate's page now show a hint under the error: raise the DNS-01 propagation timeout, naming the DNS provider when CaddyUI knows it. Administrators get a link straight to that provider's propagation override on Settings → DNS (or to the global setting when the provider is unknown), which opens the collapsed override. Other users see the hint and the Setup guide link only. (#278)
 
