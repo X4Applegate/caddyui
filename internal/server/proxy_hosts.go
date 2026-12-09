@@ -1938,6 +1938,8 @@ type certView struct {
 	CanEdit   bool // per-row ownership (see above)
 	IsUnused  bool // custom PEM/path certificate with no resource reference
 	Lifecycle *models.CertificateLifecycleStatus
+	// T-1228: set when Lifecycle.Error is the DNS-01 propagation timeout.
+	PropagationHint *dnsPropagationHint
 	// v2.39.0: where ExpiresAt came from — "stored" (PEM in the DB), "file"
 	// (CertPath readable from this container) or "probe" (the last live TLS
 	// handshake with the node, see certificate_probe.go). Probe is the last
@@ -1959,6 +1961,9 @@ type autoDomainView struct {
 	CertificateName string
 	UsesWildcard    bool
 	Lifecycle       *models.CertificateLifecycleStatus
+	// T-1228: set when Lifecycle.Error is the DNS-01 propagation timeout.
+	PropagationHint *dnsPropagationHint
+	dnsProvider     string // provider that solves this domain's DNS-01, if any
 	// T-1022: P-256 CAs in the chain Caddy served at the last stored probe.
 	P256CAs       []string
 	P256CheckedAt time.Time // T-1028
@@ -2154,7 +2159,7 @@ func (s *Server) createProxyHost(w http.ResponseWriter, r *http.Request) {
 	s.applyDNSFormSelection(p)
 	// Issue #179: record type / CNAME target, under the admin/tenant rules.
 	if errMsg := s.applyDNSRecordPrefsForm(r, s.currentUser(r), s.currentServerID(r), nil, p); errMsg != "" {
-		s.renderProxyHostFormError(w, r, p, errMsg)
+		s.renderProxyHostFormErrorAt(w, r, p, errMsg, dnsPrefsErrorField(errMsg))
 		return
 	}
 	if errMsg := validateSSLFlags(p.SSLEnabled, p.SSLForced, p.CertificateID); errMsg != "" {
@@ -2210,7 +2215,7 @@ func (s *Server) createProxyHost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if errMsg := s.validateProxyDNSRecord(s.currentServerID(r), p); errMsg != "" { // issue #179: A needs the server IP, CNAME a target
-		s.renderProxyHostFormError(w, r, p, errMsg)
+		s.renderProxyHostFormErrorAt(w, r, p, errMsg, formFieldDNSTarget)
 		return
 	}
 	if errMsg := s.tenantDDNSNameProblem(s.currentUser(r), p.DomainList(), p.DNSProvider != "" && p.DNSZoneID != "" && !p.DNSSkipRecord, p.DNSCNAMETarget); errMsg != "" { // issue #179
@@ -2221,7 +2226,7 @@ func (s *Server) createProxyHost(w http.ResponseWriter, r *http.Request) {
 	// before writing one and refuse while a name holds someone else's.
 	if p.DNSProvider != "" && p.DNSZoneID != "" && !p.DNSSkipRecord && s.proxyDNSRecordSpec(s.currentServerID(r), p).Type == dns.RecordTypeCNAME {
 		if errMsg := s.cnameConflictProblem(proxyDNSRow(p), nil); errMsg != "" {
-			s.renderProxyHostFormError(w, r, p, errMsg)
+			s.renderProxyHostFormErrorAt(w, r, p, errMsg, formFieldDNSType)
 			return
 		}
 	}
@@ -2437,7 +2442,7 @@ func (s *Server) updateProxyHost(w http.ResponseWriter, r *http.Request) {
 	// Issue #179: record type / CNAME target, under the admin/tenant rules;
 	// what the requester may not change keeps its stored value.
 	if errMsg := s.applyDNSRecordPrefsForm(r, cu, hostServer, old, p); errMsg != "" {
-		s.renderProxyHostFormError(w, r, p, errMsg)
+		s.renderProxyHostFormErrorAt(w, r, p, errMsg, dnsPrefsErrorField(errMsg))
 		return
 	}
 	if errMsg := validateSSLFlags(p.SSLEnabled, p.SSLForced, p.CertificateID); errMsg != "" {
@@ -2531,7 +2536,7 @@ func (s *Server) updateProxyHost(w http.ResponseWriter, r *http.Request) {
 	// records are deleted only once the save will go through.
 	dnsPlan, errMsg := s.planProxyDNSUpdate(hostServer, old, p)
 	if errMsg != "" {
-		s.renderProxyHostFormError(w, r, p, errMsg)
+		s.renderProxyHostFormErrorAt(w, r, p, errMsg, formFieldDNSType)
 		return
 	}
 

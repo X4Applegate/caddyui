@@ -16,6 +16,7 @@
     <li><a href="#redirections" class="text-brand-600 hover:text-brand-700 hover:underline">Redirections</a></li>
     <li><a href="#advanced" class="text-brand-600 hover:text-brand-700 hover:underline">{{t $ "nav.advanced_routes"}}</a></li>
     <li><a href="#certificates" class="text-brand-600 hover:text-brand-700 hover:underline">{{t $ "nav.certificates"}}</a></li>
+    <li><a href="#dns-01" class="text-brand-600 hover:text-brand-700 hover:underline">{{t $ "page.docs.dns01.title"}}</a></li>
     <li><a href="#cloudflare" class="text-brand-600 hover:text-brand-700 hover:underline">{{t $ "page.docs.cloudflare_dns"}}</a></li>
     <li><a href="#porkbun" class="text-brand-600 hover:text-brand-700 hover:underline">{{t $ "page.docs.porkbun_dns"}}</a></li>
     <li><a href="#namecheap" class="text-brand-600 hover:text-brand-700 hover:underline">{{t $ "page.docs.namecheap_dns"}}</a></li>
@@ -334,6 +335,21 @@
   </div>
 </section>
 
+{{/* ── DNS-01 certificates (issue #278) ── */}}
+<section id="dns-01" class="scroll-mt-20">
+  <h2 class="text-xl font-semibold text-ink-900 mb-3 flex items-center gap-2">
+    <span class="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-brand-50 text-brand-600">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+    </span>
+    {{t $ "page.docs.dns01.title"}}
+  </h2>
+  <div class="bg-white border border-ink-200 rounded-xl shadow-card p-5 text-sm text-ink-700 leading-relaxed space-y-3">
+    <p id="dns-01-renewals"><strong>{{t $ "page.docs.dns01.renewals_heading"}}</strong> {{t $ "page.docs.dns01.renewals_body"}}</p>
+    <p id="dns-01-propagation"><strong>{{t $ "page.docs.dns01.propagation_heading"}}</strong> {{t $ "page.docs.dns01.propagation_body"}}</p>
+    <p id="dns-01-regenerated"><strong>{{t $ "page.docs.dns01.regenerated_heading"}}</strong> {{t $ "page.docs.dns01.regenerated_body"}}</p>
+  </div>
+</section>
+
 {{/* ── Cloudflare DNS ── */}}
 <section id="cloudflare" class="scroll-mt-20">
   <h2 class="text-xl font-semibold text-ink-900 mb-3 flex items-center gap-2">
@@ -394,6 +410,8 @@
       <li>{{t $ "page.docs.in"}} <a href="/settings" class="text-brand-600 hover:text-brand-700">{{t $ "page.docs.settings_namecheap_dns"}}</a>{{t $ "page.docs.fill_in"}} <em>{{t $ "page.docs.api_user"}}</em> {{t $ "page.docs.your_namecheap_username"}} <em>{{t $ "page.docs.api_key"}}</em>{{t $ "page.docs.and"}} <em>{{t $ "page.docs.whitelisted_ip"}}</em> {{t $ "page.docs.the_same_ip_you_just_whitelisted_usually_the_sam"}}</li>
     </ol>
     <p class="text-xs text-ink-500"><strong>{{t $ "page.docs.under_the_hood"}}</strong> {{t $ "page.docs.namecheap_s_api_doesn_t_support_per_record_crud_e"}} <em>{{t $ "page.docs.at_the_same_time"}}</em> {{t $ "page.docs.an_ip_retarget_job_is_running_you_may_see_one_si"}}</p>
+    <p class="text-xs text-ink-500"><a href="#dns-01-propagation" class="text-brand-600 hover:text-brand-700">{{t $ "page.docs.dns01.namecheap_tip"}}</a></p>
+    <p class="text-xs text-ink-500" id="namecheap-acme-txt">{{t $ "page.docs.dns01.namecheap_txt_cleanup"}}</p>
     <p class="text-xs text-ink-500">{{t $ "page.docs.namecheap_requires"}} <em>{{t $ "page.docs.at_least_20_active_domains"}}</em> {{t $ "page.docs.on_your_account"}} <strong>{{t $ "settings.security.oidc.rules_or"}}</strong> {{t $ "page.docs.a_positive_account_balance_to_unlock_api_access_o"}} <em>{{t $ "page.docs.no_permission"}}</em>{{t $ "page.docs.that_s_the_gate"}}</p>
   </div>
 </section>

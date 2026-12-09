@@ -1340,6 +1340,10 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 		// slice used to render the "N of M zones visible" hint.
 		ZoneAllowlistRaw string
 		ZoneAllowlist    []string
+		// Issue #278: per-provider DNS-01 propagation overrides ("" = use
+		// the global value from the DNS card above).
+		PropagationDelay   string
+		PropagationTimeout string
 	}
 	var providers []providerView
 	for _, d := range dns.Descriptors() {
@@ -1373,6 +1377,8 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 		// v2.4.7: load the zone allow-list for this provider so the
 		// textarea renders with the current value. Render one domain per
 		// line (nicer than CSV for hand-editing).
+		pv.PropagationDelay = mustGetSetting(s.DB, acmeDNSPropagationDelayKey(d.ID))
+		pv.PropagationTimeout = mustGetSetting(s.DB, acmeDNSPropagationTimeoutKey(d.ID))
 		pv.ZoneAllowlist = s.zoneAllowlist(d.ID)
 		if len(pv.ZoneAllowlist) > 0 {
 			pv.ZoneAllowlistRaw = strings.Join(pv.ZoneAllowlist, "\n")
@@ -1479,6 +1485,9 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 		"DNSVerifyResolver": mustGetSetting(s.DB, settingDNSVerifyResolver),
 		// issue #116: resolver override for Caddy's own ACME DNS-01 challenge.
 		"ACMEDNSResolvers": mustGetSetting(s.DB, settingACMEDNSResolvers),
+		// issue #278: DNS-01 propagation wait.
+		"ACMEDNSPropagationDelay":   mustGetSetting(s.DB, settingACMEDNSPropagationDelay),
+		"ACMEDNSPropagationTimeout": mustGetSetting(s.DB, settingACMEDNSPropagationTimeout),
 		// T-1013: key type for certificates Caddy obtains.
 		"CertificateKeyType":  s.certificateKeyType(),
 		"CertificateKeyTypes": certificateKeyTypes,
@@ -2100,6 +2109,13 @@ func (s *Server) postSettings(w http.ResponseWriter, r *http.Request) {
 			// readability.
 			allowRaw := r.FormValue(d.ID + "_zone_allowlist")
 			kv[zoneAllowlistKey(d.ID)] = strings.Join(parseZoneAllowlist(allowRaw), ",")
+		}
+		// Issue #278: DNS-01 propagation delay/timeout, global and per
+		// provider. Validated here, before anything is written, so a bad
+		// value refuses the whole save.
+		if err := collectACMEDNSPropagationForm(r.PostForm, kv); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
 		}
 	}
 	// v2.44.0: client_ip_headers lives on the Security page but is saved by

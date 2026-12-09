@@ -93,6 +93,7 @@
         {{else}}<span class="ui-status ui-status--neutral shrink-0" title="{{t $ "page.certificates.title.no_certificate_lifecycle_event_has_been_received"}}">{{t $ "page.certificates.awaiting_event"}}</span>{{end}}
       {{end}}
     </div>
+    {{template "cert_dns_propagation_hint" (dict "Root" $ "Hint" .PropagationHint)}}
     {{/* v2.15.0: expiry progress bar — JS sets width via data-expiry-bar */}}
     {{if and .ExpiresAt (ge .DaysLeft 0)}}
     <div class="mt-2 mb-1">
@@ -254,6 +255,7 @@
               {{else if eq .Lifecycle.Phase "retrying"}}<span class="ui-status ui-status--warning" title="{{if .Lifecycle.Error}}{{.Lifecycle.Error}}{{else}}{{.Lifecycle.Message}}{{end}}">{{t $ "page.certificates.retry_scheduled"}}</span>
               {{else}}<span class="ui-status ui-status--danger" title="{{if .Lifecycle.Error}}{{.Lifecycle.Error}}{{else}}{{.Lifecycle.Message}}{{end}}">{{if eq .Lifecycle.Phase "revoked"}}Revoked{{else}}Issuance error{{end}}</span>{{end}}
               <div class="text-[10px] text-ink-400 mt-1">{{fmtRel .Lifecycle.UpdatedAt}}</div>
+              {{template "cert_dns_propagation_hint" (dict "Root" $ "Hint" .PropagationHint)}}
             {{else}}<span class="ui-status ui-status--neutral" title="{{t $ "page.certificates.title.no_certificate_lifecycle_event_has_been_received"}}">{{t $ "page.certificates.awaiting_event"}}</span>{{end}}
             {{if .P256CAs}}<div class="text-[10px] text-amber-700 mt-1" data-p256-ca title="P-256 CA in chain: Chrome stops trusting it from 15 Mar 2027 — get a certificate from a CA with a P-384 or RSA chain">P-256 CA in chain{{if not .P256CheckedAt.IsZero}} · checked {{fmtRel .P256CheckedAt}}{{end}}</div>{{end}}
           {{else}}
@@ -348,6 +350,7 @@
               {{else if eq .Lifecycle.Phase "retrying"}}<span class="ui-status ui-status--warning" title="{{if .Lifecycle.Error}}{{.Lifecycle.Error}}{{else}}{{.Lifecycle.Message}}{{end}}">{{t $ "page.certificates.retry_scheduled"}}</span>
               {{else}}<span class="ui-status ui-status--danger" title="{{if .Lifecycle.Error}}{{.Lifecycle.Error}}{{else}}{{.Lifecycle.Message}}{{end}}">{{if eq .Lifecycle.Phase "revoked"}}Revoked{{else}}Issuance error{{end}}</span>{{end}}
               <div class="text-[10px] text-ink-400 mt-1">{{fmtRel .Lifecycle.UpdatedAt}}</div>
+              {{template "cert_dns_propagation_hint" (dict "Root" $ "Hint" .PropagationHint)}}
             {{else}}<span class="ui-status ui-status--neutral">{{t $ "page.certificates.awaiting_event"}}</span>{{end}}
             {{if .P256CAs}}<div class="text-[10px] text-amber-700 mt-1" data-p256-ca title="P-256 CA in chain: Chrome stops trusting it from 15 Mar 2027 — get a certificate from a CA with a P-384 or RSA chain">P-256 CA in chain{{if not .P256CheckedAt.IsZero}} · checked {{fmtRel .P256CheckedAt}}{{end}}</div>{{end}}
           </td>
@@ -364,6 +367,7 @@
             {{if .UsesWildcard}}Wildcard: {{.CertificateName}}{{else}}Direct certificate{{end}}
           </div>
           {{if .P256CAs}}<div class="text-[10px] text-amber-700 mt-1" data-p256-ca title="P-256 CA in chain: Chrome stops trusting it from 15 Mar 2027 — get a certificate from a CA with a P-384 or RSA chain">P-256 CA in chain{{if not .P256CheckedAt.IsZero}} · checked {{fmtRel .P256CheckedAt}}{{end}}</div>{{end}}
+          {{template "cert_dns_propagation_hint" (dict "Root" $ "Hint" .PropagationHint)}}
         </div>
         {{if .Lifecycle}}
           {{if eq .Lifecycle.Phase "active"}}<span class="ui-status ui-status--success shrink-0">{{t $ "page.certificates.issued"}}</span>
@@ -488,3 +492,8 @@
 })();
 </script>
 {{end}}
+
+{{/* T-1228 (issue #278 Q3): Caddy gave up waiting for the DNS-01 TXT record.
+     The Settings link is set for administrators only (see
+     dnsPropagationHintFor); everyone gets the Setup guide link. */}}
+{{define "cert_dns_propagation_hint"}}{{with .Hint}}<div class="text-[11px] text-amber-700 mt-1" data-dns-propagation-hint>{{if .ProviderName}}{{t $.Root "page.certificates.propagation_hint.provider" "provider" .ProviderName}}{{else}}{{t $.Root "page.certificates.propagation_hint.generic"}}{{end}} {{if .SettingsURL}}<a href="{{.SettingsURL}}" class="underline hover:text-amber-900" data-dns-propagation-settings>{{t $.Root "page.certificates.propagation_hint.settings_link"}}</a> · {{end}}<a href="{{.DocsURL}}" class="underline hover:text-amber-900">{{t $.Root "page.certificates.propagation_hint.docs_link"}}</a></div>{{end}}{{end}}

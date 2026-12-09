@@ -7,6 +7,40 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+### Changed
+- **DNS record target field follows the record type.** On the proxy host form, the **Publish a service** flow, redirections and Advanced routes, choosing record type **A** now shows the server's public IP read-only instead of a host name field that was ignored (an A record always points at Settings → DNS → public IP). For **CNAME** the field is labelled **CNAME target (host name)**, and an IP address or malformed name is flagged next to the field as you type, before you can continue. The server-side check is unchanged and remains the authority. (#277)
+- **Publish a service: a DNS error returns to the DNS step.** When the server refuses a record type or CNAME target, the flow reopens step 3 and focuses the field, with the message right under it, instead of starting again at step 1. The full editor scrolls to the field too. (#277)
+
+### Added
+- **Publish a service: DNS record summary on the review step.** "Review and deploy" now lists the record type, the record names, what it points at (server IP or CNAME target), the DNS provider and zone, and whether a public record will be created. (#277)
+
+### Fixed
+
+- **Namecheap DNS-01 no longer leaves `_acme-challenge` TXT records behind.** Namecheap DNS-01 policies now set Caddy's `challenges.dns.ttl` to `60s`. With no TTL, Caddy asked for TTL 0, Namecheap stored its 1800 s default, and libdns/namecheap v1.0.0 (which matches deletes on name, type, value **and** TTL) never found the record to remove, so one TXT record stayed behind after every issuance and renewal. Other providers' generated config is unchanged. Records left by earlier versions are harmless and can be deleted by hand in Namecheap (Docs → Namecheap DNS). (#277)
+
+## [2.75.1] - 2026-12-08 - Hint for the DNS-01 propagation timeout
+
+Patch release. **CaddyUI only:** `applegater/caddyui-caddy` is unchanged and stays at v2.74.4. No schema change and no change to generated Caddy config. Rollback: `applegater/caddyui:v2.75.0`.
+
+### Added
+- **Hint for a DNS-01 propagation timeout.** When Caddy logs `timed out waiting for record to fully propagate`, the Certificates page (managed certificates and the auto-managed domains list, desktop and mobile) and the per-server status on a managed certificate's page now show a hint under the error: raise the DNS-01 propagation timeout, naming the DNS provider when CaddyUI knows it. Administrators get a link straight to that provider's propagation override on Settings → DNS (or to the global setting when the provider is unknown), which opens the collapsed override. Other users see the hint and the Setup guide link only. (#278)
+
+## [2.75.0] - 2026-12-08 - Namecheap DNS fixed, DNS-01 propagation wait settings
+
+Minor release. **CaddyUI only:** `applegater/caddyui-caddy` is unchanged and stays at v2.74.4. No schema change; the new propagation settings are optional and blank by default, so generated Caddy config is unchanged until you set them. Rollback: `applegater/caddyui:v2.74.5`.
+
+### Added
+- **DNS-01 propagation wait (`propagation_delay` / `propagation_timeout`).** Settings → DNS has a new **ACME DNS-01 propagation wait** next to the ACME DNS-01 resolvers: how long Caddy waits before checking that the challenge TXT record has propagated (delay, 0s–30m), and how long it keeps checking (timeout, 10s–1h, or `-1` to skip the check). Each DNS provider card has a **DNS-01 propagation override**, so a slow provider such as Namecheap can get, for example, a 1m delay and a 10m timeout without slowing every other zone. The value is written into every DNS-01 automation policy CaddyUI generates. Blank fields keep Caddy's defaults (0 and 2m) and add nothing to the config, so existing installs are unchanged. Values are checked when saved (Go durations such as `30s`, `1m`, `10m`; bare numbers are refused), and only administrators can change them. (#278)
+- **Setup guide: "DNS-01 certificates" section.** It explains which hosts renew through DNS-01 and which through Caddy's default HTTP-01/TLS-ALPN-01 policy, how to fix "timed out waiting for record to fully propagate", and that CaddyUI rebuilds its DNS-01 policies on every sync, so hand edits to those policies in `autosave.json` are overwritten and a host's Advanced config cannot change them. (#278)
+
+### Fixed
+- **Namecheap managed DNS works.** Every Namecheap call (zone list, connection test, record create/delete) failed with "xml: DomainDNSSetHostsResult>IsSuccess chain not valid with attr flag" because of an invalid response tag added in v2.3.0, so the Zone / Domain dropdown never loaded. Responses now parse, and a setHosts answer of `IsSuccess="false"` is reported as an error. (#277)
+- **Namecheap record writes keep the rest of the zone.** Namecheap replaces every record on a domain at once, so CaddyUI now echoes each existing record exactly as Namecheap reported it (TXT and CAA quoting, URL/URL301/FRAME redirects, TTLs, MX preferences) and never sends `EmailType`, which keeps the domain's mail settings as they are. A domain that isn't on Namecheap's nameservers is refused with a clear message instead of being written. API calls are now POSTs, so the API key no longer appears in a request URL, and zone lists past 100 domains are paged. (#277)
+- **"Create public DNS records" stays unticked.** With DNS credentials selected but no zone saved, unticking the box on a proxy host, redirection or Advanced route was lost on save and the box came back ticked. The choice is now kept. (#277)
+
+### Changed
+- **Dashboard:** the "Managed DNS is incomplete" warning names the affected resources (up to three, then "and N more") and its Review DNS button opens the first one, instead of only the proxy-hosts list. (#277)
+
 ## [2.74.5] - 2026-12-07 - Fleet log-target warning only when no logs arrive
 
 Patch release. **CaddyUI only:** `applegater/caddyui-caddy` is unchanged and stays at v2.74.4. No schema change and no setting change. Rollback: `applegater/caddyui:v2.74.4`.

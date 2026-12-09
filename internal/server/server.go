@@ -2920,6 +2920,18 @@ func buildDashboardRecommendations(in dashboardRecommendationInput) []dashboardR
 
 	sslOff := 0
 	incompleteDNS := 0
+	// #277: name the resources and link the first one, instead of a bare
+	// /proxy-hosts link that may not even list the affected resource.
+	var incompleteNames []string
+	incompleteURL := ""
+	noteIncompleteDNS := func(name, url string) {
+		if incompleteURL == "" {
+			incompleteURL = url
+		}
+		if len(incompleteNames) < 3 {
+			incompleteNames = append(incompleteNames, name)
+		}
+	}
 	missingProfiles := 0
 	referencedCerts := referencedCertificateIDs(in.ProxyHosts, in.RedirectionHosts, in.RawRoutes)
 	for _, h := range in.ProxyHosts {
@@ -2928,6 +2940,7 @@ func buildDashboardRecommendations(in dashboardRecommendationInput) []dashboardR
 		}
 		if h.DNSProvider != "" && h.DNSZoneID == "" {
 			incompleteDNS++
+			noteIncompleteDNS("proxy host "+resourceLabel(dns.FirstDomain(h.Domains), h.ID), fmt.Sprintf("/proxy-hosts/%d/edit", h.ID))
 		}
 		if h.DNSProfileID != "" && !in.DNSProfileIDs[h.DNSProfileID] {
 			missingProfiles++
@@ -2936,6 +2949,7 @@ func buildDashboardRecommendations(in dashboardRecommendationInput) []dashboardR
 	for _, h := range in.RedirectionHosts {
 		if h.DNSProvider != "" && h.DNSZoneID == "" {
 			incompleteDNS++
+			noteIncompleteDNS("redirection "+resourceLabel(dns.FirstDomain(h.Domains), h.ID), fmt.Sprintf("/redirection-hosts/%d/edit", h.ID))
 		}
 		if h.DNSProfileID != "" && !in.DNSProfileIDs[h.DNSProfileID] {
 			missingProfiles++
@@ -2944,6 +2958,7 @@ func buildDashboardRecommendations(in dashboardRecommendationInput) []dashboardR
 	for _, rr := range in.RawRoutes {
 		if rr.DNSProvider != "" && rr.DNSZoneID == "" {
 			incompleteDNS++
+			noteIncompleteDNS("Advanced route "+resourceLabel(rr.Label, rr.ID), fmt.Sprintf("/raw-routes/%d/edit", rr.ID))
 		}
 		if rr.DNSProfileID != "" && !in.DNSProfileIDs[rr.DNSProfileID] {
 			missingProfiles++
@@ -2953,7 +2968,11 @@ func buildDashboardRecommendations(in dashboardRecommendationInput) []dashboardR
 		add("warning", "Enabled hosts have SSL off", fmt.Sprintf("%d enabled proxy host(s) are reachable without Caddy-managed TLS.", sslOff), "/proxy-hosts", "dashboard.recommendation.action.review_tls")
 	}
 	if incompleteDNS > 0 {
-		add("warning", "Managed DNS is incomplete", fmt.Sprintf("%d resource(s) have a DNS provider selected but no zone saved yet.", incompleteDNS), "/proxy-hosts", "dashboard.recommendation.action.review_dns")
+		names := strings.Join(incompleteNames, ", ")
+		if more := incompleteDNS - len(incompleteNames); more > 0 {
+			names += fmt.Sprintf(" and %d more", more)
+		}
+		add("warning", "Managed DNS is incomplete", fmt.Sprintf("%d resource(s) have a DNS provider selected but no zone saved yet: %s. Pick a zone, or set DNS credentials to None.", incompleteDNS, names), incompleteURL, "dashboard.recommendation.action.review_dns")
 	}
 	if missingProfiles > 0 {
 		add("critical", "DNS profile references are missing", fmt.Sprintf("%d resource(s) reference a deleted or unavailable DNS credential profile.", missingProfiles), "/settings/dns", "dashboard.recommendation.action.fix_profiles")
@@ -3457,7 +3476,7 @@ func parseRedirectionHostForm(r *http.Request) (*models.RedirectionHost, error) 
 		DNSZoneID:     zoneID,
 		DNSZoneName:   zoneName,
 		DNSProfileID:  profileID,
-		DNSSkipRecord: provider != "" && r.FormValue("dns_create_record") != "on",
+		DNSSkipRecord: dnsSkipRecordFromForm(r),
 		// Issue #183: CrowdSecSkip is the handler's (crowdSecSkipFromForm).
 		AppSecEnabled: r.FormValue("appsec_enabled") == "on",
 	}, nil
@@ -4767,6 +4786,12 @@ func (s *Server) buildDNSAutomationPolicies(proxies []models.ProxyHost, redirs [
 		if len(resolvers) > 0 {
 			dnsChallenge["resolvers"] = resolvers
 		}
+		// issue #278: propagation_delay / propagation_timeout, per provider
+		// with a global fallback. Absent when unset (Caddy defaults).
+		s.applyACMEDNSPropagation(dnsChallenge, b.providerID)
+		// T-1238: Namecheap only cleans up the _acme-challenge TXT record
+		// when the TTL Caddy asked for is the one Namecheap stored.
+		applyACMEDNSChallengeTTL(dnsChallenge, b.providerID)
 		policies = append(policies, map[string]any{
 			"subjects": subj,
 			"issuers": []any{map[string]any{
@@ -8745,4 +8770,25 @@ func (s *Server) getCaddyConfig(w http.ResponseWriter, r *http.Request) {
 		"Section":    "caddy_config",
 		"ConfigJSON": rawJSON,
 	})
+}
+
+// dnsSkipRecordFromForm reports whether the user unticked "Create public DNS
+// records" while a DNS provider or credential profile was selected (#277).
+//
+// It reads the raw form instead of the parsed provider: the parsers blank the
+// provider when no zone was picked, and applyDNSFormSelection then restores
+// it from dns_profile_id, so deriving the flag from the blanked provider saved
+// a row with a provider, no zone and the checkbox re-ticked. The apply*
+// helpers still clear the flag when the final selection is "no DNS".
+func dnsSkipRecordFromForm(r *http.Request) bool {
+	selected := strings.TrimSpace(r.FormValue("dns_provider")) != "" || strings.TrimSpace(r.FormValue("dns_profile_id")) != ""
+	return selected && r.FormValue("dns_create_record") != "on"
+}
+
+// resourceLabel is name, or "#id" when the resource has none.
+func resourceLabel(name string, id int64) string {
+	if name = strings.TrimSpace(name); name != "" {
+		return name
+	}
+	return fmt.Sprintf("#%d", id)
 }

@@ -160,3 +160,28 @@ func testCertificatePEM(t *testing.T, notAfter time.Time) string {
 	}
 	return b.String()
 }
+
+// #277: the incomplete-DNS warning names the resources and links the first.
+func TestDashboardIncompleteDNSNamesResources(t *testing.T) {
+	recs := buildDashboardRecommendations(dashboardRecommendationInput{
+		ProxyHosts:       []models.ProxyHost{{ID: 7, Domains: "app.example.com, www.example.com", Enabled: true, SSLEnabled: true, DNSProvider: "namecheap"}},
+		RedirectionHosts: []models.RedirectionHost{{ID: 3, Domains: "old.example.com", DNSProvider: "namecheap"}},
+		RawRoutes:        []models.RawRoute{{ID: 9, Label: "", DNSProvider: "namecheap"}, {ID: 10, Label: "api", DNSProvider: "namecheap"}},
+		Now:              time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC),
+	})
+	for _, r := range recs {
+		if r.Title != "Managed DNS is incomplete" {
+			continue
+		}
+		if r.URL != "/proxy-hosts/7/edit" {
+			t.Errorf("URL = %q", r.URL)
+		}
+		for _, want := range []string{"4 resource(s)", "proxy host app.example.com", "redirection old.example.com", "Advanced route #9", "and 1 more"} {
+			if !strings.Contains(r.Detail, want) {
+				t.Errorf("detail %q lacks %q", r.Detail, want)
+			}
+		}
+		return
+	}
+	t.Fatal("recommendation missing")
+}

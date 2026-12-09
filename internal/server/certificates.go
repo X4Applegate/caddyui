@@ -163,6 +163,7 @@ func (s *Server) listCertificates(w http.ResponseWriter, r *http.Request) {
 		}
 		if c.Source == models.CertSourceManaged {
 			view.Lifecycle = certificateLifecycleForDomains(lifecycleStates, c.DomainList())
+			view.PropagationHint = dnsPropagationHintFor(view.Lifecycle, c.DNSProvider, isAdmin)
 		}
 		if view.IsUnused {
 			unusedCount++
@@ -213,6 +214,9 @@ func (s *Server) listCertificates(w http.ResponseWriter, r *http.Request) {
 	// among the rows the viewer can see (T-1039). v2.36.2 (issue #65):
 	// Advanced routes are included — see collectAutoManagedDomains.
 	autoDomains := collectAutoManagedDomains(certs, lifecycleStates, visHosts, visRedirs, visRoutes)
+	for i := range autoDomains {
+		autoDomains[i].PropagationHint = dnsPropagationHintFor(autoDomains[i].Lifecycle, autoDomains[i].dnsProvider, isAdmin)
+	}
 	for i := range autoDomains {
 		autoDomains[i].P256CAs = managedChainP256(chainProbes, autoDomains[i].Domain)            // T-1022
 		autoDomains[i].P256CheckedAt = managedChainCheckedAt(chainProbes, autoDomains[i].Domain) // T-1028
@@ -389,6 +393,8 @@ type managedCertificateServerStatus struct {
 	LifecyclePhase   string     `json:"lifecycle_phase,omitempty"`
 	LifecycleMessage string     `json:"lifecycle_message,omitempty"`
 	LifecycleAt      *time.Time `json:"lifecycle_at,omitempty"`
+	// T-1228: present when Error is the DNS-01 propagation timeout.
+	PropagationHint *dnsPropagationHint `json:"propagation_hint,omitempty"`
 }
 
 func managedCertificateProbeName(cert models.Certificate) string {
@@ -516,6 +522,8 @@ func (s *Server) getManagedCertificateStatus(w http.ResponseWriter, r *http.Requ
 	}
 	wg.Wait()
 	states, _ := models.ListCertificateLifecycle(s.DB, 0)
+	cu := s.currentUser(r)
+	isAdmin := cu != nil && cu.Role == models.RoleAdmin
 	for i := range results {
 		serverStates := make([]models.CertificateLifecycleStatus, 0)
 		for _, state := range states {
@@ -536,6 +544,7 @@ func (s *Server) getManagedCertificateStatus(w http.ResponseWriter, r *http.Requ
 			results[i].Status = state.Phase
 			if state.Error != "" {
 				results[i].Error = state.Error
+				results[i].PropagationHint = dnsPropagationHintFor(state, cert.DNSProvider, isAdmin)
 			}
 		}
 	}

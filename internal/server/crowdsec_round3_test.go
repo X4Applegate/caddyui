@@ -20,6 +20,11 @@ import (
 // a widened route still excluded. A trigger makes the scope update fail
 // after the crowdsec_skip write has gone through.
 func TestExclusionIsClearedBeforeTheRouteChanges(t *testing.T) {
+	// T-1229: the tenant saves resolve their host names first. On real DNS a
+	// loaded machine can miss the 2s lookup budget, and the save is refused
+	// ("could not be resolved in time", 200 form / 403 API) before the
+	// trigger is ever reached. Every name here answers NXDOMAIN at once.
+	installDNS(t, &dnsFake{})
 	f := newCrowdSecSyncFixture(t)
 	f.enableCrowdSec(t, "")
 	conn, sid, s := f.conn, f.sid, f.s

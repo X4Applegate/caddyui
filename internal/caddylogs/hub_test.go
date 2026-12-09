@@ -4,6 +4,7 @@ package caddylogs
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 
 	appdb "github.com/X4Applegate/caddyui/internal/db"
@@ -114,5 +115,25 @@ func TestHubDropsAccessLogsFromRuntimeRing(t *testing.T) {
 	hub.AcceptLine([]byte(`{"level":"info","logger":"http.log.access.caddyui_access","msg":"handled request","request":{"host":"example.test"}}`))
 	if entries := hub.Since(0, 0, 20); len(entries) != 0 {
 		t.Fatalf("access events leaked into runtime ring: %#v", entries)
+	}
+}
+
+// T-1228 (issue #278 Q3): certmagic's DNS-01 propagation timeout is stored
+// as an error with its full text, which the UI matches to show a hint.
+func TestHubStoresDNSPropagationTimeoutError(t *testing.T) {
+	conn, err := appdb.Open(filepath.Join(t.TempDir(), "caddyui.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	hub := New(conn)
+	hub.AcceptLine([]byte(`{"level":"error","ts":1700000000,"logger":"tls.obtain","msg":"could not get certificate from issuer","identifier":"slow.example.test","issuer":"acme-v02.api.letsencrypt.org-directory","error":"[slow.example.test] solving challenges: waiting for solver *certmagic.DNS01Solver to be ready: timed out waiting for record to fully propagate; verify DNS provider configuration is correct - last error: <nil>","caddyui_server_id":3,"caddyui_server_name":"edge"}`))
+	states, err := models.ListCertificateLifecycle(conn, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(states) != 1 || states[0].Phase != "error" || states[0].Identifier != "slow.example.test" ||
+		!strings.Contains(states[0].Error, "timed out waiting for record to fully propagate") {
+		t.Fatalf("states = %#v, want error with the propagation timeout text", states)
 	}
 }
