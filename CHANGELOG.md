@@ -7,9 +7,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+## [2.76.0] - 2026-12-09 - Namecheap TXT cleanup, Publish-flow DNS fixes, French catalog complete
+
+Minor release. **CaddyUI only:** `applegater/caddyui-caddy` is unchanged and stays at v2.74.4. No schema change. Generated Caddy config changes only for Namecheap DNS-01 policies (new `challenges.dns.ttl: "60s"`). Rollback: `applegater/caddyui:v2.75.1`.
+
 ### Changed
 - **DNS record target field follows the record type.** On the proxy host form, the **Publish a service** flow, redirections and Advanced routes, choosing record type **A** now shows the server's public IP read-only instead of a host name field that was ignored (an A record always points at Settings → DNS → public IP). For **CNAME** the field is labelled **CNAME target (host name)**, and an IP address or malformed name is flagged next to the field as you type, before you can continue. The server-side check is unchanged and remains the authority. (#277)
 - **Publish a service: a DNS error returns to the DNS step.** When the server refuses a record type or CNAME target, the flow reopens step 3 and focuses the field, with the message right under it, instead of starting again at step 1. The full editor scrolls to the field too. (#277)
+- **French:** the rest of the French catalog (142 strings: SSO link/unlink, the OIDC email-verification policy, bulk SSO unlink, API docs and more) is translated. Only the 16 new Publish-flow DNS strings from this release still show in English. Thanks to @Thibault-MTZ (#276).
 
 ### Added
 - **Publish a service: DNS record summary on the review step.** "Review and deploy" now lists the record type, the record names, what it points at (server IP or CNAME target), the DNS provider and zone, and whether a public record will be created. (#277)
