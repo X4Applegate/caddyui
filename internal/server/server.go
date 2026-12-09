@@ -4789,6 +4789,9 @@ func (s *Server) buildDNSAutomationPolicies(proxies []models.ProxyHost, redirs [
 		// issue #278: propagation_delay / propagation_timeout, per provider
 		// with a global fallback. Absent when unset (Caddy defaults).
 		s.applyACMEDNSPropagation(dnsChallenge, b.providerID)
+		// T-1238: Namecheap only cleans up the _acme-challenge TXT record
+		// when the TTL Caddy asked for is the one Namecheap stored.
+		applyACMEDNSChallengeTTL(dnsChallenge, b.providerID)
 		policies = append(policies, map[string]any{
 			"subjects": subj,
 			"issuers": []any{map[string]any{

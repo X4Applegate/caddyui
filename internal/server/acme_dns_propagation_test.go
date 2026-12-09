@@ -105,8 +105,12 @@ func TestDNSPropagationUnsetLeavesPolicyUnchanged(t *testing.T) {
 		t.Fatalf("policies = %d, want 3", len(got))
 	}
 	for subj, ch := range got {
-		if len(ch) != 1 || ch["provider"] == nil {
-			t.Errorf("%s challenge = %#v, want only provider", subj, ch)
+		want := 1
+		if subj == "nc.example.net" {
+			want = 2 // provider + the T-1238 challenge ttl
+		}
+		if len(ch) != want || ch["provider"] == nil {
+			t.Errorf("%s challenge = %#v, want only provider (+ttl on Namecheap)", subj, ch)
 		}
 	}
 	// Bad values written straight into the database never reach Caddy.
