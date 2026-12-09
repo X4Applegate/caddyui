@@ -22,16 +22,17 @@ func collectAutoManagedDomains(
 ) []autoDomainView {
 	seen := map[string]bool{}
 	var out []autoDomainView
-	add := func(domain string) {
+	add := func(domain, providerID string) {
 		if domain == "" || seen[domain] {
 			return
 		}
 		seen[domain] = true
-		view := autoDomainView{Domain: domain, CertificateName: "Direct certificate"}
+		view := autoDomainView{Domain: domain, CertificateName: "Direct certificate", dnsProvider: providerID}
 		statusDomains := []string{domain}
 		if cert := managedWildcardForHost(certs, domain); cert != nil {
 			view.CertificateName = cert.Name
 			view.UsesWildcard = true
+			view.dnsProvider = cert.DNSProvider
 			statusDomains = cert.DomainList()
 		}
 		view.Lifecycle = certificateLifecycleForDomains(lifecycleStates, statusDomains)
@@ -42,7 +43,7 @@ func collectAutoManagedDomains(
 			continue
 		}
 		for _, d := range h.DomainList() {
-			add(d)
+			add(d, h.DNSProvider)
 		}
 	}
 	for _, rh := range redirs {
@@ -50,7 +51,7 @@ func collectAutoManagedDomains(
 			continue
 		}
 		for _, d := range rh.DomainList() {
-			add(d)
+			add(d, rh.DNSProvider)
 		}
 	}
 	// Advanced routes have no SSL toggle: Caddy secures whatever host matchers
@@ -62,7 +63,7 @@ func collectAutoManagedDomains(
 			continue
 		}
 		for _, d := range rawRouteHosts(rr) {
-			add(d)
+			add(d, rr.DNSProvider)
 		}
 	}
 	return out

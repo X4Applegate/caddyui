@@ -282,6 +282,31 @@ updateFleetPushVisibility();
         detail.textContent = 'Probe SNI: ' + row.probe_name;
       }
       left.appendChild(detail);
+      if (row.propagation_hint) { // T-1228 (issue #278 Q3)
+        var hint = row.propagation_hint;
+        var hintEl = document.createElement('div');
+        hintEl.className = 'text-xs text-amber-700 mt-0.5';
+        hintEl.setAttribute('data-dns-propagation-hint', '');
+        hintEl.appendChild(document.createTextNode((hint.provider_name
+          ? {{t $ "page.certificates.propagation_hint.provider"}}.replace('{provider}', hint.provider_name)
+          : {{t $ "page.certificates.propagation_hint.generic"}}) + ' '));
+        var addLink = function(href, label) {
+          var a = document.createElement('a');
+          a.href = href;
+          a.className = 'underline hover:text-amber-900';
+          a.textContent = label;
+          hintEl.appendChild(a);
+        };
+        // settings_url is only sent to administrators.
+        if (hint.settings_url && hint.settings_url.charAt(0) === '/') {
+          addLink(hint.settings_url, {{t $ "page.certificates.propagation_hint.settings_link"}});
+          hintEl.appendChild(document.createTextNode(' · '));
+        }
+        if (hint.docs_url && hint.docs_url.charAt(0) === '/') {
+          addLink(hint.docs_url, {{t $ "page.certificates.propagation_hint.docs_link"}});
+        }
+        left.appendChild(hintEl);
+      }
       if (row.p256_ca_warning) { // T-1013
         var warn = document.createElement('div');
         warn.className = 'text-xs text-amber-700 mt-0.5';

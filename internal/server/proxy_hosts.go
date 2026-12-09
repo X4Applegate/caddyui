@@ -1938,6 +1938,8 @@ type certView struct {
 	CanEdit   bool // per-row ownership (see above)
 	IsUnused  bool // custom PEM/path certificate with no resource reference
 	Lifecycle *models.CertificateLifecycleStatus
+	// T-1228: set when Lifecycle.Error is the DNS-01 propagation timeout.
+	PropagationHint *dnsPropagationHint
 	// v2.39.0: where ExpiresAt came from — "stored" (PEM in the DB), "file"
 	// (CertPath readable from this container) or "probe" (the last live TLS
 	// handshake with the node, see certificate_probe.go). Probe is the last
@@ -1959,6 +1961,9 @@ type autoDomainView struct {
 	CertificateName string
 	UsesWildcard    bool
 	Lifecycle       *models.CertificateLifecycleStatus
+	// T-1228: set when Lifecycle.Error is the DNS-01 propagation timeout.
+	PropagationHint *dnsPropagationHint
+	dnsProvider     string // provider that solves this domain's DNS-01, if any
 	// T-1022: P-256 CAs in the chain Caddy served at the last stored probe.
 	P256CAs       []string
 	P256CheckedAt time.Time // T-1028
