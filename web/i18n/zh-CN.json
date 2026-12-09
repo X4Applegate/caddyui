@@ -470,6 +470,7 @@
   "page.docs.dns01.regenerated_heading": "手动修改 Caddy 的 TLS 策略。",
   "page.docs.dns01.regenerated_body": "CaddyUI 在每次同步时都会重建 DNS-01 自动化策略，并让它们对其管理的域名生效。手动添加到 Caddy autosave.json 中这些策略里的设置，或通过 Caddy 管理 API 添加的设置，会在下次同步时被覆盖；请改在 CaddyUI 中设置。CaddyUI 不管理的域名的策略，以及没有 subjects 的通用策略，会保持不变。主机的高级配置只会向该主机的路由添加处理器，因此无法更改 TLS 自动化策略。",
   "page.docs.dns01.namecheap_tip": "证书在等待 DNS 传播时超时？请参阅“较慢的 DNS 提供商”。",
+  "page.docs.dns01.namecheap_txt_cleanup": "遗留的 _acme-challenge TXT 记录：CaddyUI 现在在 Namecheap 上为 Caddy 的 DNS-01 质询记录设置 60 秒 TTL，因此 Caddy 会在每次签发或续期证书后将其删除。早期版本会为每个名称遗留一条 TXT 记录；它们无害，可在 Namecheap 的 Domain List → Manage → Advanced DNS 中手动删除。",
   "page.certificates.propagation_hint.provider": "Caddy 等待 DNS-01 TXT 记录传播超时。请调高 {provider} 的传播超时。",
   "page.certificates.propagation_hint.generic": "Caddy 等待 DNS-01 TXT 记录传播超时。请调高 DNS-01 传播超时。",
   "page.certificates.propagation_hint.settings_link": "在 设置 → DNS 中修改",
