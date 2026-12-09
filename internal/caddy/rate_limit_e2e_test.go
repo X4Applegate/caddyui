@@ -46,8 +46,7 @@ func TestRateLimitPerClientIPInCaddy(t *testing.T) {
 		RateLimitEnabled: true, RateLimitEvents: 2, RateLimitWindowSec: 60}
 	route := BuildProxyRoute(p, nil)
 
-	listen := rateLimitE2EFreePort(t)
-	admin := rateLimitE2EFreePort(t)
+	listen, admin := rateLimitE2EListenAndAdmin(t)
 	cfg := map[string]any{
 		"admin": map[string]any{"listen": admin, "config": map[string]any{"persist": false}},
 		"apps": map[string]any{"http": map[string]any{"servers": map[string]any{"rl": map[string]any{
@@ -156,26 +155,51 @@ func TestRateLimitPerClientIPInCaddy(t *testing.T) {
 	})
 }
 
-// rateLimitE2EFreePort returns a free 127.0.0.1 port (never one of the
-// live Caddy's or CaddyUI's well-known ones).
-func rateLimitE2EFreePort(t *testing.T) string {
+// rateLimitE2EFreePorts returns n distinct free 127.0.0.1 ports (never one
+// of the live Caddy's or CaddyUI's well-known ones, never below 10000).
+// Every listener stays open until all n ports are picked, so the kernel
+// cannot hand the same port out twice; picking them one call at a time
+// let the admin and e2e listeners collide (T-1234, CI run 48184138163).
+func rateLimitE2EFreePorts(t *testing.T, n int) []string {
 	t.Helper()
-	for range 20 {
+	var held []net.Listener
+	defer func() {
+		for _, l := range held {
+			l.Close()
+		}
+	}()
+	seen := map[int]bool{}
+	var out []string
+	for tries := 0; len(out) < n; tries++ {
+		if tries >= 20*n {
+			t.Fatal("no free high port")
+		}
 		l, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
 			t.Fatal(err)
 		}
-		addr := l.Addr().(*net.TCPAddr)
-		l.Close()
-		switch addr.Port {
+		held = append(held, l)
+		port := l.Addr().(*net.TCPAddr).Port
+		switch port {
 		case 80, 443, 2019, 8081, 9019:
 			continue
 		}
-		if addr.Port < 10000 {
+		if port < 10000 || seen[port] {
 			continue
 		}
-		return fmt.Sprintf("127.0.0.1:%d", addr.Port)
+		seen[port] = true
+		out = append(out, fmt.Sprintf("127.0.0.1:%d", port))
 	}
-	t.Fatal("no free high port")
-	return ""
+	return out
+}
+
+// rateLimitE2EListenAndAdmin returns two distinct free ports: one for the
+// e2e HTTP server and one for Caddy's admin endpoint.
+func rateLimitE2EListenAndAdmin(t *testing.T) (listen, admin string) {
+	t.Helper()
+	ports := rateLimitE2EFreePorts(t, 2)
+	if ports[0] == ports[1] {
+		t.Fatalf("admin and e2e listener got the same port %s", ports[0])
+	}
+	return ports[0], ports[1]
 }
