@@ -2159,7 +2159,7 @@ func (s *Server) createProxyHost(w http.ResponseWriter, r *http.Request) {
 	s.applyDNSFormSelection(p)
 	// Issue #179: record type / CNAME target, under the admin/tenant rules.
 	if errMsg := s.applyDNSRecordPrefsForm(r, s.currentUser(r), s.currentServerID(r), nil, p); errMsg != "" {
-		s.renderProxyHostFormError(w, r, p, errMsg)
+		s.renderProxyHostFormErrorAt(w, r, p, errMsg, dnsPrefsErrorField(errMsg))
 		return
 	}
 	if errMsg := validateSSLFlags(p.SSLEnabled, p.SSLForced, p.CertificateID); errMsg != "" {
@@ -2215,7 +2215,7 @@ func (s *Server) createProxyHost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if errMsg := s.validateProxyDNSRecord(s.currentServerID(r), p); errMsg != "" { // issue #179: A needs the server IP, CNAME a target
-		s.renderProxyHostFormError(w, r, p, errMsg)
+		s.renderProxyHostFormErrorAt(w, r, p, errMsg, formFieldDNSTarget)
 		return
 	}
 	if errMsg := s.tenantDDNSNameProblem(s.currentUser(r), p.DomainList(), p.DNSProvider != "" && p.DNSZoneID != "" && !p.DNSSkipRecord, p.DNSCNAMETarget); errMsg != "" { // issue #179
@@ -2226,7 +2226,7 @@ func (s *Server) createProxyHost(w http.ResponseWriter, r *http.Request) {
 	// before writing one and refuse while a name holds someone else's.
 	if p.DNSProvider != "" && p.DNSZoneID != "" && !p.DNSSkipRecord && s.proxyDNSRecordSpec(s.currentServerID(r), p).Type == dns.RecordTypeCNAME {
 		if errMsg := s.cnameConflictProblem(proxyDNSRow(p), nil); errMsg != "" {
-			s.renderProxyHostFormError(w, r, p, errMsg)
+			s.renderProxyHostFormErrorAt(w, r, p, errMsg, formFieldDNSType)
 			return
 		}
 	}
@@ -2442,7 +2442,7 @@ func (s *Server) updateProxyHost(w http.ResponseWriter, r *http.Request) {
 	// Issue #179: record type / CNAME target, under the admin/tenant rules;
 	// what the requester may not change keeps its stored value.
 	if errMsg := s.applyDNSRecordPrefsForm(r, cu, hostServer, old, p); errMsg != "" {
-		s.renderProxyHostFormError(w, r, p, errMsg)
+		s.renderProxyHostFormErrorAt(w, r, p, errMsg, dnsPrefsErrorField(errMsg))
 		return
 	}
 	if errMsg := validateSSLFlags(p.SSLEnabled, p.SSLForced, p.CertificateID); errMsg != "" {
@@ -2536,7 +2536,7 @@ func (s *Server) updateProxyHost(w http.ResponseWriter, r *http.Request) {
 	// records are deleted only once the save will go through.
 	dnsPlan, errMsg := s.planProxyDNSUpdate(hostServer, old, p)
 	if errMsg != "" {
-		s.renderProxyHostFormError(w, r, p, errMsg)
+		s.renderProxyHostFormErrorAt(w, r, p, errMsg, formFieldDNSType)
 		return
 	}
 

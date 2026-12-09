@@ -223,9 +223,10 @@ document.addEventListener('DOMContentLoaded', function() {
   details[id^="ph-"] { scroll-margin-top: 80px; }
 </style>
 
-<form id="proxy-host-form" method="post" action="{{if .DefaultsMode}}/proxy-hosts/defaults{{else if .Host.ID}}/proxy-hosts/{{.Host.ID}}{{else}}/proxy-hosts{{end}}" class="{{if .Guided}}proxy-form--guided{{else}}bg-white border border-ink-200 rounded-xl shadow-card p-6 space-y-5 max-w-3xl{{end}}">
+<form id="proxy-host-form" data-error-field="{{.ErrorField}}" method="post" action="{{if .DefaultsMode}}/proxy-hosts/defaults{{else if .Host.ID}}/proxy-hosts/{{.Host.ID}}{{else}}/proxy-hosts{{end}}" class="{{if .Guided}}proxy-form--guided{{else}}bg-white border border-ink-200 rounded-xl shadow-card p-6 space-y-5 max-w-3xl{{end}}">
 {{if and .Host.ID (not .DefaultsMode)}}<input type="hidden" name="row_version" value="{{.Host.RowVersion}}">{{end}}
-  {{if .Guided}}<input type="hidden" name="guided" value="1"><div id="guided-workflow-panels"></div>{{end}}
+  {{if .Guided}}<input type="hidden" name="guided" value="1"><div id="guided-workflow-panels"></div>
+  <div id="publish-dns-review-i18n" hidden data-review-record="{{t $ "proxy.dns.review_record"}}" data-review-names="{{t $ "proxy.dns.review_names"}}" data-review-target="{{t $ "proxy.dns.review_target"}}" data-review-zone="{{t $ "proxy.dns.review_zone"}}" data-review-create="{{t $ "proxy.dns.review_create"}}" data-review-on="{{t $ "proxy.dns.review_on"}}" data-review-off="{{t $ "proxy.dns.review_off"}}" data-review-no-ip="{{t $ "proxy.dns.review_no_ip"}}" data-review-server-target="{{t $ "proxy.dns.review_server_target"}}" data-review-none="{{t $ "proxy.dns.review_none"}}"></div>{{end}}
   <div data-workflow-section="source" class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
 {{if not $.DefaultsMode}}
     <div class="sm:col-span-2">
@@ -402,11 +403,14 @@ document.addEventListener('DOMContentLoaded', function() {
       </div>
     </div>
 
-    <div id="dns-record-type-wrap" class="mt-3 grid grid-cols-1 sm:grid-cols-12 gap-3 {{if eq $provider ""}}hidden{{end}}">
+    <div id="dns-record-type-wrap" class="mt-3 grid grid-cols-1 sm:grid-cols-12 gap-3 {{if eq $provider ""}}hidden{{end}}"
+      data-default-type="{{.DNSDefaultRecordType}}" data-default-target="{{.DNSDefaultCNAMETarget}}"
+      data-host-type="{{.DNSHostRecordType}}" data-host-target="{{.DNSHostCNAMETarget}}" data-server-ip="{{.CurrentServerIP}}"
+      data-msg-cname-ip="{{t $ "proxy.dns.cname_target_err_ip"}}" data-msg-cname-host="{{t $ "proxy.dns.cname_target_err_host"}}">
       {{if .DNSRecordTypeChoice}}
       <div class="sm:col-span-4">
         <label for="dns-record-type" class="block text-sm font-medium text-ink-800 mb-1.5">{{t $ "proxy.dns.record_type"}}</label>
-        <select id="dns-record-type" name="dns_record_type" data-default-type="{{.DNSDefaultRecordType}}"
+        <select id="dns-record-type" name="dns_record_type" data-default-type="{{.DNSDefaultRecordType}}"{{if eq .ErrorField "dns_record_type"}} aria-invalid="true" aria-describedby="dns-record-error"{{end}}
           class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition">
           <option value="" {{if eq .Host.DNSRecordType ""}}selected{{end}}>{{t $ "proxy.dns.record_type_default"}} ({{.DNSDefaultRecordType}})</option>
           <option value="A" {{if eq .Host.DNSRecordType "A"}}selected{{end}}>{{t $ "proxy.dns.record_type_a"}}</option>
@@ -418,21 +422,36 @@ document.addEventListener('DOMContentLoaded', function() {
         <p id="dns-record-type-fixed" class="text-xs text-ink-500">{{t $ "proxy.dns.record_type"}}: <span class="font-mono text-ink-700">{{.DNSHostRecordType}}{{if eq .DNSHostRecordType "CNAME"}} → {{.DNSHostCNAMETarget}}{{end}}</span> &mdash; {{t $ "proxy.dns.record_type_set_by_admin"}}</p>
       </div>
       {{end}}
+      {{if .DNSRecordTypeChoice}}
+      {{/* T-1239 (#277): an A record always points at the server's public IP, so
+           the A choice shows that IP read-only instead of a host name field. */}}
+      <div id="dns-a-target" class="sm:col-span-8 hidden">
+        <span class="block text-sm font-medium text-ink-800 mb-1.5">{{t $ "proxy.dns.a_target"}}</span>
+        <p class="rounded-lg border border-ink-100 bg-ink-50 px-3 py-2 text-sm font-mono text-ink-700" aria-readonly="true">{{if .CurrentServerIP}}{{.CurrentServerIP}}{{else}}{{t $ "proxy.dns.a_target_none"}}{{end}}</p>
+        <p class="text-xs text-ink-400 mt-1">{{t $ "proxy.dns.a_target_help"}}</p>
+      </div>
+      {{end}}
       {{if .DNSCNAMETargetEditable}}
-      <div class="sm:col-span-8">
-        <label for="dns-cname-target" class="block text-sm font-medium text-ink-800 mb-1.5">{{t $ "proxy.dns.cname_target"}} <span class="text-ink-400 font-normal">{{t $ "proxy.dns.cname_target_optional"}}</span></label>
-        <input id="dns-cname-target" name="dns_cname_target" value="{{.Host.DNSCNAMETarget}}" type="text" autocomplete="off" spellcheck="false"
+      <div id="dns-cname-target-wrap" class="sm:col-span-8">
+        <label for="dns-cname-target" class="block text-sm font-medium text-ink-800 mb-1.5">{{t $ "proxy.dns.cname_target_label"}} <span class="text-ink-400 font-normal">{{t $ "proxy.dns.cname_target_optional"}}</span></label>
+        <input id="dns-cname-target" name="dns_cname_target" value="{{.Host.DNSCNAMETarget}}" type="text" autocomplete="off" spellcheck="false" data-client-validate
+          aria-describedby="dns-cname-target-error dns-cname-target-help"{{if eq .ErrorField "dns_cname_target"}} aria-invalid="true"{{end}}
           placeholder="{{if .DNSDefaultCNAMETarget}}{{.DNSDefaultCNAMETarget}}{{else}}home.example.com{{end}}"
           class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition" />
-        <p class="text-xs text-ink-400 mt-1">{{t $ "proxy.dns.cname_target_help"}}</p>
+        <p id="dns-cname-target-error" class="text-xs text-red-700 mt-1{{if ne .ErrorField "dns_cname_target"}} hidden{{end}}" role="alert">{{if eq .ErrorField "dns_cname_target"}}{{.Error}}{{end}}</p>
+        <p id="dns-cname-target-help" class="text-xs text-ink-400 mt-1">{{t $ "proxy.dns.cname_target_help"}}</p>
       </div>
       {{else if and .DNSRecordTypeChoice .DNSHostCNAMETarget}}
-      <div class="sm:col-span-8 flex items-end">
+      <div id="dns-cname-target-wrap" class="sm:col-span-8 flex items-end">
         <p class="text-xs text-ink-500">{{t $ "proxy.dns.cname_target"}}: <span class="font-mono text-ink-700">{{.DNSHostCNAMETarget}}</span> &mdash; {{t $ "proxy.dns.record_type_set_by_admin"}}</p>
       </div>
       {{end}}
+      {{if eq .ErrorField "dns_record_type"}}
+      <p id="dns-record-error" class="sm:col-span-12 text-xs text-red-700" role="alert">{{.Error}}</p>
+      {{end}}
     </div>
 
+    {{template "dns_target_sync_script"}}
     <label class="mt-3 flex items-start gap-2.5 text-sm text-ink-700 cursor-pointer">
       <input id="dns-create-record" type="checkbox" name="dns_create_record" data-config-default="checked" {{if not .Host.DNSSkipRecord}}checked{{end}} class="mt-0.5 rounded border-ink-300 text-brand-600 focus:ring-brand-500" />
       <span>{{t $ "proxy.dns.create_records"}}<span class="block text-xs text-ink-500 mt-0.5 font-normal">Turn off for internal or split-DNS services. Route53 DNS-01 TXT records will still be created in the selected hosted zone.</span></span>
@@ -4981,6 +5000,11 @@ document.addEventListener('DOMContentLoaded', function() {
         '<div class="publish-review__row"><span>Upstream</span><strong data-review-upstream>—</strong></div>' +
         '<div class="publish-review__row"><span>HTTPS policy</span><strong data-review-tls>—</strong></div>' +
         '<div class="publish-review__row"><span>DNS automation</span><strong data-review-dns>—</strong></div>' +
+        '<div class="publish-review__row" data-review-dns-detail hidden><span data-i18n="review-record">DNS record</span><strong data-review-dns-record>—</strong></div>' +
+        '<div class="publish-review__row" data-review-dns-detail hidden><span data-i18n="review-names">Record names</span><strong data-review-dns-names>—</strong></div>' +
+        '<div class="publish-review__row" data-review-dns-detail hidden><span data-i18n="review-target">Points at</span><strong data-review-dns-target>—</strong></div>' +
+        '<div class="publish-review__row" data-review-dns-detail hidden><span data-i18n="review-zone">Provider / zone</span><strong data-review-dns-zone>—</strong></div>' +
+        '<div class="publish-review__row" data-review-dns-detail hidden><span data-i18n="review-create">Create public record</span><strong data-review-dns-create>—</strong></div>' +
         '<div class="publish-review__row"><span>Initial state</span><strong data-review-state>—</strong></div>';
       body.insertBefore(review, body.firstChild);
     }
@@ -5019,7 +5043,9 @@ document.addEventListener('DOMContentLoaded', function() {
   });
 
   function validatePanel(panel) {
-    var required = Array.prototype.slice.call(panel.querySelectorAll('[required]'));
+    if (window.caddyuiDNSTarget) window.caddyuiDNSTarget.check();
+    var required = Array.prototype.slice.call(panel.querySelectorAll('[required], [data-client-validate]'))
+      .filter(function(el) { return !el.disabled; });
     for (var i = 0; i < required.length; i++) {
       if (!required[i].checkValidity()) {
         required[i].reportValidity();
@@ -5052,7 +5078,52 @@ document.addEventListener('DOMContentLoaded', function() {
     if (ssl && ssl.checked && cert && cert.selectedIndex > 0) tlsText = cert.options[cert.selectedIndex].text;
     set('[data-review-tls]', tlsText);
     set('[data-review-dns]', dns && dns.selectedIndex > 0 ? dns.options[dns.selectedIndex].text : 'Managed externally');
+    refreshDNSReview(set, dns);
     set('[data-review-state]', enabled && enabled.checked ? 'Enabled after deployment' : 'Created disabled');
+  }
+
+  // T-1239 (#277 item 3): spell out the record the deploy will write.
+  var dnsI18n = document.getElementById('publish-dns-review-i18n');
+  function tr(key, fallback) {
+    var v = dnsI18n ? dnsI18n.getAttribute('data-' + key) : '';
+    return v || fallback;
+  }
+  Array.prototype.slice.call(slot.querySelectorAll('[data-i18n]')).forEach(function(node) {
+    var key = node.getAttribute('data-i18n');
+    node.textContent = tr(key, node.textContent);
+  });
+  function refreshDNSReview(set, dns) {
+    var on = !!(dns && dns.selectedIndex > 0);
+    Array.prototype.slice.call(slot.querySelectorAll('[data-review-dns-detail]')).forEach(function(row) { row.hidden = !on; });
+    if (!on) return;
+    var wrap = document.getElementById('dns-record-type-wrap');
+    var create = document.getElementById('dns-create-record');
+    var zone = document.getElementById('dns-zone-select');
+    var target = document.getElementById('dns-cname-target');
+    var domains = form.querySelector('[name="domains"]');
+    var type = window.caddyuiDNSTarget ? window.caddyuiDNSTarget.effectiveType() : 'A';
+    var names = [];
+    (domains && domains.value ? domains.value : '').split(',').forEach(function(part) {
+      var d = part.trim().toLowerCase();
+      if (d && names.indexOf(d) === -1) names.push(d);
+    });
+    var points;
+    if (type === 'CNAME') {
+      var typed = target && !target.disabled ? target.value.trim() : '';
+      var fallback = wrap ? (wrap.getAttribute('data-host-target') || wrap.getAttribute('data-default-target')) : '';
+      points = typed || (fallback ? fallback + ' (' + tr('review-server-target', 'server default') + ')' : tr('review-none', 'Not set'));
+    } else {
+      points = (wrap && wrap.getAttribute('data-server-ip')) || tr('review-no-ip', 'No public IP set for this server');
+    }
+    // Only a chosen zone counts: the placeholder options ("Loading zones…",
+    // a lookup error) have no value, and dns_zone_name may echo them.
+    var zoneText = zone && zone.selectedIndex >= 0 && zone.value ? zone.options[zone.selectedIndex].text : tr('review-none', 'Not set');
+    var createOn = !create || create.checked;
+    set('[data-review-dns-record]', createOn ? type : '—');
+    set('[data-review-dns-names]', names.length ? names.join(', ') : tr('review-none', 'Not set'));
+    set('[data-review-dns-target]', createOn ? points : '—');
+    set('[data-review-dns-zone]', dns.options[dns.selectedIndex].text + ' · ' + zoneText);
+    set('[data-review-dns-create]', createOn ? tr('review-on', 'On') : tr('review-off', 'Off (DNS-01 only)'));
   }
 
   function showStep(number, focusHeading) {
@@ -5085,7 +5156,40 @@ document.addEventListener('DOMContentLoaded', function() {
   });
   form.addEventListener('input', refreshReview);
   form.addEventListener('change', refreshReview);
+  // T-1239 (#277 item 2b): a server-side error that belongs to one field
+  // reopens the step holding it (every step was already completed to get
+  // here) and focuses the field, whose message sits right next to it.
+  var errorField = form.getAttribute('data-error-field');
+  var errorNode = null;
+  if (errorField) {
+    errorNode = form.querySelector('[name="' + errorField.replace(/[^a-z_]/g, '') + '"]');
+    if (!errorNode || errorNode.disabled || errorNode.type === 'hidden') errorNode = document.getElementById('ph-dns');
+    var owner = errorNode ? errorNode.closest('[data-panel-step]') : null;
+    if (owner) {
+      maxVisited = definitions.length;
+      current = Number(owner.dataset.panelStep);
+    }
+  }
   showStep(current, false);
+  if (errorNode && errorNode.focus) {
+    errorNode.scrollIntoView({block: 'center'});
+    errorNode.focus({preventScroll: true});
+  }
+})();
+
+// T-1239: the full editor takes the user to the field a form error names.
+(function() {
+  var form = document.getElementById('proxy-host-form');
+  if (!form || form.classList.contains('proxy-form--guided')) return;
+  var field = form.getAttribute('data-error-field');
+  if (!field) return;
+  var node = form.querySelector('[name="' + field.replace(/[^a-z_]/g, '') + '"]');
+  if (!node || node.disabled) node = document.getElementById('ph-dns');
+  if (!node) return;
+  var details = node.closest('details');
+  if (details) details.open = true;
+  node.scrollIntoView({block: 'center'});
+  if (node.focus) node.focus({preventScroll: true});
 })();
 
 // v2.28.0 (issue #39): reveal the CaddyUI monitoring overrides only in custom

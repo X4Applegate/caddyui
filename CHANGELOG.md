@@ -7,6 +7,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+### Changed
+- **DNS record target field follows the record type.** On the proxy host form, the **Publish a service** flow, redirections and Advanced routes, choosing record type **A** now shows the server's public IP read-only instead of a host name field that was ignored (an A record always points at Settings → DNS → public IP). For **CNAME** the field is labelled **CNAME target (host name)**, and an IP address or malformed name is flagged next to the field as you type, before you can continue. The server-side check is unchanged and remains the authority. (#277)
+- **Publish a service: a DNS error returns to the DNS step.** When the server refuses a record type or CNAME target, the flow reopens step 3 and focuses the field, with the message right under it, instead of starting again at step 1. The full editor scrolls to the field too. (#277)
+
+### Added
+- **Publish a service: DNS record summary on the review step.** "Review and deploy" now lists the record type, the record names, what it points at (server IP or CNAME target), the DNS provider and zone, and whether a public record will be created. (#277)
+
 ### Fixed
 
 - **Namecheap DNS-01 no longer leaves `_acme-challenge` TXT records behind.** Namecheap DNS-01 policies now set Caddy's `challenges.dns.ttl` to `60s`. With no TTL, Caddy asked for TTL 0, Namecheap stored its 1800 s default, and libdns/namecheap v1.0.0 (which matches deletes on name, type, value **and** TTL) never found the record to remove, so one TXT record stayed behind after every issuance and renewal. Other providers' generated config is unchanged. Records left by earlier versions are harmless and can be deleted by hand in Namecheap (Docs → Namecheap DNS). (#277)

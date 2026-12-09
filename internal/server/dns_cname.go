@@ -299,7 +299,9 @@ func (s *Server) dnsRecordPrefsFromForm(r *http.Request, cu *models.User, server
 		if t != "" {
 			norm, err := dns.ValidateCNAMETarget(t)
 			if err != nil {
-				return rtype, target, "Invalid CNAME target: " + err.Error() + "."
+				// T-1239: the refused value goes back into the re-rendered
+				// form (never stored) so the user can correct what they typed.
+				return rtype, t, "Invalid CNAME target: " + err.Error() + "."
 			}
 			t = norm
 		}
@@ -319,6 +321,16 @@ func (s *Server) applyDNSRecordPrefsForm(r *http.Request, cu *models.User, serve
 	var errMsg string
 	p.DNSRecordType, p.DNSCNAMETarget, errMsg = s.dnsRecordPrefsFromForm(r, cu, serverID, oldType, oldTarget)
 	return errMsg
+}
+
+// dnsPrefsErrorField names the form field a dnsRecordPrefsFromForm error
+// belongs to (T-1239): the record type for an unknown type, the CNAME target
+// otherwise.
+func dnsPrefsErrorField(errMsg string) string {
+	if strings.HasPrefix(errMsg, "Unknown DNS record type") {
+		return formFieldDNSType
+	}
+	return formFieldDNSTarget
 }
 
 // isDNSRecordAdmin is the issue #179 role test: the same Role check as
