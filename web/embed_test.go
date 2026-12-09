@@ -984,3 +984,24 @@ func TestLiveTrafficEmptyStatesAreDistinct(t *testing.T) {
 		t.Error("live_traffic.html no-match line does not render its English text")
 	}
 }
+
+// #286: the Live Traffic badge has exactly one text slot, never writes into
+// the dot via childNodes, and has a distinct Paused state.
+func TestLiveTrafficSingleStatusBadgeWithPausedState(t *testing.T) {
+	b, err := FS.ReadFile("templates/live_traffic.html")
+	if err != nil {
+		t.Fatalf("read live_traffic.html: %v", err)
+	}
+	s := string(b)
+	if n := strings.Count(s, `id="status-text"`); n != 1 {
+		t.Fatalf("want exactly one #status-text, got %d", n)
+	}
+	if strings.Contains(s, "childNodes") {
+		t.Fatal("status badge must not be updated via childNodes (renders a duplicate label, #286)")
+	}
+	for _, want := range []string{"setStatus('paused')", `"js.traffic.paused"`, "bg-amber-"} {
+		if !strings.Contains(s, want) {
+			t.Fatalf("missing %q: paused state not rendered", want)
+		}
+	}
+}

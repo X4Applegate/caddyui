@@ -9,8 +9,8 @@
     </div>
     <div class="flex items-center gap-3">
       <span id="status-dot" class="inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full bg-green-50 text-green-700 dark:bg-green-900/20 dark:text-green-400 font-medium">
-        <span class="w-1.5 h-1.5 rounded-full bg-green-500 animate-pulse"></span>
-        {{t $ "js.live_traffic.live"}}
+        <span id="status-dot-icon" class="w-1.5 h-1.5 rounded-full bg-green-500 animate-pulse"></span>
+        <span id="status-text">{{t $ "js.traffic.live"}}</span>
       </span>
       <button id="pause-btn" class="text-sm px-3 py-1.5 rounded-lg border border-gray-300 dark:border-gray-700 text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors">
         {{t $ "page.observe.pause"}}
@@ -240,17 +240,25 @@
   filterStatus.addEventListener('change', () => { applyFilters(); updateCount(); });
   document.addEventListener('caddyui:netfilter', () => { applyFilters(); updateCount(); });
 
+  // #286: one badge, one text node. The text lives in #status-text; the old
+  // code wrote into the dot span by child index and rendered a second label.
+  const STATUS = {
+    live: ['bg-green-50 text-green-700 dark:bg-green-900/20 dark:text-green-400', 'bg-green-500 animate-pulse', {{t $ "js.traffic.live"}}],
+    paused: ['bg-amber-50 text-amber-700 dark:bg-amber-900/20 dark:text-amber-400', 'bg-amber-500', {{t $ "js.traffic.paused"}}],
+    disconnected: ['bg-red-50 text-red-700 dark:bg-red-900/20 dark:text-red-400', 'bg-red-500', {{t $ "js.traffic.disconnected"}}],
+  };
+  function setStatus(state) {
+    const st = STATUS[state];
+    document.getElementById('status-dot').className = 'inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full font-medium ' + st[0];
+    document.getElementById('status-dot-icon').className = 'w-1.5 h-1.5 rounded-full ' + st[1];
+    document.getElementById('status-text').textContent = st[2];
+    document.getElementById('status-dot').dataset.state = state;
+  }
+
   function connect() {
     if (es) es.close();
     es = new EventSource('/api/live-traffic/stream?since=' + cursor + '&server=' + encodeURIComponent(filterServer.value));
-    const dot = document.querySelector('#status-dot span.rounded-full');
-    const label = document.getElementById('status-dot');
-
-    es.onopen = () => {
-      if (dot) { dot.className = 'w-1.5 h-1.5 rounded-full bg-green-500 animate-pulse'; }
-      label.className = 'inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full bg-green-50 text-green-700 dark:bg-green-900/20 dark:text-green-400 font-medium';
-      label.childNodes[1].textContent = ' ' + {{t $ "js.traffic.live"}};
-    };
+    es.onopen = () => { if (!paused) setStatus('live'); };
 
     es.onmessage = (ev) => {
       if (paused) return;
@@ -270,9 +278,7 @@
     };
 
     es.onerror = () => {
-      if (dot) { dot.className = 'w-1.5 h-1.5 rounded-full bg-red-500'; }
-      label.className = 'inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full bg-red-50 text-red-700 dark:bg-red-900/20 dark:text-red-400 font-medium';
-      label.childNodes[1].textContent = ' ' + {{t $ "js.traffic.disconnected"}};
+      if (!paused) setStatus('disconnected');
       // Auto-reconnect is built into EventSource.
     };
   }
@@ -292,7 +298,8 @@
   pauseBtn.addEventListener('click', () => {
     paused = !paused;
     pauseBtn.textContent = paused ? {{t $ "js.traffic.resume"}} : {{t $ "js.traffic.pause"}};
-    if (!paused) connect(); // re-subscribe with current cursor
+    if (paused) setStatus('paused');
+    else connect(); // re-subscribe with current cursor; onopen sets Live
   });
 
   clearBtn.addEventListener('click', () => {
