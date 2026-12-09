@@ -1224,7 +1224,9 @@ if ('serviceWorker' in navigator) {
     {{end}}
 {{end}}
 {{define "dns_record_controls"}}
-    <div id="dns-record-type-wrap" data-fixed-type="{{.DNSHostRecordType}}" class="mt-3 grid grid-cols-1 sm:grid-cols-12 gap-3 {{if not .DNSRowProvider}}hidden{{end}}">
+    <div id="dns-record-type-wrap" data-fixed-type="{{.DNSHostRecordType}}" class="mt-3 grid grid-cols-1 sm:grid-cols-12 gap-3 {{if not .DNSRowProvider}}hidden{{end}}"
+      data-default-type="{{.DNSDefaultRecordType}}" data-default-target="{{.DNSDefaultCNAMETarget}}" data-server-ip="{{.CurrentServerIP}}"
+      data-msg-cname-ip="{{t . "proxy.dns.cname_target_err_ip"}}" data-msg-cname-host="{{t . "proxy.dns.cname_target_err_host"}}">
       {{if .DNSRecordTypeChoice}}
       <div class="sm:col-span-4">
         <label for="dns-record-type" class="block text-sm font-medium text-ink-800 mb-1.5">{{t . "proxy.dns.record_type"}}</label>
@@ -1240,20 +1242,30 @@ if ('serviceWorker' in navigator) {
         <p id="dns-record-type-fixed" class="text-xs text-ink-500">{{t . "proxy.dns.record_type"}}: <span class="font-mono text-ink-700">{{.DNSHostRecordType}}{{if eq .DNSHostRecordType "CNAME"}} → {{.DNSHostCNAMETarget}}{{end}}</span> &mdash; {{t . "proxy.dns.record_type_set_by_admin"}}</p>
       </div>
       {{end}}
+      {{if .DNSRecordTypeChoice}}
+      <div id="dns-a-target" class="sm:col-span-8 hidden">
+        <span class="block text-sm font-medium text-ink-800 mb-1.5">{{t . "proxy.dns.a_target"}}</span>
+        <p class="rounded-lg border border-ink-100 bg-ink-50 px-3 py-2 text-sm font-mono text-ink-700" aria-readonly="true">{{if .CurrentServerIP}}{{.CurrentServerIP}}{{else}}{{t . "proxy.dns.a_target_none"}}{{end}}</p>
+        <p class="text-xs text-ink-400 mt-1">{{t . "proxy.dns.a_target_help"}}</p>
+      </div>
+      {{end}}
       {{if .DNSCNAMETargetEditable}}
-      <div class="sm:col-span-8">
-        <label for="dns-cname-target" class="block text-sm font-medium text-ink-800 mb-1.5">{{t . "proxy.dns.cname_target"}} <span class="text-ink-400 font-normal">{{t . "proxy.dns.cname_target_optional"}}</span></label>
-        <input id="dns-cname-target" name="dns_cname_target" value="{{.DNSRowCNAMETarget}}" type="text" autocomplete="off" spellcheck="false"
+      <div id="dns-cname-target-wrap" class="sm:col-span-8">
+        <label for="dns-cname-target" class="block text-sm font-medium text-ink-800 mb-1.5">{{t . "proxy.dns.cname_target_label"}} <span class="text-ink-400 font-normal">{{t . "proxy.dns.cname_target_optional"}}</span></label>
+        <input id="dns-cname-target" name="dns_cname_target" value="{{.DNSRowCNAMETarget}}" type="text" autocomplete="off" spellcheck="false" data-client-validate
+          aria-describedby="dns-cname-target-error dns-cname-target-help"
           placeholder="{{if .DNSDefaultCNAMETarget}}{{.DNSDefaultCNAMETarget}}{{else}}home.example.com{{end}}"
           class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition" />
-        <p class="text-xs text-ink-400 mt-1">{{t . "proxy.dns.cname_target_help"}}</p>
+        <p id="dns-cname-target-error" class="text-xs text-red-700 mt-1 hidden" role="alert"></p>
+        <p id="dns-cname-target-help" class="text-xs text-ink-400 mt-1">{{t . "proxy.dns.cname_target_help"}}</p>
       </div>
       {{else if and .DNSRecordTypeChoice .DNSHostCNAMETarget}}
-      <div class="sm:col-span-8 flex items-end">
+      <div id="dns-cname-target-wrap" class="sm:col-span-8 flex items-end">
         <p class="text-xs text-ink-500">{{t . "proxy.dns.cname_target"}}: <span class="font-mono text-ink-700">{{.DNSHostCNAMETarget}}</span> &mdash; {{t . "proxy.dns.record_type_set_by_admin"}}</p>
       </div>
       {{end}}
     </div>
+    {{template "dns_target_sync_script"}}
     <script>
     // T-1167: the record-type controls show only with a DNS provider chosen.
     (function() {
@@ -1265,6 +1277,76 @@ if ('serviceWorker' in navigator) {
         wrap.classList.toggle('hidden', !(opt && opt.getAttribute('data-provider')));
       });
     })();
+    </script>
+{{end}}
+{{define "dns_target_sync_script"}}
+    <script>
+// T-1239 (#277 items 2a-2c): the record type decides what the target field
+// means. An A record always points at the server's public IP, so the host
+// name input is disabled (not submitted, the stored value is kept) and the
+// IP is shown read-only. For a CNAME the field is labelled as a host name
+// and checked here as the user types. The server's dns.ValidateCNAMETarget
+// stays the authority; this only catches the mistake before the last step.
+window.caddyuiDNSTarget = (function() {
+  var wrap = document.getElementById('dns-record-type-wrap');
+  var typeSel = document.getElementById('dns-record-type');
+  var input = document.getElementById('dns-cname-target');
+  var inputWrap = document.getElementById('dns-cname-target-wrap');
+  var aInfo = document.getElementById('dns-a-target');
+  var errBox = document.getElementById('dns-cname-target-error');
+  if (!wrap) return null;
+
+  function effectiveType() {
+    if (typeSel) return typeSel.value || wrap.getAttribute('data-default-type') || 'A';
+    return wrap.getAttribute('data-host-type') || wrap.getAttribute('data-fixed-type') || 'A';
+  }
+  // Mirrors dns.ValidateCNAMETarget; "" when valid or empty (empty inherits
+  // the server's target).
+  function targetProblem(raw) {
+    var t = String(raw || '').trim().toLowerCase().replace(/\.$/, '');
+    if (!t) return '';
+    var bare = t.replace(/^\[|\]$/g, '');
+    if (/^\d{1,3}(\.\d{1,3}){3}$/.test(bare) || bare.indexOf(':') !== -1) {
+      return wrap.getAttribute('data-msg-cname-ip');
+    }
+    var labels = t.split('.');
+    var bad = t.length > 253 || labels.length < 2 || /^\d+$/.test(labels[labels.length - 1]);
+    labels.forEach(function(l) {
+      if (!/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(l)) bad = true;
+    });
+    return bad ? wrap.getAttribute('data-msg-cname-host') : '';
+  }
+  var serverError = errBox && !errBox.classList.contains('hidden') ? errBox.textContent : '';
+  function showError(msg) {
+    if (!errBox) return;
+    errBox.textContent = msg;
+    errBox.classList.toggle('hidden', !msg);
+    if (input) {
+      if (msg) input.setAttribute('aria-invalid', 'true');
+      else input.removeAttribute('aria-invalid');
+    }
+  }
+  function check() {
+    if (!input || input.disabled) { if (input) input.setCustomValidity(''); return true; }
+    var msg = targetProblem(input.value);
+    input.setCustomValidity(msg);
+    showError(msg || serverError);
+    return !msg;
+  }
+  function sync() {
+    var isA = effectiveType() !== 'CNAME';
+    if (typeSel) {
+      if (inputWrap) inputWrap.classList.toggle('hidden', isA);
+      if (aInfo) aInfo.classList.toggle('hidden', !isA);
+      if (input) input.disabled = isA;
+    }
+    check();
+  }
+  if (typeSel) typeSel.addEventListener('change', function() { serverError = ''; sync(); });
+  if (input) input.addEventListener('input', function() { serverError = ''; check(); });
+  sync();
+  return { effectiveType: effectiveType, check: check };
+})();
     </script>
 {{end}}
 {{define "dns_record_status"}}

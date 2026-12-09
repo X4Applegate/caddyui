@@ -2072,6 +2072,20 @@ func scanTopLevelDirective(src string, banned []string) string {
 }
 
 func (s *Server) renderProxyHostFormError(w http.ResponseWriter, r *http.Request, p *models.ProxyHost, errMsg string) {
+	s.renderProxyHostFormErrorAt(w, r, p, errMsg, "")
+}
+
+// Form fields a proxy host form error can point at (T-1239, #277). The
+// guided Publish flow opens the step that holds the field and shows the
+// message next to it; the full editor scrolls to it.
+const (
+	formFieldDNSTarget = "dns_cname_target" // record type vs target problems
+	formFieldDNSType   = "dns_record_type"  // record type problems with no target to blame
+)
+
+// renderProxyHostFormErrorAt is renderProxyHostFormError for an error that
+// belongs to one form field (one of the formField* names, "" for none).
+func (s *Server) renderProxyHostFormErrorAt(w http.ResponseWriter, r *http.Request, p *models.ProxyHost, errMsg, field string) {
 	certs, _ := s.certListForRequest(r)
 	selectedProfile, _ := strconv.ParseInt(strings.TrimSpace(r.FormValue("middleware_profile_id")), 10, 64)
 	if r.Method != http.MethodPost && p != nil {
@@ -2088,6 +2102,7 @@ func (s *Server) renderProxyHostFormError(w http.ResponseWriter, r *http.Request
 		"Users":        s.adminUserList(r),
 		"OtherServers": s.otherManagedServers(r),
 		"Error":        errMsg,
+		"ErrorField":   field,
 		"Guided":       r.FormValue("guided") == "1",
 		"Section":      "proxy",
 	}), selectedProfile))
