@@ -2210,6 +2210,7 @@
   "page.docs.dns01.regenerated_heading": "Hand edits to Caddy's TLS policies.",
   "page.docs.dns01.regenerated_body": "CaddyUI rebuilds the DNS-01 automation policies on every sync and makes them authoritative for the names it manages. A setting added by hand to one of those policies in Caddy's autosave.json, or through Caddy's admin API, is overwritten at the next sync; set it in CaddyUI instead. Policies for names CaddyUI does not manage, and catch-all policies without subjects, are left as they are. A host's Advanced config only adds handlers to that host's route, so it cannot change the TLS automation policy.",
   "page.docs.dns01.namecheap_tip": "Certificates time out while waiting for DNS propagation? See Slow DNS providers.",
+  "page.docs.dns01.namecheap_txt_cleanup": "Leftover _acme-challenge TXT records: CaddyUI now gives Caddy's DNS-01 challenge record a 60-second TTL on Namecheap, so Caddy removes it after each certificate is issued or renewed. Earlier versions left one TXT record per name behind; those are harmless and can be deleted by hand under Domain List → Manage → Advanced DNS in Namecheap.",
   "page.certificates.propagation_hint.provider": "Caddy gave up waiting for the DNS-01 TXT record to propagate. Raise the propagation timeout for {provider}.",
   "page.certificates.propagation_hint.generic": "Caddy gave up waiting for the DNS-01 TXT record to propagate. Raise the DNS-01 propagation timeout.",
   "page.certificates.propagation_hint.settings_link": "Change it in Settings → DNS",

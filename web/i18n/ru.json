@@ -460,6 +460,7 @@
   "page.docs.dns01.regenerated_heading": "Ручные правки TLS-политик Caddy.",
   "page.docs.dns01.regenerated_body": "CaddyUI заново строит политики автоматизации DNS-01 при каждой синхронизации и делает их главными для управляемых им имён. Настройка, вручную добавленная в одну из этих политик в autosave.json Caddy или через admin API Caddy, перезаписывается при следующей синхронизации; задавайте её в CaddyUI. Политики для имён, которыми CaddyUI не управляет, и общие политики без subjects остаются без изменений. Расширенная конфигурация хоста только добавляет обработчики в маршрут этого хоста, поэтому не может изменить политику автоматизации TLS.",
   "page.docs.dns01.namecheap_tip": "Сертификаты не дожидаются распространения DNS? См. «Медленные DNS-провайдеры».",
+  "page.docs.dns01.namecheap_txt_cleanup": "Оставшиеся TXT-записи _acme-challenge: теперь CaddyUI задаёт для записи DNS-01-проверки Caddy на Namecheap TTL 60 секунд, поэтому Caddy удаляет её после каждого выпуска или продления сертификата. Прежние версии оставляли по одной TXT-записи на имя; они безвредны, и их можно удалить вручную в Namecheap: Domain List → Manage → Advanced DNS.",
   "page.certificates.propagation_hint.provider": "Caddy перестал ждать распространения TXT-записи DNS-01. Увеличьте тайм-аут распространения для {provider}.",
   "page.certificates.propagation_hint.generic": "Caddy перестал ждать распространения TXT-записи DNS-01. Увеличьте тайм-аут распространения DNS-01.",
   "page.certificates.propagation_hint.settings_link": "Изменить в Настройки → DNS",

@@ -14,6 +14,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 ### Added
 - **Publish a service: DNS record summary on the review step.** "Review and deploy" now lists the record type, the record names, what it points at (server IP or CNAME target), the DNS provider and zone, and whether a public record will be created. (#277)
 
+### Fixed
+
+- **Namecheap DNS-01 no longer leaves `_acme-challenge` TXT records behind.** Namecheap DNS-01 policies now set Caddy's `challenges.dns.ttl` to `60s`. With no TTL, Caddy asked for TTL 0, Namecheap stored its 1800 s default, and libdns/namecheap v1.0.0 (which matches deletes on name, type, value **and** TTL) never found the record to remove, so one TXT record stayed behind after every issuance and renewal. Other providers' generated config is unchanged. Records left by earlier versions are harmless and can be deleted by hand in Namecheap (Docs → Namecheap DNS). (#277)
+
 ## [2.75.1] - 2026-12-08 - Hint for the DNS-01 propagation timeout
 
 Patch release. **CaddyUI only:** `applegater/caddyui-caddy` is unchanged and stays at v2.74.4. No schema change and no change to generated Caddy config. Rollback: `applegater/caddyui:v2.75.0`.
