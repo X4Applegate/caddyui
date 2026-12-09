@@ -7,6 +7,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+## [2.76.1] - 2026-12-09 - Live Traffic status badge fix
+
+Patch release. **CaddyUI only:** `applegater/caddyui-caddy` is unchanged and stays at v2.74.4. No schema change and no change to generated Caddy config. Rollback: `applegater/caddyui:v2.76.0`.
+
+### Fixed
+- **Live Traffic shows one status badge again.** The connection badge could show two labels at once (for example "Live" next to "Disconnected"). It now has a single label whose colour and text always change together. (#286, #287)
+
+### Added
+- **Live Traffic: Paused state.** While the stream is paused the badge turns amber and reads **Paused** ("En pause" in French); a stream error no longer overwrites it. Resume reconnects and shows Live again, or Disconnected if the reconnect fails. (#286, #287)
+
 ## [2.76.0] - 2026-12-09 - Namecheap TXT cleanup, Publish-flow DNS fixes, French catalog complete
 
 Minor release. **CaddyUI only:** `applegater/caddyui-caddy` is unchanged and stays at v2.74.4. No schema change. Generated Caddy config changes only for Namecheap DNS-01 policies (new `challenges.dns.ttl: "60s"`). Rollback: `applegater/caddyui:v2.75.1`.
