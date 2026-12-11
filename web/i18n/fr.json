@@ -2199,5 +2199,21 @@
   "page.certificates.propagation_hint.provider": "Caddy a cessé d’attendre la propagation de l’enregistrement TXT DNS-01. Augmentez le délai de propagation pour {provider}.",
   "page.certificates.propagation_hint.generic": "Caddy a cessé d’attendre la propagation de l’enregistrement TXT DNS-01. Augmentez le délai de propagation DNS-01.",
   "page.certificates.propagation_hint.settings_link": "Modifier dans Paramètres → DNS",
-  "page.certificates.propagation_hint.docs_link": "Guide de configuration"
+  "page.certificates.propagation_hint.docs_link": "Guide de configuration",
+  "proxy.dns.cname_target_label": "Cible du CNAME (nom d’hôte)",
+  "proxy.dns.a_target": "Cible de l’enregistrement A (adresse IP publique du serveur)",
+  "proxy.dns.a_target_none": "Aucune adresse IP publique définie pour ce serveur",
+  "proxy.dns.a_target_help": "Un enregistrement A utilise toujours l’adresse IP publique du serveur définie dans Paramètres → DNS. Pour pointer vers un nom d’hôte, choisissez CNAME.",
+  "proxy.dns.cname_target_err_ip": "La cible d’un CNAME doit être un nom d’hôte. Pour pointer vers une adresse IP, choisissez le type A.",
+  "proxy.dns.cname_target_err_host": "Saisissez un nom d’hôte complet, par exemple home.example.com (lettres, chiffres, tirets et points).",
+  "proxy.dns.review_record": "Enregistrement DNS",
+  "proxy.dns.review_names": "Noms des enregistrements",
+  "proxy.dns.review_target": "Pointe vers",
+  "proxy.dns.review_zone": "Fournisseur / zone",
+  "proxy.dns.review_create": "Créer un enregistrement public",
+  "proxy.dns.review_on": "Activé",
+  "proxy.dns.review_off": "Désactivé (DNS-01 uniquement)",
+  "proxy.dns.review_no_ip": "Aucune adresse IP publique définie pour ce serveur",
+  "proxy.dns.review_server_target": "valeur par défaut du serveur",
+  "proxy.dns.review_none": "Non défini"
 }
