@@ -1174,7 +1174,7 @@ jobs:
         # PINNED, NOT `@latest` (measured 2026-11-25). `@latest` now resolves to
         # v1.10.0, released 2026-11-17, and v1.10.0 CANNOT ANALYSE THIS TREE:
         # its bundled type-checker does not yet accept go1.27 language
-        # features, so against this repo's `toolchain go1.27.4` it exits 1 with
+        # features, so against this repo's `toolchain go1.27.5` it exits 1 with
         # a `package patterns` load error and zero findings -- the exact T-0740
         # shape, arriving from a scanner that is NEWER rather than older. The
         # gate correctly turns that into exit 3 (unknown, never clean), which
@@ -1331,7 +1331,7 @@ jobs:
     # `toolchain` directive, and the image gate compares a rebuild against the
     # previous image, so a toolchain behind upstream is not a diff. It is
     # rare, it is fixed by a one-line edit, and it is 0 whenever the pin is
-    # current -- 0 today at go1.27.4 -- so it does not reintroduce the weekly
+    # current -- 0 today at go1.27.5 -- so it does not reintroduce the weekly
     # noise the paragraphs above reject.
     #
     # The COUNT is used rather than the verdict, because `attention` also

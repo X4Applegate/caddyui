@@ -7,6 +7,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+### Security
+- **Go 1.27.5 and golang.org/x/net v0.64.0 (both images).** Go's December security release fixes six advisories that `govulncheck` reports as **called** from CaddyUI's own code: GO-2026-7037 (multipart media-type allocations, CVE-2026-97048), GO-2026-7038 (`encoding/json` memory, CVE-2026-97050), GO-2026-7039 (multipart header pinning, CVE-2026-97049), GO-2026-7049 (HTTPS-proxy HTTP/2 pooling, CVE-2026-97053), GO-2026-7051 (IDNA CPU, CVE-2026-97044) and GO-2026-7052 (`httputil.ReverseProxy` trailers CPU, CVE-2026-97047). All are denial-of-service or connection-pooling bugs; none is known to be exploited. `go.mod` now says `toolchain go1.27.5` and requires `golang.org/x/net v0.64.0` (x/crypto v0.60.0 follows by MVS), so the GitHub release binaries, which were built with go1.27.4, pick up the fix too.
+- **`applegater/caddyui-caddy`: Caddy is rebuilt with Go 1.27.5 and x/net v0.64.0.** The published v2.74.4 binary is go1.27.4 with x/net v0.63.0. The `x/net/http2` security pin moves to v0.64.0, and the build now refuses a builder image whose Go is below 1.27.5, because `caddy:2.11.9-builder` is a moving tag and a cached older copy would otherwise ship the old toolchain silently. The module set is otherwise byte-identical (`go version -m` diff: x/net only) and `caddy list-modules` is unchanged.
+
 ## [2.76.2] - 2026-12-10 - French translation complete
 
 Patch release. **CaddyUI only:** `applegater/caddyui-caddy` is unchanged and stays at v2.74.4. No schema change and no change to generated Caddy config. Rollback: `applegater/caddyui:v2.76.1`.

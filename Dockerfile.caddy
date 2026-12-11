@@ -378,6 +378,19 @@
 FROM --platform=$BUILDPLATFORM caddy:2.11.9-builder AS builder
 ARG TARGETOS=linux
 ARG TARGETARCH
+# GO TOOLCHAIN FLOOR (T-1265). caddy:<ver>-builder is a mutable tag whose Go
+# moves with upstream point releases: caddy:2.11.9-builder shipped go1.27.4
+# and was rebuilt on go1.27.5 (the 2026-12 security release: GO-2026-7037,
+# -7038, -7039, -7049, -7051, -7052). A builder cached on a CI runner or a dev
+# box can still be the old one, so the floor is asserted rather than assumed:
+# a builder below GO_FLOOR fails here instead of shipping a binary the release
+# notes say is fixed. Keep GO_FLOOR in step with go.mod's `toolchain` line.
+ARG GO_FLOOR=1.27.5
+RUN have="$(go env GOVERSION | sed 's/^go//')"; \
+    lowest="$(printf '%s\n%s\n' "$GO_FLOOR" "$have" | sort -V | head -n1)"; \
+    if [ -z "$have" ] || [ "$lowest" != "$GO_FLOOR" ]; then \
+      echo "builder Go is '${have:-unreadable}', below the floor go$GO_FLOOR; pull a fresh caddy builder image" >&2; exit 1; \
+    fi; echo "builder Go $have >= floor $GO_FLOOR"
 #   - The TWO --replace lines below remove github.com/go-jose/go-jose/v3 from
 #     the binary entirely. That line had EIGHT advisories applying to our v3.0.5
 #     with `first_patched_version: null` on every one -- 1 HIGH
@@ -496,8 +509,8 @@ RUN set -o pipefail && GOOS=${TARGETOS} GOARCH=${TARGETARCH} xcaddy build \
     --replace go.step.sm/crypto=go.step.sm/crypto@v0.92.1 \
     # pin-watch: security pin=v1.8.3 ref=T-1196 reason=RAISED v1.8.1 -> v1.8.3 BY T-1196 (upstream latest, tagged 2026-12-04), and no longer a floor: the T-0753 floor was decided against v1.8.2 and EXPIRED when v1.8.3 was tagged (#272). Re-taken with the GitHub-only advisory check from T-0753 (OSV is blind to CrowdSec's CVE-less records): GHSA-g9hc-g4w6-4mfx (low, InsecureSkipVerify in the notification-splunk plugin) is `<= 1.8.1` with no patched_versions, so v1.8.1 sat inside it and every weekly image sweep reported it; v1.8.3 is outside it. GHSA-273h-gvwr-c3qj (`>= 1.7.0`, patched 1.7.8) stays a GitHub-only free-text row and is cleared by its own patched_versions. None of the crowdsec advisories is in the 6-package closure of pkg/apiclient + the bouncer, so this clears a report row rather than a reachable bug; it is taken because it is now free (the bouncer v0.15.1 requires v1.8.1, MVS takes the pin, and the module set and every other --with stay as measured in T-1196) and because holding a floor below a tagged upstream re-arms the watcher every week. v1.7.8 remains the CVE-bearing boundary (CVE-2026-44982, CVE-2026-44981), and this pin keeps a future bouncer from dropping below it.
     --with github.com/crowdsecurity/crowdsec/pkg/apiclient@v1.8.3 \
-    # pin-watch: security pin=v0.63.0 ref=T-1101 reason=lifts golang.org/x/net past CVE-2026-78669, CVE-2026-78661 and CVE-2026-97045 (fixed v0.62.0, T-0667). RAISED v0.62.0 -> v0.63.0 BY T-1101, which is not a security change to x/net: the OTLP exporter floors below (v1.48.0 / v0.24.0) require x/net v0.63.0, so MVS ships it and --strict needs the pin to say so. Asserted against the built binary by scripts/assert-floor-versions.sh: a later plugin raising this via MVS is a change to a reviewed security decision and must be seen, not absorbed.
-    --with golang.org/x/net/http2@v0.63.0 \
+    # pin-watch: security pin=v0.64.0 ref=T-1265 reason=lifts golang.org/x/net past GO-2026-7051 (IDNA CPU) and GO-2026-7052 (httputil ReverseProxy trailers CPU), both fixed v0.64.0 (T-1265), and past CVE-2026-78669, CVE-2026-78661 and CVE-2026-97045 (fixed v0.62.0, T-0667). Before T-1265: RAISED v0.62.0 -> v0.63.0 BY T-1101, which is not a security change to x/net: the OTLP exporter floors below (v1.48.0 / v0.24.0) require x/net v0.63.0, so MVS ships it and --strict needs the pin to say so. Asserted against the built binary by scripts/assert-floor-versions.sh: a later plugin raising this via MVS is a change to a reviewed security decision and must be seen, not absorbed.
+    --with golang.org/x/net/http2@v0.64.0 \
     # pin-watch: security pin=v5.5.0 ref=T-0652 reason=lifts go-chi past CVE-2026-114437 and CVE-2026-118681; CVE-2026-122132 has no fixed tag yet. chi itself IS linked (caddypki/acmeserver, smallstep acme/api) but chi/v5/middleware is not, so this floor is prophylactic -- kept because smallstep ca/ca.go already imports that package.
     # pin-watch: accept advisory=CVE-2026-122132 pin=v5.5.0 range=01a5ba6b0c5c fixed=none ref=T-1196 reason=GHSA-mqqf-5wvp-8fh8 / GO-2026-4316 (CVE-2025-69725): open redirect in chi/v5/middleware RedirectSlashes, GIT range introduced 5.2.2 last_affected 5.5.0, no fixed tag (go-chi/chi#1238 open). NOT REACHABLE: chi/v5/middleware is not linked into this image (0 strings; only the core router is, via caddypki/acmeserver and smallstep acme/api) and no Caddy config path mounts chi middleware -- the chi block in the header above, triaged on #212 (T-0655) and re-confirmed on #272. Re-arms on any new chi tag, because fixed=none.
     --with github.com/go-chi/chi/v5@v5.5.0 \
@@ -685,7 +698,7 @@ RUN set -o pipefail && GOOS=${TARGETOS} GOARCH=${TARGETARCH} xcaddy build \
 # the build if they drift, which is the point.
 COPY scripts/assert-floor-versions.sh /tmp/assert-floor-versions.sh
 COPY Dockerfile.caddy /tmp/Dockerfile.caddy
-ARG FLOOR_SELFCHECK="github.com/crowdsecurity/crowdsec/pkg/apiclient@v1.8.3 golang.org/x/net/http2@v0.63.0 github.com/go-chi/chi/v5@v5.5.0 github.com/go-jose/go-jose/v4@v4.1.9 github.com/aws/aws-sdk-go-v2/service/route53@v1.59.4 github.com/corazawaf/libinjection-go@v0.3.7 github.com/go-openapi/jsonpointer@v1.0.4 github.com/go-openapi/jsonreference@v1.0.3 github.com/go-openapi/validate@v1.0.4 github.com/caddy-dns/route53@v1.6.2 go.opentelemetry.io/otel/sdk/log@v1.48.0 go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc@v1.48.0 go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp@v1.48.0 go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc@v1.48.0 go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp@v1.48.0 go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc@v0.24.0 go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp@v0.24.0 golang.org/x/crypto/chacha20@v0.60.0"
+ARG FLOOR_SELFCHECK="github.com/crowdsecurity/crowdsec/pkg/apiclient@v1.8.3 golang.org/x/net/http2@v0.64.0 github.com/go-chi/chi/v5@v5.5.0 github.com/go-jose/go-jose/v4@v4.1.9 github.com/aws/aws-sdk-go-v2/service/route53@v1.59.4 github.com/corazawaf/libinjection-go@v0.3.7 github.com/go-openapi/jsonpointer@v1.0.4 github.com/go-openapi/jsonreference@v1.0.3 github.com/go-openapi/validate@v1.0.4 github.com/caddy-dns/route53@v1.6.2 go.opentelemetry.io/otel/sdk/log@v1.48.0 go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc@v1.48.0 go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp@v1.48.0 go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc@v1.48.0 go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp@v1.48.0 go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc@v0.24.0 go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp@v0.24.0 golang.org/x/crypto/chacha20@v0.60.0"
 
 # STRICT ON THE PUBLISH PATHS, REPORTING EVERYWHERE ELSE (T-0753).
 #
