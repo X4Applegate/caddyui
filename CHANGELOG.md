@@ -7,6 +7,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+## [2.76.2] - 2026-12-10 - French translation complete
+
+Patch release. **CaddyUI only:** `applegater/caddyui-caddy` is unchanged and stays at v2.74.4. No schema change and no change to generated Caddy config. Rollback: `applegater/caddyui:v2.76.1`.
+
+### Changed
+- **French now covers every string in the interface.** The DNS step of **Publish a service** (record target, CNAME validation messages and the DNS summary on the review step) and the Certificates propagation-hint docs link are now translated, so nothing in the French UI falls back to English. Thanks @Thibault-MTZ. (#288)
+
 ## [2.76.1] - 2026-12-09 - Live Traffic status badge fix
 
 Patch release. **CaddyUI only:** `applegater/caddyui-caddy` is unchanged and stays at v2.74.4. No schema change and no change to generated Caddy config. Rollback: `applegater/caddyui:v2.76.0`.
