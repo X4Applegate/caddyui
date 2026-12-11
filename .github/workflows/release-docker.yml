@@ -1054,7 +1054,7 @@ jobs:
         # PINNED, NOT `@latest` (measured 2026-11-25). `@latest` now resolves to
         # v1.10.0, released 2026-11-17, and v1.10.0 CANNOT ANALYSE THIS TREE:
         # its bundled type-checker does not yet accept go1.27 language
-        # features, so against this repo's `toolchain go1.27.4` it exits 1 with
+        # features, so against this repo's `toolchain go1.27.5` it exits 1 with
         # a `package patterns` load error and zero findings -- the exact T-0740
         # shape, arriving from a scanner that is NEWER rather than older. The
         # gate correctly turns that into exit 3 (unknown, never clean), which

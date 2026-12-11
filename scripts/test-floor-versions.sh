@@ -323,7 +323,7 @@ echo "=== 17. against the REAL Dockerfile and the REAL measured graph ==="
 # publish paths now depend on, asserted here against the real file.
 mk_graph "$WORK/G17" <<EOF
 github.com/crowdsecurity/crowdsec	v1.8.3
-golang.org/x/net	v0.63.0
+golang.org/x/net	v0.64.0
 github.com/go-chi/chi/v5	v5.5.0
 github.com/go-jose/go-jose/v4	v4.1.9
 github.com/aws/aws-sdk-go-v2/service/route53	v1.59.4
@@ -366,7 +366,7 @@ echo "=== 17b. T-0840's two floors are asserted by directive, not by grep (T-090
 mk_g17() { # $1=dest $2=sdk/log version $3=x/crypto version
   mk_graph "$1" <<EOG
 github.com/crowdsecurity/crowdsec	v1.8.3
-golang.org/x/net	v0.63.0
+golang.org/x/net	v0.64.0
 github.com/go-chi/chi/v5	v5.5.0
 github.com/go-jose/go-jose/v4	v4.1.9
 github.com/aws/aws-sdk-go-v2/service/route53	v1.59.4
@@ -419,7 +419,7 @@ echo "=== 17c. T-0973's four floors hold against the PRE-FIX graph (GitHub-only 
 mk_g17c() { # $1=dest $2=libinjection $3=jsonpointer $4=jsonreference $5=validate
   mk_graph "$1" <<EOG
 github.com/crowdsecurity/crowdsec	v1.8.3
-golang.org/x/net	v0.63.0
+golang.org/x/net	v0.64.0
 github.com/go-chi/chi/v5	v5.5.0
 github.com/go-jose/go-jose/v4	v4.1.9
 github.com/aws/aws-sdk-go-v2/service/route53	v1.59.4
@@ -482,7 +482,7 @@ echo "=== 17d. T-1101's six exporter floors hold against the PRE-FIX graph (GitH
 mk_g17d() { # $1=dest $2=tracegrpc $3=tracehttp $4=metricgrpc $5=metrichttp $6=loggrpc $7=loghttp
   mk_graph "$1" <<EOG
 github.com/crowdsecurity/crowdsec	v1.8.3
-golang.org/x/net	v0.63.0
+golang.org/x/net	v0.64.0
 github.com/go-chi/chi/v5	v5.5.0
 github.com/go-jose/go-jose/v4	v4.1.9
 github.com/aws/aws-sdk-go-v2/service/route53	v1.59.4

@@ -11,7 +11,7 @@
 #    THAT READS AS AN OPERATOR MISTAKE (T-0740). govulncheck embeds the
 #    `go/types` checker of the Go release it was compiled with, so it cannot
 #    parse a stdlib newer than itself. Reproduced here on 2026-11-25 with a
-#    go1.26.11-built govulncheck against this tree's `toolchain go1.27.4`:
+#    go1.26.11-built govulncheck against this tree's `toolchain go1.27.5`:
 #
 #      govulncheck: loading packages:
 #      There are errors with the provided package patterns:
