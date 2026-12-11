@@ -7,9 +7,20 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+## [2.76.3] - 2026-12-11 - Security: Go 1.27.5 and x/net v0.64.0
+
+Security patch release for **both images**. `applegater/caddyui` and `applegater/caddyui-caddy` are now built with Go 1.27.5 and golang.org/x/net v0.64.0 (x/crypto v0.60.0 follows). No schema change, no setting change and no change to generated Caddy config; the Caddy module set and `caddy list-modules` are unchanged apart from x/net. All six fixes are denial-of-service or connection-pooling bugs; none is known to be exploited. Rollback: `applegater/caddyui:v2.76.2` and `applegater/caddyui-caddy:v2.74.4`.
+
 ### Security
-- **Go 1.27.5 and golang.org/x/net v0.64.0 (both images).** Go's December security release fixes six advisories that `govulncheck` reports as **called** from CaddyUI's own code: GO-2026-7037 (multipart media-type allocations, CVE-2026-97048), GO-2026-7038 (`encoding/json` memory, CVE-2026-97050), GO-2026-7039 (multipart header pinning, CVE-2026-97049), GO-2026-7049 (HTTPS-proxy HTTP/2 pooling, CVE-2026-97053), GO-2026-7051 (IDNA CPU, CVE-2026-97044) and GO-2026-7052 (`httputil.ReverseProxy` trailers CPU, CVE-2026-97047). All are denial-of-service or connection-pooling bugs; none is known to be exploited. `go.mod` now says `toolchain go1.27.5` and requires `golang.org/x/net v0.64.0` (x/crypto v0.60.0 follows by MVS), so the GitHub release binaries, which were built with go1.27.4, pick up the fix too.
-- **`applegater/caddyui-caddy`: Caddy is rebuilt with Go 1.27.5 and x/net v0.64.0.** The published v2.74.4 binary is go1.27.4 with x/net v0.63.0. The `x/net/http2` security pin moves to v0.64.0, and the build now refuses a builder image whose Go is below 1.27.5, because `caddy:2.11.9-builder` is a moving tag and a cached older copy would otherwise ship the old toolchain silently. The module set is otherwise byte-identical (`go version -m` diff: x/net only) and `caddy list-modules` is unchanged.
+- GO-2026-7037 (CVE-2026-97048): a crafted multipart media type could make the server allocate too much memory. Applies to both images.
+- GO-2026-7038 (CVE-2026-97050): crafted JSON could make `encoding/json` use too much memory. Applies to both images.
+- GO-2026-7039 (CVE-2026-97049): crafted multipart headers could hold memory longer than needed. Applies to both images.
+- GO-2026-7049 (CVE-2026-97053): HTTP/2 connections through an HTTPS proxy could be reused for the wrong destination. Applies to both images.
+- GO-2026-7051 (CVE-2026-97044): crafted international domain names (IDNA) could use too much CPU (fixed in x/net v0.64.0). Applies to both images.
+- GO-2026-7052 (CVE-2026-97047): crafted trailers through `httputil.ReverseProxy` could use too much CPU. Applies to both images.
+
+### Changed
+- **`applegater/caddyui-caddy`: the build refuses a builder image older than Go 1.27.5.** `caddy:2.11.9-builder` is a moving tag, so a cached older copy could otherwise ship the old toolchain silently. The `x/net/http2` pin moves to v0.64.0. (T-1265, #289)
 
 ## [2.76.2] - 2026-12-10 - French translation complete
 
