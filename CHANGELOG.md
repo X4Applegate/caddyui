@@ -7,6 +7,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+## [2.76.4] - 2026-12-13 - Arabic translation
+
+Patch release. **CaddyUI only:** `applegater/caddyui-caddy` is unchanged and stays at v2.76.3. No schema change and no change to generated Caddy config. Rollback: `applegater/caddyui:v2.76.3`.
+
+### Added
+- **Arabic (العربية).** The interface can now be shown in Arabic: pick it under **Profile → Language**, or it is chosen automatically for browsers set to Arabic. It covers the navigation, the top bar, the Dashboard, Profile, the sign-in page and the General, DNS propagation and Security settings; anything not translated yet falls back to English. The page layout is still left to right. Thanks @A-AL-ANAZI. (#290)
+
 ## [2.76.3] - 2026-12-11 - Security: Go 1.27.5 and x/net v0.64.0
 
 Security patch release for **both images**. `applegater/caddyui` and `applegater/caddyui-caddy` are now built with Go 1.27.5 and golang.org/x/net v0.64.0 (x/crypto v0.60.0 follows). No schema change, no setting change and no change to generated Caddy config; the Caddy module set and `caddy list-modules` are unchanged apart from x/net. All six fixes are denial-of-service or connection-pooling bugs; none is known to be exploited. Rollback: `applegater/caddyui:v2.76.2` and `applegater/caddyui-caddy:v2.74.4`.
