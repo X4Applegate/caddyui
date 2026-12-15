@@ -65,38 +65,6 @@ func TestStripResponseHeadersEmitsSingleHandler(t *testing.T) {
 	}
 }
 
-// The legacy column is no longer read by the config builder. A value left there
-// by an un-migrated row must not produce a second handler — the migration is
-// what moves it, not a silent second code path.
-func TestStripResponseHeadersLegacyColumnNotEmitted(t *testing.T) {
-	p := baseHost()
-	p.StripResponseHeaders = "X-Legacy-Only"
-	route := BuildProxyRoute(p, nil)
-
-	n, names := countResponseDeleteHandlers(route)
-	if n != 0 {
-		t.Fatalf("legacy strip_response_headers still emitted %d handler(s) (names %v); "+
-			"the config builder must read only the canonical field", n, names)
-	}
-}
-
-// With both set (an un-migrated row read by a new binary) there is still only
-// one handler, built from the canonical field.
-func TestStripResponseHeadersBothSetEmitsOneHandler(t *testing.T) {
-	p := baseHost()
-	p.StripRespHeaders = "Server"
-	p.StripResponseHeaders = "X-Powered-By"
-	route := BuildProxyRoute(p, nil)
-
-	n, names := countResponseDeleteHandlers(route)
-	if n != 1 {
-		t.Fatalf("expected exactly 1 response-delete handler, got %d (names %v)", n, names)
-	}
-	if strings.Join(names, ",") != "Server" {
-		t.Errorf("delete list = %v, want only the canonical [Server]", names)
-	}
-}
-
 // Header names reaching the config must be canonicalised, which the v2.9.168
 // path did not do. StripRespHeaderList applies http.CanonicalHeaderKey.
 func TestStripResponseHeadersCanonicalisesNames(t *testing.T) {
@@ -173,7 +141,7 @@ func TestSecurityHeadersBundleStripIsCaseInsensitive(t *testing.T) {
 // consolidation every stored value reaches the export.
 func TestStripResponseHeadersExportRoundTrip(t *testing.T) {
 	p := baseHost()
-	p.StripRespHeaders = models.MergeStripResponseHeaders("X-Powered-By", "Server")
+	p.StripRespHeaders = models.MergeHeaderNameLists("X-Powered-By", "Server")
 
 	out := RenderProxyHostCaddyfile(p)
 	for _, want := range []string{"header -X-Powered-By", "header -Server"} {
@@ -186,7 +154,7 @@ func TestStripResponseHeadersExportRoundTrip(t *testing.T) {
 	}
 }
 
-func TestMergeStripResponseHeaders(t *testing.T) {
+func TestMergeHeaderNameListsResponseSide(t *testing.T) {
 	cases := []struct {
 		name      string
 		canonical string
@@ -205,8 +173,8 @@ func TestMergeStripResponseHeaders(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := models.MergeStripResponseHeaders(tc.canonical, tc.legacy); got != tc.want {
-				t.Fatalf("MergeStripResponseHeaders(%q, %q) = %q, want %q",
+			if got := models.MergeHeaderNameLists(tc.canonical, tc.legacy); got != tc.want {
+				t.Fatalf("MergeHeaderNameLists(%q, %q) = %q, want %q",
 					tc.canonical, tc.legacy, got, tc.want)
 			}
 		})

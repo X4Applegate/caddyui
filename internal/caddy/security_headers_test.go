@@ -6,15 +6,14 @@ import "testing"
 
 // v2.45.2: the Security Headers bundle must never emit a delete for a
 // header it also sets (Caddy runs delete after set, which removed the
-// header entirely), and a per-host strip_response_headers entry must win
-// over the bundle.
+// header entirely), and a per-host strip_resp_headers entry must win over
+// the bundle.
 func TestSecurityHeadersBundleSetOnlyAndHonoursPerHostStrip(t *testing.T) {
 	p := baseHost()
 	p.SecurityHeadersEnabled = true
-	// Was StripResponseHeaders (the v2.9.168 column). That column duplicated
-	// strip_resp_headers and has been consolidated into it, so the bundle
-	// precedence this test guards now reads the canonical field. The behaviour
-	// asserted below is unchanged.
+	// Originally the v2.9.168 strip_response_headers column, which duplicated
+	// strip_resp_headers and was retired (T-0554). The bundle precedence this
+	// test guards reads the canonical field.
 	p.StripRespHeaders = "X-Frame-Options"
 	route := BuildProxyRoute(p, nil)
 	found := false

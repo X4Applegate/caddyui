@@ -112,7 +112,6 @@ var routeFieldNoRoute = map[string]string{
 	"MaintenanceWindowTimezone": "time-dependent", "MaintenanceWindowStart": "time-dependent",
 	"MaintenanceWindowEnd": "time-dependent", "MaintenanceWindowDays": "time-dependent",
 	"ProxyRedirectRules": "importer/exporter only", "AdditionalUpstreamRules": "built by the sync",
-	"StripResponseHeaders": "merged into the global list by the sync", "StripRequestHeaders": "merged by the sync",
 	"UpstreamTLSClientKeyFile": "paired with UpstreamTLSClientCertFile",
 	// Issue #183: the sync's CrowdSec wrapper (protectRoutesWithCrowdSec)
 	// adds or leaves out the crowdsec/appsec handlers; caddy validate covers
