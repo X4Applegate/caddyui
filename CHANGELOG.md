@@ -7,6 +7,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+### Added
+- **License notices ship with every image and release archive.** `applegater/caddyui` and `applegater/caddyui-caddy` now carry `LICENSE`, `NOTICE` and `THIRD_PARTY_NOTICES` in `/usr/share/licenses/caddyui/`, and the release archives add `NOTICE` and `THIRD_PARTY_NOTICES` next to `LICENSE`. `THIRD_PARTY_NOTICES` is generated at build time from the module list inside the binary that ships, so it cannot drift from it: every linked Go module with its license text (and any NOTICE file), the Go standard library, where to get the exact source of the MPL-2.0 modules, and the three Caddy plugin modules that publish no license upstream, each with the issue asking for one (caddy-dns/digitalocean#19, caddy-dns/namecheap#22, hslatman/ipstore#11). The CaddyUI image also names the Alpine CA bundle and time zone data it copies. The generator (`tools/thirdpartynotices`) enforces the license policy: a build, release or CI run fails when a linked module has no license and is not on the reviewed list, or when a GPL, AGPL, LGPL, SSPL, BUSL or other non-permissive license appears; MPL-2.0 is allowed. CI checks both binaries on every pull request. (T-1402)
+
+### Changed
+- **README and Docker Hub pages say CaddyUI is a community project.** "CaddyUI is a community project built for Caddy. It isn't made by the Caddy team. Caddy® is a registered trademark of Stack Holdings GmbH." (T-1402)
+
 ## [2.78.0] - 2026-12-15 - Discord and Slack webhooks, snapshot fix
 
 Minor release: a new setting, **Settings → Notifications → Webhook format** (default Auto; webhooks to any URL other than Discord or Slack get the same JSON as before). **CaddyUI only:** `applegater/caddyui-caddy` is unchanged and stays at v2.76.3. No schema change and no change to generated Caddy config. Rollback: `applegater/caddyui:v2.77.0`. It ignores the new setting, so a Discord or Slack webhook goes back to receiving CaddyUI's own JSON, which those services reject.

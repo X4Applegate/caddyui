@@ -1,0 +1,37 @@
+# Reviewed exceptions to the third-party license check (T-1402).
+#
+# Everything not listed here is checked automatically: each linked module must
+# carry a license file at its root, and every license the classifier finds must
+# be permissive or MPL-2.0. Keep this list short; every line is a decision a
+# human made, and the reason belongs on the line.
+#
+#   unlicensed <module> <issue-url>
+#       The module publishes no license upstream. It ships only because a
+#       license has been requested; the notice lists the request.
+#   license-file <module> <file> <SPDX>[,<SPDX>...] <reason>
+#       A person read this file. The ids are what it grants; they are shown in
+#       the notices and admitted for this file only. Use it when the
+#       classifier cannot read the text, or for a permissive license that is
+#       not on the global list. GPL, AGPL, LGPL, SSPL, BUSL and the like are
+#       refused here.
+#   ignore-file <module> <nested/file> <reason>
+#       A nested license file covers code that is never linked.
+
+unlicensed github.com/caddy-dns/digitalocean https://github.com/caddy-dns/digitalocean/issues/19
+unlicensed github.com/caddy-dns/namecheap https://github.com/caddy-dns/namecheap/issues/22
+unlicensed github.com/hslatman/ipstore https://github.com/hslatman/ipstore/issues/11
+
+# modernc.org (the pure-Go SQLite driver). Each module's own LICENSE is
+# BSD-3-Clause and is classified normally; these extra files were read by hand
+# (T-1402, 2026-12-15).
+license-file modernc.org/libc LICENSE-3RD-PARTY.md BSD-3-Clause,MIT Aggregated notices for code transpiled or copied into libc: Go (BSD-3-Clause), musl libc, go-netdb and NixOS/nixpkgs (MIT).
+license-file modernc.org/sqlite LICENSE-3RD-PARTY.md BSD-3-Clause,MIT,LicenseRef-Public-Domain Aggregated list. Section 1 (linked into a program) is MIT, BSD-3-Clause and the SQLite public-domain dedication; the Apache-2.0 and MPL-2.0 entries are test-only or not compiled (sections 2 and 3).
+license-file modernc.org/sqlite LICENSE-SQLITE LicenseRef-Public-Domain SQLite's public-domain dedication for the transpiled SQLite C code.
+ignore-file modernc.org/memory LICENSE-LOGO Source URL for the repository's logo image (Wikimedia Commons); no code, nothing linked.
+
+# caddyui-caddy (T-1402, 2026-12-15).
+license-file github.com/alecthomas/chroma/v2 COPYING MIT,OFL-1.1 MIT for the code; OFL-1.1 for the Liberation Mono font data in formatters/svg, which OFL allows to be bundled and redistributed with any software.
+license-file github.com/crowdsecurity/crowdsec pkg/grok/LICENSE WTFPL Vendored grok package; WTFPL 2.0 is a permissive, public-domain-style grant.
+license-file github.com/miekg/dns COPYRIGHT BSD-3-Clause Copyright lines only; each points at the BSD-3-Clause LICENSE next to it.
+ignore-file github.com/quic-go/quic-go assets/LICENSE.md Trademark policy for the logo images in assets/; no code, nothing linked.
+ignore-file github.com/slackhq/nebula dist/windows/wintun/LICENSE.txt License for a prebuilt Windows wintun.dll in dist/; never linked into a Go binary.

@@ -360,6 +360,10 @@ Every refresh is gated on a human review before it is published, and a rebuild t
 
 The only conditions are the usual Apache-2.0 ones: keep the license and copyright notices, and state significant changes you make.
 
+CaddyUI is a community project built for Caddy. It isn't made by the Caddy team. Caddy® is a registered trademark of Stack Holdings GmbH.
+
+Third-party licenses: `/usr/share/licenses/caddyui/` in the image holds `LICENSE`, `NOTICE` and `THIRD_PARTY_NOTICES` (every linked Go module's license text).
+
 > CaddyUI was previously distributed under the CaddyUI Source Available License 1.0. It was relicensed to **Apache-2.0 in September 2026** — the old commercial-use and hosted-service restrictions no longer apply.
 
 ---

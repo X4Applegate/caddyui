@@ -785,6 +785,10 @@ CaddyUI is open source under the [Apache License 2.0](LICENSE).
 
 The only conditions are the usual Apache-2.0 ones: keep the license and copyright notices, and state significant changes you make.
 
+CaddyUI is a community project built for Caddy. It isn't made by the Caddy team. Caddy® is a registered trademark of Stack Holdings GmbH.
+
+**Third-party code.** Every Docker image and release archive ships `LICENSE`, `NOTICE` and `THIRD_PARTY_NOTICES` (in the images: `/usr/share/licenses/caddyui/`). `THIRD_PARTY_NOTICES` is generated at build time from the module list inside the shipped binary and holds the license text of every Go module linked into it, where to get the source of the MPL-2.0 ones, and the few modules that publish no license upstream with the issue asking for one. The build fails if a linked module has no license or a non-permissive one (GPL, AGPL, LGPL, SSPL, BUSL, …); MPL-2.0 is allowed. See [`tools/thirdpartynotices`](tools/thirdpartynotices).
+
 ---
 
 ## Contributing

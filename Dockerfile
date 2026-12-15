@@ -58,6 +58,31 @@ RUN go mod tidy && \
       -ldflags="-s -w -X main.Version=${VERSION}" \
       -o /out/caddyui ./cmd/caddyui
 
+# T-1402: ship the license paperwork with the binary. THIRD_PARTY_NOTICES is
+# generated from the module list embedded in /out/caddyui itself (what
+# `go version -m` prints), with each module's license text read from the
+# module cache the build just filled, so it cannot drift from what ships.
+# The generator also enforces the license policy: a linked module with no
+# license (not on tools/thirdpartynotices/policy.txt's known list) or with a
+# GPL/AGPL/LGPL/SSPL/BUSL or otherwise non-permissive license fails the build.
+# The tool is built for the build platform (no GOOS/GOARCH): it only reads the
+# target binary, it never ships.
+RUN mkdir -p /out/licenses && \
+    cp LICENSE NOTICE /out/licenses/ && \
+    { echo "/etc/ssl/certs/ca-certificates.crt and /usr/share/zoneinfo are copied from these Alpine Linux packages:"; \
+      apk info -v 2>/dev/null | grep -E '^(ca-certificates-bundle|tzdata)-[0-9]' | sed 's/^/  /'; \
+      echo; \
+      echo "ca-certificates-bundle (MPL-2.0 AND MIT) is Mozilla's list of trusted CA certificates,"; \
+      echo "packaged by Alpine. Source: https://gitlab.alpinelinux.org/alpine/ca-certificates"; \
+      echo "and https://gitlab.alpinelinux.org/alpine/aports/-/tree/master/main/ca-certificates"; \
+      echo "tzdata (public domain) is the IANA time zone database: https://www.iana.org/time-zones"; \
+    } > /tmp/image-extra.txt && \
+    cd tools/thirdpartynotices && \
+    CGO_ENABLED=0 go build -trimpath -o /tmp/thirdpartynotices . && \
+    /tmp/thirdpartynotices -binary /out/caddyui -name caddyui \
+      -extra /tmp/image-extra.txt -o /out/licenses/THIRD_PARTY_NOTICES && \
+    chmod 0755 /out/licenses && chmod 0644 /out/licenses/*
+
 # Pre-create the data directory with the correct ownership so the volume
 # initialises correctly when Docker creates it on first run.
 RUN mkdir -p /out/data && chown 10001:10001 /out/data
@@ -86,6 +111,9 @@ COPY --from=build /etc/group  /etc/group
 
 # Application binary
 COPY --from=build /out/caddyui /app/caddyui
+
+# LICENSE, NOTICE and THIRD_PARTY_NOTICES (T-1402).
+COPY --from=build /out/licenses /usr/share/licenses/caddyui
 
 # Pre-created data directory (owned by caddyui uid 10001)
 COPY --from=build --chown=10001:10001 /out/data /data
