@@ -7,6 +7,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+## [2.77.0] - 2026-12-15 - Retired strip-header columns removed
+
+Minor release with a **schema change**: two unused columns are removed from `proxy_hosts` on first start. **CaddyUI only:** `applegater/caddyui-caddy` is unchanged and stays at v2.76.3. No setting change and no change to generated Caddy config. Back up the database before upgrading as usual. Rollback: `applegater/caddyui:v2.76.4` — it re-adds the two columns (empty) on start, and the merged values stay in `strip_req_headers` / `strip_resp_headers`, so nothing is lost.
+
+### Removed
+- **The retired duplicate "strip headers" columns.** v2.68.7 (#167, #173) made `strip_req_headers` / `strip_resp_headers` the only "Strip request/response headers" fields and merged the duplicate `strip_request_headers` / `strip_response_headers` columns into them. This release finishes that work. On first start, any value still left in a duplicate column (a database last opened by v2.68.6 or earlier) is merged into the canonical column, header names deduplicated and nothing dropped. Then the duplicate column is removed. This works on SQLite and MariaDB, and the SQLite → MariaDB copy merges the values the same way. If a merge fails, the column and its data are kept and the failure is logged. The old form names `strip_request_headers` / `strip_response_headers` are no longer read. Post `strip_req_headers` / `strip_resp_headers` instead. A host JSON export from an older release still imports correctly: its old `StripRequestHeaders` / `StripResponseHeaders` keys are merged in. The global **Settings → Globally stripped response headers** setting is unchanged. (T-0554)
+
 ## [2.76.4] - 2026-12-13 - Arabic translation
 
 Patch release. **CaddyUI only:** `applegater/caddyui-caddy` is unchanged and stays at v2.76.3. No schema change and no change to generated Caddy config. Rollback: `applegater/caddyui:v2.76.3`.

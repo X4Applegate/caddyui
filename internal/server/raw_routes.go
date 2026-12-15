@@ -1530,8 +1530,8 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool, iso *
 		for i := range proxies {
 			// The global list is applied ahead of the per-host one and
 			// deduplicated: a header named in both used to be emitted twice.
-			// Reads strip_resp_headers (canonical) rather than the retired
-			// strip_response_headers column — see MergeStripResponseHeaders.
+			// Reads strip_resp_headers (canonical); the duplicate
+			// strip_response_headers column was retired in T-0554.
 			proxies[i].StripRespHeaders = models.MergeHeaderNameLists(globalStrip, proxies[i].StripRespHeaders)
 			proxies[i].GlobalStripHeaders = stripList
 		}

@@ -9,6 +9,8 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+
+	"github.com/X4Applegate/caddyui/internal/models"
 )
 
 // DataMigrationOptions controls a one-time SQLite → MariaDB copy.
@@ -131,6 +133,11 @@ func copyMigrationTable(ctx context.Context, source *sql.DB, target *sql.Conn, t
 	if len(columns) == 0 {
 		return fmt.Errorf("table %s has no shared columns", table)
 	}
+	sourceSet := make(map[string]struct{}, len(sourceColumns))
+	for _, column := range sourceColumns {
+		sourceSet[column] = struct{}{}
+	}
+	columns, selectExprs, folds := planRetiredStripFolds(table, sourceSet, targetSet, columns)
 
 	quotedTable := quoteMigrationIdentifier(table)
 	quotedColumns := make([]string, len(columns))
@@ -139,7 +146,7 @@ func copyMigrationTable(ctx context.Context, source *sql.DB, target *sql.Conn, t
 		quotedColumns[i] = quoteMigrationIdentifier(column)
 		placeholders[i] = "?"
 	}
-	selectSQL := "SELECT " + strings.Join(quotedColumns, ",") + " FROM " + quotedTable
+	selectSQL := "SELECT " + strings.Join(selectExprs, ",") + " FROM " + quotedTable
 	insertSQL := "INSERT INTO " + quotedTable + " (" + strings.Join(quotedColumns, ",") +
 		") VALUES (" + strings.Join(placeholders, ",") + ")"
 
@@ -167,8 +174,8 @@ func copyMigrationTable(ctx context.Context, source *sql.DB, target *sql.Conn, t
 	copied := int64(0)
 	inBatch := 0
 	for rows.Next() {
-		values := make([]any, len(columns))
-		destinations := make([]any, len(columns))
+		values := make([]any, len(selectExprs))
+		destinations := make([]any, len(selectExprs))
 		for i := range values {
 			destinations[i] = &values[i]
 		}
@@ -177,7 +184,8 @@ func copyMigrationTable(ctx context.Context, source *sql.DB, target *sql.Conn, t
 			tx.Rollback()
 			return fmt.Errorf("scan SQLite table %s: %w", table, err)
 		}
-		if _, err := stmt.ExecContext(ctx, values...); err != nil {
+		applyRetiredStripFolds(values, folds)
+		if _, err := stmt.ExecContext(ctx, values[:len(columns)]...); err != nil {
 			stmt.Close()
 			tx.Rollback()
 			return fmt.Errorf("insert MariaDB table %s after %d row(s): %w", table, copied, err)
@@ -278,4 +286,100 @@ func quoteMigrationIdentifier(identifier string) string {
 		panic("unsafe SQL identifier: " + identifier)
 	}
 	return "`" + identifier + "`"
+}
+
+// retiredStripFold says which scanned value is a retired header-strip column
+// and which inserted value is the canonical column it folds into.
+type retiredStripFold struct {
+	canonical int // index into the insert values
+	legacy    int // index into the scanned values, past the insert columns
+}
+
+// planRetiredStripFolds extends a SQLite-to-MariaDB table copy so a value left
+// in a retired header-strip column (see retiredStripColumns) is merged into its
+// canonical column instead of being silently skipped.
+//
+// The source is opened read-only and never migrated, so a SQLite file last
+// opened by v2.68.6 or earlier can still hold values only in
+// strip_request_headers / strip_response_headers. The MariaDB destination no
+// longer has those columns, and the copy only moves shared columns, so without
+// this the values would be lost.
+//
+// It returns the insert columns (the canonical column is appended when the
+// source predates it), the SELECT expressions (insert columns first, then each
+// retired column to fold), and the folds to apply per row.
+func planRetiredStripFolds(table string, sourceSet, targetSet map[string]struct{}, columns []string) ([]string, []string, []retiredStripFold) {
+	columns = append([]string(nil), columns...)
+	seeded := map[string]bool{} // canonical columns the source lacks
+	var legacyNames []string
+	var canonicalIdx []int
+	if table == "proxy_hosts" {
+		for _, c := range retiredStripColumns {
+			if _, ok := sourceSet[c.legacy]; !ok {
+				continue
+			}
+			if _, ok := targetSet[c.legacy]; ok {
+				continue // destination still has the column: the plain copy moves it
+			}
+			if _, ok := targetSet[c.canonical]; !ok {
+				continue
+			}
+			idx := -1
+			for i, column := range columns {
+				if column == c.canonical {
+					idx = i
+					break
+				}
+			}
+			if idx < 0 {
+				// Source predates the canonical column; insert it, seeded empty.
+				idx = len(columns)
+				columns = append(columns, c.canonical)
+				seeded[c.canonical] = true
+			}
+			legacyNames = append(legacyNames, c.legacy)
+			canonicalIdx = append(canonicalIdx, idx)
+		}
+	}
+
+	selectExprs := make([]string, 0, len(columns)+len(legacyNames))
+	for _, column := range columns {
+		if seeded[column] {
+			selectExprs = append(selectExprs, "''")
+			continue
+		}
+		selectExprs = append(selectExprs, quoteMigrationIdentifier(column))
+	}
+	folds := make([]retiredStripFold, 0, len(legacyNames))
+	for i, legacy := range legacyNames {
+		folds = append(folds, retiredStripFold{canonical: canonicalIdx[i], legacy: len(selectExprs)})
+		selectExprs = append(selectExprs, quoteMigrationIdentifier(legacy))
+	}
+	return columns, selectExprs, folds
+}
+
+// applyRetiredStripFolds merges each retired column's scanned value into its
+// canonical value with the same rules as the in-place migration.
+func applyRetiredStripFolds(values []any, folds []retiredStripFold) {
+	for _, f := range folds {
+		legacy := migrationText(values[f.legacy])
+		if strings.TrimSpace(legacy) == "" {
+			continue
+		}
+		values[f.canonical] = models.MergeHeaderNameLists(migrationText(values[f.canonical]), legacy)
+	}
+}
+
+// migrationText renders a scanned SQLite TEXT value as a string.
+func migrationText(v any) string {
+	switch t := v.(type) {
+	case nil:
+		return ""
+	case string:
+		return t
+	case []byte:
+		return string(t)
+	default:
+		return fmt.Sprint(t)
+	}
 }

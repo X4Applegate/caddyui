@@ -7551,7 +7551,7 @@ const (
 	// v2.12.14: comma-separated list of response headers stripped from every
 	// proxy-host's upstream response. Useful for blanket-removing things like
 	// X-Frame-Options or X-Powered-By that an upstream insists on adding.
-	// Concatenated with each proxy_host's own strip_response_headers in
+	// Concatenated with each proxy_host's own strip_resp_headers in
 	// syncCaddy before BuildProxyRoute fires.
 	settingGlobalStripResponseHeaders = "global_strip_response_headers"
 
@@ -8312,6 +8312,30 @@ func (s *Server) exportServerCaddyfile(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte(body))
 }
 
+// foldRetiredStripHeaderKeys carries the retired StripRequestHeaders and
+// StripResponseHeaders keys of an old JSON export into the canonical fields.
+//
+// Those ProxyHost fields duplicated StripReqHeaders / StripRespHeaders and were
+// removed in T-0554 (issue #167 and its response-side twin). An export made by
+// v2.68.6 or earlier can still hold a value only under the old key, which
+// encoding/json would otherwise drop without a word. Values are merged and
+// deduplicated exactly as the database migration does.
+func foldRetiredStripHeaderKeys(data []byte, ph *models.ProxyHost) {
+	var legacy struct {
+		StripRequestHeaders  string
+		StripResponseHeaders string
+	}
+	if json.Unmarshal(data, &legacy) != nil {
+		return
+	}
+	if strings.TrimSpace(legacy.StripRequestHeaders) != "" {
+		ph.StripReqHeaders = models.MergeHeaderNameLists(ph.StripReqHeaders, legacy.StripRequestHeaders)
+	}
+	if strings.TrimSpace(legacy.StripResponseHeaders) != "" {
+		ph.StripRespHeaders = models.MergeHeaderNameLists(ph.StripRespHeaders, legacy.StripResponseHeaders)
+	}
+}
+
 // importProxyHost creates a new proxy host from an uploaded JSON file.
 func (s *Server) importProxyHost(w http.ResponseWriter, r *http.Request) {
 	r.ParseMultipartForm(1 << 20) // 1 MiB
@@ -8331,6 +8355,7 @@ func (s *Server) importProxyHost(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid JSON: "+err.Error(), http.StatusBadRequest)
 		return
 	}
+	foldRetiredStripHeaderKeys(data, &ph)
 	// Force safe defaults.
 	ph.ID = 0
 	ph.Enabled = false
