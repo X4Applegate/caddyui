@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"os"
 	"os/exec"
@@ -33,6 +35,11 @@ func writeModule(t *testing.T, modcache, path, version string, files map[string]
 			t.Fatal(err)
 		}
 	}
+}
+
+func sha(text string) string {
+	sum := sha256.Sum256([]byte(text))
+	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
 func mustPolicy(t *testing.T, text string) *Policy {
@@ -83,25 +90,36 @@ func TestEmbeddedPolicyParses(t *testing.T) {
 }
 
 func TestParsePolicyRejects(t *testing.T) {
+	const h = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
 	for name, text := range map[string]string{
-		"unknown directive":   "allow github.com/x/y MIT",
-		"GPL review":          "license-file github.com/x/y LICENSE GPL-3.0 because",
-		"AGPL review":         "license-file github.com/x/y LICENSE MIT,AGPL-3.0 because",
-		"LGPL review":         "license-file github.com/x/y LICENSE LGPL-2.1 because",
-		"SSPL review":         "license-file github.com/x/y LICENSE SSPL-1.0 because",
-		"BUSL review":         "license-file github.com/x/y LICENSE BUSL-1.1 because",
-		"review no reason":    "license-file github.com/x/y LICENSE MIT",
-		"plain http issue":    "unlicensed github.com/x/y http://example.com/1",
-		"unlicensed no url":   "unlicensed github.com/x/y",
-		"duplicate":           "unlicensed github.com/x/y https://e.com/1\nunlicensed github.com/x/y https://e.com/2",
-		"ignore no reason":    "ignore-file github.com/x/y a/LICENSE",
-		"duplicate review":    "license-file a/b LICENSE MIT r\nlicense-file a/b LICENSE MIT r",
-		"old module override": "license github.com/x/y MIT because",
+		"unknown directive":        "allow github.com/x/y MIT",
+		"GPL review":               "license-file github.com/x/y LICENSE " + h + " GPL-3.0 because",
+		"AGPL review":              "license-file github.com/x/y LICENSE " + h + " MIT,AGPL-3.0 because",
+		"LGPL review":              "license-file github.com/x/y LICENSE " + h + " LGPL-2.1 because",
+		"SSPL review":              "license-file github.com/x/y LICENSE " + h + " SSPL-1.0 because",
+		"BUSL review":              "license-file github.com/x/y LICENSE " + h + " BUSL-1.1 because",
+		"EPL review":               "license-file github.com/x/y LICENSE " + h + " EPL-2.0 weak copyleft is not admissible",
+		"CDDL review":              "license-file github.com/x/y LICENSE " + h + " CDDL-1.0 because",
+		"proprietary review":       "license-file github.com/x/y LICENSE " + h + " Proprietary-Custom because",
+		"review without sha256":    "license-file github.com/x/y LICENSE MIT because",
+		"review with short sha256": "license-file github.com/x/y LICENSE sha256:abc MIT because",
+		"review no reason":         "license-file github.com/x/y LICENSE " + h + " MIT",
+		"ignore without sha256":    "ignore-file github.com/x/y a/LICENSE logo only",
+		"ignore no reason":         "ignore-file github.com/x/y a/LICENSE " + h,
+		"duplicate ignore":         "ignore-file a/b x/L " + h + " r\nignore-file a/b x/L " + h + " r",
+		"review and ignore":        "ignore-file a/b L " + h + " r\nlicense-file a/b L " + h + " MIT r",
+		"duplicate review":         "license-file a/b LICENSE " + h + " MIT r\nlicense-file a/b LICENSE " + h + " MIT r",
+		"plain http issue":         "unlicensed github.com/x/y http://example.com/1",
+		"unlicensed no url":        "unlicensed github.com/x/y",
+		"duplicate unlicensed":     "unlicensed github.com/x/y https://e.com/1\nunlicensed github.com/x/y https://e.com/2",
+		"old module override":      "license github.com/x/y MIT because",
 	} {
 		if _, err := ParsePolicy(text); err == nil {
 			t.Errorf("%s: policy accepted, want an error", name)
 		}
 	}
+	// Review-only grants are admissible.
+	mustPolicy(t, "license-file a/b F "+h+" OFL-1.1,WTFPL,LicenseRef-Public-Domain,MIT fonts")
 }
 
 func TestFileKind(t *testing.T) {
@@ -113,6 +131,10 @@ func TestFileKind(t *testing.T) {
 		"NOTICE": "notice", "NOTICE.txt": "notice", "PATENTS": "patents",
 		"license.go": "", "licenses.json": "", "license_test.go": "", "README.md": "",
 		"licensecheck.go": "", "notices.go": "",
+		"COPYING3": "license", "COPYING.LESSER": "license", "gpl-3.0.txt": "license",
+		"LGPL.txt": "license", "agpl-3.0.md": "license", "MPL-2.0.txt": "license",
+		"LICENSES/GPL-3.0-or-later.txt": "license", "sub/LICENSES/MIT.txt": "license",
+		"LICENSES/helper.go": "", "licenses/MIT.lre": "", "mplayer.go": "", "gpl.go": "",
 	} {
 		if got := fileKind(name); got != want {
 			t.Errorf("fileKind(%q) = %q, want %q", name, got, want)
@@ -170,12 +192,29 @@ func TestPolicy(t *testing.T) {
 	// Nested licenses: fixtures and examples are never linked and are skipped;
 	// a package directory is linked and is checked.
 	writeModule(t, mc, "example.com/nested", "v1.0.0", map[string]string{
-		"LICENSE": mit, "testdata/LICENSE": gpl, "examples/demo/LICENSE": gpl,
-		".github/LICENSE": gpl, "_tools/LICENSE": gpl, "docs/LICENSE": gpl,
+		"LICENSE": mit, "testdata/LICENSE": gpl, "node_modules/x/LICENSE": gpl,
+		".github/LICENSE": gpl, "_tools/LICENSE": gpl, "vendor/x/LICENSE": gpl,
 	})
 	writeModule(t, mc, "example.com/nestedgpl", "v1.0.0", map[string]string{
 		"LICENSE": mit, "internal/vendored/LICENSE": gpl,
 	})
+	// docs/ and examples/ can hold linked packages, so they are scanned.
+	writeModule(t, mc, "example.com/docsgpl", "v1.0.0", map[string]string{"LICENSE": mit, "docs/LICENSE": gpl})
+	// Licenses under other names and places.
+	writeModule(t, mc, "example.com/reuse", "v1.0.0", map[string]string{"LICENSE": mit, "LICENSES/GPL-3.0-or-later.txt": gpl})
+	writeModule(t, mc, "example.com/copying3", "v1.0.0", map[string]string{"LICENSE": mit, "COPYING3": gpl})
+	writeModule(t, mc, "example.com/noticegpl", "v1.0.0", map[string]string{"LICENSE": apache, "NOTICE": gpl})
+	// Restrictions bolted onto a recognised license (T-1402 review).
+	writeModule(t, mc, "example.com/mitnc", "v1.0.0", map[string]string{"LICENSE": mit + "\nThe Software may not be used for commercial purposes without a separate license.\n"})
+	writeModule(t, mc, "example.com/commonsclause", "v1.0.0", map[string]string{"LICENSE": apache + "\n\"Commons Clause\" License Condition v1.0\n\nThe Software is provided to you by the Licensor under the License, as defined below, subject to the following condition.\n\nWithout limiting other conditions in the License, the grant of rights under the License will not include, and the License does not grant to you, the right to Sell the Software.\n"})
+	writeModule(t, mc, "example.com/gplportion", "v1.0.0", map[string]string{"LICENSE": apache + "\nPortions of this software are licensed under the GNU General Public License v3, see https://www.gnu.org/licenses/gpl-3.0.html\n"})
+	writeModule(t, mc, "example.com/spdxtag", "v1.0.0", map[string]string{"LICENSE": mit + "\nSPDX-License-Identifier: MIT OR GPL-2.0-or-later\n"})
+	writeModule(t, mc, "example.com/big", "v1.0.0", map[string]string{"LICENSE": strings.Repeat(mit, (maxFileSize/len(mit))+1)})
+	// Pins: a review or ignore line lapses when the file changes, and an
+	// ignored file is still checked for denied licenses.
+	writeModule(t, mc, "example.com/changed", "v1.0.0", map[string]string{"COPYRIGHT": "All rights reserved. No redistribution.\n"})
+	writeModule(t, mc, "example.com/ignoredgpl", "v1.0.0", map[string]string{"LICENSE": gpl})
+	writeModule(t, mc, "example.com/stale", "v1.0.0", map[string]string{"LICENSE": mit})
 	// A reviewed file admits what the review names, nothing more.
 	writeModule(t, mc, "example.com/reviewed", "v1.0.0", map[string]string{"LICENSE": custom, "font/LICENSE": mit})
 	writeModule(t, mc, "example.com/reviewedgpl", "v1.0.0", map[string]string{"LICENSE": mit + "\n\n" + gpl})
@@ -187,9 +226,13 @@ func TestPolicy(t *testing.T) {
 	pol := mustPolicy(t, `
 unlicensed example.com/knownnone https://example.com/issues/1
 unlicensed example.com/nowlicensed https://example.com/issues/2
-license-file example.com/reviewed LICENSE MIT A person read it.
-license-file example.com/reviewedgpl LICENSE MIT Reviewed before the GPL text was appended.
-ignore-file example.com/ignored assets/LICENSE.md Logo trademark policy.
+unlicensed example.com/ignoredgpl https://example.com/issues/3
+license-file example.com/reviewed LICENSE `+sha(custom)+` MIT A person read it.
+license-file example.com/reviewedgpl LICENSE `+sha(mit+"\n\n"+gpl)+` MIT Reviewed, yet the GPL template still matches.
+license-file example.com/changed COPYRIGHT `+sha("Copyright 2011 Example. Use is governed by the BSD-style license in LICENSE.\n")+` BSD-3-Clause Points at LICENSE.
+ignore-file example.com/ignored assets/LICENSE.md `+sha(custom)+` Logo trademark policy.
+ignore-file example.com/ignoredgpl LICENSE `+sha(gpl)+` Trying to hide a GPL license.
+ignore-file example.com/stale gone/LICENSE `+sha(custom)+` The file this pinned is gone.
 `)
 	repl := dep("example.com/repl", "v1.0.0")
 	repl.Replace = dep("example.com/repl", "v1.1.0")
@@ -205,6 +248,10 @@ ignore-file example.com/ignored assets/LICENSE.md Logo trademark policy.
 		dep("example.com/none", "v1.0.0"), dep("example.com/knownnone", "v1.0.0"), dep("example.com/nowlicensed", "v1.0.0"),
 		dep("example.com/nested", "v1.0.0"), dep("example.com/nestedgpl", "v1.0.0"), dep("example.com/reviewed", "v1.0.0"), dep("example.com/reviewedgpl", "v1.0.0"),
 		dep("example.com/ignored", "v1.0.0"), repl, local, self, dep("example.com/missing", "v9.9.9"),
+		dep("example.com/docsgpl", "v1.0.0"), dep("example.com/reuse", "v1.0.0"), dep("example.com/copying3", "v1.0.0"),
+		dep("example.com/noticegpl", "v1.0.0"), dep("example.com/mitnc", "v1.0.0"), dep("example.com/commonsclause", "v1.0.0"),
+		dep("example.com/gplportion", "v1.0.0"), dep("example.com/spdxtag", "v1.0.0"), dep("example.com/big", "v1.0.0"),
+		dep("example.com/changed", "v1.0.0"), dep("example.com/ignoredgpl", "v1.0.0"), dep("example.com/stale", "v1.0.0"),
 	}}
 	mods := Collect(info, mc, "github.com/X4Applegate/caddyui", pol)
 	probs := Problems(mods)
@@ -233,19 +280,31 @@ ignore-file example.com/ignored assets/LICENSE.md Logo trademark policy.
 	}
 
 	wantProblem := map[string]string{
-		"example.com/gpl":         "GPL (copyleft)",
-		"example.com/agpl":        "AGPL (network copyleft)",
-		"example.com/lgpl":        "LGPL (copyleft)",
-		"example.com/busl":        "BUSL (source-available",
-		"example.com/sspl":        "SSPL (source-available",
-		"example.com/custom":      "no known license recognised",
-		"example.com/mitplus":     "of the text is a known license (MIT)",
-		"example.com/none":        "not on the known-unlicensed list",
-		"example.com/nowlicensed": "now ships a license (MIT)",
-		"example.com/nestedgpl":   "internal/vendored/LICENSE: GPL-3.0 is GPL (copyleft)",
-		"example.com/reviewedgpl": "GPL (copyleft)",
-		"example.com/local":       "replaced by local directory /src/local",
-		"example.com/missing":     "source not found in the module cache",
+		"example.com/gpl":           "GPL (copyleft)",
+		"example.com/agpl":          "AGPL (network copyleft)",
+		"example.com/lgpl":          "LGPL (copyleft)",
+		"example.com/busl":          "BUSL (source-available",
+		"example.com/sspl":          "SSPL (source-available",
+		"example.com/custom":        "no known license recognised",
+		"example.com/mitplus":       "characters are not part of a known license (MIT)",
+		"example.com/docsgpl":       "docs/LICENSE: GPL-3.0",
+		"example.com/reuse":         "LICENSES/GPL-3.0-or-later.txt: GPL-3.0",
+		"example.com/copying3":      "COPYING3: GPL-3.0",
+		"example.com/noticegpl":     "NOTICE: GPL-3.0",
+		"example.com/mitnc":         `mentions "commercial purpose"`,
+		"example.com/commonsclause": "CommonsClause is Commons Clause",
+		"example.com/gplportion":    `mentions "gnu general public", "gnu.org/licenses"`,
+		"example.com/spdxtag":       "GPL-2.0-or-later is GPL (copyleft)",
+		"example.com/big":           "larger than 1048576 bytes",
+		"example.com/changed":       "changed since policy.txt's review (sha256 now ",
+		"example.com/ignoredgpl":    "LICENSE: GPL-3.0 is GPL (copyleft)",
+		"example.com/stale":         "policy.txt ignores gone/LICENSE, which this version does not have",
+		"example.com/none":          "not on the known-unlicensed list",
+		"example.com/nowlicensed":   "now ships a license (MIT)",
+		"example.com/nestedgpl":     "internal/vendored/LICENSE: GPL-3.0 is GPL (copyleft)",
+		"example.com/reviewedgpl":   "GPL (copyleft)",
+		"example.com/local":         "replaced by local directory /src/local",
+		"example.com/missing":       "source not found in the module cache",
 	}
 	for path, want := range wantProblem {
 		got := strings.Join(problemsFor(probs, path), "\n")
@@ -254,8 +313,8 @@ ignore-file example.com/ignored assets/LICENSE.md Logo trademark policy.
 		}
 	}
 	// The nested GPL in a linked package directory fails (nestedgpl, above);
-	// the ones in testdata, examples, docs, hidden and underscore directories
-	// were skipped, so example.com/nested is clean.
+	// the ones in testdata, vendor, node_modules, hidden and underscore directories were
+	// skipped, so example.com/nested is clean.
 	if m := find(mods, "github.com/X4Applegate/caddyui/caddymodules/guardedtransport"); m == nil || !m.Self || len(problemsFor(probs, m.Path)) != 0 {
 		t.Errorf("CaddyUI's own module should be marked Self with no problems: %+v", m)
 	}
@@ -328,35 +387,45 @@ func depsOf(mods []*Module) []*debug.Module {
 
 func TestReviewAdmitsOnlyNamedLicense(t *testing.T) {
 	mc := t.TempDir()
-	// The classifier finds MIT here; the review admits only Apache-2.0, so
-	// MIT is still checked (and allowed), and the label is the review's.
-	writeModule(t, mc, "example.com/a", "v1.0.0", map[string]string{"LICENSE": fixture(t, "MIT.txt")})
-	pol := mustPolicy(t, "license-file example.com/a LICENSE OFL-1.1 font only")
-	mods := Collect(&debug.BuildInfo{Deps: []*debug.Module{dep("example.com/a", "v1.0.0")}}, mc, "", pol)
-	if p := Problems(mods); len(p) != 0 {
-		t.Fatalf("unexpected problems: %q", p)
+	wtfpl := "DO WHAT THE FUCK YOU WANT TO PUBLIC LICENSE\nVersion 2, December 2004\n\nCopyright (C) 2004 Sam Hocevar <sam@hocevar.net>\n\nEveryone is permitted to copy and distribute verbatim or modified\ncopies of this license document, and changing it is allowed as long\nas the name is changed.\n\nDO WHAT THE FUCK YOU WANT TO PUBLIC LICENSE\nTERMS AND CONDITIONS FOR COPYING, DISTRIBUTION AND MODIFICATION\n\n0. You just DO WHAT THE FUCK YOU WANT TO.\n"
+	writeModule(t, mc, "example.com/a", "v1.0.0", map[string]string{"LICENSE": wtfpl})
+	deps := []*debug.Module{dep("example.com/a", "v1.0.0")}
+
+	// WTFPL is permissive but not on the global list: it needs a review.
+	mods := Collect(&debug.BuildInfo{Deps: deps}, mc, "", mustPolicy(t, ""))
+	if p := strings.Join(Problems(mods), "\n"); !strings.Contains(p, "WTFPL is not on the allowed list") {
+		t.Fatalf("unreviewed WTFPL not reported: %q", p)
 	}
-	if got := strings.Join(mods[0].Licenses, ","); got != "OFL-1.1" {
-		t.Errorf("label = %s, want the review's OFL-1.1", got)
+	mods = Collect(&debug.BuildInfo{Deps: deps}, mc, "", mustPolicy(t, "license-file example.com/a LICENSE "+sha(wtfpl)+" WTFPL read by a person"))
+	if p := Problems(mods); len(p) != 0 {
+		t.Fatalf("reviewed WTFPL still reported: %q", p)
+	}
+	if got := strings.Join(mods[0].Licenses, ","); got != "WTFPL" {
+		t.Errorf("label = %s, want WTFPL", got)
+	}
+	// A review naming a different license does not admit WTFPL.
+	mods = Collect(&debug.BuildInfo{Deps: deps}, mc, "", mustPolicy(t, "license-file example.com/a LICENSE "+sha(wtfpl)+" MIT names the wrong license"))
+	if p := Problems(mods); len(p) == 0 {
+		t.Error("a review naming MIT admitted WTFPL")
+	}
+	// A review pinned to other text lapses, and says what the new pin is.
+	mods = Collect(&debug.BuildInfo{Deps: deps}, mc, "", mustPolicy(t, "license-file example.com/a LICENSE "+sha(wtfpl+"x")+" WTFPL read an older version"))
+	if p := strings.Join(Problems(mods), "\n"); !strings.Contains(p, "changed since policy.txt's review") || !strings.Contains(p, strings.TrimPrefix(sha(wtfpl), "sha256:")) {
+		t.Errorf("stale review not reported with the new sha256: %q", p)
 	}
 
-	// A license that is neither allowed nor denied (Artistic) fails unless
-	// a review names it for that file.
-	writeModule(t, mc, "example.com/b", "v1.0.0", map[string]string{"LICENSE": fixture(t, "Artistic.txt")})
+	// A license that is neither allowed nor review-admissible (Artistic)
+	// fails, and no policy line can name it.
+	art := fixture(t, "Artistic.txt")
+	writeModule(t, mc, "example.com/b", "v1.0.0", map[string]string{"LICENSE": art})
 	b := []*debug.Module{dep("example.com/b", "v1.0.0")}
 	mods = Collect(&debug.BuildInfo{Deps: b}, mc, "", mustPolicy(t, ""))
-	p := strings.Join(Problems(mods), "\n")
-	if !strings.Contains(p, "is not on the allowed list") {
-		t.Fatalf("unreviewed Artistic license not reported: %q", p)
+	if p := strings.Join(Problems(mods), "\n"); !strings.Contains(p, "is not on the allowed list") {
+		t.Fatalf("Artistic license not reported: %q", p)
 	}
 	id := mods[0].Files[0].IDs[0]
-	mods = Collect(&debug.BuildInfo{Deps: b}, mc, "", mustPolicy(t, "license-file example.com/b LICENSE "+id+" read by a person"))
-	if p := Problems(mods); len(p) != 0 {
-		t.Errorf("reviewed %s still reported: %q", id, p)
-	}
-	mods = Collect(&debug.BuildInfo{Deps: b}, mc, "", mustPolicy(t, "license-file example.com/b LICENSE MIT names the wrong license"))
-	if p := Problems(mods); len(p) == 0 {
-		t.Errorf("a review naming a different license admitted %s", id)
+	if _, err := ParsePolicy("license-file example.com/b LICENSE " + sha(art) + " " + id + " read by a person"); err == nil {
+		t.Errorf("a review admitted %s", id)
 	}
 }
 

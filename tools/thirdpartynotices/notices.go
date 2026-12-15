@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -10,6 +12,7 @@ import (
 	"runtime/debug"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/google/licensecheck"
 )
@@ -64,20 +67,30 @@ func (m *Module) Display() string {
 
 // LicenseFile is one license, notice or patents file inside a module.
 type LicenseFile struct {
-	Name     string // path relative to the module root, slash-separated
-	Kind     string // "license", "notice" or "patents"
-	Text     string
-	IDs      []string      // SPDX ids the classifier found (license files only)
-	Coverage float64       // percent of the text the classifier matched
-	Reviewed *FileOverride // a human's reading of this file, from policy.txt
-	Ignored  string        // why policy.txt excludes this file from the check
+	Name   string // path relative to the module root, slash-separated
+	Kind   string // "license", "notice" or "patents"
+	Text   string
+	SHA256 string // of Text (line endings normalised), for policy.txt pins
+	TooBig bool   // over maxFileSize: not read, always a problem
+
+	IDs       []string // SPDX ids the classifier (or an SPDX tag) found
+	Unmatched int      // non-space characters outside any recognised license text
+	Flags     []string // phrases that need a person to read the file
+
+	Reviewed *FileOverride // a person's reading of this file, from policy.txt
+	Ignored  *IgnoreEntry  // policy.txt excludes this file, with the reason
 }
 
-// minCoverage is how much of a license file the classifier must recognise.
-// Below it, the file carries text that is not a known license (an extra
-// condition, a custom license), so a human has to read it and record the
-// verdict as a `license-file` line in policy.txt.
-const minCoverage = 75
+// maxUnmatched is how many non-space characters of a license file may sit
+// outside recognised license text (copyright lines excluded) before a person
+// has to read it. An absolute limit, not a percentage: one added sentence
+// ("may not be used for commercial purposes") is enough to change a license,
+// and a percentage lets a long license hide a long rider (T-1402 review).
+const maxUnmatched = 200
+
+// maxFileSize caps what is read from a module. No real license file comes
+// close; a bigger one is refused rather than copied into every image.
+const maxFileSize = 1 << 20
 
 // allowed is the license policy: permissive licenses plus MPL-2.0, whose
 // file-level copyleft is met by pointing recipients at the exact source (the
@@ -100,9 +113,15 @@ var allowed = map[string]bool{
 	"MPL-2.0":              true,
 	"Unlicense":            true,
 	"Zlib":                 true,
-	// Only reachable through a reviewed `license-file` line: the classifier
-	// has no template for a public-domain dedication (SQLite's, for one).
-	"LicenseRef-Public-Domain": true,
+}
+
+// reviewOnly are permissive grants a `license-file` line may name in
+// addition to the allowed list. Nothing else can be admitted by a review:
+// EPL, CDDL, EUPL, OSL, CC-BY-SA and the rest stay out (T-1402 review).
+var reviewOnly = map[string]bool{
+	"LicenseRef-Public-Domain": true, // no classifier template (SQLite's dedication)
+	"OFL-1.1":                  true, // fonts; bundling with software is allowed
+	"WTFPL":                    true,
 }
 
 // deniedFamily names the licenses the task singles out (copyleft or
@@ -126,30 +145,45 @@ func deniedFamily(id string) string {
 		return "Commons Clause (non-commercial restriction)"
 	case strings.HasPrefix(u, "POLYFORM"):
 		return "PolyForm (non-commercial / restricted)"
-	case strings.Contains(u, "-NC"):
+	case strings.Contains(u, "-NC") || strings.Contains(u, "NONCOMMERCIAL"):
 		return "non-commercial license"
+	case strings.HasPrefix(u, "EUPL"), strings.HasPrefix(u, "OSL"), strings.HasPrefix(u, "RPL"),
+		strings.HasPrefix(u, "CPAL"), strings.HasPrefix(u, "SLEEPYCAT"), strings.HasPrefix(u, "MS-RL"),
+		strings.Contains(u, "-SA-"):
+		return "copyleft"
 	}
 	return ""
 }
 
 // The classifier has no BUSL or Elastic templates, so name them by their
-// title. Neither phrase appears in a permissive license.
+// title. A title is a license, so these are denied outright.
 var keywordLicenses = []struct{ phrase, id string }{
 	{"business source license", "BUSL-1.1"},
 	{"elastic license", "Elastic-2.0"},
 	{"server side public license", "SSPL-1.0"},
+	{"commons clause", "CommonsClause"},
 }
 
-// skipDirs are never linked into a binary, so license files inside them
-// (sample apps, docs, fixtures) say nothing about what ships.
-var skipDirs = map[string]bool{
-	"testdata": true, "example": true, "examples": true, "_example": true,
-	"_examples": true, "doc": true, "docs": true, "node_modules": true,
-	"vendor": true,
+// reviewPhrases mark text a person must read even when the classifier
+// recognises the license around it: a restriction added to a permissive
+// license, or a mention of copyleft code bundled inside. A hash-pinned
+// `license-file` review clears them; nothing clears a classifier match.
+var reviewPhrases = []string{
+	"non-commercial", "noncommercial", "commercial purpose", "commercial use",
+	"gnu general public", "gnu lesser general public", "gnu library general public",
+	"gnu affero", "gnu.org/licenses", "polyform", "field of use",
 }
+
+var spdxTag = regexp.MustCompile(`(?i)spdx-license-identifier:\s*([^\n]+)`)
+
+// skipDirs are directories the go command never builds from (testdata, and
+// vendor inside a module) plus node_modules. Directories starting with "." or
+// "_" are skipped too, for the same reason. doc/, docs/ and examples/ are NOT
+// skipped: they can hold linked packages (T-1402 review).
+var skipDirs = map[string]bool{"testdata": true, "vendor": true, "node_modules": true}
 
 var (
-	licenseName = regexp.MustCompile(`^(un)?licen[cs]e([-._].*)?$|^copying([-._].*)?$|^copyright([-._].*)?$|^[a-z0-9]+[-_]licen[cs]e([-._].*)?$`)
+	licenseName = regexp.MustCompile(`^(un)?licen[cs]e([-._].*)?$|^copying.*$|^copyright([-._].*)?$|^[a-z0-9]+[-_]licen[cs]e([-._].*)?$|^((a|l)?gpl|mpl|apache|mit|bsd|eupl|cddl|epl)([-._]?v?[0-9][0-9.]*)?([-._].*)?\.(txt|md)$`)
 	noticeName  = regexp.MustCompile(`^notice([-._].*)?$`)
 	patentsName = regexp.MustCompile(`^patents([-._].*)?$`)
 	codeExt     = map[string]bool{
@@ -159,8 +193,10 @@ var (
 	}
 )
 
-// fileKind reports whether a file name is a license, notice or patents file.
-func fileKind(name string) string {
+// fileKind reports whether a file is a license, notice or patents file. Any
+// non-code file inside a LICENSES/ directory (the REUSE layout) is a license.
+func fileKind(rel string) string {
+	name := filepath.Base(rel)
 	lower := strings.ToLower(name)
 	if codeExt[filepath.Ext(lower)] {
 		return ""
@@ -172,6 +208,13 @@ func fileKind(name string) string {
 		return "notice"
 	case patentsName.MatchString(lower):
 		return "patents"
+	}
+	// REUSE keeps license texts in LICENSES/ (upper case, by the spec). A
+	// lower-case licenses/ is often data, like licensecheck's own templates.
+	for _, dir := range strings.Split(filepath.ToSlash(filepath.Dir(rel)), "/") {
+		if dir == "LICENSES" {
+			return "license"
+		}
 	}
 	return ""
 }
@@ -265,10 +308,25 @@ func collectModule(m *Module, modcache string, pol *Policy) {
 		m.Problems = append(m.Problems, "reading module source: "+err.Error())
 		return
 	}
+	present := map[string]bool{}
 	for i := range files {
 		files[i].Reviewed = pol.Files[m.Path][files[i].Name]
 		files[i].Ignored = pol.Ignore[m.Path][files[i].Name]
+		present[files[i].Name] = true
 	}
+	// A policy line for a file this version no longer has is stale: say so
+	// rather than let it wait for a file of that name to reappear.
+	for name := range pol.Files[m.Path] {
+		if !present[name] {
+			m.Problems = append(m.Problems, fmt.Sprintf("policy.txt reviews %s, which this version does not have; remove or update the line", name))
+		}
+	}
+	for name := range pol.Ignore[m.Path] {
+		if !present[name] {
+			m.Problems = append(m.Problems, fmt.Sprintf("policy.txt ignores %s, which this version does not have; remove or update the line", name))
+		}
+	}
+	sort.Strings(m.Problems)
 	m.Files = files
 	m.Unlicensed = pol.Unlicensed[m.Path]
 	evaluate(m)
@@ -298,23 +356,32 @@ func findFiles(root string) ([]LicenseFile, error) {
 		if !d.Type().IsRegular() {
 			return nil
 		}
-		kind := fileKind(name)
-		if kind == "" {
-			return nil
-		}
 		rel, err := filepath.Rel(root, p)
 		if err != nil {
 			return err
+		}
+		kind := fileKind(rel)
+		if kind == "" {
+			return nil
+		}
+		f := LicenseFile{Name: filepath.ToSlash(rel), Kind: kind}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if info.Size() > maxFileSize {
+			f.TooBig = true
+			out = append(out, f)
+			return nil
 		}
 		raw, err := os.ReadFile(p)
 		if err != nil {
 			return err
 		}
-		text := strings.ReplaceAll(string(raw), "\r\n", "\n")
-		f := LicenseFile{Name: filepath.ToSlash(rel), Kind: kind, Text: text}
-		if kind == "license" {
-			f.IDs, f.Coverage = classify(text)
-		}
+		f.Text = strings.ReplaceAll(string(raw), "\r\n", "\n")
+		sum := sha256.Sum256([]byte(f.Text))
+		f.SHA256 = hex.EncodeToString(sum[:])
+		f.IDs, f.Unmatched, f.Flags = classify(f.Text)
 		out = append(out, f)
 		return nil
 	})
@@ -329,52 +396,129 @@ func findFiles(root string) ([]LicenseFile, error) {
 	return out, err
 }
 
-func classify(text string) ([]string, float64) {
+var copyrightLine = regexp.MustCompile(`(?i)copyright|\(c\)|©|all rights reserved|^\s*[-=#*_~]+\s*$`)
+
+// classify returns the license ids found in text (classifier matches, SPDX
+// tags and license titles), how many non-space characters lie outside the
+// recognised license text, and the review phrases present.
+func classify(text string) (ids []string, unmatched int, flags []string) {
 	cov := licensecheck.Scan([]byte(text))
 	seen := map[string]bool{}
-	var ids []string
+	add := func(id string) {
+		if id != "" && !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	covered := make([]bool, len(text))
 	for _, m := range cov.Match {
-		if !seen[m.ID] {
-			seen[m.ID] = true
-			ids = append(ids, m.ID)
+		add(m.ID)
+		for i := m.Start; i < m.End && i < len(text); i++ {
+			if i >= 0 {
+				covered[i] = true
+			}
 		}
 	}
 	lower := strings.ToLower(text)
 	for _, k := range keywordLicenses {
-		if strings.Contains(lower, k.phrase) && !seen[k.id] {
-			seen[k.id] = true
-			ids = append(ids, k.id)
+		if strings.Contains(lower, k.phrase) {
+			add(k.id)
+		}
+	}
+	for _, m := range spdxTag.FindAllStringSubmatch(text, -1) {
+		for _, tok := range strings.FieldsFunc(m[1], func(r rune) bool { return r == ' ' || r == '(' || r == ')' || r == '\t' }) {
+			switch strings.ToUpper(tok) {
+			case "OR", "AND", "WITH":
+				continue
+			}
+			add(tok)
+		}
+	}
+	// Count what the classifier did not account for, line by line, leaving
+	// out copyright and rule lines, which every license file adds. The review
+	// phrases are looked for in that same leftover text only: a recognised
+	// license may name others itself (MPL-2.0's "Secondary License" section
+	// names the GNU licenses; CC0 mentions commercial use).
+	var rest strings.Builder
+	off := 0
+	for _, line := range strings.SplitAfter(text, "\n") {
+		if !copyrightLine.MatchString(line) {
+			for i, r := range line {
+				if covered[off+i] {
+					rest.WriteByte(' ')
+					continue
+				}
+				rest.WriteRune(r)
+				if !unicode.IsSpace(r) && !unicode.IsPunct(r) {
+					unmatched++
+				}
+			}
+		}
+		rest.WriteByte('\n')
+		off += len(line)
+	}
+	leftover := strings.Join(strings.Fields(strings.ToLower(rest.String())), " ")
+	for _, ph := range reviewPhrases {
+		if strings.Contains(leftover, ph) {
+			flags = append(flags, ph)
 		}
 	}
 	sort.Strings(ids)
-	return ids, cov.Percent
+	return ids, unmatched, flags
 }
 
 // evaluate applies the license policy to one module and records problems.
 //
-// Every license the classifier finds is checked against the policy, even in a
-// file a person reviewed. A review can admit a license that is not on the
-// global list for that one file (a font under OFL-1.1, a WTFPL helper), but
-// only if the review names it, and never a denied family: a GPL component
-// added to a reviewed file still fails.
+// Every license the classifier finds is checked in every file, reviewed or
+// ignored ones included: a review can admit only the permissive ids it names
+// (allowed, or reviewOnly), and nothing admits a denied family, so a GPL text
+// added to a reviewed or ignored file still fails. A review or ignore line is
+// pinned to the file's sha256, so it lapses when the file changes.
 func evaluate(m *Module) {
 	ids := map[string]bool{}
 	rootLicense := false
 	for _, f := range m.Files {
-		if f.Kind != "license" || f.Ignored != "" {
+		if f.TooBig {
+			m.Problems = append(m.Problems, fmt.Sprintf("%s: larger than %d bytes; not read", f.Name, maxFileSize))
+			continue
+		}
+		pinned := ""
+		switch {
+		case f.Reviewed != nil:
+			pinned = f.Reviewed.SHA256
+		case f.Ignored != nil:
+			pinned = f.Ignored.SHA256
+		}
+		stale := pinned != "" && pinned != f.SHA256
+		if stale {
+			m.Problems = append(m.Problems, fmt.Sprintf("%s: changed since policy.txt's review (sha256 now %s); read it again and update the line", f.Name, f.SHA256))
+		}
+		reviewed := f.Reviewed != nil && !stale
+
+		for _, id := range f.IDs {
+			if fam := deniedFamily(id); fam != "" {
+				m.Problems = append(m.Problems, fmt.Sprintf("%s: %s is %s, which the license policy does not allow", f.Name, id, fam))
+			} else if f.Kind == "license" && f.Ignored == nil && !allowed[id] && !(reviewed && contains(f.Reviewed.IDs, id)) {
+				m.Problems = append(m.Problems, fmt.Sprintf("%s: %s is not on the allowed list (permissive licenses and MPL-2.0); if a person has read it and it is permissive, review the file in policy.txt (sha256 %s)", f.Name, id, f.SHA256))
+			}
+		}
+		if f.Ignored != nil {
+			continue
+		}
+		if len(f.Flags) > 0 && !reviewed {
+			quoted := make([]string, len(f.Flags))
+			for i, fl := range f.Flags {
+				quoted[i] = `"` + fl + `"`
+			}
+			m.Problems = append(m.Problems, fmt.Sprintf("%s: mentions %s; a person has to read it and review it in policy.txt (sha256 %s)", f.Name, strings.Join(quoted, ", "), f.SHA256))
+		}
+		if f.Kind != "license" {
 			continue
 		}
 		if !strings.Contains(f.Name, "/") {
 			rootLicense = true
 		}
-		for _, id := range f.IDs {
-			if fam := deniedFamily(id); fam != "" {
-				m.Problems = append(m.Problems, fmt.Sprintf("%s: %s is %s, which the license policy does not allow", f.Name, id, fam))
-			} else if !allowed[id] && (f.Reviewed == nil || !contains(f.Reviewed.IDs, id)) {
-				m.Problems = append(m.Problems, fmt.Sprintf("%s: %s is not on the allowed list (permissive licenses and MPL-2.0); if a person has read it and it is permissive, name it on this file's `license-file` line", f.Name, id))
-			}
-		}
-		if f.Reviewed != nil {
+		if reviewed {
 			for _, id := range f.Reviewed.IDs {
 				ids[id] = true
 			}
@@ -384,9 +528,9 @@ func evaluate(m *Module) {
 			ids[id] = true
 		}
 		if len(f.IDs) == 0 {
-			m.Problems = append(m.Problems, fmt.Sprintf("%s: no known license recognised; read it and add a `license-file` line to policy.txt", f.Name))
-		} else if f.Coverage < minCoverage {
-			m.Problems = append(m.Problems, fmt.Sprintf("%s: only %.0f%% of the text is a known license (%s); read the rest and add a `license-file` line to policy.txt", f.Name, f.Coverage, strings.Join(f.IDs, ", ")))
+			m.Problems = append(m.Problems, fmt.Sprintf("%s: no known license recognised; read it and review it in policy.txt (sha256 %s)", f.Name, f.SHA256))
+		} else if f.Unmatched > maxUnmatched {
+			m.Problems = append(m.Problems, fmt.Sprintf("%s: %d characters are not part of a known license (%s); read them and review the file in policy.txt (sha256 %s)", f.Name, f.Unmatched, strings.Join(f.IDs, ", "), f.SHA256))
 		}
 	}
 	if !rootLicense {

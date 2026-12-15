@@ -8,30 +8,40 @@
 #   unlicensed <module> <issue-url>
 #       The module publishes no license upstream. It ships only because a
 #       license has been requested; the notice lists the request.
-#   license-file <module> <file> <SPDX>[,<SPDX>...] <reason>
-#       A person read this file. The ids are what it grants; they are shown in
-#       the notices and admitted for this file only. Use it when the
-#       classifier cannot read the text, or for a permissive license that is
-#       not on the global list. GPL, AGPL, LGPL, SSPL, BUSL and the like are
-#       refused here.
-#   ignore-file <module> <nested/file> <reason>
-#       A nested license file covers code that is never linked.
+#   license-file <module> <file> sha256:<hex> <SPDX>[,<SPDX>...] <reason>
+#       A person read this exact file. The ids are what it grants; they are
+#       shown in the notices and admitted for this file only, and must be on
+#       the allowed list or one of the review-only grants (OFL-1.1, WTFPL,
+#       LicenseRef-Public-Domain). GPL, AGPL, LGPL, SSPL, BUSL and every other
+#       license are refused here. Use it when the classifier cannot read the
+#       text, when the file has text beyond a known license, or when it
+#       mentions a restriction or copyleft code.
+#   ignore-file <module> <file> sha256:<hex> <reason>
+#       The file covers something that is never linked (a logo, a prebuilt
+#       Windows DLL). It is still checked for denied licenses.
+#
+# The sha256 pins the text that was read (line endings normalised to LF).
+# When the file changes in a new version the line lapses and the build fails
+# with the new sha256: read the file again, then update the line. The tool
+# prints the sha256 to use in every message that asks for a review.
 
 unlicensed github.com/caddy-dns/digitalocean https://github.com/caddy-dns/digitalocean/issues/19
 unlicensed github.com/caddy-dns/namecheap https://github.com/caddy-dns/namecheap/issues/22
 unlicensed github.com/hslatman/ipstore https://github.com/hslatman/ipstore/issues/11
 
-# modernc.org (the pure-Go SQLite driver). Each module's own LICENSE is
-# BSD-3-Clause and is classified normally; these extra files were read by hand
+# caddyui: modernc.org (the pure-Go SQLite driver). Each module's own LICENSE
+# is BSD-3-Clause and is classified normally; these files were read by hand
 # (T-1402, 2026-12-15).
-license-file modernc.org/libc LICENSE-3RD-PARTY.md BSD-3-Clause,MIT Aggregated notices for code transpiled or copied into libc: Go (BSD-3-Clause), musl libc, go-netdb and NixOS/nixpkgs (MIT).
-license-file modernc.org/sqlite LICENSE-3RD-PARTY.md BSD-3-Clause,MIT,LicenseRef-Public-Domain Aggregated list. Section 1 (linked into a program) is MIT, BSD-3-Clause and the SQLite public-domain dedication; the Apache-2.0 and MPL-2.0 entries are test-only or not compiled (sections 2 and 3).
-license-file modernc.org/sqlite LICENSE-SQLITE LicenseRef-Public-Domain SQLite's public-domain dedication for the transpiled SQLite C code.
-ignore-file modernc.org/memory LICENSE-LOGO Source URL for the repository's logo image (Wikimedia Commons); no code, nothing linked.
+license-file modernc.org/libc LICENSE-3RD-PARTY.md sha256:f597097efe3d97021f89170746bd3a0fb9a8b6fb26b82043ed68a4e0283bee6c BSD-3-Clause,MIT Aggregated notices for code transpiled or copied into libc: Go (BSD-3-Clause), musl libc, go-netdb and NixOS/nixpkgs (MIT).
+license-file modernc.org/sqlite LICENSE-3RD-PARTY.md sha256:f4a00ade8f4057ab0ea49097d9c459df8559fcf10ca78da0c950343fb7428d37 BSD-3-Clause,MIT,LicenseRef-Public-Domain Aggregated list. Section 1 (linked into a program) is MIT, BSD-3-Clause and the SQLite public-domain dedication; the Apache-2.0 and MPL-2.0 entries are test-only or not compiled (sections 2 and 3). "non-commercial" is the SQLite dedication's "for any purpose, commercial or non-commercial".
+license-file modernc.org/sqlite LICENSE-SQLITE sha256:8438c9c89b849131ead81d5435cb97fcf052df5b0b286dda8a2d4c29e6cb3fd0 LicenseRef-Public-Domain SQLite's public-domain dedication for the transpiled SQLite C code ("for any purpose, commercial or non-commercial").
+ignore-file modernc.org/memory LICENSE-LOGO sha256:5ae5bee3072a841376451b48d8cfcec7188e10543926d5870828d36c8a750dc5 Source URL for the repository's logo image (Wikimedia Commons); no code, nothing linked.
 
 # caddyui-caddy (T-1402, 2026-12-15).
-license-file github.com/alecthomas/chroma/v2 COPYING MIT,OFL-1.1 MIT for the code; OFL-1.1 for the Liberation Mono font data in formatters/svg, which OFL allows to be bundled and redistributed with any software.
-license-file github.com/crowdsecurity/crowdsec pkg/grok/LICENSE WTFPL Vendored grok package; WTFPL 2.0 is a permissive, public-domain-style grant.
-license-file github.com/miekg/dns COPYRIGHT BSD-3-Clause Copyright lines only; each points at the BSD-3-Clause LICENSE next to it.
-ignore-file github.com/quic-go/quic-go assets/LICENSE.md Trademark policy for the logo images in assets/; no code, nothing linked.
-ignore-file github.com/slackhq/nebula dist/windows/wintun/LICENSE.txt License for a prebuilt Windows wintun.dll in dist/; never linked into a Go binary.
+license-file github.com/alecthomas/chroma/v2 COPYING sha256:13654b052f885cb3fa47d7343e13975d9c8a64c3bcd84993c35d5eb01f22b23f MIT,OFL-1.1 MIT for the code; OFL-1.1 for the Liberation Mono font data in formatters/svg, which OFL allows to be bundled and redistributed with any software.
+license-file github.com/crowdsecurity/crowdsec pkg/grok/LICENSE sha256:a5f6bbfc84d0f3a59d884637a84393d2067c3b284b612930e37a18fb0f21b559 WTFPL Vendored grok package; WTFPL 2.0 is a permissive, public-domain-style grant.
+license-file github.com/miekg/dns COPYRIGHT sha256:66550c0ad5ca7ec1e08683e5f872cc45c741f311eee3b8ee484206ecbf9c740d BSD-3-Clause Copyright lines only; each points at the BSD-3-Clause LICENSE next to it.
+license-file go.yaml.in/yaml/v3 LICENSE sha256:d18f6323b71b0b768bb5e9616e36da390fbd39369a81807cca352de4e4e6aa0b Apache-2.0,MIT The extra text only says which files (ported from libyaml) stay MIT and that the rest is Apache-2.0.
+license-file gopkg.in/yaml.v3 LICENSE sha256:d18f6323b71b0b768bb5e9616e36da390fbd39369a81807cca352de4e4e6aa0b Apache-2.0,MIT Same file as go.yaml.in/yaml/v3: which files stay MIT (libyaml port), the rest Apache-2.0.
+ignore-file github.com/quic-go/quic-go assets/LICENSE.md sha256:2c8d4ff4244edf09d99dcd428d278e47a059d24f0030b38c1ab38e93b1c8030c Trademark policy for the logo images in assets/; no code, nothing linked.
+ignore-file github.com/slackhq/nebula dist/windows/wintun/LICENSE.txt sha256:9aaf948856ce8845a762121306039ef09d0eeb4d9e4f4c355647d4081e818087 License for a prebuilt Windows wintun.dll in dist/; never linked into a Go binary.

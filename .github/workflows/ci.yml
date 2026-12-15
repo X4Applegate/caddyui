@@ -124,9 +124,15 @@ jobs:
   caddy-licenses:
     name: Third-party licenses (caddyui-caddy)
     runs-on: ubuntu-latest
+    # Read-only token, and not left in .git/config: the whole checkout is the
+    # docker build context (there is no .dockerignore).
+    permissions:
+      contents: read
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Build Dockerfile.caddy's builder stage and run the license check
         env:

@@ -277,6 +277,15 @@ jobs:
               caddy=true
               caddy_changed=true
               caddy_reason="Dockerfile.caddy or caddymodules/ changed since ${prev}"
+            # T-1402: the image also ships LICENSE, NOTICE and a
+            # THIRD_PARTY_NOTICES written by tools/thirdpartynotices, so a
+            # change to any of them needs a rebuild to reach the image. That
+            # is NOT a change to the module set, so caddy_changed stays false
+            # and the gate keeps the module set at `block`, as for a
+            # hand-dispatched caddy=true rebuild of an unchanged file.
+            elif ! git diff --quiet "$prev" "$version" -- tools/thirdpartynotices/ LICENSE NOTICE; then
+              caddy=true
+              caddy_reason="the image's license files (tools/thirdpartynotices/, LICENSE or NOTICE) changed since ${prev}; Dockerfile.caddy and caddymodules/ unchanged, so the module set may not move"
             else
               caddy_reason="Dockerfile.caddy and caddymodules/ unchanged since ${prev}"
             fi

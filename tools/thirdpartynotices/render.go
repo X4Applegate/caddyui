@@ -114,8 +114,13 @@ func Render(w io.Writer, program string, golic GoLicense, mods []*Module, extra 
 		p("%s\n%s\nLicense: %s\n\n", rule, m.Display(), licenseLabel(m))
 		for _, f := range m.Files {
 			p("--- %s ---\n", f.Name)
-			if f.Reviewed != nil {
+			switch {
+			case f.TooBig:
+				continue
+			case f.Reviewed != nil:
 				p("(Read by a person: %s. %s)\n", strings.Join(f.Reviewed.IDs, ", "), f.Reviewed.Reason)
+			case f.Ignored != nil:
+				p("(Not about linked code: %s)\n", f.Ignored.Reason)
 			}
 			p("%s\n", ensureNL(f.Text))
 		}
