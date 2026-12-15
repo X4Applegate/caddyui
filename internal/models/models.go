@@ -561,8 +561,6 @@ type ProxyHost struct {
 	UpstreamTLSServerNameFromHost bool
 	// v2.9.167: add_x_permitted_cross_domain_policies — X-Permitted-Cross-Domain-Policies response header value
 	AddXPermittedCrossDomainPolicies string
-	// v2.9.168: strip_response_headers — comma-separated list of response header names to delete
-	StripResponseHeaders string
 	// v2.9.169: add_report_to — Report-To response header value (JSON endpoint group for CSP/NEL reporting)
 	AddReportTo string
 	// v2.9.170: add_nel_header — NEL response header JSON config (Network Error Logging)
@@ -685,8 +683,6 @@ type ProxyHost struct {
 	AddXRequestByteCount bool
 	// v2.9.249: add_x_request_received_at — forward X-Request-Received-At (timestamp) header
 	AddXRequestReceivedAt bool
-	// v2.9.250: strip_request_headers — comma-separated list of request header names to delete
-	StripRequestHeaders string
 	// v2.9.251: add_x_forwarded_method — forward X-Forwarded-Method (HTTP method) header
 	AddXForwardedMethod bool
 	// v2.9.252: add_x_request_original_host — preserve original Host before rewrites
@@ -1125,11 +1121,13 @@ func (p *ProxyHost) StripRespHeaderList() []string {
 // MergeHeaderNameLists folds a legacy comma-separated header-name list into a
 // canonical one, preserving every distinct name.
 //
-// Shared by the two duplicate-column consolidations: issue #167 on the request
-// side (strip_request_headers -> strip_req_headers) and its response-side twin
-// (strip_response_headers -> strip_resp_headers). Both had identical semantics
-// — a comma-separated list of HTTP header names — so they share one helper
-// rather than carrying two copies of the same merge.
+// Written for the two duplicate-column consolidations: issue #167 on the
+// request side (strip_request_headers -> strip_req_headers) and its
+// response-side twin (strip_response_headers -> strip_resp_headers). Both
+// legacy columns are now dropped (T-0554), but the merge is still live: the
+// db migration uses it to fold any value left in a legacy column before the
+// column is dropped, and raw_routes.go uses it to apply and dedupe the global
+// strip-response-headers setting. Do not remove it with the legacy columns.
 //
 // Canonical entries keep their order and spelling; legacy entries that are not
 // already present are appended. Comparison is case-insensitive because HTTP
@@ -1154,29 +1152,6 @@ func MergeHeaderNameLists(canonical, legacy string) string {
 		}
 	}
 	return strings.Join(out, ", ")
-}
-
-// MergeStripRequestHeaders folds the legacy v2.9.250 strip_request_headers
-// value into the canonical strip_req_headers one (issue #167).
-//
-// Retained as the named entry point for the request side; the merge itself is
-// MergeHeaderNameLists, shared with the response-side consolidation.
-func MergeStripRequestHeaders(canonical, legacy string) string {
-	return MergeHeaderNameLists(canonical, legacy)
-}
-
-// MergeStripResponseHeaders folds the legacy v2.9.168 strip_response_headers
-// value into the canonical strip_resp_headers one.
-//
-// The response-side twin of issue #167: strip_resp_headers (v2.9.35) and
-// strip_response_headers (v2.9.168) were two columns with identical semantics,
-// each with its own input on the host form, so whichever box a user filled
-// decided which column was written. strip_resp_headers is canonical — it owns
-// StripRespHeaderList (which canonicalises header names), the Caddyfile
-// exporter support, and the paired strip_req_headers UI — so legacy values are
-// carried over rather than dropped.
-func MergeStripResponseHeaders(canonical, legacy string) string {
-	return MergeHeaderNameLists(canonical, legacy)
 }
 
 // StripReqHeaderList parses the comma-separated strip_req_headers field.
@@ -2220,7 +2195,6 @@ const proxyHostBaseCols = `ph.id, ph.server_id, ph.domains, ph.forward_scheme, p
     COALESCE(ph.add_content_disposition,''),
     COALESCE(ph.upstream_tls_server_name_from_host,0),
     COALESCE(ph.add_x_permitted_cross_domain_policies,''),
-    COALESCE(ph.strip_response_headers,''),
     COALESCE(ph.add_report_to,''),
     COALESCE(ph.add_nel_header,''),
     COALESCE(ph.block_http_methods,''),
@@ -2282,7 +2256,6 @@ const proxyHostBaseCols = `ph.id, ph.server_id, ph.domains, ph.forward_scheme, p
     COALESCE(ph.add_reporting_endpoints,''),
     COALESCE(ph.add_x_request_byte_count,0),
     COALESCE(ph.add_x_request_received_at,0),
-    COALESCE(ph.strip_request_headers,''),
     COALESCE(ph.add_x_forwarded_method,0),
     COALESCE(ph.add_x_request_original_host,0),
     COALESCE(ph.add_x_request_dnt,0),
@@ -2554,7 +2527,6 @@ func scanProxyHost(s interface {
 		&p.AddContentDisposition,
 		&tlsSNIFromHost,
 		&p.AddXPermittedCrossDomainPolicies,
-		&p.StripResponseHeaders,
 		&p.AddReportTo,
 		&p.AddNELHeader,
 		&p.BlockHTTPMethods,
@@ -2616,7 +2588,6 @@ func scanProxyHost(s interface {
 		&p.AddReportingEndpoints,
 		&addXReqByteCount,
 		&addXReqReceivedAt,
-		&p.StripRequestHeaders,
 		&addXFwdMethod,
 		&addXReqOrigHost,
 		&addXReqDNT,
@@ -3074,7 +3045,7 @@ func CreateProxyHost(db *sql.DB, serverID int64, ownerID int64, p *ProxyHost) (i
             upstream_keepalive_max_lifetime_sec, add_origin_header, upstream_tls_ca_pem_inline,
             add_server_timing_header, add_clear_site_data, add_x_dns_prefetch_control,
             add_accept_ranges, add_content_disposition, upstream_tls_server_name_from_host,
-            add_x_permitted_cross_domain_policies, strip_response_headers, add_report_to,
+            add_x_permitted_cross_domain_policies, add_report_to,
             add_nel_header, block_http_methods, add_service_worker_allowed,
             add_accept_ch, add_alt_svc, add_content_language,
             add_critical_ch, add_x_download_options, deny_user_agent_regexp,
@@ -3096,7 +3067,7 @@ func CreateProxyHost(db *sql.DB, serverID int64, ownerID int64, p *ProxyHost) (i
             add_x_real_ssl_protocol, add_x_real_ssl_cipher, add_x_cache_status,
             deny_referer_regexp, add_x_request_user_agent, add_reporting_endpoints,
             add_x_request_byte_count, add_x_request_received_at,
-            strip_request_headers, add_x_forwarded_method, add_x_request_original_host,
+            add_x_forwarded_method, add_x_request_original_host,
             add_x_request_dnt, add_x_geo_region, add_x_request_secure,
             add_x_request_query_count, add_x_request_id_header_response,
             force_canonical_host, add_x_robots_noindex_quick, block_bot_user_agents,
@@ -3107,7 +3078,7 @@ func CreateProxyHost(db *sql.DB, serverID int64, ownerID int64, p *ProxyHost) (i
             monitor_interval_sec, monitor_timeout_sec, node_local, internal_tls,
             rate_limit_enabled, rate_limit_events, rate_limit_window_sec,
             client_auth_mode, client_auth_ca_files, appsec_enabled)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		serverID,
 		p.Domains, p.ForwardScheme, p.ForwardHost, p.ForwardPort,
 		boolInt(p.WebsocketSupport), boolInt(p.BlockCommonExploits),
@@ -3195,7 +3166,7 @@ func CreateProxyHost(db *sql.DB, serverID int64, ownerID int64, p *ProxyHost) (i
 		p.UpstreamKeepaliveMaxLifetimeSec, p.AddOriginHeader, p.UpstreamTLSCAPEMInline,
 		boolInt(p.AddServerTimingHeader), p.AddClearSiteData, boolInt(p.AddXDNSPrefetchControl),
 		boolInt(p.AddAcceptRanges), p.AddContentDisposition, boolInt(p.UpstreamTLSServerNameFromHost),
-		p.AddXPermittedCrossDomainPolicies, p.StripResponseHeaders, p.AddReportTo,
+		p.AddXPermittedCrossDomainPolicies, p.AddReportTo,
 		p.AddNELHeader, p.BlockHTTPMethods, p.AddServiceWorkerAllowed,
 		p.AddAcceptCH, p.AddAltSvc, p.AddContentLanguage,
 		p.AddCriticalCH, boolInt(p.AddXDownloadOptions), p.DenyUserAgentRegexp,
@@ -3217,7 +3188,7 @@ func CreateProxyHost(db *sql.DB, serverID int64, ownerID int64, p *ProxyHost) (i
 		boolInt(p.AddXRealSSLProtocol), boolInt(p.AddXRealSSLCipher), p.AddXCacheStatus,
 		p.DenyRefererRegexp, boolInt(p.AddXRequestUserAgent), p.AddReportingEndpoints,
 		boolInt(p.AddXRequestByteCount), boolInt(p.AddXRequestReceivedAt),
-		p.StripRequestHeaders, boolInt(p.AddXForwardedMethod), boolInt(p.AddXRequestOriginalHost),
+		boolInt(p.AddXForwardedMethod), boolInt(p.AddXRequestOriginalHost),
 		boolInt(p.AddXRequestDNT), p.AddXGeoRegion, boolInt(p.AddXRequestSecure),
 		boolInt(p.AddXRequestQueryCount), boolInt(p.AddXRequestIDHeaderResponse),
 		p.ForceCanonicalHost, boolInt(p.AddXRobotsNoindexQuick), boolInt(p.BlockBotUserAgents),
@@ -3490,7 +3461,6 @@ func UpdateProxyHost(db *sql.DB, p *ProxyHost) error {
             add_content_disposition=?,
             upstream_tls_server_name_from_host=?,
             add_x_permitted_cross_domain_policies=?,
-            strip_response_headers=?,
             add_report_to=?,
             add_nel_header=?,
             block_http_methods=?,
@@ -3552,7 +3522,6 @@ func UpdateProxyHost(db *sql.DB, p *ProxyHost) error {
             add_reporting_endpoints=?,
             add_x_request_byte_count=?,
             add_x_request_received_at=?,
-            strip_request_headers=?,
             add_x_forwarded_method=?,
             add_x_request_original_host=?,
             add_x_request_dnt=?,
@@ -3798,7 +3767,6 @@ func UpdateProxyHost(db *sql.DB, p *ProxyHost) error {
 		p.AddContentDisposition,
 		boolInt(p.UpstreamTLSServerNameFromHost),
 		p.AddXPermittedCrossDomainPolicies,
-		p.StripResponseHeaders,
 		p.AddReportTo,
 		p.AddNELHeader,
 		p.BlockHTTPMethods,
@@ -3860,7 +3828,6 @@ func UpdateProxyHost(db *sql.DB, p *ProxyHost) error {
 		p.AddReportingEndpoints,
 		boolInt(p.AddXRequestByteCount),
 		boolInt(p.AddXRequestReceivedAt),
-		p.StripRequestHeaders,
 		boolInt(p.AddXForwardedMethod),
 		boolInt(p.AddXRequestOriginalHost),
 		boolInt(p.AddXRequestDNT),

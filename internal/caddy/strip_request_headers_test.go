@@ -64,7 +64,7 @@ func TestStripRequestHeadersEmitsExactlyOneDirective(t *testing.T) {
 	// column must still strip, through the single canonical handler.
 	t.Run("legacy_value_migrated_into_canonical", func(t *testing.T) {
 		p := baseHost()
-		p.StripReqHeaders = models.MergeStripRequestHeaders("", "X-Legacy-Only")
+		p.StripReqHeaders = models.MergeHeaderNameLists("", "X-Legacy-Only")
 		got := requestDeleteHandlers(t, BuildProxyRoute(p, nil))
 		if len(got) != 1 {
 			t.Fatalf("want exactly 1 request-delete handler, got %d: %v", len(got), got)
@@ -78,7 +78,7 @@ func TestStripRequestHeadersEmitsExactlyOneDirective(t *testing.T) {
 	// single handler, not one per column.
 	t.Run("both_filled_merges_to_one_handler", func(t *testing.T) {
 		p := baseHost()
-		p.StripReqHeaders = models.MergeStripRequestHeaders("X-One, Authorization", "authorization, X-Two")
+		p.StripReqHeaders = models.MergeHeaderNameLists("X-One, Authorization", "authorization, X-Two")
 		got := requestDeleteHandlers(t, BuildProxyRoute(p, nil))
 		if len(got) != 1 {
 			t.Fatalf("want exactly 1 request-delete handler, got %d: %v", len(got), got)
@@ -88,20 +88,6 @@ func TestStripRequestHeadersEmitsExactlyOneDirective(t *testing.T) {
 			t.Fatalf("delete list = %v, want %s", got[0], want)
 		}
 	})
-
-	// The legacy column must no longer emit a directive of its own, even if a
-	// stale value survives in memory on a host that was not migrated.
-	t.Run("legacy_field_alone_emits_nothing", func(t *testing.T) {
-		p := baseHost()
-		p.StripRequestHeaders = "X-Should-Not-Appear"
-		for _, del := range requestDeleteHandlers(t, BuildProxyRoute(p, nil)) {
-			for _, name := range del {
-				if name == "X-Should-Not-Appear" {
-					t.Fatalf("legacy strip_request_headers still emitted a directive: %v", del)
-				}
-			}
-		}
-	})
 }
 
 // The Caddyfile exporter only ever knew about strip_req_headers. With the
@@ -109,7 +95,7 @@ func TestStripRequestHeadersEmitsExactlyOneDirective(t *testing.T) {
 // header names a user typed into either box.
 func TestStripRequestHeadersExportRoundTrip(t *testing.T) {
 	p := baseHost()
-	p.StripReqHeaders = models.MergeStripRequestHeaders("X-One", "X-Two")
+	p.StripReqHeaders = models.MergeHeaderNameLists("X-One", "X-Two")
 
 	out := RenderProxyHostCaddyfile(p)
 	for _, want := range []string{"header_up -X-One", "header_up -X-Two"} {
@@ -122,7 +108,7 @@ func TestStripRequestHeadersExportRoundTrip(t *testing.T) {
 	}
 }
 
-func TestMergeStripRequestHeaders(t *testing.T) {
+func TestMergeHeaderNameListsRequestSide(t *testing.T) {
 	cases := []struct {
 		name      string
 		canonical string
@@ -141,8 +127,8 @@ func TestMergeStripRequestHeaders(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := models.MergeStripRequestHeaders(tc.canonical, tc.legacy); got != tc.want {
-				t.Fatalf("MergeStripRequestHeaders(%q, %q) = %q, want %q",
+			if got := models.MergeHeaderNameLists(tc.canonical, tc.legacy); got != tc.want {
+				t.Fatalf("MergeHeaderNameLists(%q, %q) = %q, want %q",
 					tc.canonical, tc.legacy, got, tc.want)
 			}
 		})

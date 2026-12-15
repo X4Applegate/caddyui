@@ -12,52 +12,22 @@ import (
 )
 
 // The host form used to show two "Strip response headers" inputs bound to two
-// different columns — the response-side twin of issue #167. The duplicate input
-// is gone and strip_resp_headers is canonical, but the legacy
-// strip_response_headers POST value is still accepted for one release so an old
-// bookmarked form or an API client posting the v2.9.168 name does not silently
-// lose data.
-func TestParseProxyHostFormConsolidatesStripResponseHeaders(t *testing.T) {
+// different columns — the response-side twin of issue #167. strip_resp_headers
+// is canonical; the legacy strip_response_headers column and its one-release
+// form fallback were retired in T-0554, so the legacy POST name is now ignored.
+func TestParseProxyHostFormStripResponseHeaders(t *testing.T) {
 	cases := []struct {
-		name   string
-		form   url.Values
-		want   string
-		reason string
+		name string
+		form url.Values
+		want string
 	}{
-		{
-			name: "canonical field alone",
-			form: url.Values{"strip_resp_headers": {"X-Powered-By, Server"}},
-			want: "X-Powered-By, Server",
-		},
-		{
-			name:   "legacy field alone is still accepted",
-			form:   url.Values{"strip_response_headers": {"X-Legacy-Only"}},
-			want:   "X-Legacy-Only",
-			reason: "an old bookmarked form must not silently drop the value",
-		},
-		{
-			name: "both posted are merged, not duplicated",
-			form: url.Values{
-				"strip_resp_headers":     {"Server"},
-				"strip_response_headers": {"X-Powered-By"},
-			},
-			want:   "Server, X-Powered-By",
-			reason: "neither value may be discarded",
-		},
-		{
-			name: "same name in both collapses",
-			form: url.Values{
-				"strip_resp_headers":     {"X-Powered-By"},
-				"strip_response_headers": {"x-powered-by"},
-			},
-			want:   "X-Powered-By",
-			reason: "HTTP header names are case-insensitive",
-		},
-		{
-			name: "neither posted stays empty",
-			form: url.Values{},
-			want: "",
-		},
+		{"canonical field alone", url.Values{"strip_resp_headers": {"X-Powered-By, Server"}}, "X-Powered-By, Server"},
+		{"legacy field alone is ignored", url.Values{"strip_response_headers": {"X-Legacy-Only"}}, ""},
+		{"legacy field does not merge into canonical", url.Values{
+			"strip_resp_headers":     {"Server"},
+			"strip_response_headers": {"X-Powered-By"},
+		}, "Server"},
+		{"neither posted stays empty", url.Values{}, ""},
 	}
 
 	for _, tc := range cases {
@@ -72,23 +42,12 @@ func TestParseProxyHostFormConsolidatesStripResponseHeaders(t *testing.T) {
 			form.Set("forward_host", "backend")
 			form.Set("forward_port", "8080")
 
-			req := httptestPostForm(t, form)
-			ph, err := parseProxyHostForm(req)
+			ph, err := parseProxyHostForm(httptestPostForm(t, form))
 			if err != nil {
 				t.Fatalf("parseProxyHostForm: %v", err)
 			}
 			if ph.StripRespHeaders != tc.want {
-				msg := ""
-				if tc.reason != "" {
-					msg = " (" + tc.reason + ")"
-				}
-				t.Errorf("StripRespHeaders = %q, want %q%s",
-					ph.StripRespHeaders, tc.want, msg)
-			}
-			// The legacy column must never be written again.
-			if ph.StripResponseHeaders != "" {
-				t.Errorf("legacy StripResponseHeaders = %q, want empty",
-					ph.StripResponseHeaders)
+				t.Errorf("StripRespHeaders = %q, want %q", ph.StripRespHeaders, tc.want)
 			}
 		})
 	}
@@ -104,9 +63,9 @@ func httptestPostForm(t *testing.T, form url.Values) *http.Request {
 	return req
 }
 
-// The global "Globally stripped response headers" setting applied itself to
-// every host, and it used to read the legacy column. After the consolidation it
-// must apply to the canonical field, prepending the global names and
+// The global "Globally stripped response headers" setting applies itself to
+// every host. It used to read the retired legacy column; it must apply to the
+// canonical field, prepending the global names and
 // deduplicating against the per-host list.
 func TestGlobalStripResponseHeadersAppliesToCanonicalField(t *testing.T) {
 	cases := []struct {

@@ -3,56 +3,32 @@
 package server
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"strings"
 	"testing"
+
+	"github.com/X4Applegate/caddyui/internal/models"
 )
 
 // issue #167: the host form used to show two "Strip request headers" inputs
-// bound to two different columns. The duplicate input is gone and
-// strip_req_headers is canonical, but the legacy strip_request_headers POST
-// value is still accepted for one release so an old bookmarked form or an API
-// client posting the v2.9.250 name does not silently lose data.
-func TestParseProxyHostFormConsolidatesStripRequestHeaders(t *testing.T) {
+// bound to two different columns. strip_req_headers is canonical; the legacy
+// strip_request_headers column and its one-release form fallback were retired
+// in T-0554, so the legacy POST name is now ignored.
+func TestParseProxyHostFormStripRequestHeaders(t *testing.T) {
 	cases := []struct {
-		name   string
-		form   url.Values
-		want   string
-		reason string
+		name string
+		form url.Values
+		want string
 	}{
-		{
-			name: "canonical field alone",
-			form: url.Values{"strip_req_headers": {"X-Internal-Token, Authorization"}},
-			want: "X-Internal-Token, Authorization",
-		},
-		{
-			name:   "legacy field alone is still accepted",
-			form:   url.Values{"strip_request_headers": {"X-Legacy-Only"}},
-			want:   "X-Legacy-Only",
-			reason: "an old bookmarked form must not silently drop the value",
-		},
-		{
-			name: "both posted are merged, not duplicated",
-			form: url.Values{
-				"strip_req_headers":     {"X-One"},
-				"strip_request_headers": {"X-Two"},
-			},
-			want: "X-One, X-Two",
-		},
-		{
-			name: "duplicate across both collapses case-insensitively",
-			form: url.Values{
-				"strip_req_headers":     {"Authorization"},
-				"strip_request_headers": {"authorization"},
-			},
-			want: "Authorization",
-		},
-		{
-			name: "neither posted stays empty",
-			form: url.Values{},
-			want: "",
-		},
+		{"canonical field alone", url.Values{"strip_req_headers": {"X-Internal-Token, Authorization"}}, "X-Internal-Token, Authorization"},
+		{"legacy field alone is ignored", url.Values{"strip_request_headers": {"X-Legacy-Only"}}, ""},
+		{"legacy field does not merge into canonical", url.Values{
+			"strip_req_headers":     {"X-One"},
+			"strip_request_headers": {"X-Two"},
+		}, "X-One"},
+		{"neither posted stays empty", url.Values{}, ""},
 	}
 
 	for _, tc := range cases {
@@ -76,17 +52,43 @@ func TestParseProxyHostFormConsolidatesStripRequestHeaders(t *testing.T) {
 				t.Fatalf("parseProxyHostForm: %v", err)
 			}
 			if ph.StripReqHeaders != tc.want {
-				msg := ""
-				if tc.reason != "" {
-					msg = " (" + tc.reason + ")"
-				}
-				t.Errorf("StripReqHeaders = %q, want %q%s", ph.StripReqHeaders, tc.want, msg)
+				t.Errorf("StripReqHeaders = %q, want %q", ph.StripReqHeaders, tc.want)
 			}
-			// The legacy column must never be written again, so the merged
-			// value cannot be re-split into a second strip directive.
-			if ph.StripRequestHeaders != "" {
-				t.Errorf("StripRequestHeaders = %q, want empty — the legacy column is no longer written",
-					ph.StripRequestHeaders)
+		})
+	}
+}
+
+// An exported host JSON from v2.68.6 or earlier can carry values only under
+// the retired StripRequestHeaders / StripResponseHeaders keys. Importing it
+// must not drop them (T-0554).
+func TestFoldRetiredStripHeaderKeysOnImport(t *testing.T) {
+	cases := []struct {
+		name              string
+		json              string
+		wantReq, wantResp string
+	}{
+		{"old export, legacy only",
+			`{"StripRequestHeaders":"X-Old-Req","StripResponseHeaders":"X-Old-Resp"}`,
+			"X-Old-Req", "X-Old-Resp"},
+		{"both keys merge and dedupe",
+			`{"StripReqHeaders":"X-One","StripRequestHeaders":"x-one, X-Two","StripRespHeaders":"Server","StripResponseHeaders":"X-Powered-By"}`,
+			"X-One, X-Two", "Server, X-Powered-By"},
+		{"v2.68.7+ export with empty legacy keys is untouched",
+			`{"StripReqHeaders":"A,B","StripRequestHeaders":"","StripRespHeaders":"C,D","StripResponseHeaders":""}`,
+			"A,B", "C,D"},
+		{"current export without legacy keys",
+			`{"StripReqHeaders":"A","StripRespHeaders":"C"}`,
+			"A", "C"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var ph models.ProxyHost
+			if err := json.Unmarshal([]byte(tc.json), &ph); err != nil {
+				t.Fatal(err)
+			}
+			foldRetiredStripHeaderKeys([]byte(tc.json), &ph)
+			if ph.StripReqHeaders != tc.wantReq || ph.StripRespHeaders != tc.wantResp {
+				t.Fatalf("got (%q, %q), want (%q, %q)", ph.StripReqHeaders, ph.StripRespHeaders, tc.wantReq, tc.wantResp)
 			}
 		})
 	}
