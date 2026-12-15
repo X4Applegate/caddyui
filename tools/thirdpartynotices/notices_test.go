@@ -215,6 +215,16 @@ func TestPolicy(t *testing.T) {
 	writeModule(t, mc, "example.com/noticeart", "v1.0.0", map[string]string{"LICENSE": mit, "NOTICE": fixture(t, "Artistic.txt")})
 	// Many short "(c) <year> ..." lines cannot carry a rider past the cap.
 	writeModule(t, mc, "example.com/manycopyright", "v1.0.0", map[string]string{"LICENSE": strings.Repeat("(c) 2024 Example. Each copy you make must be reported to the author within days.\n", 12) + "\n" + mit})
+	// Round 3: riders inside a template's wildcard span, wrapped phrases.
+	apacheNC := strings.Replace(apache, "Copyright [yyyy] [name of copyright owner]", "Copyright 2020 Foo, Inc. Free for non-commercial use only.", 1)
+	if apacheNC == apache {
+		t.Fatal("Apache fixture has no appendix copyright line to fill in")
+	}
+	writeModule(t, mc, "example.com/apachenc", "v1.0.0", map[string]string{"LICENSE": apacheNC})
+	writeModule(t, mc, "example.com/apacheheader", "v1.0.0", map[string]string{"LICENSE": "Copyright 2024 Acme\n\nLicensed under the Apache License, Version 2.0 (the \"License\");\nyou may not use this for commercial purposes except in compliance with the License.\nYou may obtain a copy of the License at\n\n    http://www.apache.org/licenses/LICENSE-2.0\n\nUnless required by applicable law or agreed to in writing, software\ndistributed under the License is distributed on an \"AS IS\" BASIS,\nWITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.\nSee the License for the specific language governing permissions and\nlimitations under the License.\n"})
+	writeModule(t, mc, "example.com/wrappedgpl", "v1.0.0", map[string]string{"LICENSE": apache + "\nPortions of this software are licensed under the GNU General\nPublic License version 3.\n"})
+	writeModule(t, mc, "example.com/wrappedpersonal", "v1.0.0", map[string]string{"LICENSE": mit + "\nFor personal\nuse only.\n"})
+	writeModule(t, mc, "example.com/spacedpersonal", "v1.0.0", map[string]string{"LICENSE": mit + "\nFor personal  use only.\n"})
 	// A restriction on a copyright line is still read.
 	writeModule(t, mc, "example.com/copyrightnc", "v1.0.0", map[string]string{"LICENSE": "Copyright (c) 2024 Example. Not for commercial use.\n\n" + mit})
 	writeModule(t, mc, "example.com/longcopyright", "v1.0.0", map[string]string{"LICENSE": "Copyright (c) 2024 Example; " + strings.Repeat("you must also pay the authors a fee for each copy you distribute and ", 4) + "\n\n" + mit})
@@ -262,6 +272,8 @@ ignore-file example.com/stale gone/LICENSE `+sha(custom)+` The file this pinned 
 		dep("example.com/docsgpl", "v1.0.0"), dep("example.com/reuse", "v1.0.0"), dep("example.com/copying3", "v1.0.0"),
 		dep("example.com/noticegpl", "v1.0.0"), dep("example.com/mitnc", "v1.0.0"), dep("example.com/commonsclause", "v1.0.0"),
 		dep("example.com/gplportion", "v1.0.0"), dep("example.com/copyrightnc", "v1.0.0"),
+		dep("example.com/apachenc", "v1.0.0"), dep("example.com/apacheheader", "v1.0.0"), dep("example.com/wrappedgpl", "v1.0.0"),
+		dep("example.com/wrappedpersonal", "v1.0.0"), dep("example.com/spacedpersonal", "v1.0.0"),
 		dep("example.com/paidrider", "v1.0.0"), dep("example.com/personaluse", "v1.0.0"), dep("example.com/noticeart", "v1.0.0"), dep("example.com/manycopyright", "v1.0.0"), dep("example.com/longcopyright", "v1.0.0"), dep("example.com/spdxtag", "v1.0.0"), dep("example.com/big", "v1.0.0"),
 		dep("example.com/changed", "v1.0.0"), dep("example.com/ignoredgpl", "v1.0.0"), dep("example.com/stale", "v1.0.0"),
 	}}
@@ -292,37 +304,42 @@ ignore-file example.com/stale gone/LICENSE `+sha(custom)+` The file this pinned 
 	}
 
 	wantProblem := map[string]string{
-		"example.com/gpl":           "GPL (copyleft)",
-		"example.com/agpl":          "AGPL (network copyleft)",
-		"example.com/lgpl":          "LGPL (copyleft)",
-		"example.com/busl":          "BUSL (source-available",
-		"example.com/sspl":          "SSPL (source-available",
-		"example.com/custom":        "no known license recognised",
-		"example.com/mitplus":       "characters are not part of a known license (MIT)",
-		"example.com/docsgpl":       "docs/LICENSE: GPL-3.0",
-		"example.com/reuse":         "LICENSES/GPL-3.0-or-later.txt: GPL-3.0",
-		"example.com/copying3":      "COPYING3: GPL-3.0",
-		"example.com/noticegpl":     "NOTICE: GPL-3.0",
-		"example.com/mitnc":         `mentions "commercial"`,
-		"example.com/paidrider":     "characters are not part of a known license (MIT)",
-		"example.com/personaluse":   `mentions "personal use"`,
-		"example.com/noticeart":     "NOTICE: Artistic",
-		"example.com/manycopyright": "characters are not part of a known license (MIT)",
-		"example.com/commonsclause": "CommonsClause is Commons Clause",
-		"example.com/gplportion":    `mentions "gnu general public", "gnu.org/licenses"`,
-		"example.com/copyrightnc":   `mentions "commercial"`,
-		"example.com/longcopyright": "characters are not part of a known license (MIT)",
-		"example.com/spdxtag":       "GPL-2.0-or-later is GPL (copyleft)",
-		"example.com/big":           "larger than 1048576 bytes",
-		"example.com/changed":       "changed since policy.txt's review (sha256 now ",
-		"example.com/ignoredgpl":    "LICENSE: GPL-3.0 is GPL (copyleft)",
-		"example.com/stale":         "policy.txt ignores gone/LICENSE, which this version does not have",
-		"example.com/none":          "not on the known-unlicensed list",
-		"example.com/nowlicensed":   "now ships a license (MIT)",
-		"example.com/nestedgpl":     "internal/vendored/LICENSE: GPL-3.0 is GPL (copyleft)",
-		"example.com/reviewedgpl":   "GPL (copyleft)",
-		"example.com/local":         "replaced by local directory /src/local",
-		"example.com/missing":       "source not found in the module cache",
+		"example.com/gpl":             "GPL (copyleft)",
+		"example.com/agpl":            "AGPL (network copyleft)",
+		"example.com/lgpl":            "LGPL (copyleft)",
+		"example.com/busl":            "BUSL (source-available",
+		"example.com/sspl":            "SSPL (source-available",
+		"example.com/custom":          "no known license recognised",
+		"example.com/mitplus":         "characters are not part of a known license (MIT)",
+		"example.com/docsgpl":         "docs/LICENSE: GPL-3.0",
+		"example.com/reuse":           "LICENSES/GPL-3.0-or-later.txt: GPL-3.0",
+		"example.com/copying3":        "COPYING3: GPL-3.0",
+		"example.com/noticegpl":       "NOTICE: GPL-3.0",
+		"example.com/mitnc":           `mentions "commercial"`,
+		"example.com/paidrider":       "characters are not part of a known license (MIT)",
+		"example.com/personaluse":     `mentions "personal use"`,
+		"example.com/noticeart":       "NOTICE: Artistic",
+		"example.com/manycopyright":   "characters are not part of a known license (MIT)",
+		"example.com/commonsclause":   "CommonsClause is Commons Clause",
+		"example.com/gplportion":      `mentions "gnu general public", "gnu org licenses"`,
+		"example.com/copyrightnc":     `mentions "commercial"`,
+		"example.com/apachenc":        `mentions "commercial"`,
+		"example.com/apacheheader":    `mentions "commercial"`,
+		"example.com/wrappedgpl":      `mentions "gnu general public"`,
+		"example.com/wrappedpersonal": `mentions "personal use"`,
+		"example.com/spacedpersonal":  `mentions "personal use"`,
+		"example.com/longcopyright":   "characters are not part of a known license (MIT)",
+		"example.com/spdxtag":         "GPL-2.0-or-later is GPL (copyleft)",
+		"example.com/big":             "larger than 1048576 bytes",
+		"example.com/changed":         "changed since policy.txt's review (sha256 now ",
+		"example.com/ignoredgpl":      "LICENSE: GPL-3.0 is GPL (copyleft)",
+		"example.com/stale":           "policy.txt ignores gone/LICENSE, which this version does not have",
+		"example.com/none":            "not on the known-unlicensed list",
+		"example.com/nowlicensed":     "now ships a license (MIT)",
+		"example.com/nestedgpl":       "internal/vendored/LICENSE: GPL-3.0 is GPL (copyleft)",
+		"example.com/reviewedgpl":     "GPL (copyleft)",
+		"example.com/local":           "replaced by local directory /src/local",
+		"example.com/missing":         "source not found in the module cache",
 	}
 	for path, want := range wantProblem {
 		got := strings.Join(problemsFor(probs, path), "\n")
@@ -401,6 +418,33 @@ func depsOf(mods []*Module) []*debug.Module {
 		out = append(out, d)
 	}
 	return out
+}
+
+// TestCopyrightStatementScope: only the statement itself ("Copyright 2024
+// Acme, Inc. All rights reserved.") is exempt from the unrecognised-text
+// count; a sentence after it on the same line counts (review round 3).
+func TestCopyrightStatementScope(t *testing.T) {
+	mit := fixture(t, "MIT.txt")
+	note := "\nBundles helper code from another repository.\n"
+	// After the MIT text, outside its match (a leading copyright line would
+	// fall in the template's own copyright wildcard).
+	_, plain, _ := classify(mit + "\nCopyright (c) 2024 Acme, Inc. All rights reserved.\n" + note)
+	_, rider, _ := classify(mit + "\nCopyright (c) 2024 Acme. Use of this software requires a separate written agreement with Acme.\n" + note)
+	if plain > maxUnmatched {
+		t.Errorf("a plain copyright statement plus a short note counted %d > %d", plain, maxUnmatched)
+	}
+	if rider <= maxUnmatched {
+		t.Errorf("a rider after the copyright statement was exempt: %d <= %d", rider, maxUnmatched)
+	}
+	for line, want := range map[string]string{
+		"Copyright (c) 2024 Acme, Inc. All rights reserved.\n": "Copyright (c) 2024 Acme, Inc. All rights reserved.",
+		"Copyright 2016 The Go Authors.\n":                     "Copyright 2016 The Go Authors.\n",
+		"Copyright (c) 2024 Acme. Use requires a fee.\n":       "Copyright (c) 2024 Acme.",
+	} {
+		if got := line[:copyrightStatementEnd(line)]; got != want {
+			t.Errorf("copyrightStatementEnd(%q) keeps %q, want %q", line, got, want)
+		}
+	}
 }
 
 func TestReviewAdmitsOnlyNamedLicense(t *testing.T) {

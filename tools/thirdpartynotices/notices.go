@@ -88,8 +88,13 @@ type LicenseFile struct {
 // long rider. 100 is just under the largest attribution note in either
 // shipped module set (T-1402 review); files above it are reviewed and pinned
 // in policy.txt. A shorter rider still has to get past reviewPhrases, which
-// read the whole text. Prose a pattern cannot judge is the residual risk, and
-// why every exception in policy.txt is pinned to the text a person read.
+// read the whole text. Known limits, accepted after review round 3: a rider
+// of under 100 characters with none of those words passes, and so does one
+// inside a template's wildcard span (the copyright line a license template
+// accepts, Apache's "you may not use ..." gap), which the classifier counts as
+// matched; reviewPhrases still read those spans. Prose a pattern cannot judge
+// is the residual risk, and why every exception in policy.txt is pinned to the
+// text a person read.
 const maxUnmatched = 100
 
 // maxExemptCopyright caps how many unrecognised characters on copyright
@@ -182,30 +187,84 @@ var keywordLicenses = []struct{ phrase, id string }{
 // `license-file` review clears them; nothing clears a classifier match.
 var reviewPhrases = []string{
 	"commercial", // covers non-commercial, noncommercial, commercial use/purpose
-	"non commercial", "personal use", "paid licen", "evaluation", "not for production",
+	"personal use", "paid licen", "evaluation", "not for production",
 	"gnu general public", "gnu lesser general public", "gnu library general public",
-	"gnu affero", "gnu.org/licenses", "polyform", "field of use",
+	"gnu affero", "gnu org licenses", "polyform", "field of use",
 }
 
-// phraseInLicense lists review phrases that a license's own standard text
-// contains, measured over both shipped module sets (T-1402). A hit inside a
-// match of that license is the license speaking, not an added condition.
-var phraseInLicense = map[string]map[string]bool{
-	"Apache-2.0": {"commercial": true}, // "all other commercial damages or losses"
-	"MPL-2.0":    {"commercial": true, "gnu general public": true, "gnu lesser general public": true, "gnu affero": true},
-	"CC0-1.0":    {"commercial": true},
-	"Unlicense":  {"commercial": true}, // "commercial or non-commercial"
+// standardWording is the exact text, in normalised form (see normalise), in
+// which a license's own standard text uses a review phrase. A phrase hit is
+// let through only when it sits inside a match of that license AND inside one
+// of these exact wordings; the same word anywhere else in the match (a
+// template's wildcard span such as Apache's copyright line) is still flagged.
+// Measured over both shipped module sets (T-1402).
+var standardWording = map[string][]string{
+	"Apache-2.0": {"and all other commercial damages or losses"},
+	"MPL-2.0": {
+		"and all other commercial damages or losses",
+		"either the gnu general public license version 2 0",
+		"the gnu lesser general public license version 2 1",
+		"the gnu affero general public license version 3 0",
+	},
+	"CC0-1.0": {
+		"including without limitation commercial purposes",
+		"including without limitation commercial advertising or promotional purposes",
+	},
+	"Unlicense": {"for any purpose commercial or non commercial"},
 }
 
-// asciiLower lower-cases A-Z only, so byte offsets stay those of the input.
-func asciiLower(s string) string {
-	b := []byte(s)
-	for i, c := range b {
-		if c >= 'A' && c <= 'Z' {
-			b[i] = c + ('a' - 'A')
+// normalise lower-cases ASCII letters and turns every run of other ASCII
+// characters that are not letters or digits (spaces, line breaks, hyphens,
+// punctuation, the asterisks some license files frame text with) into one
+// space, so a phrase wrapped across lines or written "non-commercial" is still
+// found. Non-ASCII bytes are kept. off[i] is the input offset of output byte i.
+func normalise(text string) (string, []int) {
+	out := make([]byte, 0, len(text))
+	off := make([]int, 0, len(text))
+	space := true
+	for i := 0; i < len(text); i++ {
+		c := text[i]
+		switch {
+		case c >= 'A' && c <= 'Z':
+			c += 'a' - 'A'
+		case c >= 'a' && c <= 'z', c >= '0' && c <= '9', c >= 0x80:
+		default:
+			if !space {
+				out = append(out, ' ')
+				off = append(off, i)
+				space = true
+			}
+			continue
+		}
+		out = append(out, c)
+		off = append(off, i)
+		space = false
+	}
+	return string(out), off
+}
+
+// inStandardWording reports whether the phrase at norm[idx:] is part of one
+// of license id's standard wordings, and that whole wording lies inside a
+// match of id.
+func inStandardWording(norm string, off []int, matchID []string, idx int, phrase, id string) bool {
+	for _, w := range standardWording[id] {
+		for p := 0; ; {
+			j := strings.Index(w[p:], phrase)
+			if j < 0 {
+				break
+			}
+			start := idx - (p + j)
+			p += j + 1
+			end := start + len(w) - 1
+			if start < 0 || end >= len(norm) || norm[start:end+1] != w {
+				continue
+			}
+			if matchID[off[start]] == id && matchID[off[end]] == id {
+				return true
+			}
 		}
 	}
-	return string(b)
+	return false
 }
 
 var spdxTag = regexp.MustCompile(`(?i)spdx-license-identifier:\s*([^\n]+)`)
@@ -433,6 +492,29 @@ func findFiles(root string) ([]LicenseFile, error) {
 // maxCopyrightLine is the longest copyright line exempt from maxUnmatched.
 const maxCopyrightLine = 100
 
+var yearRE = regexp.MustCompile(`\b(19|20)\d\d\b`)
+var sentenceBreak = regexp.MustCompile(`\.\s+[A-Z]`)
+var rightsReserved = regexp.MustCompile(`(?i)^\s*all rights reserved\.?`)
+
+// copyrightStatementEnd returns how much of a copyright line is the statement
+// itself: up to the end of its first sentence ("Copyright 2024 Acme, Inc."),
+// plus a following "All rights reserved." Anything after that is ordinary
+// text and counts toward maxUnmatched (T-1402 review round 3).
+func copyrightStatementEnd(line string) int {
+	end := len(line)
+	from := 0
+	if m := yearRE.FindStringIndex(line); m != nil {
+		from = m[1] // a sentence cannot end before the year
+	}
+	if loc := sentenceBreak.FindStringIndex(line[from:]); loc != nil {
+		end = from + loc[0] + 1
+		if rr := rightsReserved.FindStringIndex(line[end:]); rr != nil {
+			end += rr[1]
+		}
+	}
+	return end
+}
+
 // copyrightLine is a line shaped like a copyright statement: it starts with
 // "Copyright", "(c)" or "©" and names a year. Rule lines (----) count too.
 var copyrightLine = regexp.MustCompile(`(?i)^\s*(copyright\b|\(c\)|©).*\b(19|20)\d\d\b|^\s*[-=#*_~]+\s*$`)
@@ -460,7 +542,7 @@ func classify(text string) (ids []string, unmatched int, flags []string) {
 			}
 		}
 	}
-	lower := asciiLower(text) // same byte offsets as text
+	lower := strings.ToLower(text)
 	for _, k := range keywordLicenses {
 		if strings.Contains(lower, k.phrase) {
 			add(k.id)
@@ -482,12 +564,15 @@ func classify(text string) (ids []string, unmatched int, flags []string) {
 	// behind "(c)".
 	off, exempted := 0, 0
 	for _, line := range strings.SplitAfter(text, "\n") {
-		exempt := copyrightLine.MatchString(line) && len(strings.TrimSpace(line)) <= maxCopyrightLine
+		exemptEnd := 0 // bytes of this line that may be exempt
+		if copyrightLine.MatchString(line) && len(strings.TrimSpace(line)) <= maxCopyrightLine {
+			exemptEnd = copyrightStatementEnd(line)
+		}
 		for i, r := range line {
 			if covered[off+i] || unicode.IsSpace(r) || unicode.IsPunct(r) {
 				continue
 			}
-			if exempt && exempted < maxExemptCopyright {
+			if i < exemptEnd && exempted < maxExemptCopyright {
 				exempted++
 				continue
 			}
@@ -495,20 +580,21 @@ func classify(text string) (ids []string, unmatched int, flags []string) {
 		}
 		off += len(line)
 	}
-	// Review phrases are looked for in the whole text, including inside a
-	// recognised license: the classifier's templates have wildcard spans (the
-	// copyright holder, for one) that can carry any words. The only hits let
-	// through are a phrase that is part of the matched license's own text,
-	// listed in phraseInLicense (MPL-2.0 names the GNU licenses).
+	// Review phrases are looked for in the whole text, normalised so line
+	// breaks, double spaces and hyphens do not hide them, including inside a
+	// recognised license: the classifier's templates have wildcard spans (a
+	// copyright holder, a "you may not use ..." gap) that can carry any words.
+	// A hit is let through only inside the license's own standard wording.
+	norm, noff := normalise(text)
 	for _, ph := range reviewPhrases {
 		for i := 0; ; {
-			j := strings.Index(lower[i:], ph)
+			j := strings.Index(norm[i:], ph)
 			if j < 0 {
 				break
 			}
 			k := i + j
-			i = k + len(ph)
-			if id := matchID[k]; id != "" && phraseInLicense[id][ph] {
+			i = k + 1
+			if id := matchID[noff[k]]; id != "" && inStandardWording(norm, noff, matchID, k, ph, id) {
 				continue
 			}
 			flags = append(flags, ph)
