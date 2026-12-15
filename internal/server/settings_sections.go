@@ -120,6 +120,7 @@ var settingsKeySection = map[string]string{
 
 	settingNotifyWebhookURL:    "notifications",
 	settingNotifyWebhookSecret: "notifications",
+	settingNotifyWebhookFormat: "notifications", // issue #294
 	settingNotifyNtfyURL:       "notifications",
 	settingNotifyNtfyToken:     "notifications",
 	settingNotifyDaysBefore:    "notifications",

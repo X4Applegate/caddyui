@@ -2330,12 +2330,7 @@ func (s *Server) createProxyHost(w http.ResponseWriter, r *http.Request) {
 		// (generic webhook + ntfy + future Telegram/Discord/Gotify) and
 		// runs each in its own goroutine, replacing the per-channel
 		// `if URL { go func() }` pattern that used to live here.
-		payload, _ := json.Marshal(map[string]any{
-			"event":   "proxy_host_created",
-			"message": "Proxy host created: " + p.Domains,
-			"domains": p.Domains,
-		})
-		sendNotification(s.DB, payload)
+		sendNotification(s.DB, proxyHostNotifyEvent("created", p.Domains, time.Now()))
 	}
 	var deployProblems []string
 	if len(deployTo) > 0 {
@@ -2625,12 +2620,7 @@ func (s *Server) updateProxyHost(w http.ResponseWriter, r *http.Request) {
 	resync.synced()
 	s.trySyncCaddy(s.currentServerID(r), forceTLS)
 	{
-		payload, _ := json.Marshal(map[string]any{
-			"event":   "proxy_host_updated",
-			"message": "Proxy host updated: " + p.Domains,
-			"domains": p.Domains,
-		})
-		sendNotification(s.DB, payload)
+		sendNotification(s.DB, proxyHostNotifyEvent("updated", p.Domains, time.Now()))
 	}
 	var deployProblems []string
 	if len(deployTo) > 0 {
@@ -2682,12 +2672,7 @@ func (s *Server) deleteProxyHost(w http.ResponseWriter, r *http.Request) {
 	s.trySyncCaddyAfterDelete(s.currentServerID(r), forceTLS)
 	s.propagateNotedDeletion(s.currentUserEmail(r), note) // v2.59.0 (issue #120)
 	if old != nil {
-		payload, _ := json.Marshal(map[string]any{
-			"event":   "proxy_host_deleted",
-			"message": "Proxy host deleted: " + old.Domains,
-			"domains": old.Domains,
-		})
-		sendNotification(s.DB, payload)
+		sendNotification(s.DB, proxyHostNotifyEvent("deleted", old.Domains, time.Now()))
 	}
 	http.Redirect(w, r, "/proxy-hosts", http.StatusSeeOther)
 }

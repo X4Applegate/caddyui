@@ -442,11 +442,30 @@
       <p class="text-xs text-ink-500 mt-1.5">{{t $ "page.settings.optional_caddyui_will_post_json_payloads_here_in"}}</p>
     </div>
 
+    {{/* Issue #294: payload format. Auto keeps CaddyUI's own JSON for every
+         URL that isn't a Discord or Slack webhook, so existing installs see
+         no change. */}}
+    <div>
+      <label for="webhook-format" class="block text-sm font-medium text-ink-800 mb-1.5">{{t $ "settings.notify.webhook_format.label"}}</label>
+      <select id="webhook-format" name="webhook_format"
+        class="w-full sm:w-72 rounded-lg border border-ink-200 px-3 py-2 text-sm bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition">
+        <option value="auto"{{if eq .WebhookFormat "auto"}} selected{{end}}>{{t $ "settings.notify.webhook_format.auto"}}</option>
+        <option value="generic"{{if eq .WebhookFormat "generic"}} selected{{end}}>{{t $ "settings.notify.webhook_format.generic"}}</option>
+        <option value="discord"{{if eq .WebhookFormat "discord"}} selected{{end}}>{{t $ "settings.notify.webhook_format.discord"}}</option>
+        <option value="slack"{{if eq .WebhookFormat "slack"}} selected{{end}}>{{t $ "settings.notify.webhook_format.slack"}}</option>
+      </select>
+      <p class="text-xs text-ink-500 mt-1.5">{{t $ "settings.notify.webhook_format.help"}}</p>
+      {{if and .WebhookURL (eq .WebhookFormat "auto")}}
+      <p class="text-xs text-ink-500 mt-1" data-webhook-format-detected="{{.WebhookFormatDetected}}">{{t $ "settings.notify.webhook_format.detected" "format" (t $ (printf "settings.notify.webhook_format.%s" .WebhookFormatDetected))}}</p>
+      {{end}}
+    </div>
+
     <div>
       <label for="webhook-secret" class="block text-sm font-medium text-ink-800 mb-1.5">{{t $ "page.settings.webhook_secret"}} <span class="text-ink-400 font-normal">{{t $ "settings.security.optional"}}</span></label>
       <input id="webhook-secret" name="webhook_secret" value="{{.WebhookSecret}}" type="password" placeholder=""
         class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition" />
       <p class="text-xs text-ink-500 mt-1.5">{{t $ "page.settings.if_set_each_webhook_post_includes_an_x_signature"}}</p>
+      <p class="text-xs text-ink-500 mt-1">{{t $ "settings.notify.webhook_secret_generic_only"}}</p>
     </div>
 
     {{/* v2.12.51: ntfy.sh push channel. Free, no account needed for
@@ -1786,20 +1805,31 @@ function testWebhook() {
   var btn = document.getElementById('test-webhook-btn');
   var result = document.getElementById('test-result');
   btn.disabled = true;
-  btn.textContent = 'Sending…';
+  btn.textContent = {{t $ "js.settings.webhook.sending"}};
+  // Issue #294: the server answers JSON with ok/message/error; a plain-text
+  // error (no URL saved, invalid URL) is shown as-is.
   fetch('/settings/test-webhook', {method: 'POST'})
-    .then(function(r) { return r.json(); })
+    .then(function(r) {
+      return r.text().then(function(t) {
+        try { return JSON.parse(t); } catch (_) { return {ok: false, error: t.trim() || ('HTTP ' + r.status)}; }
+      });
+    })
     .then(function(d) {
-      result.textContent = d.ok ? '✓ Sent! HTTP ' + d.status_code : 'Failed';
-      result.className = d.ok ? 'text-sm text-brand-700' : 'text-sm text-red-700';
+      if (d.ok) {
+        result.textContent = d.message || {{t $ "js.settings.webhook.sent"}};
+        result.className = 'text-sm text-brand-700';
+      } else {
+        result.textContent = d.error || {{t $ "js.settings.smtp.unknown_error"}};
+        result.className = 'text-sm text-red-700 break-all';
+      }
     })
     .catch(function(e) {
-      result.textContent = 'Error: ' + e.message;
+      result.textContent = {{t $ "js.settings.smtp.error"}}.replace("{error}", function() { return e.message; });
       result.className = 'text-sm text-red-700';
     })
     .finally(function() {
       btn.disabled = false;
-      btn.textContent = 'Send test webhook';
+      btn.textContent = {{t $ "js.settings.send_test_webhook"}};
     });
 }
 

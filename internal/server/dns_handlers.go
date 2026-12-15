@@ -3,7 +3,6 @@
 package server
 
 import (
-	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/json"
@@ -1421,6 +1420,10 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 		"User":          s.currentUser(r),
 		"WebhookURL":    webhookURL,
 		"WebhookSecret": mustGetSetting(s.DB, settingNotifyWebhookSecret),
+		// Issue #294: Auto / Generic / Discord / Slack, plus what Auto picks
+		// for the saved URL so the page can say so.
+		"WebhookFormat":         normalizeWebhookFormat(mustGetSetting(s.DB, settingNotifyWebhookFormat)),
+		"WebhookFormatDetected": detectWebhookFormat(webhookURL),
 		// v2.12.51: ntfy.sh — token uses *Set boolean (not the value) so
 		// it never re-renders into the form, same pattern as the v2.12.37
 		// API-key fields. URL is fine to render — it's not secret.
@@ -1700,6 +1703,7 @@ func (s *Server) postSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	webhookURL := strings.TrimSpace(r.FormValue("webhook_url"))
 	webhookSecret := strings.TrimSpace(r.FormValue("webhook_secret"))
+	webhookFormat := normalizeWebhookFormat(r.FormValue("webhook_format")) // issue #294
 	// v2.12.51: ntfy.sh URL stored verbatim; token uses keep-blank-to-preserve
 	// (handled below alongside SMTP password to avoid the F12 leak fix from v2.12.37).
 	ntfyURL := strings.TrimSpace(r.FormValue("notify_ntfy_url"))
@@ -1903,6 +1907,7 @@ func (s *Server) postSettings(w http.ResponseWriter, r *http.Request) {
 		settingOIDCAllowedDomains:  strings.TrimSpace(r.FormValue("oidc_allowed_domains")),
 		settingNotifyWebhookURL:    webhookURL,
 		settingNotifyWebhookSecret: webhookSecret,
+		settingNotifyWebhookFormat: webhookFormat,
 		settingNotifyNtfyURL:       ntfyURL, // v2.12.51
 		settingNotifyDaysBefore:    strconv.Itoa(daysBefore),
 		settingSMTPHost:            smtpHost,
@@ -2418,23 +2423,34 @@ func (s *Server) postTestWebhook(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Invalid webhook URL in settings — must begin with http:// or https://", http.StatusBadRequest)
 		return
 	}
-	payload := map[string]any{
-		"event":     "test",
-		"message":   "CaddyUI webhook test",
-		"timestamp": time.Now().UTC().Format(time.RFC3339),
+	// Issue #294: the test goes through the same formatter, signing and
+	// client as real notifications, and only a 2xx answer counts as sent.
+	// Discord's or Slack's error body is shown so a 400 explains itself.
+	d, err := deliverWebhook(s.DB, parsedWebhook.String(), testNotifyEvent(time.Now()))
+	format := s.tr(r, "settings.notify.webhook_format."+d.Format)
+	resp := map[string]any{
+		"ok":          err == nil && d.ok(),
+		"status_code": d.StatusCode,
+		"format":      d.Format,
 	}
-	body, _ := json.Marshal(payload)
-	resp, err := http.Post(parsedWebhook.String(), "application/json", bytes.NewReader(body))
-	if err != nil {
-		http.Error(w, "Webhook POST failed: "+err.Error(), http.StatusBadGateway)
-		return
+	switch {
+	case err != nil:
+		resp["error"] = s.tr(r, "settings.notify.webhook_test.post_failed", "format", format, "error", err.Error())
+	case !d.ok():
+		// The receiver's error text is shown for Discord and Slack, whose
+		// answers explain a 400. A Generic URL can be any internal service,
+		// so the button doesn't become a way to read its responses; the
+		// status line is enough there, and the body still goes to the log.
+		detail := http.StatusText(d.StatusCode)
+		if d.Format != webhookFormatGeneric && d.ErrorBody != "" {
+			detail = d.ErrorBody
+		}
+		resp["error"] = s.tr(r, "settings.notify.webhook_test.http_failed", "format", format, "status", strconv.Itoa(d.StatusCode), "body", detail)
+	default:
+		resp["message"] = s.tr(r, "settings.notify.webhook_test.sent", "format", format, "status", strconv.Itoa(d.StatusCode))
 	}
-	_ = resp.Body.Close()
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{
-		"ok":          true,
-		"status_code": resp.StatusCode,
-	})
+	_ = json.NewEncoder(w).Encode(resp)
 }
 
 func (s *Server) postTestEmail(w http.ResponseWriter, r *http.Request) {
