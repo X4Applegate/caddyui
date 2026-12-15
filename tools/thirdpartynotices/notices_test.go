@@ -207,6 +207,17 @@ func TestPolicy(t *testing.T) {
 	// Restrictions bolted onto a recognised license (T-1402 review).
 	writeModule(t, mc, "example.com/mitnc", "v1.0.0", map[string]string{"LICENSE": mit + "\nThe Software may not be used for commercial purposes without a separate license.\n"})
 	writeModule(t, mc, "example.com/commonsclause", "v1.0.0", map[string]string{"LICENSE": apache + "\n\"Commons Clause\" License Condition v1.0\n\nThe Software is provided to you by the Licensor under the License, as defined below, subject to the following condition.\n\nWithout limiting other conditions in the License, the grant of rights under the License will not include, and the License does not grant to you, the right to Sell the Software.\n"})
+	// The round-2 review's rider: 115 characters and no trigger word but
+	// "commercial"; and one without it at all, caught by the length limit.
+	writeModule(t, mc, "example.com/paidrider", "v1.0.0", map[string]string{"LICENSE": mit + "\nAny use by a company requires a separate written agreement and fee from the author, renewed every year.\n"})
+	writeModule(t, mc, "example.com/personaluse", "v1.0.0", map[string]string{"LICENSE": mit + "\nPersonal use only.\n"})
+	// A non-allowed license in a NOTICE file fails like one in LICENSE.
+	writeModule(t, mc, "example.com/noticeart", "v1.0.0", map[string]string{"LICENSE": mit, "NOTICE": fixture(t, "Artistic.txt")})
+	// Many short "(c) <year> ..." lines cannot carry a rider past the cap.
+	writeModule(t, mc, "example.com/manycopyright", "v1.0.0", map[string]string{"LICENSE": strings.Repeat("(c) 2024 Example. Each copy you make must be reported to the author within days.\n", 12) + "\n" + mit})
+	// A restriction on a copyright line is still read.
+	writeModule(t, mc, "example.com/copyrightnc", "v1.0.0", map[string]string{"LICENSE": "Copyright (c) 2024 Example. Not for commercial use.\n\n" + mit})
+	writeModule(t, mc, "example.com/longcopyright", "v1.0.0", map[string]string{"LICENSE": "Copyright (c) 2024 Example; " + strings.Repeat("you must also pay the authors a fee for each copy you distribute and ", 4) + "\n\n" + mit})
 	writeModule(t, mc, "example.com/gplportion", "v1.0.0", map[string]string{"LICENSE": apache + "\nPortions of this software are licensed under the GNU General Public License v3, see https://www.gnu.org/licenses/gpl-3.0.html\n"})
 	writeModule(t, mc, "example.com/spdxtag", "v1.0.0", map[string]string{"LICENSE": mit + "\nSPDX-License-Identifier: MIT OR GPL-2.0-or-later\n"})
 	writeModule(t, mc, "example.com/big", "v1.0.0", map[string]string{"LICENSE": strings.Repeat(mit, (maxFileSize/len(mit))+1)})
@@ -250,7 +261,8 @@ ignore-file example.com/stale gone/LICENSE `+sha(custom)+` The file this pinned 
 		dep("example.com/ignored", "v1.0.0"), repl, local, self, dep("example.com/missing", "v9.9.9"),
 		dep("example.com/docsgpl", "v1.0.0"), dep("example.com/reuse", "v1.0.0"), dep("example.com/copying3", "v1.0.0"),
 		dep("example.com/noticegpl", "v1.0.0"), dep("example.com/mitnc", "v1.0.0"), dep("example.com/commonsclause", "v1.0.0"),
-		dep("example.com/gplportion", "v1.0.0"), dep("example.com/spdxtag", "v1.0.0"), dep("example.com/big", "v1.0.0"),
+		dep("example.com/gplportion", "v1.0.0"), dep("example.com/copyrightnc", "v1.0.0"),
+		dep("example.com/paidrider", "v1.0.0"), dep("example.com/personaluse", "v1.0.0"), dep("example.com/noticeart", "v1.0.0"), dep("example.com/manycopyright", "v1.0.0"), dep("example.com/longcopyright", "v1.0.0"), dep("example.com/spdxtag", "v1.0.0"), dep("example.com/big", "v1.0.0"),
 		dep("example.com/changed", "v1.0.0"), dep("example.com/ignoredgpl", "v1.0.0"), dep("example.com/stale", "v1.0.0"),
 	}}
 	mods := Collect(info, mc, "github.com/X4Applegate/caddyui", pol)
@@ -291,9 +303,15 @@ ignore-file example.com/stale gone/LICENSE `+sha(custom)+` The file this pinned 
 		"example.com/reuse":         "LICENSES/GPL-3.0-or-later.txt: GPL-3.0",
 		"example.com/copying3":      "COPYING3: GPL-3.0",
 		"example.com/noticegpl":     "NOTICE: GPL-3.0",
-		"example.com/mitnc":         `mentions "commercial purpose"`,
+		"example.com/mitnc":         `mentions "commercial"`,
+		"example.com/paidrider":     "characters are not part of a known license (MIT)",
+		"example.com/personaluse":   `mentions "personal use"`,
+		"example.com/noticeart":     "NOTICE: Artistic",
+		"example.com/manycopyright": "characters are not part of a known license (MIT)",
 		"example.com/commonsclause": "CommonsClause is Commons Clause",
 		"example.com/gplportion":    `mentions "gnu general public", "gnu.org/licenses"`,
+		"example.com/copyrightnc":   `mentions "commercial"`,
+		"example.com/longcopyright": "characters are not part of a known license (MIT)",
 		"example.com/spdxtag":       "GPL-2.0-or-later is GPL (copyleft)",
 		"example.com/big":           "larger than 1048576 bytes",
 		"example.com/changed":       "changed since policy.txt's review (sha256 now ",

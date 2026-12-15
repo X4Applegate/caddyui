@@ -82,11 +82,20 @@ type LicenseFile struct {
 }
 
 // maxUnmatched is how many non-space characters of a license file may sit
-// outside recognised license text (copyright lines excluded) before a person
-// has to read it. An absolute limit, not a percentage: one added sentence
-// ("may not be used for commercial purposes") is enough to change a license,
-// and a percentage lets a long license hide a long rider (T-1402 review).
-const maxUnmatched = 200
+// outside recognised license text (short copyright lines excluded) before a
+// person has to read it. An absolute limit, not a percentage: one added
+// sentence can change a license, and a percentage lets a long license hide a
+// long rider. 100 is just under the largest attribution note in either
+// shipped module set (T-1402 review); files above it are reviewed and pinned
+// in policy.txt. A shorter rider still has to get past reviewPhrases, which
+// read the whole text. Prose a pattern cannot judge is the residual risk, and
+// why every exception in policy.txt is pinned to the text a person read.
+const maxUnmatched = 100
+
+// maxExemptCopyright caps how many unrecognised characters on copyright
+// lines one file may have excluded from maxUnmatched, so a run of "(c) ..."
+// lines cannot carry a rider. The largest in either shipped module set is 452.
+const maxExemptCopyright = 500
 
 // maxFileSize caps what is read from a module. No real license file comes
 // close; a bigger one is refused rather than copied into every image.
@@ -113,6 +122,9 @@ var allowed = map[string]bool{
 	"MPL-2.0":              true,
 	"Unlicense":            true,
 	"Zlib":                 true,
+	// Google's additional patent grant (golang.org/x/*, protobuf). It adds
+	// rights and takes none away.
+	"GooglePatentsFile": true,
 }
 
 // reviewOnly are permissive grants a `license-file` line may name in
@@ -169,9 +181,31 @@ var keywordLicenses = []struct{ phrase, id string }{
 // license, or a mention of copyleft code bundled inside. A hash-pinned
 // `license-file` review clears them; nothing clears a classifier match.
 var reviewPhrases = []string{
-	"non-commercial", "noncommercial", "commercial purpose", "commercial use",
+	"commercial", // covers non-commercial, noncommercial, commercial use/purpose
+	"non commercial", "personal use", "paid licen", "evaluation", "not for production",
 	"gnu general public", "gnu lesser general public", "gnu library general public",
 	"gnu affero", "gnu.org/licenses", "polyform", "field of use",
+}
+
+// phraseInLicense lists review phrases that a license's own standard text
+// contains, measured over both shipped module sets (T-1402). A hit inside a
+// match of that license is the license speaking, not an added condition.
+var phraseInLicense = map[string]map[string]bool{
+	"Apache-2.0": {"commercial": true}, // "all other commercial damages or losses"
+	"MPL-2.0":    {"commercial": true, "gnu general public": true, "gnu lesser general public": true, "gnu affero": true},
+	"CC0-1.0":    {"commercial": true},
+	"Unlicense":  {"commercial": true}, // "commercial or non-commercial"
+}
+
+// asciiLower lower-cases A-Z only, so byte offsets stay those of the input.
+func asciiLower(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if c >= 'A' && c <= 'Z' {
+			b[i] = c + ('a' - 'A')
+		}
+	}
+	return string(b)
 }
 
 var spdxTag = regexp.MustCompile(`(?i)spdx-license-identifier:\s*([^\n]+)`)
@@ -396,7 +430,12 @@ func findFiles(root string) ([]LicenseFile, error) {
 	return out, err
 }
 
-var copyrightLine = regexp.MustCompile(`(?i)copyright|\(c\)|©|all rights reserved|^\s*[-=#*_~]+\s*$`)
+// maxCopyrightLine is the longest copyright line exempt from maxUnmatched.
+const maxCopyrightLine = 100
+
+// copyrightLine is a line shaped like a copyright statement: it starts with
+// "Copyright", "(c)" or "©" and names a year. Rule lines (----) count too.
+var copyrightLine = regexp.MustCompile(`(?i)^\s*(copyright\b|\(c\)|©).*\b(19|20)\d\d\b|^\s*[-=#*_~]+\s*$`)
 
 // classify returns the license ids found in text (classifier matches, SPDX
 // tags and license titles), how many non-space characters lie outside the
@@ -411,15 +450,17 @@ func classify(text string) (ids []string, unmatched int, flags []string) {
 		}
 	}
 	covered := make([]bool, len(text))
+	matchID := make([]string, len(text))
 	for _, m := range cov.Match {
 		add(m.ID)
 		for i := m.Start; i < m.End && i < len(text); i++ {
 			if i >= 0 {
 				covered[i] = true
+				matchID[i] = m.ID
 			}
 		}
 	}
-	lower := strings.ToLower(text)
+	lower := asciiLower(text) // same byte offsets as text
 	for _, k := range keywordLicenses {
 		if strings.Contains(lower, k.phrase) {
 			add(k.id)
@@ -434,33 +475,44 @@ func classify(text string) (ids []string, unmatched int, flags []string) {
 			add(tok)
 		}
 	}
-	// Count what the classifier did not account for, line by line, leaving
-	// out copyright and rule lines, which every license file adds. The review
-	// phrases are looked for in that same leftover text only: a recognised
-	// license may name others itself (MPL-2.0's "Secondary License" section
-	// names the GNU licenses; CC0 mentions commercial use).
-	var rest strings.Builder
-	off := 0
+	// Count what the classifier did not account for, line by line. A
+	// copyright line is exempt only while it looks like one (starts with
+	// Copyright/(c)/©, names a year, is short) and only up to
+	// maxExemptCopyright characters per file, so a sentence cannot hide
+	// behind "(c)".
+	off, exempted := 0, 0
 	for _, line := range strings.SplitAfter(text, "\n") {
-		if !copyrightLine.MatchString(line) {
-			for i, r := range line {
-				if covered[off+i] {
-					rest.WriteByte(' ')
-					continue
-				}
-				rest.WriteRune(r)
-				if !unicode.IsSpace(r) && !unicode.IsPunct(r) {
-					unmatched++
-				}
+		exempt := copyrightLine.MatchString(line) && len(strings.TrimSpace(line)) <= maxCopyrightLine
+		for i, r := range line {
+			if covered[off+i] || unicode.IsSpace(r) || unicode.IsPunct(r) {
+				continue
 			}
+			if exempt && exempted < maxExemptCopyright {
+				exempted++
+				continue
+			}
+			unmatched++
 		}
-		rest.WriteByte('\n')
 		off += len(line)
 	}
-	leftover := strings.Join(strings.Fields(strings.ToLower(rest.String())), " ")
+	// Review phrases are looked for in the whole text, including inside a
+	// recognised license: the classifier's templates have wildcard spans (the
+	// copyright holder, for one) that can carry any words. The only hits let
+	// through are a phrase that is part of the matched license's own text,
+	// listed in phraseInLicense (MPL-2.0 names the GNU licenses).
 	for _, ph := range reviewPhrases {
-		if strings.Contains(leftover, ph) {
+		for i := 0; ; {
+			j := strings.Index(lower[i:], ph)
+			if j < 0 {
+				break
+			}
+			k := i + j
+			i = k + len(ph)
+			if id := matchID[k]; id != "" && phraseInLicense[id][ph] {
+				continue
+			}
 			flags = append(flags, ph)
+			break
 		}
 	}
 	sort.Strings(ids)
@@ -498,7 +550,7 @@ func evaluate(m *Module) {
 		for _, id := range f.IDs {
 			if fam := deniedFamily(id); fam != "" {
 				m.Problems = append(m.Problems, fmt.Sprintf("%s: %s is %s, which the license policy does not allow", f.Name, id, fam))
-			} else if f.Kind == "license" && f.Ignored == nil && !allowed[id] && !(reviewed && contains(f.Reviewed.IDs, id)) {
+			} else if f.Ignored == nil && !allowed[id] && !(reviewed && contains(f.Reviewed.IDs, id)) {
 				m.Problems = append(m.Problems, fmt.Sprintf("%s: %s is not on the allowed list (permissive licenses and MPL-2.0); if a person has read it and it is permissive, review the file in policy.txt (sha256 %s)", f.Name, id, f.SHA256))
 			}
 		}
