@@ -201,7 +201,7 @@ func (s *Server) previewLayer4Validate(serverID int64, p *models.Layer4Proxy) st
 	}
 	s.syncMu.Lock() // a sync must not land between the read and the load (T-0966)
 	defer s.syncMu.Unlock()
-	current, _, err := cl.FetchConfig()
+	current, currentJSON, err := cl.FetchConfig()
 	if err != nil {
 		return ""
 	}
@@ -216,6 +216,7 @@ func (s *Server) previewLayer4Validate(serverID int64, p *models.Layer4Proxy) st
 	if err := cl.LoadConfig(proposed); err != nil {
 		return "Caddy rejected this layer4 proxy: " + err.Error() + " (Layer4 needs a Caddy build with the caddy-l4 module, such as applegater/caddyui-caddy.)"
 	}
+	s.recordPreviewBefore(serverID, current, currentJSON, proposed) // issue #293
 	return ""
 }
 

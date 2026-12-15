@@ -465,7 +465,7 @@ func (s *Server) validateProposedConfigProfiles(serverID int64, proxies []models
 		plan := &guardedPlan{s: s, cl: caddyCl, serverID: serverID}
 		s.guardPlan.Store(plan)
 		defer s.guardPlan.Store(nil)
-		current, _, err := caddyCl.FetchConfig()
+		current, currentJSON, err := caddyCl.FetchConfig()
 		if err != nil {
 			return nil
 		}
@@ -524,6 +524,9 @@ func (s *Server) validateProposedConfigProfiles(serverID int64, proxies []models
 		if err := caddyCl.LoadConfig(proposed); err != nil {
 			return s.guardedLoadError(caddyCl, err, errors.New("Caddy rejected the proposed config: "+friendlyCaddyError(err.Error())))
 		}
+		// Issue #293: the save's sync snapshots the config this /load
+		// replaced, not the preview's.
+		s.recordPreviewBefore(serverID, current, currentJSON, proposed)
 		loaded = true
 		return nil
 	}
@@ -1328,9 +1331,12 @@ func (s *Server) syncLayer4Only(serverID int64, srv *models.CaddyServer, proxies
 	s.scrubGuardedTransport(serverID, s.caddyClient(), proposed) // T-1011
 	// This /load is the apply (T-0965: it used to be called Validate). A
 	// rejected config changes nothing; the subtree writes below repeat it.
+	_, beforeJSON := s.syncBefore(serverID, current, currentJSON) // issue #293
 	if err := s.caddyClient().LoadConfig(proposed); err != nil {
 		return fmt.Errorf("caddy rejected layer4 config: %w", err)
 	}
+	s.clearPreviewBefore(serverID)
+	currentJSON = beforeJSON
 	if s.autoSnapshotsEnabled() && currentJSON != "" && currentJSON != "null" {
 		if _, err := models.CreateSnapshot(s.DB, serverID, models.SnapshotSourceAuto, "auto: before layer4 sync", currentJSON); err != nil {
 			log.Printf("layer4 snapshot failed (non-fatal): %v", err)
@@ -1616,6 +1622,10 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool, iso *
 	// T-1032: the snapshot and the post-apply rollback use the config as it
 	// was before any isolation trial of this sync replaced it.
 	snapCurrent, snapCurrentJSON := iso.before(current, currentJSON)
+	// Issue #293: and before the save preview replaced it, when the live
+	// config is still the preview's. iso.pre itself stays the live config:
+	// restoreAfterIsolation puts back what this sync found.
+	snapCurrent, snapCurrentJSON = s.syncBefore(serverID, snapCurrent, snapCurrentJSON)
 
 	proposed, err := deepCopyMap(current)
 	if err != nil {
@@ -1677,6 +1687,7 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool, iso *
 	if iso.isTrial() {
 		return nil // T-1032: the trial only asks whether Caddy accepts it
 	}
+	s.clearPreviewBefore(serverID)        // issue #293: this sync's config replaced the preview's
 	s.rememberAccepted(serverID, iso, tg) // T-1079: Caddy accepted these rows, as built
 	s.recordCertificateKeyTypeWritten(serverID, keyTypeOwned)
 

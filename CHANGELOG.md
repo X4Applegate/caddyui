@@ -7,6 +7,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+### Fixed
+- **The automatic snapshot of a save now holds the config from before the save, including changes made outside CaddyUI.** Before saving a proxy host, redirection, Advanced route, certificate, Layer4 proxy or middleware-profile default, CaddyUI checks the new config by loading it into Caddy (Caddy ignores `validate_only`), and that load replaces the live config. The save's own sync then took its "auto: before sync" snapshot from the live config it found, which was already the checked one, so routes added through the Caddy API were missing from the snapshot. The check now remembers the live config it replaced, and the save's sync snapshots that instead. It is used only while the live config is still exactly what the check loaded; if anything changed it in between, the sync snapshots the live config as before. Still one automatic snapshot per save, the **Automatic snapshots** setting and the 20-snapshot limit apply as before, and on a fleet each server keeps its own. The post-apply checks' automatic rollback now also goes back to the config from before the save, not to the checked one. A manual **Sync** was not affected. A save still replaces routes CaddyUI does not manage; detecting external changes before a sync is a separate feature. Thanks @Thibault-MTZ for the report and reproduction. (#293)
+
 ## [2.77.0] - 2026-12-15 - Retired strip-header columns removed
 
 Minor release with a **schema change**: two unused columns are removed from `proxy_hosts` on first start. **CaddyUI only:** `applegater/caddyui-caddy` is unchanged and stays at v2.76.3. No setting change and no change to generated Caddy config. Back up the database before upgrading as usual. Rollback: `applegater/caddyui:v2.76.4` — it re-adds the two columns (empty) on start, and the merged values stay in `strip_req_headers` / `strip_resp_headers`, so nothing is lost.
