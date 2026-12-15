@@ -1906,10 +1906,9 @@ func migrate(db *sql.DB) error {
 	if !columnExists2(db, "proxy_hosts", "add_x_permitted_cross_domain_policies") {
 		migrationStep(db, `ALTER TABLE proxy_hosts ADD COLUMN add_x_permitted_cross_domain_policies TEXT NOT NULL DEFAULT ''`)
 	}
-	// v2.9.168: strip_response_headers — comma-separated list of response header names to delete
-	if !columnExists2(db, "proxy_hosts", "strip_response_headers") {
-		migrationStep(db, `ALTER TABLE proxy_hosts ADD COLUMN strip_response_headers TEXT NOT NULL DEFAULT ''`)
-	}
+	// v2.9.168 added strip_response_headers here. It duplicated strip_resp_headers
+	// and was retired in T-0554; migrateRetiredStripColumns (below) folds any
+	// leftover value into strip_resp_headers and drops it. Not added any more.
 	// v2.9.169: add_report_to — Report-To response header value (JSON endpoint group for CSP/NEL reporting)
 	if !columnExists2(db, "proxy_hosts", "add_report_to") {
 		migrationStep(db, `ALTER TABLE proxy_hosts ADD COLUMN add_report_to TEXT NOT NULL DEFAULT ''`)
@@ -2161,10 +2160,9 @@ func migrate(db *sql.DB) error {
 	if !columnExists2(db, "proxy_hosts", "add_x_request_received_at") {
 		migrationStep(db, `ALTER TABLE proxy_hosts ADD COLUMN add_x_request_received_at INTEGER NOT NULL DEFAULT 0`)
 	}
-	// v2.9.250: strip_request_headers — comma-separated list of request header names to delete
-	if !columnExists2(db, "proxy_hosts", "strip_request_headers") {
-		migrationStep(db, `ALTER TABLE proxy_hosts ADD COLUMN strip_request_headers TEXT NOT NULL DEFAULT ''`)
-	}
+	// v2.9.250 added strip_request_headers here. It duplicated strip_req_headers
+	// (issue #167) and was retired in T-0554; migrateRetiredStripColumns (below)
+	// folds any leftover value into strip_req_headers and drops it. Not added any more.
 	// v2.9.251: add_x_forwarded_method — forward X-Forwarded-Method (HTTP method) request header
 	if !columnExists2(db, "proxy_hosts", "add_x_forwarded_method") {
 		migrationStep(db, `ALTER TABLE proxy_hosts ADD COLUMN add_x_forwarded_method INTEGER NOT NULL DEFAULT 0`)
@@ -2515,21 +2513,12 @@ func migrate(db *sql.DB) error {
 		migrationStep(db, `ALTER TABLE users ADD COLUMN locale TEXT NOT NULL DEFAULT ''`)
 	}
 
-	// v2.68.7 (issue #167): fold legacy strip_request_headers into the
-	// canonical strip_req_headers column. Both stripped request headers with
-	// identical semantics, but only strip_req_headers was understood by the
-	// Caddyfile exporter, so a user who filled the wrong box on the host form
-	// got headers stripped live but missing from an export — and filling both
-	// produced two strip directives. Values are merged, never dropped.
-	migrateStripRequestHeaders(db)
-
-	// The response-side twin of the above: fold the legacy v2.9.168
-	// strip_response_headers column into the canonical strip_resp_headers one.
-	// Same duplication, same exporter gap, same merge-never-drop rule. The
-	// legacy column's two extra integrations (the global strip setting and the
-	// SecurityHeaders bundle precedence) were moved onto the canonical field,
-	// so neither behaviour depends on the column this drains.
-	migrateStripResponseHeaders(db)
+	// v2.68.7 (issue #167, #173) folded the duplicate strip_request_headers and
+	// strip_response_headers columns into the canonical strip_req_headers and
+	// strip_resp_headers ones. T-0554 retires them: any value still left (a
+	// database last opened by v2.68.6 or earlier) is merged — never dropped —
+	// and then the legacy column itself is dropped. See migrate_strip_headers.go.
+	migrateRetiredStripColumns(db)
 
 	// Issue #164: optional operator-chosen log source ID per fleet server,
 	// carried by forwarded log lines as caddyui_source_id. Nullable with no
