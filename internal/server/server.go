@@ -64,6 +64,11 @@ type Server struct {
 	pendingTOTP sync.Map   // token → userID (int64), auto-deleted after 5 min
 	setupMu     sync.Mutex // serializes first-run setup (see postSetup)
 	syncMu      sync.Mutex // serializes syncCaddy: it swaps the shared s.Caddy client
+	// previewBefore is, per server, the live config a save preview replaced
+	// with its /load, for the next sync's auto snapshot (issue #293,
+	// preview_before.go).
+	previewBeforeMu sync.Mutex
+	previewBefore   map[int64]previewBeforeEntry
 	// caddyMu guards the Caddy field, which a sync swaps for its server's
 	// client while requests may read it (issue #184 round 13): read it
 	// with caddyClient, set it with setCaddyClient.
