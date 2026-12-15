@@ -351,7 +351,9 @@ func sanitizeWebhookErrorBody(body, webhookURL string) string {
 		if full := strings.TrimSpace(webhookURL); full != "" {
 			body = strings.ReplaceAll(body, full, logSafeURL(full))
 		}
-		if p := u.Path; len(p) > 1 {
+		// Only a path long enough to hold a token, so a short one like
+		// "/a" doesn't blank out unrelated text.
+		if p := u.Path; len(p) >= 8 {
 			body = strings.ReplaceAll(body, p, "/…")
 		}
 		if q := u.RawQuery; q != "" {

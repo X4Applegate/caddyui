@@ -399,6 +399,10 @@ func TestSanitizeWebhookErrorBody(t *testing.T) {
 	if n := utf8.RuneCountInString(got); n != webhookErrorBodyMax {
 		t.Errorf("length %d", n)
 	}
+	// A short path is not redacted out of unrelated text.
+	if got := sanitizeWebhookErrorBody("see /a for help", "https://example.test/a"); got != "see /a for help" {
+		t.Errorf("short path over-redacted: %q", got)
+	}
 }
 
 func postTestWebhookAs(t *testing.T, e *secEnv, who string) (int, map[string]any) {
@@ -437,7 +441,9 @@ func TestTestWebhookButtonUsesFormatAndSurfacesErrors(t *testing.T) {
 	if code != http.StatusOK || out["ok"] != false || out["format"] != "generic" || out["status_code"] != float64(400) {
 		t.Fatalf("generic 400 → %d %v", code, out)
 	}
-	if msg, _ := out["error"].(string); !strings.Contains(msg, "HTTP 400") || !strings.Contains(msg, "Cannot send an empty message") || !strings.Contains(msg, "Generic JSON") {
+	// Generic shows the status line only: the button must not let an admin
+	// read an arbitrary internal service's response.
+	if msg, _ := out["error"].(string); !strings.Contains(msg, "HTTP 400: Bad Request") || strings.Contains(msg, "Cannot send an empty message") || !strings.Contains(msg, "Generic JSON") {
 		t.Errorf("error = %q", msg)
 	}
 

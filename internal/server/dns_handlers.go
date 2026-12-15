@@ -2437,9 +2437,13 @@ func (s *Server) postTestWebhook(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		resp["error"] = s.tr(r, "settings.notify.webhook_test.post_failed", "format", format, "error", err.Error())
 	case !d.ok():
-		detail := d.ErrorBody
-		if detail == "" {
-			detail = http.StatusText(d.StatusCode)
+		// The receiver's error text is shown for Discord and Slack, whose
+		// answers explain a 400. A Generic URL can be any internal service,
+		// so the button doesn't become a way to read its responses; the
+		// status line is enough there, and the body still goes to the log.
+		detail := http.StatusText(d.StatusCode)
+		if d.Format != webhookFormatGeneric && d.ErrorBody != "" {
+			detail = d.ErrorBody
 		}
 		resp["error"] = s.tr(r, "settings.notify.webhook_test.http_failed", "format", format, "status", strconv.Itoa(d.StatusCode), "body", detail)
 	default:
