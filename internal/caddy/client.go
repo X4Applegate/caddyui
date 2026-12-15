@@ -4342,7 +4342,8 @@ func BuildRedirectRoute(r models.RedirectionHost) map[string]any {
 	if respHdrs := r.CustomRespHeaderMap(); len(respHdrs) > 0 {
 		setHdrs := map[string]any{}
 		delHdrs := []any{}
-		for k, v := range respHdrs {
+		for _, k := range sortedKeys(respHdrs) { // T-1404: "delete" is a JSON array
+			v := respHdrs[k]
 			if v == "" {
 				delHdrs = append(delHdrs, k)
 			} else {

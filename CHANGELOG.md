@@ -7,6 +7,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+### Fixed
+- **A sync with nothing to change no longer reloads Caddy.** Caddy skips the reload when the config it is sent is byte-identical to the running one, but four lists in CaddyUI's config came out in a different order on every sync: `automatic_https.skip_certificates` (hosts with a custom certificate, or covered by a managed wildcard), `logs.skip_hosts` (hosts with access logging off), the DNS-01 automation policies when more than one DNS provider, credential profile or Route 53 zone is in use, and a redirection host's list of response headers to remove. So every hourly auto-sync was a full Caddy reload, and two snapshots of the same config never compared equal. The lists are now sorted, so the same database always produces the same config. The contents of the lists are unchanged. `applegater/caddyui-caddy` is not affected. (T-1404)
+
 ## [2.78.0] - 2026-12-15 - Discord and Slack webhooks, snapshot fix
 
 Minor release: a new setting, **Settings → Notifications → Webhook format** (default Auto; webhooks to any URL other than Discord or Slack get the same JSON as before). **CaddyUI only:** `applegater/caddyui-caddy` is unchanged and stays at v2.76.3. No schema change and no change to generated Caddy config. Rollback: `applegater/caddyui:v2.77.0`. It ignores the new setting, so a Discord or Slack webhook goes back to receiving CaddyUI's own JSON, which those services reject.
