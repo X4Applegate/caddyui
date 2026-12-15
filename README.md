@@ -267,7 +267,7 @@ firewalled to your Caddy nodes.
 - **SQLite or MariaDB** — embedded SQLite by default; optional MariaDB backend for concurrent enterprise workloads, replication, and managed backups
 - **Snapshots** — automatic and manual Caddy configuration snapshots on both backends; one-click full-file backup on SQLite
 - **Email notifications** — SMTP support (STARTTLS / TLS / plain) for cert-expiry and upstream-health alerts
-- **Webhook notifications** — generic JSON POST for cert-expiry (pair with any notifier that accepts webhooks)
+- **Webhook notifications** — cert-expiry, upstream-health and proxy-host alerts as CaddyUI JSON (optionally HMAC-signed), or in Discord or Slack format; Auto picks the format from the URL
 - **Update notifications** — the Operations dashboard announces a newer Docker Hub release
 - **Settings pages** — eight focused pages instead of one long form, each saving only its own settings
 - **Dark mode** — toggleable, remembers your choice; system preference respected on first visit

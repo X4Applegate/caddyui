@@ -7,6 +7,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+### Added
+- **Notification webhooks in Discord and Slack format.** **Settings → Notifications** has a new **Webhook format** choice: Auto (the default), Generic JSON, Discord or Slack. On Auto, a Discord webhook URL (`https://discord.com/api/webhooks/…`, also `discordapp.com`) gets a Discord embed with the alert title, the message, a colour for its severity and the time, and a Slack incoming webhook (`https://hooks.slack.com/services/…`) gets a Slack message. Every other URL keeps CaddyUI's own JSON, byte for byte, so existing webhooks see no change. Pick Slack by hand for Slack-compatible receivers such as Mattermost. Every notification uses the chosen format: certificate expiry, live-certificate expiry, upstream down/recovered, proxy host created/updated/deleted and the test button. The webhook secret (`X-Signature-256`) is sent with the Generic format only. Text from an alert can't ping `@everyone` or `<!channel>` and can't render as a link. Thanks @AlexTryHarder. (#294)
+
+### Changed
+- **The "Send test webhook" button tells you what went wrong.** It sends the test in the chosen format and only reports success for a 2xx answer. On failure it shows the receiver's status and error text, for example Discord's `Cannot send an empty message`, instead of "Sent! HTTP 400". The test is now signed like a real notification when a secret is set and the format is Generic. Webhook deliveries time out after 15 seconds, and a failed delivery is logged with its status and the receiver's answer, never with the webhook URL's token. (#294)
+
 ## [2.77.0] - 2026-12-15 - Retired strip-header columns removed
 
 Minor release with a **schema change**: two unused columns are removed from `proxy_hosts` on first start. **CaddyUI only:** `applegater/caddyui-caddy` is unchanged and stays at v2.76.3. No setting change and no change to generated Caddy config. Back up the database before upgrading as usual. Rollback: `applegater/caddyui:v2.76.4` — it re-adds the two columns (empty) on start, and the merged values stay in `strip_req_headers` / `strip_resp_headers`, so nothing is lost.

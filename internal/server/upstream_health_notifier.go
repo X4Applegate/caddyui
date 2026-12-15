@@ -3,13 +3,9 @@
 package server
 
 import (
-	"bytes"
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
 	"crypto/tls"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -277,13 +273,7 @@ func runUpstreamCheck(db *sql.DB) {
 
 			// v2.12.51: sendNotification fans out to webhook + ntfy + future
 			// channels. Includes a "message" field so ntfy gets readable text.
-			payload, _ := json.Marshal(map[string]any{
-				"event":    "upstream_" + event,
-				"message":  fmt.Sprintf("%s upstream %s on server %s", event, addr, srv.Name),
-				"server":   srv.Name,
-				"upstream": addr,
-			})
-			sendNotification(db, payload)
+			sendNotification(db, upstreamNotifyEvent(event, addr, srv.Name, time.Now()))
 			// Send email.
 			if emailOK {
 				if err := sendEmail(db, subject, body); err != nil {
@@ -410,13 +400,7 @@ func runNotifierCheck(db *sql.DB) {
 			hasChannel = true
 		}
 		if hasChannel {
-			payload, _ := json.Marshal(map[string]any{
-				"event":     "cert_expiring",
-				"message":   fmt.Sprintf("Certificate %s expires in %d days", domain, daysLeft),
-				"domain":    domain,
-				"days_left": daysLeft,
-			})
-			sendNotification(db, payload)
+			sendNotification(db, certExpiringNotifyEvent(domain, daysLeft, now))
 			sent = true
 		}
 
@@ -516,14 +500,7 @@ func runProxyHostCertExpiryCheck(db *sql.DB, webhookURL string, emailOK bool, da
 				hasChannel = true
 			}
 			if hasChannel {
-				payload, _ := json.Marshal(map[string]any{
-					"event":     "proxy_cert_expiring",
-					"message":   fmt.Sprintf("Live cert for %s expires in %d days (issuer: %s)", first, daysLeft, leaf.Issuer.CommonName),
-					"domain":    first,
-					"days_left": daysLeft,
-					"issuer":    leaf.Issuer.CommonName,
-				})
-				sendNotification(db, payload)
+				sendNotification(db, liveCertExpiringNotifyEvent(first, daysLeft, leaf.Issuer.CommonName, now))
 				sent = true
 			}
 			if emailOK {
@@ -551,43 +528,32 @@ func runProxyHostCertExpiryCheck(db *sql.DB, webhookURL string, emailOK bool, da
 }
 
 // sendNotification — v2.12.51: fan-out wrapper that dispatches a single
-// notification event to every channel the user has configured. Replaces
-// the bare `if whURL := models.GetSetting...; sendWebhookPayload(...)`
-// pattern that was duplicated at every call site, and adds ntfy.sh
-// alongside the existing generic-webhook path.
+// notification event to every channel the user has configured.
 //
-// The payload is the same canonical JSON every call site already builds:
+// Issue #294: callers build a notifyEvent; the webhook renders it in the
+// configured format (generic JSON, Discord or Slack — see
+// notify_webhook_format.go). The generic JSON is the same canonical shape
+// every call site has always produced:
 //
 //	{"event": "...", "message": "...", ...event-specific fields}
 //
 // For ntfy, "event" becomes the title and "message" becomes the body.
-// For the generic webhook, the full JSON is POSTed verbatim (back-compat
-// with anything users have wired up to it). Future channels (Telegram,
-// Discord, Gotify) get added here.
 //
 // Each channel runs in its own goroutine so a slow / hung remote can't
-// block the request handler — same fire-and-forget shape the old
-// per-site `go func() { sendWebhookPayload(...) }()` pattern used.
-func sendNotification(db *sql.DB, payload []byte) {
-	// Extract title + body from the canonical payload shape for the
-	// channels that need plain text (ntfy / future Telegram / Discord).
-	var meta struct {
-		Event   string `json:"event"`
-		Message string `json:"message"`
-	}
-	_ = json.Unmarshal(payload, &meta)
-	title := meta.Event
+// block the request handler.
+func sendNotification(db *sql.DB, ev notifyEvent) {
+	title := ev.Event
 	if title == "" {
 		title = "CaddyUI alert"
 	}
-	body := meta.Message
+	body := ev.Message
 	if body == "" {
 		// Fall back to the raw JSON if no message field — better than empty.
-		body = string(payload)
+		body = string(ev.genericJSON())
 	}
 
 	if whURL, _ := models.GetSetting(db, settingNotifyWebhookURL); whURL != "" {
-		go sendWebhookPayload(db, whURL, payload)
+		go sendWebhookEvent(db, whURL, ev)
 	}
 	if ntfyURL, _ := models.GetSetting(db, settingNotifyNtfyURL); ntfyURL != "" {
 		go sendNtfyMessage(db, ntfyURL, title, body)
@@ -626,30 +592,6 @@ func sendNtfyMessage(db *sql.DB, ntfyURL, title, body string) {
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
 		log.Printf("sendNtfy: %s returned %d: %s", logSafeURL(ntfyURL), resp.StatusCode, strings.TrimSpace(string(raw)))
 	}
-}
-
-// sendWebhookPayload POSTs a JSON payload to webhookURL. If a secret is configured
-// in the DB (settingNotifyWebhookSecret), it adds an X-Signature-256 header
-// containing the HMAC-SHA256 of the payload body in hex, prefixed "sha256=".
-// The format is compatible with GitHub's webhook delivery signature.
-func sendWebhookPayload(db *sql.DB, webhookURL string, payload []byte) {
-	req, err := http.NewRequest(http.MethodPost, webhookURL, bytes.NewReader(payload))
-	if err != nil {
-		log.Printf("sendWebhook: create request: %v", err)
-		return
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if secret, _ := models.GetSetting(db, settingNotifyWebhookSecret); secret != "" {
-		mac := hmac.New(sha256.New, []byte(secret))
-		mac.Write(payload)
-		req.Header.Set("X-Signature-256", "sha256="+hex.EncodeToString(mac.Sum(nil)))
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		log.Printf("sendWebhook: POST %s: %v", logSafeURL(webhookURL), unwrapURLError(err))
-		return
-	}
-	_ = resp.Body.Close()
 }
 
 func (s *Server) apiNotifierStatus(w http.ResponseWriter, r *http.Request) {

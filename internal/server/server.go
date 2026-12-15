@@ -7501,6 +7501,7 @@ func (s *Server) deleteGroup(w http.ResponseWriter, r *http.Request) {
 const (
 	settingNotifyWebhookURL    = "notify_webhook_url"
 	settingNotifyWebhookSecret = "notify_webhook_secret" // v2.9.12: HMAC-SHA256 signing secret
+	settingNotifyWebhookFormat = "notify_webhook_format" // issue #294: auto | generic | discord | slack
 	settingNotifyDaysBefore    = "notify_days_before"
 	defaultNotifyDaysBefore    = 14
 
