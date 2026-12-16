@@ -51,6 +51,17 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      # T-1402: every archive carries THIRD_PARTY_NOTICES, generated from the
+      # module list embedded in that archive's own binary (what `go version -m`
+      # prints) with license texts from the module cache the build filled, so
+      # it cannot drift from what ships. The generator also enforces the
+      # license policy (tools/thirdpartynotices/policy.txt) and fails the
+      # release on a linked module with no known license or a non-permissive
+      # one. Built for the runner, not the target: it only reads the binary.
+      - name: Build the third-party notices generator
+        working-directory: tools/thirdpartynotices
+        run: go build -trimpath -o "$RUNNER_TEMP/thirdpartynotices" .
+
       - name: Build archives
         shell: bash
         run: |
@@ -79,7 +90,10 @@ jobs:
               -o "${outdir}/caddyui" \
               ./cmd/caddyui
 
-            cp README.md CHANGELOG.md LICENSE "${outdir}/"
+            "$RUNNER_TEMP/thirdpartynotices" -binary "${outdir}/caddyui" -name caddyui \
+              -o "${outdir}/THIRD_PARTY_NOTICES"
+
+            cp README.md CHANGELOG.md LICENSE NOTICE "${outdir}/"
             cp packaging/systemd/caddyui.service "${outdir}/caddyui.service"
             cp packaging/install.sh "${outdir}/install.sh"
             chmod 0755 "${outdir}/install.sh"

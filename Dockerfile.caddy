@@ -743,11 +743,30 @@ RUN set -e; \
       --min-floors "$FLOOR_MIN" \
       $strict
 
+# T-1402: THIRD_PARTY_NOTICES for the binary built above, generated from the
+# module list embedded in /usr/bin/caddy (what `go version -m` prints) with
+# each module's license text read from the module cache xcaddy just filled,
+# so it cannot drift from what ships. The generator enforces the license
+# policy too: a linked module with no license that is not on
+# tools/thirdpartynotices/policy.txt's known list, or one under GPL, AGPL,
+# LGPL, SSPL, BUSL or any other non-permissive license (MPL-2.0 is allowed),
+# fails this build. The tool is built for the build platform; it only reads
+# the target binary and never ships.
+COPY tools/thirdpartynotices /src/tools/thirdpartynotices
+COPY LICENSE NOTICE /out/licenses/
+RUN cd /src/tools/thirdpartynotices && \
+    CGO_ENABLED=0 go build -trimpath -o /tmp/thirdpartynotices . && \
+    /tmp/thirdpartynotices -binary /usr/bin/caddy -name caddyui-caddy \
+      -o /out/licenses/THIRD_PARTY_NOTICES && \
+    chmod 0755 /out/licenses && chmod 0644 /out/licenses/*
+
 FROM caddy:2.11.9-alpine
 # The caddy base image only gets Alpine fixes when it is rebuilt upstream;
 # upgrade here so this image ships them (e.g. brotli-libs 1.2.1, CVE-2026-111497).
 RUN apk upgrade --no-cache
 COPY --from=builder /usr/bin/caddy /usr/bin/caddy
+# LICENSE, NOTICE and THIRD_PARTY_NOTICES (T-1402).
+COPY --from=builder /out/licenses /usr/share/licenses/caddyui
 
 # NO `USER` LINE, ON PURPOSE (T-0908, Trivy DS-0002 acknowledged). Every image so
 # far ran as root, so existing /data and /config volumes are root-owned 0700/0600

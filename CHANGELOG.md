@@ -7,6 +7,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+### Added
+- **License notices ship with every image and release archive.** `applegater/caddyui` and `applegater/caddyui-caddy` now carry `LICENSE`, `NOTICE` and `THIRD_PARTY_NOTICES` in `/usr/share/licenses/caddyui/`, and the release archives add `NOTICE` and `THIRD_PARTY_NOTICES` next to `LICENSE`. `THIRD_PARTY_NOTICES` is generated at build time from the module list inside the binary that ships, so it cannot drift from it: every linked Go module with its license text (and any NOTICE file), the Go standard library, where to get the exact source of the MPL-2.0 modules, and the three Caddy plugin modules that publish no license upstream, each with the issue asking for one (caddy-dns/digitalocean#19, caddy-dns/namecheap#22, hslatman/ipstore#11). The CaddyUI image also names the Alpine CA bundle and time zone data it copies. The generator (`tools/thirdpartynotices`) enforces the license policy: a build, release or CI run fails when a linked module has no license and is not on the reviewed list, or when a GPL, AGPL, LGPL, SSPL, BUSL or other non-permissive license appears; MPL-2.0 is allowed. CI checks both binaries on every pull request. (T-1402)
+
+### Changed
+- **README and Docker Hub pages say CaddyUI is a community project.** "CaddyUI is a community project built for Caddy. It isn't made by the Caddy team. Caddy® is a registered trademark of Stack Holdings GmbH." (T-1402)
+
 ### Fixed
 - **A sync with nothing to change no longer reloads Caddy.** Caddy skips the reload when the config it is sent is byte-identical to the running one, but four lists in CaddyUI's config came out in a different order on every sync: `automatic_https.skip_certificates` (hosts with a custom certificate, or covered by a managed wildcard), `logs.skip_hosts` (hosts with access logging off), the DNS-01 automation policies when more than one DNS provider, credential profile or Route 53 zone is in use, and a redirection host's list of response headers to remove. So every hourly auto-sync was a full Caddy reload, and two snapshots of the same config never compared equal. The lists are now sorted, so the same database always produces the same config. The contents of the lists are unchanged. `applegater/caddyui-caddy` is not affected. (T-1404)
 

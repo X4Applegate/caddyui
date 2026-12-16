@@ -87,6 +87,21 @@ jobs:
       - name: Build binary
         run: go build ./cmd/caddyui
 
+      # T-1402: tools/thirdpartynotices writes THIRD_PARTY_NOTICES for the
+      # images and release archives and enforces the license policy. It is
+      # its own Go module, so `./...` above does not reach it. The last line
+      # runs the policy on the binary just built: a linked module with no
+      # license (and not on policy.txt's known list), or a GPL, AGPL, LGPL,
+      # SSPL, BUSL or other non-permissive license, fails here at PR time.
+      - name: Third-party licenses (caddyui binary)
+        working-directory: tools/thirdpartynotices
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then echo "not gofmt-formatted: $unformatted"; exit 1; fi
+          go vet ./...
+          go test ./...
+          go run . -binary ../../caddyui -name caddyui -o "$RUNNER_TEMP/THIRD_PARTY_NOTICES"
+
       # T-0976: caddymodules/guardedtransport is its own Go module (it imports
       # Caddy, which CaddyUI itself must not), so `./...` above does not reach
       # it. Its tests include an in-process Caddy that proves a hostname
@@ -98,6 +113,31 @@ jobs:
           if [ -n "$unformatted" ]; then echo "not gofmt-formatted: $unformatted"; exit 1; fi
           go vet ./...
           go test ./...
+
+  # T-1402: the same license policy for the caddyui-caddy binary. Its module
+  # set comes from Dockerfile.caddy's xcaddy plugins, so the only faithful
+  # module list is the one in the binary that Dockerfile.caddy builds. The
+  # builder stage ends by generating THIRD_PARTY_NOTICES from that binary,
+  # which fails on a policy breach; building just that stage (one platform,
+  # nothing pushed or loaded) checks a plugin change at PR time instead of
+  # at release time.
+  caddy-licenses:
+    name: Third-party licenses (caddyui-caddy)
+    runs-on: ubuntu-latest
+    # Read-only token, and not left in .git/config: the whole checkout is the
+    # docker build context (there is no .dockerignore).
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build Dockerfile.caddy's builder stage and run the license check
+        env:
+          DOCKER_BUILDKIT: "1"
+        run: docker build --progress=plain --target builder -f Dockerfile.caddy .
 
   # The release workflow's plan job decides, in shell, which names may publish
   # and which ref the build jobs check out. That logic protects :stable and

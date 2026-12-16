@@ -102,6 +102,12 @@ binary carries `cap_net_bind_service`, so it also runs as any other uid once tha
 `/config` — see [SECURITY.md](https://github.com/X4Applegate/caddyui/blob/main/SECURITY.md) →
 *Why the Caddy image runs as root*.
 
+## License
+
+CaddyUI is Apache-2.0. CaddyUI is a community project built for Caddy. It isn't made by the Caddy team. Caddy® is a registered trademark of Stack Holdings GmbH.
+
+`/usr/share/licenses/caddyui/` in the image holds `LICENSE`, `NOTICE` and `THIRD_PARTY_NOTICES`: the license text of every Go module linked into this Caddy build (Caddy, its plugins and their dependencies), where to get the source of the MPL-2.0 ones, and the plugins that publish no license upstream, each with the issue asking for one.
+
 ## Links
 
 - CaddyUI on GitHub: https://github.com/X4Applegate/caddyui
