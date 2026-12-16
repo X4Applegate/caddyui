@@ -4772,8 +4772,18 @@ func (s *Server) buildDNSAutomationPolicies(proxies []models.ProxyHost, redirs [
 		resolvers = append(resolvers, r)
 	}
 
+	// T-1404: one policy per bucket, in bucket-key order. Ranging over the
+	// map put the policies in a random order whenever more than one DNS
+	// provider or credential profile was in use, so the config never matched
+	// the running one and every sync was a Caddy reload.
+	keys := make([]string, 0, len(byProvider))
+	for key := range byProvider {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
 	var policies []map[string]any
-	for _, b := range byProvider {
+	for _, key := range keys {
+		b := byProvider[key]
 		if len(b.subjects) == 0 {
 			continue
 		}
@@ -6028,9 +6038,25 @@ func buildSkipCertificates(proxies []models.ProxyHost, redirs []models.Redirecti
 	for _, raw := range raws {
 		addCoveredExact(rawRouteHosts(raw), raw.Enabled, true, raw.CertificateID, false)
 	}
-	out := make([]any, 0, len(set))
-	for d := range set {
-		out = append(out, d)
+	return sortedHostList(set)
+}
+
+// sortedHostList returns a host set as a sorted JSON list.
+//
+// T-1404: Go randomises map iteration, so a list built straight from the set
+// came out in a different order on every sync. Caddy's /load skips the reload
+// only when the new config is byte-identical to the running one, so an
+// unchanged sync was a full Caddy reload every time, and every config snapshot
+// and config hash differed from the last.
+func sortedHostList(set map[string]struct{}) []any {
+	hosts := make([]string, 0, len(set))
+	for h := range set {
+		hosts = append(hosts, h)
+	}
+	sort.Strings(hosts)
+	out := make([]any, 0, len(hosts))
+	for _, h := range hosts {
+		out = append(out, h)
 	}
 	return out
 }
@@ -6730,11 +6756,7 @@ func buildSkipAccessLogs(proxies []models.ProxyHost) []any {
 			set[d] = struct{}{}
 		}
 	}
-	out := make([]any, 0, len(set))
-	for d := range set {
-		out = append(out, d)
-	}
-	return out
+	return sortedHostList(set) // T-1404: stable srv0.logs.skip_hosts
 }
 
 func applySkipAccessLogs(cfg map[string]any, skipHosts []any) {
