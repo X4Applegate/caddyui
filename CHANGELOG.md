@@ -7,6 +7,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+## [2.78.1] - 2026-12-15 - License notices, no reload on an unchanged sync
+
+Patch release: no schema change and no new setting. Both images are rebuilt: `applegater/caddyui` and `applegater/caddyui-caddy` now carry their license files. The caddyui-caddy image is built from the same Caddy version and module set as v2.76.3; only the license files are new. Generated Caddy config changes only in the order of four lists, so a sync with nothing to change no longer reloads Caddy. Rollback: `applegater/caddyui:v2.78.0` and `applegater/caddyui-caddy:v2.76.3`.
+
 ### Added
 - **License notices ship with every image and release archive.** `applegater/caddyui` and `applegater/caddyui-caddy` now carry `LICENSE`, `NOTICE` and `THIRD_PARTY_NOTICES` in `/usr/share/licenses/caddyui/`, and the release archives add `NOTICE` and `THIRD_PARTY_NOTICES` next to `LICENSE`. `THIRD_PARTY_NOTICES` is generated at build time from the module list inside the binary that ships, so it cannot drift from it: every linked Go module with its license text (and any NOTICE file), the Go standard library, where to get the exact source of the MPL-2.0 modules, and the three Caddy plugin modules that publish no license upstream, each with the issue asking for one (caddy-dns/digitalocean#19, caddy-dns/namecheap#22, hslatman/ipstore#11). The CaddyUI image also names the Alpine CA bundle and time zone data it copies. The generator (`tools/thirdpartynotices`) enforces the license policy: a build, release or CI run fails when a linked module has no license and is not on the reviewed list, or when a GPL, AGPL, LGPL, SSPL, BUSL or other non-permissive license appears; MPL-2.0 is allowed. CI checks both binaries on every pull request. (T-1402)
 
