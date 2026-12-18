@@ -1188,17 +1188,9 @@ func (s *Server) apiUpstreamHealth(w http.ResponseWriter, r *http.Request) {
 	}
 
 	results := make([]upstreamHealthResult, len(hosts))
-	var mu sync.Mutex
 	var wg sync.WaitGroup
 
-	// v2.57.1: never follow redirects on the direct upstream probe. A tenant's
-	// public upstream could answer 302 -> http://127.0.0.1:2019/ or the cloud
-	// metadata address and CaddyUI would fetch it, defeating the save-time
-	// upstream guard. A redirect is a healthy answer; the target is irrelevant.
-	client := &http.Client{
-		Timeout:       3 * time.Second,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
+	dialer := net.Dialer{Timeout: 3 * time.Second}
 
 	for i, h := range hosts {
 		results[i] = upstreamHealthResult{ID: h.ID, Domains: h.Domains}
@@ -1243,38 +1235,28 @@ func (s *Server) apiUpstreamHealth(w http.ResponseWriter, r *http.Request) {
 			results[i].Error = "caddyui cannot resolve " + h.ForwardHost + " — check via Caddy admin"
 			continue
 		}
-		// Fall back to a direct probe for public / dotted hostnames.
+		// Only test the TCP connection. Virtual hosts may close a bare-IP
+		// HTTP request without a response or require a specific TLS SNI.
+		// The App dot checks HTTP separately. No request means no redirects.
+		addr := net.JoinHostPort(strings.Trim(h.ForwardHost, "[]"), strconv.Itoa(h.ForwardPort))
 		wg.Add(1)
-		go func(idx int, h models.ProxyHost) {
+		go func(result *upstreamHealthResult) {
 			defer wg.Done()
-			url := fmt.Sprintf("%s://%s:%d/", h.ForwardScheme, h.ForwardHost, h.ForwardPort)
 			start := time.Now()
-			resp, err2 := client.Head(url)
-			if err2 != nil {
-				resp, err2 = client.Get(url)
-			}
-			latency := time.Since(start).Milliseconds()
-			if resp != nil {
-				_ = resp.Body.Close()
-			}
-			mu.Lock()
-			defer mu.Unlock()
-			if err2 != nil {
-				// DNS errors → "unknown" not "error": caddyui's network
-				// namespace may legitimately not be able to resolve the
-				// name even though Caddy can.
-				if isDNSError(err2) {
-					results[idx].Status = "unknown"
-					results[idx].Error = err2.Error()
-				} else {
-					results[idx].Status = "error"
-					results[idx].Error = err2.Error()
+			conn, err := dialer.DialContext(r.Context(), "tcp", addr)
+			if err != nil {
+				result.Status = "error"
+				// Caddy may be able to resolve names that CaddyUI cannot.
+				if isNetDNSError(err) || isDNSError(err) {
+					result.Status = "unknown"
 				}
-			} else {
-				results[idx].Status = "ok"
-				results[idx].LatencyMS = latency
+				result.Error = err.Error()
+				return
 			}
-		}(i, h)
+			result.LatencyMS = time.Since(start).Milliseconds()
+			_ = conn.Close()
+			result.Status = "ok"
+		}(&results[i])
 	}
 
 	wg.Wait()
