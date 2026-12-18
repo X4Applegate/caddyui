@@ -7,6 +7,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+### Fixed
+
+- **False “Port: unreachable” on virtual hosts.** When Caddy has no upstream entry, the Port indicator now checks the TCP connection without sending HTTP requests to the bare address. The App indicator still reports HTTP health independently.
+
 ## [2.78.1] - 2026-12-15 - License notices, no reload on an unchanged sync
 
 Patch release: no schema change and no new setting. Both images are rebuilt: `applegater/caddyui` and `applegater/caddyui-caddy` now carry their license files. The caddyui-caddy image is built from the same Caddy version and module set as v2.76.3; only the license files are new. Generated Caddy config changes only in the order of four lists, so a sync with nothing to change no longer reloads Caddy. Rollback: `applegater/caddyui:v2.78.0` and `applegater/caddyui-caddy:v2.76.3`.
