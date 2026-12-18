@@ -512,7 +512,7 @@ func (s *Server) validateProposedConfigProfiles(serverID int64, proxies []models
 		previewPolicies := s.buildDNSAutomationPolicies(proxies, redirs, httpsRawRoutes(raws), certs)
 		previewPolicies = withACMEKeyType(previewPolicies, s.certificateKeyType())                // T-1013
 		previewPolicies = append(previewPolicies, buildInternalTLSAutomationPolicies(proxies)...) // v2.46.0
-		applyAutomationPolicies(proposed, previewPolicies)
+		applyAutomationPolicies(proposed, previewPolicies, true)
 		// T-1013/T-1023: Caddy applies this config, so record the marker too.
 		owned = applyCatchAllKeyType(proposed, s.certificateKeyType(), s.certificateKeyTypeWritten(serverID))
 		// Mirror syncCaddy: preview-validation must match the config we'd push
@@ -1642,7 +1642,7 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool, iso *
 	applyDisableAutomaticHTTPSRedirects(proposed, len(httpRoutes) > 0)
 	applySkipAccessLogs(proposed, skipAccessLogs)
 	applyTLSConnectionPolicies(proposed, tlsConnPolicies)
-	applyAutomationPolicies(proposed, tlsAutomationPolicies)
+	applyAutomationPolicies(proposed, tlsAutomationPolicies, true)
 	// T-1023: the /load below already writes the catch-all key type, so the
 	// marker it returns is the one the automation push must start from.
 	keyTypeOwned := applyCatchAllKeyType(proposed, keyType, s.certificateKeyTypeWritten(serverID))
@@ -1804,7 +1804,7 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool, iso *
 	// Skipped, as before T-1013, when there is nothing to push and no key
 	// type was ever chosen, so a default install makes no extra admin call.
 	if s.automationPushNeeded(len(tlsAutomationPolicies), keyType) {
-		owned, err := pushAutomationPoliciesVia(s.caddyClient(), tlsAutomationPolicies, keyType, keyTypeOwned)
+		owned, err := pushAutomationPoliciesVia(s.caddyClient(), tlsAutomationPolicies, keyType, keyTypeOwned, true)
 		if err != nil {
 			_ = models.LogActivity(s.DB, serverID, "system", "sync_apply_automation_failed", "", err.Error(), false)
 			return fmt.Errorf("apply TLS automation policies: %w", err)
