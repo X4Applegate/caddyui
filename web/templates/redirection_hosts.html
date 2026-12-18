@@ -143,12 +143,12 @@
       <tr class="text-xs uppercase tracking-wider text-ink-500">
         {{/* v2.11.6: select-all checkbox for bulk operations. */}}
         <th class="pl-5 py-3 w-14"><input type="checkbox" id="select-all" class="w-4 h-4 rounded border-gray-300 ml-6"></th>
-        <th class="px-5 py-3 font-medium">{{t $ "ui.source"}}</th>
-        <th class="px-5 py-3 font-medium">{{t $ "ui.destination"}}</th>
-        <th class="px-5 py-3 font-medium">{{t $ "ui.code"}}</th>
-        {{if eq .User.Role "admin"}}<th class="px-5 py-3 font-medium">{{t $ "ui.owner"}}</th>{{end}}
-        <th class="px-5 py-3 font-medium">{{t $ "ui.status"}}</th>
-        <th class="px-5 py-3 font-medium text-center sticky right-0 bg-ink-100 shadow-[-6px_0_8px_-4px_rgba(0,0,0,0.06)] z-10">{{t $ "ui.actions"}}</th>
+        <th class="px-5 py-3 font-medium whitespace-nowrap">{{t $ "ui.source"}}</th>
+        <th class="px-5 py-3 font-medium whitespace-nowrap">{{t $ "ui.destination"}}</th>
+        <th class="px-5 py-3 font-medium whitespace-nowrap">{{t $ "ui.code"}}</th>
+        {{if eq .User.Role "admin"}}<th class="px-5 py-3 font-medium whitespace-nowrap">{{t $ "ui.owner"}}</th>{{end}}
+        <th class="px-5 py-3 font-medium whitespace-nowrap">{{t $ "ui.status"}}</th>
+        <th class="px-5 py-3 font-medium whitespace-nowrap text-center sticky right-0 bg-ink-100 shadow-[-6px_0_8px_-4px_rgba(0,0,0,0.06)] z-10">{{t $ "ui.actions"}}</th>
       </tr>
     </thead>
     <tbody class="divide-y divide-ink-200">
@@ -196,19 +196,19 @@
           </span>
           {{end}}
         </td>
-        <td class="px-5 py-3 font-mono text-xs text-ink-600">{{.ForwardScheme}}://{{.ForwardDomain}}</td>
-        <td class="px-5 py-3">
+        <td class="px-5 py-3 whitespace-nowrap font-mono text-xs text-ink-600">{{.ForwardScheme}}://{{.ForwardDomain}}</td>
+        <td class="px-5 py-3 whitespace-nowrap">
           <span title="{{httpCodeDesc .ForwardHTTPCode}}" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-blue-50 text-blue-700 cursor-help">
             <span class="font-mono font-semibold">{{.ForwardHTTPCode}}</span>
             <span class="text-blue-600/80 hidden xl:inline">{{httpCodeName .ForwardHTTPCode}}</span>
           </span>
         </td>
         {{if eq $.User.Role "admin"}}
-        <td class="px-5 py-3 text-xs text-ink-500">
+        <td class="px-5 py-3 whitespace-nowrap text-xs text-ink-500">
           {{if .OwnerEmail}}{{.OwnerEmail}}{{else}}<span class="text-ink-400">global</span>{{end}}
         </td>
         {{end}}
-        <td class="px-5 py-3">
+        <td class="px-5 py-3 whitespace-nowrap">
           <form method="post" action="/redirection-hosts/{{.ID}}/toggle" class="inline">
             {{if .Enabled}}
               <button title="{{t $ "page.proxy_hosts.title.click_to_disable"}}" class="badge badge--enabled cursor-pointer"><span class="badge__dot"></span>{{t $ "page.redirection_hosts.enabled"}}</button>
@@ -217,7 +217,7 @@
             {{end}}
           </form>
         </td>
-        <td class="px-5 py-3 sticky right-0 bg-white shadow-[-6px_0_8px_-4px_rgba(0,0,0,0.06)]">
+        <td class="px-5 py-3 whitespace-nowrap sticky right-0 bg-white shadow-[-6px_0_8px_-4px_rgba(0,0,0,0.06)]">
           <div class="flex items-center justify-center gap-2">
             {{if $canEdit}}
             <a href="/redirection-hosts/{{.ID}}/edit" class="inline-flex items-center gap-1 px-3 py-1 rounded-md border border-brand-200 text-xs font-medium text-brand-600 hover:bg-brand-50 hover:border-brand-300 transition">
