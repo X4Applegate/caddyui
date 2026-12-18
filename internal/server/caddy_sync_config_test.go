@@ -277,6 +277,171 @@ func TestMergeAutomationPoliciesReplacesDesiredSubjectsOnly(t *testing.T) {
 	}
 }
 
+func internalPolicy(subjects ...string) map[string]any {
+	subs := make([]any, len(subjects))
+	for i, s := range subjects {
+		subs[i] = s
+	}
+	return map[string]any{
+		"subjects": subs,
+		"issuers":  []any{map[string]any{"module": "internal"}},
+	}
+}
+
+func TestMergeAutomationPoliciesAuthoritativeDropsStaleInternalSubjects(t *testing.T) {
+	// moved.example.com left the internal-CA host; the stale internal policy
+	// that still lists it must not survive a full sync.
+	existing := []any{
+		internalPolicy("stay.example.com"),
+		internalPolicy("moved.example.com"),
+		map[string]any{"subjects": []any{"hand.example.com"}, "issuers": []any{map[string]any{"module": "acme"}}},
+		map[string]any{"issuers": []any{map[string]any{"module": "acme"}}}, // catch-all
+	}
+	incoming := []map[string]any{internalPolicy("stay.example.com")}
+	recorded := automationSubjects{"internal": {"stay.example.com", "moved.example.com"}}
+	got := mergeAutomationPoliciesMode(existing, incoming, recorded)
+	if len(got) != 3 {
+		t.Fatalf("policies = %#v, want incoming internal + hand-written + catch-all", got)
+	}
+	for _, policy := range got {
+		subs, _ := policy.(map[string]any)["subjects"].([]any)
+		for _, sub := range subs {
+			if sub == "moved.example.com" {
+				t.Fatalf("stale internal subject survived: %#v", got)
+			}
+		}
+	}
+}
+
+func TestApplyAutomationPoliciesAuthoritativeClearsLastInternalPolicy(t *testing.T) {
+	cfg := map[string]any{"apps": map[string]any{"tls": map[string]any{"automation": map[string]any{
+		"policies": []any{internalPolicy("gone.example.com")},
+	}}}}
+	applyAutomationPolicies(cfg, nil, automationSubjects{"internal": {"gone.example.com"}})
+	automation := cfg["apps"].(map[string]any)["tls"].(map[string]any)["automation"].(map[string]any)
+	if _, ok := automation["policies"]; ok {
+		t.Fatalf("policies = %#v, want cleared", automation["policies"])
+	}
+	// Partial pushes must not clear anything.
+	cfg2 := map[string]any{"apps": map[string]any{"tls": map[string]any{"automation": map[string]any{
+		"policies": []any{internalPolicy("gone.example.com")},
+	}}}}
+	applyAutomationPolicies(cfg2, nil, nil)
+	automation2 := cfg2["apps"].(map[string]any)["tls"].(map[string]any)["automation"].(map[string]any)
+	if len(automation2["policies"].([]any)) != 1 {
+		t.Fatalf("partial push cleared policies: %#v", automation2["policies"])
+	}
+}
+
+func TestMergeAutomationPoliciesAuthoritativeDropsStaleDNS01Policy(t *testing.T) {
+	dns01 := map[string]any{
+		"subjects": []any{"wild.example.com"},
+		"issuers": []any{map[string]any{"module": "acme", "challenges": map[string]any{
+			"dns": map[string]any{"provider": map[string]any{"name": "cloudflare"}},
+		}}},
+	}
+	got := mergeAutomationPoliciesMode([]any{dns01}, nil, automationSubjects{"dns01": {"wild.example.com"}})
+	if len(got) != 0 {
+		t.Fatalf("policies = %#v, want stale DNS-01 policy dropped", got)
+	}
+}
+
+func dns01Policy(subjects ...string) map[string]any {
+	subs := make([]any, len(subjects))
+	for i, s := range subjects {
+		subs[i] = s
+	}
+	return map[string]any{
+		"subjects": subs,
+		"issuers": []any{map[string]any{"module": "acme", "challenges": map[string]any{
+			"dns": map[string]any{"provider": map[string]any{"name": "cloudflare"}},
+		}}},
+	}
+}
+
+// Imported Caddyfile tls internal / tls { dns … } policies have the same
+// shape as CaddyUI's own, but their subjects were never recorded, so a
+// full sync must leave them alone (#308).
+func TestMergeAutomationPoliciesKeepsImportedPolicies(t *testing.T) {
+	existing := []any{
+		internalPolicy("imported-internal.example.com"),
+		dns01Policy("imported-dns.example.com"),
+		internalPolicy("ours.example.com", "imported-internal.example.com"),
+	}
+	recorded := automationSubjects{"internal": {"ours.example.com"}}
+	got := mergeAutomationPoliciesMode(existing, nil, recorded)
+	if len(got) != 3 {
+		t.Fatalf("policies = %#v, want all three kept (ours trimmed)", got)
+	}
+	subjects := map[string]int{}
+	for _, policy := range got {
+		subs, _ := policy.(map[string]any)["subjects"].([]any)
+		for _, sub := range subs {
+			subjects[sub.(string)]++
+		}
+	}
+	if subjects["ours.example.com"] != 0 {
+		t.Fatalf("recorded stale subject survived: %#v", got)
+	}
+	if subjects["imported-internal.example.com"] != 2 || subjects["imported-dns.example.com"] != 1 {
+		t.Fatalf("imported subjects removed: %#v", got)
+	}
+}
+
+// First full sync after upgrading: the seed is the live internal/DNS-01
+// subjects belonging to a proxy host or redirection. A subject stale from
+// #307 (domain still a proxy domain, no longer internal) is seeded and
+// then removed; an Advanced-route domain is not seeded and survives.
+func TestSeedAutomationSubjectsUpgradeSync(t *testing.T) {
+	existing := []any{
+		internalPolicy("moved.example.com"),
+		internalPolicy("advanced.example.com"),
+		dns01Policy("redir.example.com"),
+	}
+	owned := proxyRedirectionDomains(
+		[]models.ProxyHost{{Domains: "moved.example.com, www.example.com"}},
+		[]models.RedirectionHost{{Domains: "redir.example.com"}},
+	)
+	recorded := seedAutomationSubjects(existing, owned)
+	if len(recorded["internal"]) != 1 || recorded["internal"][0] != "moved.example.com" {
+		t.Fatalf("seed internal = %v, want [moved.example.com]", recorded["internal"])
+	}
+	if len(recorded["dns01"]) != 1 || recorded["dns01"][0] != "redir.example.com" {
+		t.Fatalf("seed dns01 = %v, want [redir.example.com]", recorded["dns01"])
+	}
+	// The upgrade sync's incoming set no longer has moved/redir.
+	got := mergeAutomationPoliciesMode(existing, nil, recorded)
+	if len(got) != 1 {
+		t.Fatalf("policies = %#v, want only the Advanced-route policy", got)
+	}
+	subs, _ := got[0].(map[string]any)["subjects"].([]any)
+	if len(subs) != 1 || subs[0] != "advanced.example.com" {
+		t.Fatalf("survivor = %#v, want advanced.example.com", got)
+	}
+}
+
+// The record distinguishes "never recorded" (upgrade: seed) from a
+// recorded empty set (no seeding), and is per server.
+func TestAutomationPolicySubjectsRecord(t *testing.T) {
+	s := newProbeTestServer(t, "127.0.0.1:1")
+	if _, ok := s.automationPolicySubjectsWritten(1); ok {
+		t.Fatal("fresh server must have no record")
+	}
+	s.recordAutomationPolicySubjectsWritten(1, []map[string]any{internalPolicy("a.example.com"), dns01Policy("b.example.com")})
+	got, ok := s.automationPolicySubjectsWritten(1)
+	if !ok || len(got["internal"]) != 1 || got["internal"][0] != "a.example.com" || len(got["dns01"]) != 1 || got["dns01"][0] != "b.example.com" {
+		t.Fatalf("record = %v ok=%v", got, ok)
+	}
+	if _, ok := s.automationPolicySubjectsWritten(2); ok {
+		t.Fatal("record must be per server")
+	}
+	s.recordAutomationPolicySubjectsWritten(1, nil)
+	got, ok = s.automationPolicySubjectsWritten(1)
+	if !ok || got.hasSubjects() {
+		t.Fatalf("empty record = %v ok=%v, want recorded empty", got, ok)
+	}
+}
+
 func TestManagedCertificateRoutesTriggerAutomaticHTTPS(t *testing.T) {
 	certs := []models.Certificate{
 		{ID: 1, Source: models.CertSourcePEM, Domains: "*.ignored.example.com"},
@@ -513,7 +678,7 @@ func TestPushAutomationPoliciesCreatesMissingTLSApp(t *testing.T) {
 		"subjects": []any{"example.com"},
 		"issuers":  []any{map[string]any{"module": "acme"}},
 	}}
-	if _, err := pushAutomationPoliciesVia(caddy.New(admin.URL, "", ""), incoming, "", ""); err != nil {
+	if _, err := pushAutomationPoliciesVia(caddy.New(admin.URL, "", ""), incoming, "", "", nil); err != nil {
 		t.Fatal(err)
 	}
 	if postedPath != "/config/apps/tls" {
@@ -553,7 +718,7 @@ func TestPushAutomationPoliciesPreservesExistingTLSAndUsesAutomationPath(t *test
 	defer admin.Close()
 
 	incoming := []map[string]any{{"subjects": []any{"example.com"}}}
-	if _, err := pushAutomationPoliciesVia(caddy.New(admin.URL, "", ""), incoming, "", ""); err != nil {
+	if _, err := pushAutomationPoliciesVia(caddy.New(admin.URL, "", ""), incoming, "", "", nil); err != nil {
 		t.Fatal(err)
 	}
 	if postedPath != "/config/apps/tls/automation" {

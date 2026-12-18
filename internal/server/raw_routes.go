@@ -462,6 +462,7 @@ func (s *Server) validateProposedConfigProfiles(serverID int64, proxies []models
 	// accepted the proposed config (not when the fetch was skipped).
 	var owned string
 	loaded := false
+	var previewPolicies []map[string]any
 	attempt := func() error {
 		plan := &guardedPlan{s: s, cl: caddyCl, serverID: serverID}
 		s.guardPlan.Store(plan)
@@ -510,10 +511,11 @@ func (s *Server) validateProposedConfigProfiles(serverID int64, proxies []models
 		removeUnsupportedSkipRedirects(proposed)
 		applyDisableAutomaticHTTPSRedirects(proposed, len(httpRoutes) > 0)
 		applySkipAccessLogs(proposed, buildSkipAccessLogs(proxies))
-		previewPolicies := s.buildDNSAutomationPolicies(proxies, redirs, httpsRawRoutes(raws), certs)
+		previewPolicies = s.buildDNSAutomationPolicies(proxies, redirs, httpsRawRoutes(raws), certs)
 		previewPolicies = withACMEKeyType(previewPolicies, s.certificateKeyType())                // T-1013
 		previewPolicies = append(previewPolicies, buildInternalTLSAutomationPolicies(proxies)...) // v2.46.0
-		applyAutomationPolicies(proposed, previewPolicies)
+		recordedSubjects := s.recordedAutomationSubjects(serverID, proposed, proxies, redirs)
+		applyAutomationPolicies(proposed, previewPolicies, recordedSubjects)
 		// T-1013/T-1023: Caddy applies this config, so record the marker too.
 		owned = applyCatchAllKeyType(proposed, s.certificateKeyType(), s.certificateKeyTypeWritten(serverID))
 		// Mirror syncCaddy: preview-validation must match the config we'd push
@@ -544,6 +546,9 @@ func (s *Server) validateProposedConfigProfiles(serverID int64, proxies []models
 	}
 	if loaded {
 		s.recordCertificateKeyTypeWritten(serverID, owned)
+		// The preview /load applied these policies; record their subjects
+		// as a full sync would (#308).
+		s.recordAutomationPolicySubjectsWritten(serverID, previewPolicies)
 	}
 	return ""
 }
@@ -1648,7 +1653,8 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool, iso *
 	applyDisableAutomaticHTTPSRedirects(proposed, len(httpRoutes) > 0)
 	applySkipAccessLogs(proposed, skipAccessLogs)
 	applyTLSConnectionPolicies(proposed, tlsConnPolicies)
-	applyAutomationPolicies(proposed, tlsAutomationPolicies)
+	recordedSubjects := s.recordedAutomationSubjects(serverID, proposed, proxies, redirs)
+	applyAutomationPolicies(proposed, tlsAutomationPolicies, recordedSubjects)
 	// T-1023: the /load below already writes the catch-all key type, so the
 	// marker it returns is the one the automation push must start from.
 	keyTypeOwned := applyCatchAllKeyType(proposed, keyType, s.certificateKeyTypeWritten(serverID))
@@ -1696,6 +1702,7 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool, iso *
 	s.clearPreviewBefore(serverID)        // issue #293: this sync's config replaced the preview's
 	s.rememberAccepted(serverID, iso, tg) // T-1079: Caddy accepted these rows, as built
 	s.recordCertificateKeyTypeWritten(serverID, keyTypeOwned)
+	s.recordAutomationPolicySubjectsWritten(serverID, tlsAutomationPolicies)
 
 	// Snapshot current state so we can roll back if anything goes wrong later.
 	if s.autoSnapshotsEnabled() && snapCurrentJSON != "" && snapCurrentJSON != "null" {
@@ -1809,8 +1816,8 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool, iso *
 	// or removed; it writes nothing when the live automation is unchanged.
 	// Skipped, as before T-1013, when there is nothing to push and no key
 	// type was ever chosen, so a default install makes no extra admin call.
-	if s.automationPushNeeded(len(tlsAutomationPolicies), keyType) {
-		owned, err := pushAutomationPoliciesVia(s.caddyClient(), tlsAutomationPolicies, keyType, keyTypeOwned)
+	if s.automationPushNeeded(len(tlsAutomationPolicies), keyType, recordedSubjects) {
+		owned, err := pushAutomationPoliciesVia(s.caddyClient(), tlsAutomationPolicies, keyType, keyTypeOwned, recordedSubjects)
 		if err != nil {
 			_ = models.LogActivity(s.DB, serverID, "system", "sync_apply_automation_failed", "", err.Error(), false)
 			return fmt.Errorf("apply TLS automation policies: %w", err)
