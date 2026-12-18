@@ -4636,6 +4636,52 @@ func extractAdaptedLayer4App(cfg map[string]any) map[string]any {
 // This is reconciliation rather than append-only merging: changing a Managed
 // DNS provider/zone must replace the stale policy that previously owned a name.
 func mergeAutomationPolicies(existing []any, incoming []map[string]any) []any {
+	return mergeAutomationPoliciesMode(existing, incoming, false)
+}
+
+// automationPolicyKind classifies a policy CaddyUI itself generates: the
+// internal-CA policy (every issuer is the internal module) and Managed DNS
+// DNS-01 policies (an ACME issuer with a DNS challenge). Anything else is
+// treated as hand-written and preserved across syncs.
+func automationPolicyKind(m map[string]any) string {
+	issuers, _ := m["issuers"].([]any)
+	if len(issuers) == 0 {
+		return ""
+	}
+	allInternal := true
+	for _, raw := range issuers {
+		issuer, ok := raw.(map[string]any)
+		if !ok {
+			return ""
+		}
+		switch issuer["module"] {
+		case "internal":
+		case "acme":
+			allInternal = false
+			challenges, _ := issuer["challenges"].(map[string]any)
+			if _, hasDNS := challenges["dns"]; hasDNS {
+				return "dns01"
+			}
+		default:
+			allInternal = false
+		}
+	}
+	if allInternal {
+		return "internal"
+	}
+	return ""
+}
+
+// mergeAutomationPoliciesMode merges incoming policies in front of existing
+// ones. In authoritative mode (a full sync, where incoming is the complete
+// set of CaddyUI-generated policies) existing internal-CA and DNS-01
+// policies are dropped rather than preserved: their subjects are owned by
+// the incoming set, so a domain that moved off an internal-CA host — or the
+// last internal-CA host being deleted — must not leave a stale policy
+// issuing self-signed certificates. Hand-written and catch-all policies are
+// preserved either way. Partial pushes (Caddyfile import) keep the
+// preserve-everything behaviour.
+func mergeAutomationPoliciesMode(existing []any, incoming []map[string]any, authoritative bool) []any {
 	claimed := map[string]bool{}
 	var prepend []any
 	for _, p := range incoming {
@@ -4672,6 +4718,9 @@ func mergeAutomationPolicies(existing []any, incoming []map[string]any) []any {
 		if !hasSubjects {
 			preserved = append(preserved, policy) // catch-all policy
 			continue
+		}
+		if authoritative && automationPolicyKind(m) != "" {
+			continue // replaced by the incoming set, including its absence
 		}
 		kept := make([]any, 0, len(subs))
 		for _, subject := range subs {
@@ -4978,22 +5027,33 @@ func (s *Server) pushAutomationPolicies(r *http.Request, incoming []map[string]a
 		return nil
 	}
 	serverID := s.currentServerID(r)
-	owned, err := pushAutomationPoliciesVia(s.caddyForRequest(r), incoming, s.certificateKeyType(), s.certificateKeyTypeWritten(serverID))
+	owned, err := pushAutomationPoliciesVia(s.caddyForRequest(r), incoming, s.certificateKeyType(), s.certificateKeyTypeWritten(serverID), false)
 	if err == nil {
 		s.recordCertificateKeyTypeWritten(serverID, owned)
 	}
 	return err
 }
 
-func applyAutomationPolicies(cfg map[string]any, incoming []map[string]any) {
-	if len(incoming) == 0 {
+func applyAutomationPolicies(cfg map[string]any, incoming []map[string]any, authoritative bool) {
+	if len(incoming) == 0 && !authoritative {
 		return
 	}
-	apps := ensureMap(cfg, "apps")
-	tlsApp := ensureMap(apps, "tls")
-	automation := ensureMap(tlsApp, "automation")
+	apps, _ := cfg["apps"].(map[string]any)
+	tlsApp, _ := apps["tls"].(map[string]any)
+	automation, _ := tlsApp["automation"].(map[string]any)
 	existing, _ := automation["policies"].([]any)
-	automation["policies"] = mergeAutomationPolicies(existing, incoming)
+	if len(incoming) == 0 && len(existing) == 0 {
+		return // nothing to add and no stale policy to clear; don't create the subtree
+	}
+	apps = ensureMap(cfg, "apps")
+	tlsApp = ensureMap(apps, "tls")
+	automation = ensureMap(tlsApp, "automation")
+	merged := mergeAutomationPoliciesMode(existing, incoming, authoritative)
+	if len(merged) == 0 {
+		delete(automation, "policies")
+		return
+	}
+	automation["policies"] = merged
 }
 
 // pushAutomationPoliciesVia — v2.12.0: client-explicit variant of
@@ -5005,7 +5065,7 @@ func applyAutomationPolicies(cfg map[string]any, incoming []map[string]any) {
 // T-1013: keyType ("" = Caddy default) is also reconciled onto the catch-all
 // policy (applyCatchAllKeyType). Nothing is written when there are no
 // incoming policies and the key type leaves the live automation unchanged.
-func pushAutomationPoliciesVia(cl *caddy.Client, incoming []map[string]any, keyType, owned string) (string, error) {
+func pushAutomationPoliciesVia(cl *caddy.Client, incoming []map[string]any, keyType, owned string, authoritative bool) (string, error) {
 	if cl == nil {
 		return owned, nil
 	}
@@ -5020,7 +5080,7 @@ func pushAutomationPoliciesVia(cl *caddy.Client, incoming []map[string]any, keyT
 	tlsApp, _ := apps["tls"].(map[string]any)
 	tlsAppExists := tlsApp != nil
 	before, _ := json.Marshal(tlsApp["automation"])
-	applyAutomationPolicies(cfg, incoming)
+	applyAutomationPolicies(cfg, incoming, authoritative)
 	newOwned := applyCatchAllKeyType(cfg, keyType, owned)
 	apps, _ = cfg["apps"].(map[string]any)
 	tlsApp, _ = apps["tls"].(map[string]any)

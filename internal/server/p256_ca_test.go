@@ -447,13 +447,13 @@ func TestPushAutomationPoliciesKeyType(t *testing.T) {
 	defer admin.Close()
 	cl := caddy.New(admin.URL, "", "")
 
-	if _, err := pushAutomationPoliciesVia(cl, nil, "", ""); err != nil {
+	if _, err := pushAutomationPoliciesVia(cl, nil, "", "", false); err != nil {
 		t.Fatal(err)
 	}
 	if len(posts) != 0 {
 		t.Fatalf("Caddy default with nothing to change posted %v", posts)
 	}
-	owned, err := pushAutomationPoliciesVia(cl, nil, "p384", "")
+	owned, err := pushAutomationPoliciesVia(cl, nil, "p384", "", false)
 	if err != nil || owned != "p384" {
 		t.Fatalf("owned %q, err %v", owned, err)
 	}
@@ -466,7 +466,7 @@ func TestPushAutomationPoliciesKeyType(t *testing.T) {
 	}
 	// Reverting removes it again.
 	live["apps"].(map[string]any)["tls"] = map[string]any{"automation": posted}
-	if owned, err = pushAutomationPoliciesVia(cl, nil, "", owned); err != nil || owned != "" {
+	if owned, err = pushAutomationPoliciesVia(cl, nil, "", owned, false); err != nil || owned != "" {
 		t.Fatalf("owned %q, err %v", owned, err)
 	}
 	if len(posts) != 2 {
@@ -478,7 +478,7 @@ func TestPushAutomationPoliciesKeyType(t *testing.T) {
 	// T-1023: an admin changed CaddyUI's value by hand: nothing is posted
 	// and CaddyUI gives up ownership.
 	live["apps"].(map[string]any)["tls"] = map[string]any{"automation": map[string]any{"policies": []any{map[string]any{"key_type": "rsa2048"}}}}
-	if owned, err = pushAutomationPoliciesVia(cl, nil, "", "p384"); err != nil || owned != "" {
+	if owned, err = pushAutomationPoliciesVia(cl, nil, "", "p384", false); err != nil || owned != "" {
 		t.Fatalf("hand-edited: owned %q, err %v", owned, err)
 	}
 	if len(posts) != 2 {
@@ -486,7 +486,7 @@ func TestPushAutomationPoliciesKeyType(t *testing.T) {
 	}
 	// The TLS app is gone altogether: nothing of ours is left to own.
 	delete(live["apps"].(map[string]any), "tls")
-	if owned, err = pushAutomationPoliciesVia(cl, nil, "", "p384"); err != nil || owned != "" || len(posts) != 2 {
+	if owned, err = pushAutomationPoliciesVia(cl, nil, "", "p384", false); err != nil || owned != "" || len(posts) != 2 {
 		t.Fatalf("no tls app: owned %q, err %v, posts %v", owned, err, posts)
 	}
 }
@@ -516,7 +516,7 @@ func TestCertificateKeyTypesValidateInRealCaddy(t *testing.T) {
 				{"subjects": []any{"a.example.test"}, "issuers": []any{map[string]any{"module": "acme"}}},
 			}, kt.Value)
 			policies = append(policies, buildInternalTLSAutomationPolicies([]models.ProxyHost{{Enabled: true, SSLEnabled: true, InternalTLS: true, Domains: "b.example.test"}})...)
-			applyAutomationPolicies(cfg, policies)
+			applyAutomationPolicies(cfg, policies, false)
 			applyCatchAllKeyType(cfg, kt.Value, "")
 			raw, _ := json.Marshal(cfg)
 			path := filepath.Join(t.TempDir(), "caddy.json")
