@@ -449,6 +449,7 @@ func (s *Server) validateProposedConfigProfiles(serverID int64, proxies []models
 	}
 	caddyCl := s.caddyForServer(serverID)
 	proxies = s.applyMiddlewareProfilesWith(proxies, profiles)                   // v2.60.0 (issue #124)
+	proxies = s.withoutUnapprovedClientAuthCA(0, proxies)                        // v2.78.2, as syncCaddyInner
 	proxies, redirs, raws = s.withoutForeignHostClaims(0, proxies, redirs, raws) // as syncCaddyInner
 	s.syncMu.Lock()
 	defer s.syncMu.Unlock()
@@ -1513,6 +1514,11 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool, iso *
 	// answers for every host on a shared listener, is not deployed (after
 	// the empty-config guard above, so a server whose only rows are held
 	// is still synced and the held routes leave the live config).
+	// v2.78.2: nor is a non-admin's proxy host with client certificate CA
+	// files an administrator did not approve. It is left out before the
+	// host claims are judged, so a younger row with the same name is not
+	// held for a host that is not deployed.
+	proxies = s.withoutUnapprovedClientAuthCA(serverID, proxies)
 	proxies, redirs, raws = s.withoutForeignHostClaims(serverID, proxies, redirs, raws)
 	// T-1032: note the non-admin rows a refused /load may be traced to, and
 	// leave out the ones an isolation pass excludes.
@@ -2349,6 +2355,11 @@ func (s *Server) rawRouteTextVeto(caddyCl *caddy.Client, rr models.RawRoute, tex
 func (s *Server) proxyAdvancedExportVeto(caddyCl *caddy.Client, p models.ProxyHost, site string) string {
 	if s.tenantOwnTextViolation(p.AdvancedConfig) != "" || s.tenantBlockTextViolation(site) != "" {
 		return "it is not allowed for a non-admin owner"
+	}
+	// v2.78.2: as at sync (withoutUnapprovedClientAuthCA), a host whose
+	// client certificate CA files no administrator approved.
+	if p.ClientAuthEnabled() && !p.ClientAuthCAFilesApprovedMatch() {
+		return "its client certificate CA files were not approved by an administrator"
 	}
 	// Issue #184 round 7: the host's own fields, judged the way the live
 	// sync judges them (sanitizeTenantRoute) — a stored row may hold a

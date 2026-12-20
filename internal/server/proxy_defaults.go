@@ -144,6 +144,10 @@ var proxyDefaultsExcluded = map[string]string{
 	// administrator; as a default it would silently drop IP blocking from
 	// every new host and from each host "Apply defaults" touches.
 	"CrowdSecSkip": pdSecurityOptOut,
+
+	// v2.78.2: which client certificate CA files an administrator approved
+	// for the host; set by an administrator's save, never by defaults.
+	"ClientAuthCAFilesApproved": pdState,
 }
 
 // proxyDefaultField is one ProxyHost field that can be a default.
@@ -536,6 +540,7 @@ func newProxyHostFromDefaults(d proxyDefaults, cu *models.User) models.ProxyHost
 	if len(applyProxyDefaults(&p, d, nil)) > 0 && !isAdminUser(cu) {
 		p = clampTenantProxyBuffers(clampTenantPerHostRateLimit(p))
 	}
+	approveDefaultClientAuthCA(&p, d.clientAuthCAFiles()) // v2.78.2: the form shows them to a non-admin
 	return p
 }
 

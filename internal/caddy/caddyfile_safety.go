@@ -1064,7 +1064,19 @@ type CaddyfileImports struct {
 	// CloseNotLast is set when an unquoted `}` has another token after it
 	// on its line (issue #184 round 15; see cfCloseNotLast).
 	CloseNotLast bool
+	// AdaptFileRead (v2.78.2) is set when a token is the name of a
+	// Caddyfile subdirective whose argument Caddy reads as a file while it
+	// adapts the text, before any config is loaded
+	// (CaddyfileAdaptFileReadKeys).
+	AdaptFileRead bool
 }
+
+// CaddyfileAdaptFileReadKeys are the Caddyfile subdirectives whose file
+// argument Caddy reads during /adapt: `client_auth { trusted_ca_cert_file
+// … }` and `trusted_leaf_cert_file …` (caddytls ClientAuthentication's
+// UnmarshalCaddyfile reads the PEM file at once). Caddy compares the token's
+// text, quoted or not, so the check does too.
+var CaddyfileAdaptFileReadKeys = map[string]bool{"trusted_ca_cert_file": true, "trusted_leaf_cert_file": true}
 
 // CaddyfileImportUse reports how src uses `import` and snippets, reading
 // src the way Caddy's lexer does. ok is false when src cannot be read that
@@ -1090,6 +1102,9 @@ func CaddyfileImportUse(src string) (use CaddyfileImports, ok bool) {
 		}
 		if cfSnippetPlaceholder(t.text) {
 			use.SnippetPlaceholder = true
+		}
+		if CaddyfileAdaptFileReadKeys[t.text] {
+			use.AdaptFileRead = true
 		}
 		structural := !t.quoted && (t.text == "{" || t.text == "}")
 		if depth == 0 && !structural {
