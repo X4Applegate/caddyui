@@ -202,6 +202,11 @@ func (s *Server) validateProxyUpstreamsForUser(cu *models.User, p *models.ProxyH
 		}
 		return adminAdvancedConfigHostProblem(p.AdvancedConfig) // T-1137
 	}
+	// v2.78.2: client certificate CA files are files Caddy reads from the
+	// server (tenant_client_auth_guard.go).
+	if msg := tenantClientAuthCAProblem(p); msg != "" {
+		return msg
+	}
 	// T-1088 round 2: the per-host rate limit's size, with its own message
 	// (the route check below would refuse it as a zone).
 	if msg := tenantPerHostRateLimitProblem(p); msg != "" {

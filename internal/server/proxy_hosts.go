@@ -2148,6 +2148,9 @@ func (s *Server) createProxyHost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p.CrowdSecSkip, _ = crowdSecSkipFromForm(r, s.currentUser(r), false, false) // issue #183: an administrator's choice
+	// v2.78.2: which client certificate CA files are approved for the host
+	// (set first, so a form shown again with an error shows the right list).
+	s.prepareClientAuthCAApproval(s.currentUser(r), p, nil, false)
 	// Issue #184 round 8: a non-admin's oversized Advanced config is a form
 	// error that keeps what was typed, before any adapt.
 	if errMsg := s.advancedConfigSizeRefusal(r); errMsg != "" {
@@ -2289,6 +2292,10 @@ func (s *Server) createProxyHost(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	if err := s.recordClientAuthCAApproval(id, p, ""); err != nil { // v2.78.2
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	// Issue #183: only an administrator's save writes crowdsec_skip.
 	if isAdminUser(cu) && p.CrowdSecSkip {
 		if err := models.SetProxyHostCrowdSecSkip(s.DB, id, true); err != nil {
@@ -2401,6 +2408,10 @@ func (s *Server) updateProxyHost(w http.ResponseWriter, r *http.Request) {
 	}
 	var skipDropped bool
 	p.CrowdSecSkip, skipDropped = crowdSecSkipFromForm(r, cu, storedSkip, proxyCrowdSecScopeChanged(storedRow, p))
+	// v2.78.2: a non-admin's save keeps the approved client certificate CA
+	// files (an administrator's save approves what it saves). Set first, so
+	// a form shown again with an error shows the right list.
+	s.prepareClientAuthCAApproval(cu, p, storedRow, r.FormValue("client_auth_ca_approve") == "on")
 	// Issue #184 round 8: a non-admin's oversized Advanced config is a form
 	// error that keeps what was typed, before any adapt.
 	if errMsg := s.advancedConfigSizeRefusal(r); errMsg != "" {
@@ -2589,6 +2600,14 @@ func (s *Server) updateProxyHost(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	storedApproved := ""
+	if storedRow != nil {
+		storedApproved = storedRow.ClientAuthCAFilesApproved
+	}
+	if err := s.recordClientAuthCAApproval(p.ID, p, storedApproved); err != nil { // v2.78.2
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	_ = models.SetProxyHostProfile(s.DB, p.ID, s.hostProfileFromForm(r)) // v2.60.0 (issue #124)
 	if err := models.UpdateProxyHostDNSProfile(s.DB, p.ID, p.DNSProfileID); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -2736,6 +2755,11 @@ func (s *Server) cloneProxyHost(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = models.UpdateProxyHostDNSProfile(s.DB, newID, clone.DNSProfileID)
 	_ = models.SetProxyHostProfile(s.DB, newID, models.ProxyHostProfileID(s.DB, src.ID)) // v2.60.0 (issue #124)
+	// v2.78.2: the copy keeps the source's approved client certificate CA
+	// files (an administrator's choice); a clone approves nothing new.
+	if err := s.recordClientAuthCAApproval(newID, &clone, ""); err != nil {
+		log.Printf("clone proxy host %d: client certificate CA approval: %v", newID, err) // the copy is held until approved
+	}
 	// Issue #183: an administrator's copy keeps "Exclude this route from
 	// CrowdSec IP blocking"; anyone else's starts protected (CreateProxyHost
 	// never writes it), and the copy's page says so.

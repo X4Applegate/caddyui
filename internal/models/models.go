@@ -784,6 +784,16 @@ type ProxyHost struct {
 	// fields, which are Caddy presenting a certificate *to the backend*.
 	ClientAuthMode    string // "" (off) | request | require | verify_if_given | require_and_verify
 	ClientAuthCAFiles string // newline-separated PEM paths holding the trusted CA(s)
+	// ClientAuthCAFilesApproved (v2.78.2) is the CA file list an
+	// administrator last saved for this host. Caddy reads the CA files from
+	// its own filesystem, so on a host owned by a non-admin account the files
+	// are deployed only while they are exactly the list an administrator
+	// approved (ClientAuthCAFilesApprovedMatch). Like CrowdSecSkip it is kept
+	// out of CreateProxyHost and UpdateProxyHost, which run on every
+	// account's save; SetProxyHostClientAuthCAApproved writes it, for an
+	// administrator's save or with a list an administrator chose (the proxy
+	// host defaults). Never read from or written to a JSON file.
+	ClientAuthCAFilesApproved string `json:"-"`
 	// Issue #183: per-route CrowdSec choices. Both only matter on a Caddy
 	// server CrowdSec is enabled for (Settings → Integrations).
 	//
@@ -824,6 +834,21 @@ func (p ProxyHost) ClientAuthCAFileList() []string {
 		}
 	}
 	return out
+}
+
+// CanonicalClientAuthCAFiles is a CA file list in one spelling: the paths
+// of ClientAuthCAFileList, one per line. Two lists that name the same files
+// in the same order compare equal however they were separated or padded.
+func CanonicalClientAuthCAFiles(files string) string {
+	return strings.Join(ProxyHost{ClientAuthCAFiles: files}.ClientAuthCAFileList(), "\n")
+}
+
+// ClientAuthCAFilesApprovedMatch reports whether the host's CA files are
+// none, or exactly the list an administrator approved
+// (ClientAuthCAFilesApproved).
+func (p ProxyHost) ClientAuthCAFilesApprovedMatch() bool {
+	files := CanonicalClientAuthCAFiles(p.ClientAuthCAFiles)
+	return files == "" || files == CanonicalClientAuthCAFiles(p.ClientAuthCAFilesApproved)
 }
 
 // ClientAuthEnabled reports whether this host asks clients for a certificate.
@@ -2285,6 +2310,7 @@ const proxyHostBaseCols = `ph.id, ph.server_id, ph.domains, ph.forward_scheme, p
     COALESCE(ph.rate_limit_window_sec,0),
     COALESCE(ph.client_auth_mode,''),
     COALESCE(ph.client_auth_ca_files,''),
+    COALESCE(ph.client_auth_ca_files_approved,''),
     COALESCE(ph.dns_record_type,''), COALESCE(ph.dns_cname_target,''),
     COALESCE(ph.dns_managed_type,''), COALESCE(ph.dns_managed_target,''),
     COALESCE(ph.dns_record_problem,''),
@@ -2615,6 +2641,7 @@ func scanProxyHost(s interface {
 		&internalTLS,                                                 // v2.46.0
 		&rateLimitEnabled, &p.RateLimitEvents, &p.RateLimitWindowSec, // v2.51.0
 		&p.ClientAuthMode, &p.ClientAuthCAFiles, // v2.64.0 (discussion #137)
+		&p.ClientAuthCAFilesApproved,        // v2.78.2
 		&p.DNSRecordType, &p.DNSCNAMETarget, // issue #179
 		&p.DNSManagedType, &p.DNSManagedTarget,
 		&p.DNSRecordProblem,
@@ -3896,6 +3923,16 @@ func SetProxyHostOwner(db *sql.DB, id int64, ownerID int64) error {
 // administrator's paths call it (the handlers enforce the role).
 func SetProxyHostCrowdSecSkip(db *sql.DB, id int64, skip bool) error {
 	return setCrowdSecSkip(db, "proxy_hosts", id, skip)
+}
+
+// SetProxyHostClientAuthCAApproved records files as the client certificate
+// CA file list an administrator approved for the proxy host (v2.78.2; see
+// ProxyHost.ClientAuthCAFilesApproved). Kept out of CreateProxyHost and
+// UpdateProxyHost for the reason SetProxyHostOwner is; the handlers call it
+// for an administrator's save, or with a value an administrator chose.
+func SetProxyHostClientAuthCAApproved(db *sql.DB, id int64, files string) error {
+	_, err := db.Exec(`UPDATE proxy_hosts SET client_auth_ca_files_approved=? WHERE id=?`, CanonicalClientAuthCAFiles(files), id)
+	return err
 }
 
 // setCrowdSecSkip writes crowdsec_skip on one row of a route table. table is
