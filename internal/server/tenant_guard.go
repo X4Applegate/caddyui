@@ -1071,6 +1071,9 @@ func (s *Server) noteTenantRouteState(ref tenantRowRef, state string) {
 	case state == tenantStateRateBudget:
 		_ = models.LogActivity(s.DB, sid, "system", "tenant_route_skipped", target,
 			ref.what+": not deployed: with it, the rate limits of this account's rows on this server would together allow more than "+formatThousands(tenantRateLimitAccountEvents)+" requests per window, the limit for a non-admin account (its newest rows are left out first). Lower or remove rate limits to deploy it again.", false)
+	case state == tenantStateClientAuthCA:
+		_ = models.LogActivity(s.DB, sid, "system", "tenant_route_skipped", target,
+			ref.what+": not deployed: its client certificate CA files are not the ones an administrator set for it, and a non-admin account may not choose files Caddy reads from the server. An administrator can review the files on the host's edit page and approve them there; turning client certificate authentication off deploys it without them.", false)
 	case state != "":
 		_ = models.LogActivity(s.DB, sid, "system", "tenant_route_altered", target,
 			ref.what+": deployed without settings non-admin accounts may not use ("+state+"; saving it shows which)", false)
@@ -1161,6 +1164,8 @@ func tenantSnippetUnavailable(name string) string {
 //     read that way reaches Caddy;
 //   - a `}` with another token after it on its line (round 15; a comment
 //     may follow it);
+//   - trusted_ca_cert_file and trusted_leaf_cert_file (v2.78.2): Caddy
+//     reads their file while adapting the text;
 //   - snippet definitions, in any form Caddy reads as one, and the
 //     placeholders Caddy replaces in a snippet's tokens on import — a
 //     snippet defined in the same text can turn an argument into a second,
@@ -1221,6 +1226,10 @@ func tenantTextCheck(text string, snippets tenantSnippetSet, lim tenantTextLimit
 	}
 	if use.SnippetDefined {
 		return "snippet definitions — `(name) { … }` — are admin-only", 0, 0
+	}
+	// v2.78.2 (T-1437): Caddy reads these files while it adapts the text.
+	if use.AdaptFileRead {
+		return "trusted_ca_cert_file and trusted_leaf_cert_file read files on the Caddy server and are admin-only", 0, 0
 	}
 	if use.SnippetPlaceholder {
 		return "{args…} and {block…} placeholders are for snippets, which non-admin accounts cannot define", 0, 0
@@ -1943,6 +1952,9 @@ func tenantSnippetSetShared(defs []caddy.CaddyfileSnippet, shared func(string) b
 		case containsDangerousPlaceholder(sn.Text):
 			withhold(name, "it reads the Caddy server's environment or files ({env.…}, {file.…} or {$…})")
 			continue
+		case snippetReadsFileAtAdapt(sn.Text): // v2.78.2 (T-1437)
+			withhold(name, "it names trusted_ca_cert_file or trusted_leaf_cert_file, which Caddy reads from its server while it adapts the text")
+			continue
 		case containsBodyPlaceholder(sn.Text): // T-1105: as at a non-admin's save (T-1045)
 			withhold(name, "it copies a whole request or response body into the Caddy server's memory ({http.request.body}, {http.request.body_base64} or log_append's http.response.body)")
 			continue
@@ -2485,4 +2497,14 @@ func durationBelow(v any, d time.Duration) bool {
 		return err != nil || pd < d
 	}
 	return true
+}
+
+// snippetReadsFileAtAdapt reports whether a snippet's text names a
+// subdirective Caddy reads a file for while it adapts the Caddyfile
+// (caddy.CaddyfileAdaptFileReadKeys). Through {args…} the importer could
+// choose the path, and what such a block adapts to is refused for a
+// non-admin anyway (tls_connection_policies), so the snippet is withheld.
+func snippetReadsFileAtAdapt(text string) bool {
+	use, ok := caddy.CaddyfileImportUse(text)
+	return !ok || use.AdaptFileRead
 }
