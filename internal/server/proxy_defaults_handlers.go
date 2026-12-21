@@ -257,6 +257,10 @@ type proxyDefaultsHostPlan struct {
 	// (profileChange), as Caddy is asked about it.
 	baseProfile, newProfile int64
 	profileChange           bool
+	// approvedCA (v2.78.2) is the client certificate CA file list of the
+	// defaults the plan was built from: the host's list is approved when
+	// it is this one (approveDefaultClientAuthCA).
+	approvedCA string
 }
 
 // Ready reports whether the host has changes and passed every check.
@@ -422,6 +426,10 @@ func (s *Server) planProxyDefaults(r *http.Request, admin *models.User, serverID
 				From: proxyDefaultDisplay(have), To: proxyDefaultDisplay(want), from: have, to: want})
 			f.set(&updated, want)
 		}
+		// v2.78.2: client certificate CA files the defaults set are an
+		// administrator's choice, approved for any owner's host.
+		plan.approvedCA = d.clientAuthCAFiles()
+		approveDefaultClientAuthCA(&updated, plan.approvedCA)
 		plan.base, plan.updated = ph, &updated
 		if len(plan.Changes) == 0 {
 			continue
@@ -621,6 +629,8 @@ func (s *Server) saveProxyDefaultsHost(r *http.Request, p *proxyDefaultsHostPlan
 			f.set(cur, c.to)
 		}
 	}
+	storedApproved := cur.ClientAuthCAFilesApproved
+	approveDefaultClientAuthCA(cur, p.approvedCA) // v2.78.2
 	if err := models.UpdateProxyHost(s.DB, cur); err != nil {
 		if errors.Is(err, models.ErrProxyHostChanged) { // T-1168: edited between the re-read and the save
 			p.Skip = s.tr(r, "proxy_defaults.skip.edited")
@@ -629,6 +639,13 @@ func (s *Server) saveProxyDefaultsHost(r *http.Request, p *proxyDefaultsHostPlan
 		log.Printf("apply proxy defaults: update %d: %v", p.ID, err)
 		p.Skip = "could not save: " + err.Error()
 		return
+	}
+	// v2.78.2: the fields are saved; an approval that cannot be written
+	// leaves the host held (fail closed), which the Activity Log says.
+	if err := s.recordClientAuthCAApproval(cur.ID, cur, storedApproved); err != nil {
+		log.Printf("apply proxy defaults: client certificate CA approval of %d: %v", p.ID, err)
+		_ = models.LogActivity(s.DB, cur.ServerID, "system", "proxy_defaults_apply", fmt.Sprintf("proxy:%d", p.ID),
+			p.Domains+": the client certificate CA files from the defaults could not be recorded as approved; approve them on the host's edit page", false)
 	}
 	if p.profileChange {
 		if err := models.SetProxyHostProfile(s.DB, p.ID, p.newProfile); err != nil {

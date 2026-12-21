@@ -100,8 +100,11 @@ type apiProxyHostInput struct {
 	// v2.64.0 (discussion #137): client certificate authentication (mTLS).
 	// On PATCH, "off" clears the mode — an empty string leaves it unchanged
 	// like every other field in this struct.
-	ClientAuthMode         string `json:"client_auth_mode"`
-	ClientAuthCAFiles      string `json:"client_auth_ca_files"`
+	ClientAuthMode    string `json:"client_auth_mode"`
+	ClientAuthCAFiles string `json:"client_auth_ca_files"`
+	// ClientAuthCAApprove (v2.78.2): an administrator's update approves an
+	// unchanged, unapproved CA file list only when this is true.
+	ClientAuthCAApprove    bool   `json:"client_auth_ca_approve"`
 	MaintenanceMode        bool   `json:"maintenance_mode"`
 	MaintenanceMsg         string `json:"maintenance_msg"`
 	MaxRequestBodyMB       int    `json:"max_request_body_mb"`
@@ -165,6 +168,7 @@ func proxyHostToAPIMap(p *models.ProxyHost) map[string]any {
 		"tls_min_version":           p.TLSMinVersion,
 		"client_auth_mode":          p.ClientAuthMode,
 		"client_auth_ca_files":      p.ClientAuthCAFiles,
+		"client_auth_ca_approved":   p.ClientAuthCAFilesApprovedMatch(), // v2.78.2
 		"maintenance_mode":          p.MaintenanceMode,
 		"maintenance_msg":           p.MaintenanceMsg,
 		"max_request_body_mb":       p.MaxRequestBodyMB,
@@ -396,6 +400,7 @@ func (s *Server) apiV1CreateProxyHost(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, apiDefaultsHint(msg, defaulted))
 		return
 	}
+	s.prepareClientAuthCAApproval(cu, ph, nil, false) // v2.78.2
 	if msg := s.validateProxyUpstreamsForUser(cu, ph); msg != "" {
 		writeJSONError(w, http.StatusForbidden, apiDefaultsHint(msg, defaulted))
 		return
@@ -435,6 +440,10 @@ func (s *Server) apiV1CreateProxyHost(w http.ResponseWriter, r *http.Request) {
 	}
 	ph.ID = newID
 	ph.ServerID = serverID
+	if err := s.recordClientAuthCAApproval(newID, ph, ""); err != nil { // v2.78.2
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 	profileAttached := false
 	if profileID > 0 {
 		if err := models.SetProxyHostProfile(s.DB, newID, profileID); err != nil {
@@ -615,6 +624,7 @@ func (s *Server) apiV1UpdateProxyHost(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, msg)
 		return
 	}
+	s.prepareClientAuthCAApproval(cu, existing, &stored, inp.ClientAuthCAApprove) // v2.78.2
 	if msg := s.validateProxyUpstreamsForUser(cu, existing); msg != "" {
 		writeJSONError(w, http.StatusForbidden, msg)
 		return
@@ -648,6 +658,10 @@ func (s *Server) apiV1UpdateProxyHost(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := models.UpdateProxyHost(s.DB, existing); err != nil {
 		writeJSONError(w, proxyHostSaveStatus(err), err.Error())
+		return
+	}
+	if err := s.recordClientAuthCAApproval(existing.ID, existing, stored.ClientAuthCAFilesApproved); err != nil { // v2.78.2
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	_ = models.LogActivity(s.DB, existing.ServerID, s.currentUserEmail(r), "proxy_update", fmt.Sprintf("proxy:%d", id), existing.Domains, true)

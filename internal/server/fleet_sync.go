@@ -197,8 +197,11 @@ func (s *Server) upsertFleetProxyHost(sourceServerID, targetServerID int64, sour
 		// Issue #183: as the owner, "Exclude this route from CrowdSec IP blocking" is the stored
 		// row's (an administrator's choice), never the caller's copy.
 		source.CrowdSecSkip = cur.CrowdSecSkip
+		// v2.78.2: and so are the approved client certificate CA files.
+		source.ClientAuthCAFilesApproved = cur.ClientAuthCAFilesApproved
 	} else {
 		source.CrowdSecSkip = false
+		source.ClientAuthCAFilesApproved = ""
 	}
 	targetID, err := s.mappedFleetTarget(sourceServerID, models.FleetResourceProxy, source.ID, targetServerID)
 	if err != nil {
@@ -267,6 +270,13 @@ func (s *Server) upsertFleetProxyHost(sourceServerID, targetServerID int64, sour
 	}
 	if err == nil && (created || changed) {
 		err = setCrowdSecSkipAfter(s.DB, models.SetProxyHostCrowdSecSkip, targetID, !created && existing.CrowdSecSkip, copy.CrowdSecSkip) // issue #183
+	}
+	if err == nil && (created || changed) {
+		storedApproved := ""
+		if !created {
+			storedApproved = existing.ClientAuthCAFilesApproved
+		}
+		err = s.recordClientAuthCAApproval(targetID, &copy, storedApproved) // v2.78.2
 	}
 	if err != nil {
 		return fleetUpsertResult{}, err
