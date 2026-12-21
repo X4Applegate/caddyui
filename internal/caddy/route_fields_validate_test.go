@@ -99,7 +99,7 @@ var routeFieldNoRoute = map[string]string{
 	"ServerID": "metadata", "OwnerEmail": "metadata", "Tags": "metadata", "Notes": "metadata", "Color": "metadata",
 	"SortOrder": "metadata", "CertificateID": "TLS app, not the route", "SSLEnabled": "TLS app", "SSLForced": "server redirect route",
 	"HTTP2Support": "server protocols", "TLSMinVersion": "TLS connection policy", "ClientAuthMode": "TLS connection policy",
-	"ClientAuthCAFiles": "TLS connection policy", "DNSProvider": "DNS record management", "DNSZoneID": "DNS", "DNSZoneName": "DNS",
+	"ClientAuthCAFiles": "TLS connection policy", "ClientAuthCAFilesApproved": "which CA files an administrator approved (sync filter)", "DNSProvider": "DNS record management", "DNSZoneID": "DNS", "DNSZoneName": "DNS",
 	"DNSRecordID": "DNS", "DNSProfileID": "DNS", "DNSSkipRecord": "DNS", "CFDNSRecordID": "DNS", "CFZoneID": "DNS",
 	"PBDNSRecordID": "DNS", "PBDomain": "DNS", "AdvancedConfig": "merged by the sync, not BuildProxyRoute",
 	"RowVersion":    "edit counter (T-1168)",

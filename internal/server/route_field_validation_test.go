@@ -20,6 +20,12 @@ import (
 // server config. Any account on a shared server could block every sync. The
 // form now refuses them by field name.
 func TestProxyHostFormRefusesValuesCaddyWouldReject(t *testing.T) {
+	// T-1424: a tenant's save looks its domain (rfN.example.com) up in DNS
+	// and refuses it when the lookup times out (msgNameTimeout). With the
+	// real resolver a slow CI runner made a valid value fail now and then.
+	// No answer is configured, so every name is NXDOMAIN, which the save
+	// allows: the result no longer depends on the network.
+	stubDNS(t, nil)
 	s, _, source, _, _ := newDefaultTargetsFleet(t)
 	tenant := &models.User{ID: 2, Email: "tenant@example.com", Role: models.RoleUser}
 	for i, tc := range []struct {
@@ -56,7 +62,7 @@ func TestProxyHostFormRefusesValuesCaddyWouldReject(t *testing.T) {
 		rec := httptest.NewRecorder()
 		s.createProxyHost(rec, req)
 		if saved := rec.Code == http.StatusSeeOther; saved != tc.saved {
-			t.Errorf("%s=%q: saved=%v, want %v (%d)", tc.field, tc.value, saved, tc.saved, rec.Code)
+			t.Errorf("%s=%q: saved=%v, want %v (%d): %s", tc.field, tc.value, saved, tc.saved, rec.Code, formError(rec.Body.String()))
 			continue
 		}
 		if !tc.saved && !strings.Contains(rec.Body.String(), tc.msg) {

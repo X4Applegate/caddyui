@@ -1496,11 +1496,37 @@ document.addEventListener('DOMContentLoaded', function() {
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
           <div>
             <label class="block text-sm font-medium text-ink-800 mb-1.5">Trusted CA certificate files</label>
+            {{/* v2.78.2: Caddy reads these files from its own filesystem, so
+                 only an administrator sets them. A non-admin sees the list an
+                 administrator approved for the host (sent back unchanged with
+                 the form; the server refuses any other list) and the reason. */}}
+            {{if and .User (eq .User.Role "admin")}}
             <textarea name="client_auth_ca_files" rows="2"
               placeholder="/etc/caddy/tls/ManagementCA.cacert.pem"
               class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition">{{.Host.ClientAuthCAFiles}}</textarea>
+            {{if and .Host.ID (not .DefaultsMode) .Host.ClientAuthCAFiles (not .Host.ClientAuthCAFilesApprovedMatch)}}
+            {{/* v2.78.2: a list no administrator approved (saved by a non-admin
+                 account with an earlier version). Saving the form without the
+                 box ticked keeps it unapproved; changing the list approves the
+                 new one. */}}
+            <div class="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800" data-client-auth-ca-approve>
+              <p>These files were not set by an administrator. Caddy reads them from its own filesystem, so while this host is owned by a non-admin account it is not deployed with them. Check that each path is a CA certificate file you trust before approving.</p>
+              <label class="mt-1 flex items-center gap-2 cursor-pointer">
+                <input type="checkbox" name="client_auth_ca_approve" value="on" class="w-4 h-4 rounded border-ink-300 text-brand-600 focus:ring-brand-500">
+                <span>Approve these CA files</span>
+              </label>
+            </div>
+            {{end}}
+            {{else if .Host.ClientAuthCAFilesApproved}}
+            <textarea name="client_auth_ca_files" rows="2" readonly data-client-auth-ca-readonly
+              class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-ink-50 text-ink-600 cursor-not-allowed">{{.Host.ClientAuthCAFilesApproved}}</textarea>
+            {{else if .Host.ClientAuthCAFiles}}
+            <p class="text-sm text-amber-700" data-client-auth-ca-unapproved>These CA files were not approved by an administrator, so a host with them is not deployed while client certificate authentication is on. Ask an administrator to approve them on the host's edit page, or turn client certificate authentication off.</p>
+            {{else}}
+            <p class="text-sm text-ink-500" data-client-auth-ca-admin-only>None set.</p>
+            {{end}}
           </div>
-          <p class="text-xs text-ink-500 sm:pt-7">One PEM path per line, as seen <strong>inside the Caddy container</strong> — Caddy reads these itself, so the file has to be mounted there, not into CaddyUI. Required by both verifying modes. A client certificate signed by any CA listed here is accepted.</p>
+          <p class="text-xs text-ink-500 sm:pt-7">One PEM path per line, as seen <strong>inside the Caddy container</strong> — Caddy reads these itself, so the file has to be mounted there, not into CaddyUI. Required by both verifying modes. A client certificate signed by any CA listed here is accepted.{{if not (and .User (eq .User.Role "admin"))}} <strong>Admin only:</strong> client certificate CA files are read from the Caddy server, so only an administrator can set or change them. Ask an administrator to set them; you can still turn client certificate authentication off.{{end}}</p>
         </div>
         <p class="text-xs text-ink-500">Your backend can read the certificate through placeholders such as <code class="font-mono text-[11px]">{{"{{"}}http.request.tls.client.certificate_der_base64{{"}}"}}</code> or <code class="font-mono text-[11px]">{{"{{"}}http.request.tls.client.subject{{"}}"}}</code> — add them as a custom request header under <em>Custom headers</em> above. Not to be confused with <em>Upstream mTLS Client Certificate</em> further down this form, which is Caddy presenting a certificate <em>to your backend</em>.</p>
       </div>

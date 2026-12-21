@@ -994,7 +994,7 @@ func TestAPIProxyHostInputFieldsAreProxyHostFields(t *testing.T) {
 	in := reflect.TypeOf(apiProxyHostInput{})
 	for i := 0; i < in.NumField(); i++ {
 		name := in.Field(i).Name
-		if name == "ApplyDefaults" || name == "MiddlewareProfileID" { // not ProxyHost columns
+		if name == "ApplyDefaults" || name == "MiddlewareProfileID" || name == "ClientAuthCAApprove" { // not ProxyHost columns
 			continue
 		}
 		if _, ok := host.FieldByName(name); !ok {
