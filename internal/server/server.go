@@ -8408,6 +8408,11 @@ func (s *Server) importProxyHost(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, msg, http.StatusBadRequest)
 		return
 	}
+	// v2.78.2: an uploaded file approves no client certificate CA files
+	// (the field is never read from JSON); an administrator's import, or a
+	// list equal to the proxy host defaults, is approved as on the form.
+	ph.ClientAuthCAFilesApproved = ""
+	s.prepareClientAuthCAApproval(cu, &ph, nil, false)
 	// GHSA-r4wm-rgc5-q834 (3rd finding) follow-up: this handler builds a
 	// ProxyHost straight from attacker-controlled uploaded JSON, including
 	// ForwardHost/ForwardPort/ExtraUpstreams/UpstreamHostOverride, so it
@@ -8430,6 +8435,10 @@ func (s *Server) importProxyHost(w http.ResponseWriter, r *http.Request) {
 	}
 	newID, err := models.CreateProxyHost(s.DB, s.currentServerID(r), ownerID, &ph)
 	if err != nil {
+		http.Error(w, "create: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if err := s.recordClientAuthCAApproval(newID, &ph, ""); err != nil { // v2.78.2
 		http.Error(w, "create: "+err.Error(), http.StatusInternalServerError)
 		return
 	}

@@ -2636,6 +2636,20 @@ func migrate(db *sql.DB) error {
 		migrationStep(db, `ALTER TABLE proxy_hosts ADD COLUMN row_version INTEGER NOT NULL DEFAULT 0`)
 	}
 
+	// v2.78.2 (T-1437): the CA file list an administrator approved for the
+	// host (models.ProxyHost.ClientAuthCAFilesApproved). On a host owned by
+	// an administrator, or by no one, only an administrator could set the
+	// list, so it is approved as it stands. On a host owned by any other
+	// account (a non-admin, or an account that no longer exists) nothing is
+	// approved: such a host is not deployed with CA files until an
+	// administrator approves them.
+	if !columnExists2(db, "proxy_hosts", "client_auth_ca_files_approved") {
+		migrationStep(db, `ALTER TABLE proxy_hosts ADD COLUMN client_auth_ca_files_approved TEXT NOT NULL DEFAULT ''`)
+		migrationStep(db, `UPDATE proxy_hosts SET client_auth_ca_files_approved = client_auth_ca_files
+            WHERE client_auth_ca_files <> ''
+              AND (owner_id IS NULL OR owner_id IN (SELECT id FROM users WHERE is_admin = 1 OR role = 'admin'))`)
+	}
+
 	// One loud summary rather than leaving the operator to spot individual
 	// failures scattered through a long startup log.
 	if migrationFailures > 0 {
