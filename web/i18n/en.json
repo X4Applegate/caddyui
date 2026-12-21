@@ -3424,7 +3424,7 @@
   "page.middleware_profile_form.to_silence_one_rule": "to silence one rule)",
   "page.middleware_profile_form.create_profile": "Create profile",
   "page.proxy_host_form.comma_separated_2": "Comma-separated",
-  "page.proxy_host_form.admin_only": "Admin only:",
+  "page.proxy_host_form.admin_only_2": "Admin only:",
   "page.proxy_host_form.client_certificate_ca_files_are_read_from_the_ca": "client certificate CA files are read from the Caddy server, so only an administrator can set or change them. Ask an administrator to set them; you can still turn client certificate authentication off.",
   "page.proxy_host_form.these_files_were_not_set_by_an_administrator": "These files were not set by an administrator. Caddy reads them from its own filesystem, so while this host is owned by a non-admin account it is not deployed with them. Check that each path is a CA certificate file you trust before approving.",
   "page.proxy_host_form.approve_these_ca_files": "Approve these CA files",
