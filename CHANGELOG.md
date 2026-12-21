@@ -7,6 +7,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+### Added
+
+- **HTTP cache in middleware profiles (Souin).** A profile can now enable the Souin cache (`http.handlers.cache`, from `caddyserver/cache-handler`) for every proxy host using it, with a TTL, an optional serve-stale window and an optional path-exclude regular expression. Strict by default: only GET/HEAD requests without an `Authorization` or `Cookie` header can be answered from the cache, the cache key always includes the host, and a response with no `Cache-Control` is treated as `no-store`, so only responses the upstream explicitly marks cacheable are stored. Saving a cache profile — or attaching one to a host — is refused with an explanation when the server's Caddy has no cache module, like the Coraza WAF check. The bundled `applegater/caddyui-caddy` image does not include the cache module yet, so this needs a Caddy built with `github.com/caddyserver/cache-handler` until it does. (#304)
+
 ### Fixed
 
 - **A domain that leaves an internal-CA host gets a public certificate again.** CaddyUI now remembers which domains it put into its own internal-CA and DNS-01 certificate policies on each server, and a sync removes those no host needs any more, including after the last internal-CA host is deleted. Policies from a Caddyfile import, from a running Caddy you adopted, or added by hand are kept. Each cleanup is listed in the Activity Log (`sync_tls_policy_cleanup`). **After upgrading**, the first sync also cleans up domains already stuck: an internal-CA policy for a proxy host with Internal CA off is removed, and the domain gets a public certificate. If you imported such a site with `tls internal` and want to keep its internal certificate, turn on Internal CA for that host before upgrading. (#308, fixes #307)

@@ -4055,6 +4055,15 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 		}
 	}
 
+	// Issue #304: Souin HTTP cache from the host's middleware profile, last
+	// before the upstream — after the WAF (first in the chain), forward auth,
+	// IP restrictions and rewrites, so a cached response is only ever served
+	// to a request that already passed every check, and the cache key sees
+	// the final path. The subroute matcher keeps credentialed and non-GET/HEAD
+	// requests out of the cache entirely (see BuildCacheSubroute).
+	if p.Cache != nil && p.Cache.TTLSeconds > 0 {
+		handlers = append(handlers, BuildCacheSubroute(p.Cache))
+	}
 	handlers = append(handlers, reverseProxy)
 
 	// v2.9.16: path-based routing — narrow the match to a specific path prefix.
@@ -4902,6 +4911,86 @@ const wafProbeCaddyfile = "{\n\torder coraza_waf first\n}\n:65530 {\n\tcoraza_wa
 // asked, in which case callers should not block on it.
 func (c *Client) HasWAFModule() (present, known bool) {
 	_, err := c.Adapt(wafProbeCaddyfile)
+	if err == nil {
+		return true, true
+	}
+	msg := err.Error()
+	if strings.Contains(msg, "not a registered directive") || strings.Contains(msg, "unrecognized directive") || strings.Contains(msg, "unrecognized global option") {
+		return false, true
+	}
+	return false, false
+}
+
+// BuildCacheHandler is the Souin cache handler (module http.handlers.cache,
+// caddyserver/cache-handler). Field names follow that module's JSON tags
+// (ttl/stale are duration strings such as "300s", as in its configuration.json
+// example).
+//
+// The defaults are deliberately strict for a shared cache:
+//   - default_cache_control "no-store": Souin treats a response with no
+//     Cache-Control as public unless told otherwise, so without this an
+//     upstream that says nothing (including one setting cookies) would be
+//     stored. Only responses the upstream explicitly marks cacheable
+//     (public / s-maxage / max-age) are kept; private and no-store are
+//     honoured by Souin's RFC 7234 handling.
+//   - allowed_http_verbs GET/HEAD only (also enforced by the subroute
+//     matcher, in case a cache-handler build ignores the field).
+//   - No key/cache_keys override is ever emitted: Souin's default key
+//     includes scheme, host, method and URI, and CaddyUI offers no
+//     disable_host ("ignore host") option, so two hosts sharing a profile
+//     can never serve each other's cached responses.
+func BuildCacheHandler(c *models.CacheSettings) map[string]any {
+	h := map[string]any{
+		"handler":               "cache",
+		"ttl":                   fmt.Sprintf("%ds", c.TTLSeconds),
+		"allowed_http_verbs":    []any{"GET", "HEAD"},
+		"default_cache_control": "no-store",
+	}
+	if c.StaleSeconds > 0 {
+		h["stale"] = fmt.Sprintf("%ds", c.StaleSeconds)
+	}
+	return h
+}
+
+// BuildCacheSubroute wraps the cache handler in a subroute whose matcher
+// only lets cacheable-shaped requests reach it: GET/HEAD without an
+// Authorization or Cookie header and outside the profile's exclude regexp.
+// Everything else falls through to the next handler (the reverse proxy)
+// untouched, so a credentialed response can neither be stored nor answered
+// from the cache. The exclude regexp is enforced here rather than through
+// Souin's regex.exclude, which the cache handler's JSON form does not carry
+// per-handler (it is a global/default-cache option there); the matcher form
+// also keeps it per-profile when several profiles share one Caddy.
+func BuildCacheSubroute(c *models.CacheSettings) map[string]any {
+	not := []any{
+		map[string]any{"header_regexp": map[string]any{"Authorization": map[string]any{"pattern": "."}}},
+		map[string]any{"header_regexp": map[string]any{"Cookie": map[string]any{"pattern": "."}}},
+	}
+	if strings.TrimSpace(c.ExcludeRegex) != "" {
+		not = append(not, map[string]any{"path_regexp": map[string]any{"pattern": c.ExcludeRegex}})
+	}
+	return map[string]any{
+		"handler": "subroute",
+		"routes": []any{map[string]any{
+			"match": []any{map[string]any{
+				"method": []any{"GET", "HEAD"},
+				"not":    not,
+			}},
+			"handle": []any{BuildCacheHandler(c)},
+		}},
+	}
+}
+
+// cacheProbeCaddyfile adapts only when the Souin cache module is compiled
+// in: the global option and the handler directive are both "cache".
+const cacheProbeCaddyfile = "{\n\tcache {\n\t\tttl 120s\n\t}\n}\n:65532 {\n\tcache {\n\t\tttl 120s\n\t}\n\trespond \"ok\"\n}\n"
+
+// HasCacheModule reports whether this Caddy has the Souin cache module
+// (http.handlers.cache). Like HasWAFModule it only uses /adapt, which never
+// applies anything. known is false when Caddy could not be asked, in which
+// case callers should not block on it.
+func (c *Client) HasCacheModule() (present, known bool) {
+	_, err := c.Adapt(cacheProbeCaddyfile)
 	if err == nil {
 		return true, true
 	}

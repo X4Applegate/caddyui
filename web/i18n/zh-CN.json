@@ -3432,5 +3432,15 @@
   "page.proxy_host_form.these_files_were_not_set_by_an_administrator": "这些文件不是管理员设置的。Caddy 从自身文件系统读取它们，因此当此主机归非管理员账户所有时，不会带着它们部署。批准前请确认每个路径都是你信任的 CA 证书文件。",
   "page.proxy_host_form.approve_these_ca_files": "批准这些 CA 文件",
   "page.proxy_host_form.these_ca_files_were_not_approved_by_an_administr": "这些 CA 文件未经管理员批准，因此在客户端证书认证开启时，带它们的主机不会部署。请管理员在此主机的编辑页批准，或关闭客户端证书认证。",
-  "page.proxy_host_form.none_set": "未设置。"
+  "page.proxy_host_form.none_set": "未设置。",
+  "page.middleware_profiles.cache": "缓存",
+  "page.middleware_profile_form.cache_title": "HTTP 缓存",
+  "page.middleware_profile_form.cache_intro": "使用 Souin 缓存模块（http.handlers.cache）在 Caddy 中存储可缓存的响应，重复访问不再回源。默认严格：只有不带 Authorization 或 Cookie 请求头的 GET/HEAD 请求才能命中缓存，缓存键始终包含主机名（host），且没有 Cache-Control 的响应按 no-store 处理——只有源站明确标记为可缓存（public、s-maxage 或 max-age）的响应才会被存储，个人化内容请在源站标记为 private 或 no-store。需要使用 github.com/caddyserver/cache-handler 构建的 Caddy；CaddyUI 会在保存前检查。",
+  "page.middleware_profile_form.cache_enable": "为使用此配置集的主机启用 HTTP 缓存",
+  "page.middleware_profile_form.cache_ttl": "TTL（秒）",
+  "page.middleware_profile_form.cache_ttl_hint": "（默认新鲜期）",
+  "page.middleware_profile_form.cache_stale": "过期可用窗口（秒）",
+  "page.middleware_profile_form.cache_stale_hint": "（0 = 从不提供过期内容）",
+  "page.middleware_profile_form.cache_exclude": "排除路径（正则表达式）",
+  "page.middleware_profile_form.cache_exclude_hint": "（可选；匹配的路径永不缓存）"
 }

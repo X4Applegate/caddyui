@@ -2502,6 +2502,11 @@ func migrate(db *sql.DB) error {
 		{"waf_directives", `ALTER TABLE middleware_profiles ADD COLUMN waf_directives TEXT NOT NULL DEFAULT ''`},
 		// SecLang placed before the Core Rule Set (runtime exclusions, CRS settings).
 		{"waf_pre_directives", `ALTER TABLE middleware_profiles ADD COLUMN waf_pre_directives TEXT NOT NULL DEFAULT ''`},
+		// Issue #304: Souin HTTP cache choice on middleware profiles.
+		{"cache_enabled", `ALTER TABLE middleware_profiles ADD COLUMN cache_enabled INTEGER NOT NULL DEFAULT 0`},
+		{"cache_ttl_seconds", `ALTER TABLE middleware_profiles ADD COLUMN cache_ttl_seconds INTEGER NOT NULL DEFAULT 0`},
+		{"cache_stale_seconds", `ALTER TABLE middleware_profiles ADD COLUMN cache_stale_seconds INTEGER NOT NULL DEFAULT 0`},
+		{"cache_exclude_regex", `ALTER TABLE middleware_profiles ADD COLUMN cache_exclude_regex TEXT NOT NULL DEFAULT ''`},
 	} {
 		if !columnExists2(db, "middleware_profiles", col.name) {
 			migrationStep(db, col.ddl)

@@ -441,8 +441,8 @@ func (s *Server) planProxyDefaults(r *http.Request, admin *models.User, serverID
 		// T-1162: the host form's check for a profile with the WAF on: the
 		// server's Caddy must have the Coraza module. Only this host is
 		// skipped; the batch goes on.
-		if plan.profileChange && s.profileWAFOn(plan.newProfile) {
-			if msg := s.wafPreflight([]int64{serverID}); msg != "" {
+		if plan.profileChange {
+			if msg := s.profileIDModulePreflight(plan.newProfile, []int64{serverID}); msg != "" {
 				plan.Skip = msg
 			}
 		}

@@ -3432,5 +3432,15 @@
   "page.proxy_host_form.these_files_were_not_set_by_an_administrator": "These files were not set by an administrator. Caddy reads them from its own filesystem, so while this host is owned by a non-admin account it is not deployed with them. Check that each path is a CA certificate file you trust before approving.",
   "page.proxy_host_form.approve_these_ca_files": "Approve these CA files",
   "page.proxy_host_form.these_ca_files_were_not_approved_by_an_administr": "These CA files were not approved by an administrator, so a host with them is not deployed while client certificate authentication is on. Ask an administrator to approve them on the host's edit page, or turn client certificate authentication off.",
-  "page.proxy_host_form.none_set": "None set."
+  "page.proxy_host_form.none_set": "None set.",
+  "page.middleware_profiles.cache": "cache",
+  "page.middleware_profile_form.cache_title": "HTTP cache",
+  "page.middleware_profile_form.cache_intro": "Stores cacheable responses in Caddy with the Souin cache module (http.handlers.cache), so repeat visits do not reach the upstream. Strict by default: only GET/HEAD requests without an Authorization or Cookie header can be answered from the cache, the cache key always includes the host, and a response with no Cache-Control is treated as no-store — only responses the upstream explicitly marks cacheable (public, s-maxage or max-age) are stored, so mark anything personal private or no-store upstream. Needs a Caddy built with github.com/caddyserver/cache-handler; CaddyUI checks this before saving.",
+  "page.middleware_profile_form.cache_enable": "Enable the HTTP cache for hosts using this profile",
+  "page.middleware_profile_form.cache_ttl": "TTL (seconds)",
+  "page.middleware_profile_form.cache_ttl_hint": "(default freshness lifetime)",
+  "page.middleware_profile_form.cache_stale": "Stale window (seconds)",
+  "page.middleware_profile_form.cache_stale_hint": "(0 = never serve stale)",
+  "page.middleware_profile_form.cache_exclude": "Exclude paths (regular expression)",
+  "page.middleware_profile_form.cache_exclude_hint": "(optional; matching paths are never cached)"
 }

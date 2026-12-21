@@ -388,8 +388,8 @@ func (s *Server) apiV1CreateProxyHost(w http.ResponseWriter, r *http.Request) {
 			defaulted = append(defaulted, "middleware_profile_id")
 		}
 	}
-	if profileID > 0 && s.profileWAFOn(profileID) {
-		if msg := s.wafPreflight([]int64{s.currentServerID(r)}); msg != "" {
+	if profileID > 0 {
+		if msg := s.profileIDModulePreflight(profileID, []int64{s.currentServerID(r)}); msg != "" {
 			writeJSONError(w, http.StatusBadRequest, apiDefaultsHint(msg, defaulted))
 			return
 		}

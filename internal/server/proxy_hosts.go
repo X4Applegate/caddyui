@@ -2173,8 +2173,8 @@ func (s *Server) createProxyHost(w http.ResponseWriter, r *http.Request) {
 		s.renderProxyHostFormError(w, r, p, errMsg)
 		return
 	}
-	if pid := s.hostProfileFromForm(r); pid != 0 && s.profileWAFOn(pid) { // v2.61.0: WAF needs the Coraza module
-		if errMsg := s.wafPreflight([]int64{s.currentServerID(r)}); errMsg != "" {
+	if pid := s.hostProfileFromForm(r); pid != 0 { // WAF/cache profiles need their Caddy modules
+		if errMsg := s.profileIDModulePreflight(pid, []int64{s.currentServerID(r)}); errMsg != "" {
 			s.renderProxyHostFormError(w, r, p, errMsg)
 			return
 		}
@@ -2459,8 +2459,8 @@ func (s *Server) updateProxyHost(w http.ResponseWriter, r *http.Request) {
 		s.renderProxyHostFormError(w, r, p, errMsg)
 		return
 	}
-	if pid := s.hostProfileFromForm(r); pid != 0 && s.profileWAFOn(pid) { // v2.61.0: WAF needs the Coraza module
-		if errMsg := s.wafPreflight([]int64{s.currentServerID(r)}); errMsg != "" {
+	if pid := s.hostProfileFromForm(r); pid != 0 { // WAF/cache profiles need their Caddy modules
+		if errMsg := s.profileIDModulePreflight(pid, []int64{hostServer}); errMsg != "" {
 			s.renderProxyHostFormError(w, r, p, errMsg)
 			return
 		}
