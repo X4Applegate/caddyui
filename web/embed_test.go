@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io/fs"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -841,6 +842,26 @@ func TestUpdateNoticeLivesOnlyOnTheDashboard(t *testing.T) {
 	for _, marker := range []string{`id="update-notice"`, "/api/version-check", "has_update"} {
 		if !strings.Contains(string(dash), marker) {
 			t.Errorf("dashboard.html lost its update banner marker %q — removing the pill must not take the banner with it", marker)
+		}
+	}
+}
+
+// Tailwind's sr-only inputs are absolutely positioned. Without a containing
+// block inside the desktop scroll area, controls far down a form can give
+// the document a second scrollbar.
+func TestDesktopScrollContainsHiddenControls(t *testing.T) {
+	layout, err := FS.ReadFile("templates/layout.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	scroll := regexp.MustCompile(`<div id="app-scroll" class="([^"]+)"`).FindSubmatch(layout)
+	if scroll == nil {
+		t.Fatal("missing app scroll container")
+	}
+	classes := strings.Fields(string(scroll[1]))
+	for _, class := range []string{"lg:relative", "lg:overflow-y-auto"} {
+		if !slices.Contains(classes, class) {
+			t.Errorf("#app-scroll needs %s to contain desktop form scrolling", class)
 		}
 	}
 }

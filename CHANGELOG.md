@@ -7,6 +7,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+### Fixed
+
+- Prevent a second vertical scrollbar on desktop when expanding color labels in host forms or choosing a Caddy server type.
+
 ## [2.78.3] - 2026-12-20 - Complete Russian and Simplified Chinese, CJK table fix
 
 Patch release. **CaddyUI only:** `applegater/caddyui-caddy` is unchanged and stays at v2.78.1. No schema change and no change to generated Caddy config. Rollback: `applegater/caddyui:v2.78.2`.
