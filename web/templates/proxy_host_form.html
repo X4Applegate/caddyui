@@ -98,17 +98,42 @@
 <div class="flex items-center gap-3 mb-4 max-w-3xl">
   <span class="text-xs font-medium text-ink-500">{{t $ "page.proxy_host_form.form_mode"}}</span>
   <div class="flex items-center gap-1 bg-ink-100 rounded-lg p-0.5 text-xs">
-    {{if not .DefaultsMode}}<button type="button" id="mode-simple" onclick="setProxyFormMode('simple')"
+    {{if not .DefaultsMode}}<button type="button" id="mode-simple" onclick="setProxyFormMode('simple', true)"
       class="px-3 py-1.5 rounded-md transition font-medium">{{t $ "page.proxy_host_form.simple"}}</button>{{end}}
-    <button type="button" id="mode-advanced" onclick="setProxyFormMode('advanced')"
-      class="px-3 py-1.5 rounded-md transition font-medium">{{t $ "dashboard.activity.type.advanced"}}</button>
-    <button type="button" id="mode-configured" onclick="setProxyFormMode('configured')"
+    <button type="button" id="mode-advanced" onclick="setProxyFormMode('advanced', true)"
+      class="px-3 py-1.5 rounded-md transition font-medium">{{t $ "page.proxy_host_form.advanced_mode"}}</button>
+    <button type="button" id="mode-configured" onclick="setProxyFormMode('configured', true)"
       class="px-3 py-1.5 rounded-md transition font-medium">{{t $ "page.onboarding.configured"}}</button>
   </div>
-  <span id="mode-hint" class="text-xs text-ink-400"></span>
+  <span id="mode-hint" class="text-xs text-ink-400"
+    data-simple="{{t $ "page.proxy_host_form.simple_hint"}}"
+    data-configured="{{t $ "page.proxy_host_form.configured_hint"}}"></span>
 </div>
 <script>
-function setProxyFormMode(mode) {
+// The accessible label is translated. Match links to sections by ID in
+// every locale, both when the mode changes and when search filters the form.
+function syncProxySectionNav() {
+  var nav = document.getElementById('ph-section-nav');
+  if (!nav) return;
+  var visible = false;
+  var divider = null;
+  Array.from(nav.children).forEach(function(item) {
+    if (item.tagName === 'SPAN') {
+      item.style.display = 'none';
+      divider = item;
+      return;
+    }
+    var section = document.getElementById(item.hash.slice(1));
+    var show = section && section.style.display !== 'none';
+    item.style.display = show ? '' : 'none';
+    if (!show) return;
+    if (visible && divider) divider.style.display = '';
+    divider = null;
+    visible = true;
+  });
+  nav.style.display = visible && window.currentProxyFormMode !== 'simple' ? '' : 'none';
+}
+function setProxyFormMode(mode, remember) {
   var isSimple = mode === 'simple';
   var isConfigured = mode === 'configured';
   if (window.refreshProxyConfiguredSections) window.refreshProxyConfiguredSections();
@@ -116,7 +141,6 @@ function setProxyFormMode(mode) {
   // those are the two most-used sections. Hide everything else.
   var SIMPLE_KEEP = ['ph-dns', 'ph-tls'];
   var details = document.querySelectorAll('#proxy-host-form details[id^="ph-"]');
-  var nav = document.querySelector('nav[aria-label="Form sections"]');
   var hint = document.getElementById('mode-hint');
   var btnSimple = document.getElementById('mode-simple');
   var btnAdv = document.getElementById('mode-advanced');
@@ -130,19 +154,7 @@ function setProxyFormMode(mode) {
       d.style.display = '';
     }
   });
-  if (nav) nav.style.display = isSimple ? 'none' : '';
-  if (nav && isConfigured) {
-    nav.querySelectorAll('a[href^="#ph-"]').forEach(function(a) {
-      var section = document.querySelector(a.getAttribute('href'));
-      a.style.display = section && section.style.display !== 'none' ? '' : 'none';
-    });
-  } else if (nav) {
-    nav.querySelectorAll('a[href^="#ph-"]').forEach(function(a) { a.style.display = ''; });
-  }
-  if (hint) {
-    hint.textContent = isSimple ? 'Showing: Domain, DNS & TLS only' :
-      (isConfigured ? 'Showing sections with configured values' : '');
-  }
+  if (hint) hint.textContent = isSimple ? hint.dataset.simple : (isConfigured ? hint.dataset.configured : '');
   if (btnSimple) {
     btnSimple.className = 'px-3 py-1.5 rounded-md transition font-medium ' +
       (isSimple ? 'bg-white shadow-sm text-ink-800' : 'text-ink-500 hover:text-ink-700');
@@ -156,10 +168,15 @@ function setProxyFormMode(mode) {
       (isConfigured ? 'bg-white shadow-sm text-ink-800' : 'text-ink-500 hover:text-ink-700');
   }
   window.currentProxyFormMode = mode;
-  try { localStorage.setItem('caddyui-proxy-mode', mode); } catch(e) {}
+  // Persist only explicit mode choices, not a deep link or search reset.
+  if (remember) {
+    try { localStorage.setItem('caddyui-proxy-mode', mode); } catch(e) {}
+  }
   var activeSearch = document.getElementById('ph-form-search');
   if (activeSearch && activeSearch.value.trim() && window.applyProxyFormSearch) {
     window.applyProxyFormSearch(activeSearch.value);
+  } else {
+    syncProxySectionNav();
   }
 }
 // On load: default to Advanced for existing hosts (edit), Simple for new hosts
@@ -189,7 +206,7 @@ document.addEventListener('DOMContentLoaded', function() {
 </nav>
 {{end}}
 {{if not .Guided}}
-<nav aria-label="{{t $ "page.proxy_host_form.form_sections"}}" class="mb-4 max-w-3xl flex flex-wrap items-center gap-1.5">
+<nav id="ph-section-nav" aria-label="{{t $ "page.proxy_host_form.form_sections"}}" class="mb-4 max-w-3xl flex flex-wrap items-center gap-1.5">
   {{/* Tier 1 — used on most proxy hosts */}}
   {{if not $.DefaultsMode}}<a href="#ph-dns"            class="inline-flex items-center text-xs font-medium text-ink-700 hover:text-brand-700 bg-brand-50/50 hover:bg-brand-50 border border-brand-200 hover:border-brand-300 px-2.5 py-1.5 rounded-lg transition">{{t $ "page.proxy_host_form.managed_dns"}}</a>{{end}}
   <a href="#ph-tls"            class="inline-flex items-center text-xs font-medium text-ink-700 hover:text-brand-700 bg-brand-50/50 hover:bg-brand-50 border border-brand-200 hover:border-brand-300 px-2.5 py-1.5 rounded-lg transition">TLS</a>
@@ -4851,7 +4868,7 @@ document.addEventListener('DOMContentLoaded', function() {
   var input  = document.getElementById('ph-form-search');
   var counter = document.getElementById('ph-form-search-count');
   if (!input) return;
-  var form = document.querySelector('form[action*="/proxy-hosts"]');
+  var form = document.getElementById('proxy-host-form');
   if (!form) return;
 
   // Build the field index once. A "field" is the smallest ancestor that
@@ -4931,6 +4948,7 @@ document.addEventListener('DOMContentLoaded', function() {
     allDetails.forEach(function(d) {
       d.style.display = matchedDetails.has(d) ? '' : 'none';
     });
+    syncProxySectionNav();
     counter.textContent = hits + ' match' + (hits === 1 ? '' : 'es');
     counter.classList.remove('hidden');
   }
@@ -4942,24 +4960,32 @@ document.addEventListener('DOMContentLoaded', function() {
   });
 })();
 
-// v2.12.44: anchor-pill helper — when a #ph-X pill is clicked, expand
-// the matching <details> if it's collapsed so the user lands on an
-// open section instead of just on the section's <summary> header.
-// Also runs once on initial page load to honour deep-links like
-// /proxy-hosts/42/edit#ph-security.
+// Open the section before the browser scrolls, even on repeated clicks
+// on the current fragment (which do not fire hashchange).
 (function() {
+  var nav = document.getElementById('ph-section-nav');
+  if (!nav) return;
   function openTarget(hash) {
-    if (!hash || hash.charAt(0) !== '#') return;
+    if (!hash || hash.indexOf('#ph-') !== 0) return;
     var el = document.getElementById(hash.slice(1));
-    if (el && el.tagName === 'DETAILS' && !el.open) el.open = true;
+    if (!el || el.tagName !== 'DETAILS') return;
+    if (el.style.display === 'none') {
+      // A bookmarked section may be hidden by the saved mode.
+      var search = document.getElementById('ph-form-search');
+      if (search && search.value.trim()) return;
+      setProxyFormMode('advanced');
+    }
+    el.open = true;
   }
-  // Initial hash on page load (e.g., bookmarked deep link).
-  if (window.location.hash) {
-    // Slight delay so the smooth scroll picks up the now-expanded section.
-    setTimeout(function() { openTarget(window.location.hash); }, 0);
+  nav.addEventListener('click', function(e) {
+    var link = e.target.closest('a');
+    if (link && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) openTarget(link.hash);
+  });
+  function openFragment() {
+    openTarget(window.location.hash);
   }
-  // Pill clicks (and any other in-page anchor) — listen on hashchange.
-  window.addEventListener('hashchange', function() { openTarget(window.location.hash); });
+  document.addEventListener('DOMContentLoaded', openFragment);
+  window.addEventListener('hashchange', openFragment);
 })();
 
 // Guided publish workflow. The full editor remains the single source of truth:
