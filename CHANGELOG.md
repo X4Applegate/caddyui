@@ -7,6 +7,19 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+## [2.78.3] - 2026-12-20 - Complete Russian and Simplified Chinese, CJK table fix
+
+Patch release. **CaddyUI only:** `applegater/caddyui-caddy` is unchanged and stays at v2.78.1. No schema change and no change to generated Caddy config. Rollback: `applegater/caddyui:v2.78.2`.
+
+### Added
+
+- **Russian: the whole interface catalog is translated** (1,756 new strings). Thanks @tkkost. (#300)
+- **Simplified Chinese: the whole interface catalog is translated** (1,754 new strings). Technical names such as DNS and provider names stay in English. Thanks @csc-EricWu. (#302)
+
+### Fixed
+
+- **Proxy host and redirection tables in Simplified Chinese.** The Owner, Status and Actions columns no longer squeeze to one character per line; short cells stay on one line, and the Source column still wraps. Thanks @csc-EricWu. (#305)
+
 ## [2.78.2] - 2026-12-20 - Security: client certificate CA files are admin-only
 
 Security release for installs with non-admin accounts (see Security). **CaddyUI only:** `applegater/caddyui-caddy` is unchanged and stays at v2.78.1. One column is added to `proxy_hosts` on first start (SQLite and MariaDB): on hosts owned by an administrator or by no one, the client certificate CA files in use are approved as they are, so those hosts are not affected. **After upgrading**, a host owned by a non-admin account that uses client certificate CA files is not deployed until an administrator approves its files on the host's edit page (**Approve these CA files**); the Activity Log names each such host (`tenant_route_skipped`). Rollback: `applegater/caddyui:v2.78.1`. It ignores the new column, and non-admin accounts can then set CA files again.
