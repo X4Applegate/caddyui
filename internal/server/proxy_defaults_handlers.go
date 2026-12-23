@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/X4Applegate/caddyui/internal/caddy"
 	"github.com/X4Applegate/caddyui/internal/models"
 )
 
@@ -567,7 +568,10 @@ func (s *Server) applyProxyDefaultsPlan(r *http.Request, admin *models.User, ser
 			// below, Caddy ends up synced from the database.
 			resync := s.resyncAfterPreview(serverID)
 			defer resync.unlessSynced()
-			s.checkProxyDefaultsWithCaddy(r, serverID, ready)
+			if s.checkProxyDefaultsWithCaddy(r, serverID, ready) {
+				// A deferred sync would retry the same conflicted save.
+				resync.synced()
+			}
 			defer func() {
 				if changed := appliedProxyDefaultHosts(plans); len(changed) > 0 {
 					resync.synced()
@@ -680,7 +684,8 @@ func appliedProxyDefaultHosts(plans []*proxyDefaultsHostPlan) []*models.ProxyHos
 // request between loads: past the cap, or once the request is cancelled,
 // the hosts not yet cleared are skipped, with Caddy's message and a hint to
 // apply the defaults to fewer hosts at a time.
-func (s *Server) checkProxyDefaultsWithCaddy(r *http.Request, serverID int64, ready []*proxyDefaultsHostPlan) {
+// It reports whether a config conflict also forbids the final resync.
+func (s *Server) checkProxyDefaultsWithCaddy(r *http.Request, serverID int64, ready []*proxyDefaultsHostPlan) (conflict bool) {
 	ctx := r.Context()
 	loads := 0
 	validate := func(group []*proxyDefaultsHostPlan) string {
@@ -693,7 +698,17 @@ func (s *Server) checkProxyDefaultsWithCaddy(r *http.Request, serverID int64, re
 				profiles[p.ID] = p.newProfile
 			}
 		}
-		return s.previewProxyHostsValidate(serverID, rows, profiles)
+		msg := s.previewProxyHostsValidate(serverID, rows, profiles)
+		// The preview API returns display strings. Only a rejected host
+		// warrants bisection. A version conflict stops the entire batch.
+		switch msg {
+		case caddy.ErrConfigChanged.Error(), caddy.ErrMissingConfigETag.Error(), errConfigRead.Error():
+			for _, p := range ready {
+				p.Skip = s.previewMessageFor(r, msg)
+			}
+			conflict = true
+		}
+		return msg
 	}
 	// stop is why no more loads may be made, or "".
 	stop := func(refused string) string {
@@ -708,6 +723,9 @@ func (s *Server) checkProxyDefaultsWithCaddy(r *http.Request, serverID int64, re
 	remaining := ready
 	refused := validate(remaining)
 	for refused != "" {
+		if conflict {
+			return true
+		}
 		// Find one host Caddy refuses in group, which it refused with msg.
 		group, msg := remaining, refused
 		for len(group) > 1 {
@@ -719,6 +737,9 @@ func (s *Server) checkProxyDefaultsWithCaddy(r *http.Request, serverID int64, re
 			}
 			first := group[:len(group)/2]
 			if m := validate(first); m != "" {
+				if conflict {
+					return true
+				}
 				group, msg = first, m
 			} else {
 				group = group[len(group)/2:] // refused, but not its first half
@@ -744,6 +765,7 @@ func (s *Server) checkProxyDefaultsWithCaddy(r *http.Request, serverID int64, re
 		}
 		refused = validate(remaining)
 	}
+	return false
 }
 
 // previewProxyHostsValidate is previewProxyHostValidate for several stored

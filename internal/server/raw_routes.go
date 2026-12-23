@@ -466,9 +466,12 @@ func (s *Server) validateProposedConfigProfiles(serverID int64, proxies []models
 		plan := &guardedPlan{s: s, cl: caddyCl, serverID: serverID}
 		s.guardPlan.Store(plan)
 		defer s.guardPlan.Store(nil)
-		current, currentJSON, err := caddyCl.FetchConfig()
+		current, currentJSON, tag, err := caddyCl.FetchConfigVersion()
 		if err != nil {
-			return nil
+			return s.previewReadError(serverID, err)
+		}
+		if err := s.checkPreviewVersion(serverID, currentJSON, tag); err != nil {
+			return err
 		}
 		proposed, err := deepCopyMap(current)
 		if err != nil {
@@ -522,12 +525,15 @@ func (s *Server) validateProposedConfigProfiles(serverID int64, proxies []models
 		applyErrorPages(proposed)
 		s.scrubGuardedTransport(serverID, caddyCl, proposed) // T-1011
 		// Applies the config when Caddy accepts it (T-0965).
-		if err := caddyCl.LoadConfig(proposed); err != nil {
+		if err := applyConfigVersion(caddyCl, proposed, tag); err != nil {
+			if err == caddy.ErrConfigChanged {
+				return err
+			}
 			return s.guardedLoadError(caddyCl, err, errors.New("Caddy rejected the proposed config: "+friendlyCaddyError(err.Error())))
 		}
-		// Issue #293: the save's sync snapshots the config this /load
+		// Issue #293: the save's sync snapshots the config this preview
 		// replaced, not the preview's.
-		s.recordPreviewBefore(serverID, current, currentJSON, proposed)
+		s.recordPreviewBefore(serverID, current, currentJSON, proposed, tag != "")
 		loaded = true
 		return nil
 	}
@@ -540,6 +546,10 @@ func (s *Server) validateProposedConfigProfiles(serverID int64, proxies []models
 		err = attempt()
 	}
 	if err != nil {
+		if configVersionError(err) {
+			s.preserveFailedPreview(serverID)
+			s.noteGuardedSyncResult(serverID, err, nil)
+		}
 		return err.Error()
 	}
 	if loaded {
@@ -651,7 +661,9 @@ func (s *Server) createRawRoute(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = models.LogActivity(s.DB, s.currentServerID(r), s.currentUserEmail(r), "raw_create", fmt.Sprintf("raw:%d", id), rr.Label, true)
 	resync.synced()
-	s.trySyncCaddy(s.currentServerID(r), rr.CertificateID != 0)
+	if !s.syncSavedForm(w, s.currentServerID(r), rr.CertificateID != 0) {
+		return
+	}
 	// v2.27.0 (issue #38): "Also deploy to" parity with proxy/redirect hosts.
 	// rr.ID must be set so upsertFleetRawRoute can key the fleet mapping off
 	// the source row. RawRoute carries no ServerID field — the source server
@@ -909,7 +921,9 @@ func (s *Server) updateRawRoute(w http.ResponseWriter, r *http.Request) {
 	s.dnsFinish(dnsPlan, dnsRow, s.currentUserEmail(r), dnsDeleteProblem)
 	_ = models.LogActivity(s.DB, s.currentServerID(r), s.currentUserEmail(r), "raw_update", fmt.Sprintf("raw:%d", id), rr.Label, true)
 	resync.synced()
-	s.trySyncCaddy(s.currentServerID(r), forceTLS)
+	if !s.syncSavedForm(w, s.currentServerID(r), forceTLS) {
+		return
+	}
 	// v2.27.0 (issue #38): re-deploy the edited route to any selected targets.
 	var deployProblems []string
 	if deployTo := s.effectiveDeployTargets(s.currentServerID(r), parseDeployTo(r)); len(deployTo) > 0 {
@@ -1228,13 +1242,11 @@ func (s *Server) pruneActivityLog() {
 //
 //  1. Reads the current live config and builds a "proposed" config with our routes,
 //     tls.certificates, and automatic_https.skip_certificates merged in.
-//  2. Loads the proposed config via /load (LoadConfig). This is the apply: Caddy
-//     ignores validate_only, so an accepted config goes live here (T-0965). A
-//     rejected config changes nothing — Caddy's diagnostic is surfaced to the caller.
+//  2. Replaces the whole config with If-Match, or uses /load if the
+//     server did not advertise an ETag. Both writes apply immediately.
 //  3. Snapshots the pre-change live config into config_snapshots (source='auto').
-//  4. Writes the three subtrees (routes, tls, automatic_https) via POST /config/....
-//     POST is Caddy's set-or-replace semantic; it leaves admin, acme, email,
-//     and automation policies untouched.
+//  4. Repeats subtree writes only on the legacy path. After a successful
+//     conditional write they would bypass the concurrency check.
 //  5. Logs a row into activity_log with the outcome.
 //
 // syncCaddy pushes the current DB state to Caddy. If forceTLS is true, the tls
@@ -1244,7 +1256,7 @@ func (s *Server) pruneActivityLog() {
 // effectively unchanged (avoids cancelling in-flight ACME challenges).
 //
 // trySyncCaddy is the fire-and-forget variant: calls syncCaddy and logs on
-// error instead of returning it. v2.12.35: previously, ~18 handlers (proxy/
+// error even when the caller ignores it. v2.12.35: previously, ~18 handlers (proxy/
 // redirect/cert/raw-route create/update/delete + AI tool calls + bulk
 // actions) silently dropped the sync error. If Caddy rejected the new
 // config (e.g. an unknown-field bug like the v2.12.20 `network` issue),
@@ -1259,10 +1271,24 @@ func (s *Server) trySyncCaddyAfterDelete(serverID int64, forceTLS bool) {
 	}
 }
 
-func (s *Server) trySyncCaddy(serverID int64, forceTLS bool) {
-	if err := s.syncCaddy(serverID, forceTLS); err != nil {
+func (s *Server) trySyncCaddy(serverID int64, forceTLS bool) error {
+	err := s.syncCaddy(serverID, forceTLS)
+	if err != nil {
 		log.Printf("trySyncCaddy(server=%d, forceTLS=%v): %v", serverID, forceTLS, err)
 	}
+	return err
+}
+
+// syncSavedForm reports whether to continue a form submission after the
+// DB write. A late conflict must stop success notifications and deployment
+// to other nodes. Other sync errors still use the existing banner.
+func (s *Server) syncSavedForm(w http.ResponseWriter, serverID int64, forceTLS bool) bool {
+	err := s.trySyncCaddy(serverID, forceTLS)
+	if !configVersionError(err) {
+		return true
+	}
+	http.Error(w, "Your changes were saved in CaddyUI, but synchronization stopped. "+configConflictReason(err).Error(), http.StatusConflict)
+	return false
 }
 
 // syncPrometheusMetricsOnly handles selected fleet members that do not yet
@@ -1270,9 +1296,12 @@ func (s *Server) trySyncCaddy(serverID int64, forceTLS bool) {
 // guard must still protect user routes, but metrics management should work on
 // a fresh server without forcing the administrator to create a dummy host.
 func (s *Server) syncPrometheusMetricsOnly(serverID int64, metricsCfg prometheusMetricsConfig) error {
-	current, currentJSON, err := s.caddyClient().FetchConfig()
+	current, currentJSON, tag, err := s.caddyClient().FetchConfigVersion()
 	if err != nil {
-		return fmt.Errorf("fetch current config for metrics: %w", err)
+		return s.syncReadError(serverID, err)
+	}
+	if err := s.checkPreviewVersion(serverID, currentJSON, tag); err != nil {
+		return err
 	}
 	proposed, err := deepCopyMap(current)
 	if err != nil {
@@ -1286,19 +1315,22 @@ func (s *Server) syncPrometheusMetricsOnly(serverID int64, metricsCfg prometheus
 	// lacking the module), no reference to the module may stay anywhere in
 	// the config, so autosave.json loads on a stock Caddy.
 	s.scrubGuardedTransport(serverID, s.caddyClient(), proposed)
-	// This /load is the apply (T-0965: it used to be called Validate). A
-	// rejected config changes nothing; the subtree writes below repeat it.
-	if err := s.caddyClient().LoadConfig(proposed); err != nil {
+	_, beforeJSON := s.syncBefore(serverID, current, currentJSON)
+	if err := applyConfigVersion(s.caddyClient(), proposed, tag); err != nil {
 		return fmt.Errorf("caddy rejected Prometheus metrics config: %w", err)
 	}
+	s.clearPreviewBefore(serverID)
+	currentJSON = beforeJSON
 	if s.autoSnapshotsEnabled() && currentJSON != "" && currentJSON != "null" {
 		if _, err := models.CreateSnapshot(s.DB, serverID, models.SnapshotSourceAuto, "auto: before Prometheus metrics sync", currentJSON); err != nil {
 			log.Printf("metrics snapshot failed (non-fatal): %v", err)
 		}
 	}
-	if err := s.writePrometheusMetricsConfig(proposed, metricsCfg, serverID); err != nil {
-		_ = models.LogActivity(s.DB, serverID, "system", "sync_apply_metrics_failed", "", err.Error(), false)
-		return fmt.Errorf("apply Prometheus metrics: %w", err)
+	if tag == "" {
+		if err := s.writePrometheusMetricsConfig(proposed, metricsCfg, serverID); err != nil {
+			_ = models.LogActivity(s.DB, serverID, "system", "sync_apply_metrics_failed", "", err.Error(), false)
+			return fmt.Errorf("apply Prometheus metrics: %w", err)
+		}
 	}
 	_ = models.LogActivity(s.DB, serverID, "system", "sync_metrics_applied", "", "metrics-only sync", true)
 	return nil
@@ -1316,9 +1348,12 @@ func (s *Server) syncLayer4Only(serverID int64, srv *models.CaddyServer, proxies
 	if err != nil {
 		return fmt.Errorf("layer4 Caddyfile: %w", err)
 	}
-	current, currentJSON, err := s.caddyClient().FetchConfig()
+	current, currentJSON, tag, err := s.caddyClient().FetchConfigVersion()
 	if err != nil {
-		return fmt.Errorf("fetch current config for layer4: %w", err)
+		return s.syncReadError(serverID, err)
+	}
+	if err := s.checkPreviewVersion(serverID, currentJSON, tag); err != nil {
+		return err
 	}
 	proposed, err := deepCopyMap(current)
 	if err != nil {
@@ -1329,11 +1364,9 @@ func (s *Server) syncLayer4Only(serverID int64, srv *models.CaddyServer, proxies
 	if removeCrowdSecProbeServer(proposed) {                   // T-0965: leftover of the old CrowdSec check
 		log.Printf("sync(server=%d): removing leftover %s server", serverID, crowdSecProbeServerName)
 	}
-	s.scrubGuardedTransport(serverID, s.caddyClient(), proposed) // T-1011
-	// This /load is the apply (T-0965: it used to be called Validate). A
-	// rejected config changes nothing; the subtree writes below repeat it.
+	s.scrubGuardedTransport(serverID, s.caddyClient(), proposed)  // T-1011
 	_, beforeJSON := s.syncBefore(serverID, current, currentJSON) // issue #293
-	if err := s.caddyClient().LoadConfig(proposed); err != nil {
+	if err := applyConfigVersion(s.caddyClient(), proposed, tag); err != nil {
 		return fmt.Errorf("caddy rejected layer4 config: %w", err)
 	}
 	s.clearPreviewBefore(serverID)
@@ -1343,13 +1376,15 @@ func (s *Server) syncLayer4Only(serverID int64, srv *models.CaddyServer, proxies
 			log.Printf("layer4 snapshot failed (non-fatal): %v", err)
 		}
 	}
-	if err := s.writeLayer4App(proposed); err != nil {
-		_ = models.LogActivity(s.DB, serverID, "system", "sync_apply_layer4_failed", "", err.Error(), false)
-		return fmt.Errorf("apply layer4 app: %w", err)
-	}
-	if err := s.writeLayer4ListenerWrappers(serverID, proxies); err != nil {
-		_ = models.LogActivity(s.DB, serverID, "system", "sync_apply_layer4_wrappers_failed", "", err.Error(), false)
-		return fmt.Errorf("apply layer4 listener wrappers: %w", err)
+	if tag == "" {
+		if err := s.writeLayer4App(proposed); err != nil {
+			_ = models.LogActivity(s.DB, serverID, "system", "sync_apply_layer4_failed", "", err.Error(), false)
+			return fmt.Errorf("apply layer4 app: %w", err)
+		}
+		if err := s.writeLayer4ListenerWrappers(serverID, proxies); err != nil {
+			_ = models.LogActivity(s.DB, serverID, "system", "sync_apply_layer4_wrappers_failed", "", err.Error(), false)
+			return fmt.Errorf("apply layer4 listener wrappers: %w", err)
+		}
 	}
 	_ = models.LogActivity(s.DB, serverID, "system", "sync_layer4_applied", "", "layer4-only sync", true)
 	return nil
@@ -1396,7 +1431,7 @@ func (s *Server) syncCaddyOpts(serverID int64, forceTLS, allowEmpty bool) error 
 	if errors.As(err, &missing) {
 		s.guardedModuleRejected(serverID, missing.endpoint, "sync")
 		s.lastGuardPlan.Store(nil)
-		iso = &syncIsolation{serverID: serverID}
+		iso = &syncIsolation{serverID: serverID, expected: iso.expected}
 		err = s.syncCaddyInner(serverID, forceTLS, allowEmpty, iso)
 	}
 	// T-1032: Caddy refused the config; when the refusal comes from
@@ -1421,6 +1456,10 @@ func (s *Server) syncCaddyOpts(serverID int64, forceTLS, allowEmpty bool) error 
 		// synced again on their own, after a delay.
 		s.noteGuardedSyncResult(serverID, nil, skipped)
 		return nil
+	}
+	s.preserveFailedPreview(serverID)
+	if configVersionError(err) {
+		s.notifyConfigConflict(serverID, err)
 	}
 	s.noteGuardedSyncResult(serverID, err, nil)
 	if s.syncHoldFor(serverID) == nil { // a post-apply hold has its own banner
@@ -1620,17 +1659,33 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool, iso *
 		return fmt.Errorf("layer4 Caddyfile for %s: %w", srv.Name, err)
 	}
 
-	current, currentJSON, err := s.caddyClient().FetchConfig()
+	current, currentJSON, tag, err := s.caddyClient().FetchConfigVersion()
 	if err != nil {
 		_ = models.LogActivity(s.DB, serverID, "system", "sync_fetch_failed", "", err.Error(), false)
-		return fmt.Errorf("fetch current config: %w", err)
+		return s.syncReadError(serverID, err)
 	}
 	// T-1032: the snapshot and the post-apply rollback use the config as it
 	// was before any isolation trial of this sync replaced it.
+	if iso != nil {
+		if err := checkExpectedConfig(iso.expected, current, tag); err != nil {
+			iso.notLoaded = true
+			return err
+		}
+		if tag != "" {
+			// A refused write leaves this version live for any isolation trial.
+			iso.expected = current
+		}
+	}
 	snapCurrent, snapCurrentJSON := iso.before(current, currentJSON)
 	// Issue #293: and before the save preview replaced it, when the live
 	// config is still the preview's. iso.pre itself stays the live config:
 	// restoreAfterIsolation puts back what this sync found.
+	if err := s.checkPreviewVersion(serverID, snapCurrentJSON, tag); err != nil {
+		if iso != nil {
+			iso.notLoaded = true
+		}
+		return err
+	}
 	snapCurrent, snapCurrentJSON = s.syncBefore(serverID, snapCurrent, snapCurrentJSON)
 
 	proposed, err := deepCopyMap(current)
@@ -1667,13 +1722,14 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool, iso *
 	}
 	s.scrubGuardedTransport(serverID, s.caddyClient(), proposed, routes, httpRoutes, rawListenServers) // T-1011
 
-	// Apply the whole proposed config. This /load IS the apply: Caddy runs
-	// full provisioning and either switches to it or rejects it and changes
-	// nothing (T-0965: it used to be called Validate, but Caddy ignores
-	// validate_only). The subtree writes below then repeat the same values.
-	if err := s.caddyClient().LoadConfig(proposed); err != nil {
+	// Both POST /config/ and /load replace the entire configuration. A
+	// failed precondition is a conflict, not a row to isolate or retry.
+	if err := applyConfigVersion(s.caddyClient(), proposed, tag); err != nil {
 		if iso != nil {
 			iso.notLoaded = true // T-1084
+		}
+		if errors.Is(err, caddy.ErrConfigChanged) {
+			return err
 		}
 		if !iso.isTrial() {
 			_ = models.LogActivity(s.DB, serverID, "system", "sync_validation_failed", "", err.Error(), false)
@@ -1690,6 +1746,13 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool, iso *
 		}
 		return &syncLoadRefusedError{err: lerr}
 	}
+	var applied map[string]any
+	if tag != "" {
+		applied = proposed
+		if iso != nil {
+			iso.expected = proposed
+		}
+	}
 	if iso.isTrial() {
 		return nil // T-1032: the trial only asks whether Caddy accepts it
 	}
@@ -1705,6 +1768,19 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool, iso *
 			log.Printf("snapshot failed (non-fatal): %v", err)
 		}
 		_ = models.PruneAutoSnapshots(s.DB, serverID, 20)
+	}
+
+	finish := func() error {
+		detail := fmt.Sprintf("proxies=%d redirects=%d passthrough=%d certs=%d",
+			len(proxies), len(redirs), len(raws), len(certs))
+		_ = models.LogActivity(s.DB, serverID, "system", "sync_applied", "", detail, true)
+		log.Printf("caddy synced server %d (%s): %s", serverID, srv.Name, detail)
+		return s.verifyAppliedConfig(serverID, srv.Name, s.caddyClient(), snapCurrent, applied)
+	}
+	if tag != "" {
+		// The guarded replacement already includes these subtrees. Patching
+		// them again could overwrite changes made after our write.
+		return finish()
 	}
 
 	// Apply. Each subtree write is atomic in Caddy. CrowdSec's app must be
@@ -1821,16 +1897,7 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool, iso *
 		log.Printf("caddy sync: pushed %d TLS automation polic(ies)", len(tlsAutomationPolicies))
 	}
 
-	detail := fmt.Sprintf("proxies=%d redirects=%d passthrough=%d certs=%d",
-		len(proxies), len(redirs), len(raws), len(certs))
-	_ = models.LogActivity(s.DB, serverID, "system", "sync_applied", "", detail, true)
-	log.Printf("caddy synced server %d (%s): %s", serverID, srv.Name, detail)
-	// v2.38.0: post-apply expectations. `current` is the live config fetched
-	// before the apply; on failure it is loaded straight back.
-	if err := s.verifyAppliedConfig(serverID, srv.Name, s.caddyClient(), snapCurrent); err != nil {
-		return err
-	}
-	return nil
+	return finish()
 }
 
 // validateForwardAuthURL rejects a forward auth URL CaddyUI cannot turn into an

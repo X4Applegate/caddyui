@@ -4,7 +4,14 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"log"
+	"net/url"
+	"time"
+
+	"github.com/X4Applegate/caddyui/internal/caddy"
+	"github.com/X4Applegate/caddyui/internal/models"
 )
 
 // Issue #293: the automatic snapshot of a save missed changes made outside
@@ -22,8 +29,8 @@ import (
 // snapshot, and for the post-apply rollback. It is used only when the live
 // config the sync finds is still exactly what the preview loaded. Anything
 // else means the config changed since the preview (another sync, a restore,
-// an external change), and the sync snapshots the live config as before.
-// The sync takes one snapshot either way; the preview takes none.
+// an external change), and a protected sync stops. Legacy syncs snapshot the live config.
+// A successful sync takes one snapshot. The preview takes none.
 //
 // Out of scope: a save still replaces the routes CaddyUI does not manage.
 
@@ -33,7 +40,8 @@ type previewBeforeEntry struct {
 	cfg     map[string]any
 	cfgJSON string
 	// loaded is the canonical JSON of the config the preview loaded.
-	loaded string
+	loaded      string
+	conditional bool
 }
 
 // canonicalConfigJSON is a config as JSON with sorted keys, so the config a
@@ -67,7 +75,7 @@ func canonicalConfigJSON(v any) (string, bool) {
 // Several previews before one sync (a bulk action, or a retry) keep the
 // first "before": while the live config is still what the last preview
 // loaded, nothing but CaddyUI's previews changed it.
-func (s *Server) recordPreviewBefore(serverID int64, current map[string]any, currentJSON string, loaded map[string]any) {
+func (s *Server) recordPreviewBefore(serverID int64, current map[string]any, currentJSON string, loaded map[string]any, conditional bool) {
 	loadedKey, ok := canonicalConfigJSON(loaded)
 	if !ok {
 		return
@@ -80,6 +88,7 @@ func (s *Server) recordPreviewBefore(serverID int64, current map[string]any, cur
 	if prev, ok := s.previewBefore[serverID]; ok {
 		if liveKey, ok := canonicalConfigJSON(currentJSON); ok && liveKey == prev.loaded {
 			prev.loaded = loadedKey
+			prev.conditional = conditional
 			s.previewBefore[serverID] = prev
 			return
 		}
@@ -89,7 +98,7 @@ func (s *Server) recordPreviewBefore(serverID int64, current map[string]any, cur
 		delete(s.previewBefore, serverID)
 		return
 	}
-	s.previewBefore[serverID] = previewBeforeEntry{cfg: cfg, cfgJSON: currentJSON, loaded: loadedKey}
+	s.previewBefore[serverID] = previewBeforeEntry{cfg: cfg, cfgJSON: currentJSON, loaded: loadedKey, conditional: conditional}
 }
 
 // previewBeforeFor returns the live config a preview replaced, when liveJSON
@@ -132,4 +141,134 @@ func (s *Server) syncBefore(serverID int64, current map[string]any, currentJSON 
 		return cfg, cfgJSON
 	}
 	return current, currentJSON
+}
+
+// A preview writes the whole configuration and changes its ETag. Before
+// using a fresh ETag, check that it still describes our previous write.
+// Both preview and sync call this under syncMu, once per target server.
+func (s *Server) checkPreviewVersion(serverID int64, raw, tag string) error {
+	s.previewBeforeMu.Lock()
+	defer s.previewBeforeMu.Unlock()
+	entry, ok := s.previewBefore[serverID]
+	if !ok || !entry.conditional {
+		return nil
+	}
+	if tag == "" {
+		return caddy.ErrMissingConfigETag
+	}
+	if live, ok := canonicalConfigJSON(raw); !ok || live != entry.loaded {
+		return caddy.ErrConfigChanged
+	}
+	return nil
+}
+
+// Preserve the legacy path for endpoints that never advertise an ETag.
+// A rejected conditional request must never fall back to /load.
+func applyConfigVersion(cl *caddy.Client, proposed map[string]any, tag string) error {
+	if tag == "" {
+		return cl.LoadConfig(proposed)
+	}
+	return cl.ReplaceConfigIfMatch(proposed, tag)
+}
+
+func configVersionError(err error) bool {
+	return errors.Is(err, errConfigRead) || errors.Is(err, caddy.ErrConfigChanged) || errors.Is(err, caddy.ErrMissingConfigETag)
+}
+
+func configConflictReason(err error) error {
+	if errors.Is(err, errConfigRead) {
+		return errConfigRead
+	}
+	if errors.Is(err, caddy.ErrMissingConfigETag) {
+		return caddy.ErrMissingConfigETag
+	}
+	return caddy.ErrConfigChanged
+}
+
+// Sync failures have a persistent banner. Unattended syncs also need to
+// reach the administrator without sending any of the config or its ETag.
+func (s *Server) notifyConfigConflict(serverID int64, err error) {
+	message := fmt.Sprintf("Sync stopped on server %d. %s", serverID, configConflictReason(err))
+	log.Print(message)
+	_ = models.LogActivity(s.DB, serverID, "system", "sync_config_conflict", "", message, false)
+	sendNotification(s.DB, notifyEvent{
+		Event: "sync_config_conflict", Title: "Configuration sync stopped", Message: message,
+		Severity: severityWarning, Time: time.Now(), Fields: map[string]any{"server_id": serverID},
+	})
+}
+
+// A failed check can trigger a rollback or another isolation trial. Only
+// use the new tag if the live config is still the one we expect.
+func checkExpectedConfig(expected, live map[string]any, tag string) error {
+	if expected == nil {
+		return nil
+	}
+	if tag == "" {
+		return caddy.ErrMissingConfigETag
+	}
+	want, ok := canonicalConfigJSON(expected)
+	if got, valid := canonicalConfigJSON(live); !ok || !valid || want != got {
+		return caddy.ErrConfigChanged
+	}
+	return nil
+}
+
+func restoreConfigVersion(cl *caddy.Client, previous, expected map[string]any) error {
+	if expected == nil {
+		return cl.LoadConfig(previous)
+	}
+	live, _, tag, err := cl.FetchConfigVersion()
+	if err != nil {
+		return err
+	}
+	if err := checkExpectedConfig(expected, live, tag); err != nil {
+		return err
+	}
+	return cl.ReplaceConfigIfMatch(previous, tag)
+}
+
+var errConfigRead = errors.New("CaddyUI could not read the live configuration. Check the server before trying again.")
+
+// A successful preview already replaced the live config. If sync stops
+// before taking its usual snapshot, keep the original for manual recovery.
+// Never reload it here: another writer may have changed Caddy in the meantime.
+func (s *Server) preserveFailedPreview(id int64) {
+	s.previewBeforeMu.Lock()
+	entry, ok := s.previewBefore[id]
+	s.previewBeforeMu.Unlock()
+	if !ok || !entry.conditional {
+		return
+	}
+	if s.autoSnapshotsEnabled() && entry.cfgJSON != "" && entry.cfgJSON != "null" {
+		if _, err := models.CreateSnapshot(s.DB, id, models.SnapshotSourceAuto, "auto: before interrupted save", entry.cfgJSON); err != nil {
+			log.Printf("sync(server=%d): recovery snapshot failed: %v", id, err)
+			_ = models.LogActivity(s.DB, id, "system", "sync_snapshot_failed", "", err.Error(), false)
+			return
+		}
+		_ = models.PruneAutoSnapshots(s.DB, id, 20)
+	}
+	s.clearPreviewBefore(id)
+}
+
+// Keep offline editing available when no preview has been applied. Once
+// a protected preview is live, a failed read must stop the rest of the save.
+func (s *Server) previewReadError(id int64, err error) error {
+	var transport *url.Error
+	if errors.As(err, &transport) && !s.hasProtectedPreview(id) {
+		return nil
+	}
+	return errConfigRead
+}
+
+func (s *Server) hasProtectedPreview(id int64) bool {
+	s.previewBeforeMu.Lock()
+	defer s.previewBeforeMu.Unlock()
+	return s.previewBefore[id].conditional
+}
+
+func (s *Server) syncReadError(id int64, err error) error {
+	if s.hasProtectedPreview(id) {
+		return fmt.Errorf("%w: %w", errConfigRead, err)
+	}
+	return fmt.Errorf("fetch current config: %w", err)
 }

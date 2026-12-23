@@ -3599,7 +3599,9 @@ func (s *Server) createRedirectionHost(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = models.LogActivity(s.DB, s.currentServerID(r), s.currentUserEmail(r), "redirect_create", fmt.Sprintf("redirect:%d", id), rh.Domains, true)
 	resync.synced()
-	s.trySyncCaddy(s.currentServerID(r), rh.CertificateID != 0)
+	if !s.syncSavedForm(w, s.currentServerID(r), rh.CertificateID != 0) {
+		return
+	}
 	var deployProblems []string
 	if len(deployTo) > 0 {
 		deployProblems = s.crossDeployRedirectionHost(s.currentUserEmail(r), s.currentServerID(r), rh, deployTo)
@@ -3777,7 +3779,9 @@ func (s *Server) updateRedirectionHost(w http.ResponseWriter, r *http.Request) {
 	_ = models.LogActivity(s.DB, s.currentServerID(r), s.currentUserEmail(r), "redirect_update", fmt.Sprintf("redirect:%d", id), rh.Domains, true)
 	forceTLS := old != nil && old.CertificateID != rh.CertificateID
 	resync.synced()
-	s.trySyncCaddy(s.currentServerID(r), forceTLS)
+	if !s.syncSavedForm(w, s.currentServerID(r), forceTLS) {
+		return
+	}
 	var deployProblems []string
 	if len(deployTo) > 0 {
 		deployProblems = s.crossDeployRedirectionHost(s.currentUserEmail(r), s.currentServerID(r), rh, deployTo)
