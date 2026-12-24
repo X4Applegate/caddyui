@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/exec"
@@ -97,7 +98,7 @@ func TestConditionalConfigWriteWithRealCaddy(t *testing.T) {
 }
 
 func TestETagRealCaddyRefusedTenant(t *testing.T) {
-	client, _, _, _ := startETagCaddy(t)
+	client, _, live, _ := startETagCaddy(t)
 	f := newGuardedFixture(t, true)
 	srv, err := models.GetCaddyServer(f.conn, f.sid)
 	if err != nil {
@@ -150,6 +151,17 @@ func TestETagRealCaddyRefusedTenant(t *testing.T) {
 	if err := models.UpdateCaddyServer(f.conn, srv); err != nil {
 		t.Fatal(err)
 	}
+	// Automatic HTTPS opens its own redirect listener, independent of
+	// the explicit listen addresses rewritten by the proxy above.
+	redirect, err := netip.ParseAddrPort(freeLocalAddr(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	live["apps"] = map[string]any{"http": map[string]any{"http_port": redirect.Port()}}
+	if err := client.LoadConfig(live); err != nil {
+		t.Fatal(err)
+	}
+
 	addHost(t, f, f.adminID, "admin.example.test")
 	bad := models.RawRoute{Label: "invalid regexp", Enabled: true, JSONData: `{"match":[{"host":["tenant.example.test"],"path_regexp":{"pattern":"["}}],"handle":[{"handler":"static_response","body":"bad"}]}`}
 	if _, err := models.CreateRawRoute(f.conn, f.sid, f.tenantID, &bad); err != nil {
