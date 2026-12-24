@@ -740,7 +740,7 @@ type ProxyHost struct {
 	//   1. the app-health poller (app_health.go) — an HTTPS GET of "/" against
 	//      the host's public domain every 60s, driving the "App" dot
 	//   2. the upstream fallback probe (apiUpstreamHealth) — a direct
-	//      HEAD/GET against forward_host:forward_port for hosts Caddy's
+	//      TCP dial to forward_host:forward_port for hosts Caddy's
 	//      admin API doesn't report on, driving the "Port" dot
 	//
 	// Split-DNS installs, hosts that only answer on a specific path, and
@@ -5716,7 +5716,7 @@ func (t *APIToken) Expired() bool {
 func CreateAPIToken(db *sql.DB, userID int64, name, tokenHash, scopes string, expiresAt *time.Time) (int64, error) {
 	var exp any
 	if expiresAt != nil {
-		exp = *expiresAt
+		exp = expiresAt.UTC()
 	}
 	res, err := db.Exec(
 		`INSERT INTO api_tokens (user_id, name, token_hash, scopes, expires_at) VALUES (?, ?, ?, ?, ?)`,

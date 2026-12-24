@@ -7,6 +7,20 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+## [2.78.4] - 2026-12-23 - Time zone sign-in fix, Port check fix, desktop scrollbar fix
+
+Patch release. **CaddyUI only:** `applegater/caddyui-caddy` is unchanged and stays at v2.78.1. No schema change and no change to generated Caddy config. Rollback: `applegater/caddyui:v2.78.3`.
+
+### Fixed
+
+- **Sign-in and the server list work in every time zone.** With `TZ` set to a zone whose name is a four-digit offset (Asia/Colombo, Asia/Kathmandu, Asia/Tehran, Asia/Kabul, Pacific/Chatham), SQLite installs could not read sessions back, so nobody could sign in, and the server list failed after the first health check. These times are now stored in UTC. On the first start, the unreadable times are cleared: the last-contact time comes back with the next health check. MariaDB was not affected; in one of these zones, start v2.78.4 once on SQLite before copying the database to MariaDB. Thanks @ShuklaCS for the report. (#316)
+- **False "Port: unreachable".** When Caddy has no upstream entry for a host, the Port dot now only opens a TCP connection to the upstream instead of sending HTTP requests to the bare address. Virtual hosts that close a request for an unknown Host, and https upstreams with a self-signed certificate, no longer show red. The App dot still checks HTTP. Thanks @ShuklaCS. (#303)
+- **No second scrollbar on desktop.** Expanding Tags & notes on a long proxy host or redirection form, or picking a server type on the new-server page, no longer adds a second scrollbar and blank space below the page. Mobile is unchanged. Thanks @csc-EricWu. (#312)
+
+### Changed
+
+- Go dependencies: golang.org/x/net 0.65.0, golang.org/x/crypto 0.61.0, AWS SDK for Go v2 1.49.1 (Route 53 1.74.0, credentials 1.21.11). (#311)
+
 ## [2.78.3] - 2026-12-20 - Complete Russian and Simplified Chinese, CJK table fix
 
 Patch release. **CaddyUI only:** `applegater/caddyui-caddy` is unchanged and stays at v2.78.1. No schema change and no change to generated Caddy config. Rollback: `applegater/caddyui:v2.78.2`.

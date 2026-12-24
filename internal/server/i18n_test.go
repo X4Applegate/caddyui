@@ -290,3 +290,30 @@ func TestDashboardProfileAndSettingsFollowTheLanguage(t *testing.T) {
 		}
 	}
 }
+
+// The JS used to find the nav by its English aria-label, leaving links to
+// hidden sections on localized pages in Simple and Configured modes.
+func TestProxyFormSectionNavigationAcrossLocales(t *testing.T) {
+	e := newSecEnv(t)
+	for _, locale := range []string{"en", "zh-CN"} {
+		if err := models.UpdateUserLocale(e.db, e.ids["admin"], locale); err != nil {
+			t.Fatal(err)
+		}
+		for _, path := range []string{"/proxy-hosts/new?mode=advanced", "/proxy-hosts/defaults"} {
+			page := e.do(t, "admin", http.MethodGet, path, nil).Body.String()
+			label := tFunc(locale, "page.proxy_host_form.form_sections")
+			for _, want := range []string{
+				`<nav id="ph-section-nav" aria-label="` + label + `"`,
+				`document.getElementById('ph-section-nav')`,
+				`href="#ph-tags"`, `<details id="ph-tags"`,
+			} {
+				if !strings.Contains(page, want) {
+					t.Errorf("%s %s: missing %q", locale, path, want)
+				}
+			}
+			if strings.Contains(page, `nav[aria-label=`) {
+				t.Errorf("%s %s: navigation must not depend on the translated label", locale, path)
+			}
+		}
+	}
+}

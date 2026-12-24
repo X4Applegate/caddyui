@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io/fs"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -352,7 +353,7 @@ func TestMonitoringControlsAndOffStateAreWired(t *testing.T) {
 		`name="monitor_interval_sec"`,
 		`name="monitor_timeout_sec"`,
 		`id="monitor-custom"`,
-		"CaddyUI status monitoring",
+		`page.proxy_host_form.caddyui_status_monitoring`,
 	} {
 		if !strings.Contains(formHTML, marker) {
 			t.Errorf("proxy host form missing monitoring control %q", marker)
@@ -692,7 +693,7 @@ func TestCertificateDeployPickerCoversEverySource(t *testing.T) {
 	if picker < 0 || managed < 0 || picker < managed && strings.Index(html[picker:], `id="src-managed"`) >= 0 {
 		t.Fatalf("picker must come after the managed section (picker=%d managed=%d)", picker, managed)
 	}
-	for _, m := range []string{`name="deploy_to"`, "<strong>PEM:</strong>", "<strong>File path:</strong>", "stored PEM"} {
+	for _, m := range []string{`name="deploy_to"`, "<strong>PEM:</strong>", `<strong>{{t $ "page.certificate_form.file_path"}}</strong>`, `page.certificate_form.if_caddyui_can_read_the_files_they_are_copied_to`} {
 		if !strings.Contains(html, m) {
 			t.Errorf("certificate_form.html missing %q", m)
 		}
@@ -707,8 +708,8 @@ func TestAdvancedConfigReverseProxyHintIsSurfaced(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, m := range []string{"data-advanced-reverse-proxy-hint", "flush_interval -1", "without</em> an upstream address",
-		"data-advanced-transport-replace-hint", "replaces this host's own transport whole"} { // T-1082 round 2
+	for _, m := range []string{"data-advanced-reverse-proxy-hint", "flush_interval -1", `page.proxy_host_form.an_upstream_address_its_sub_directives`,
+		"data-advanced-transport-replace-hint", `page.proxy_host_form.for_one_replaces_this_hosts_own_transport_whole`} { // T-1082 round 2
 		if !strings.Contains(string(body), m) {
 			t.Errorf("proxy_host_form.html missing %q", m)
 		}
@@ -841,6 +842,26 @@ func TestUpdateNoticeLivesOnlyOnTheDashboard(t *testing.T) {
 	for _, marker := range []string{`id="update-notice"`, "/api/version-check", "has_update"} {
 		if !strings.Contains(string(dash), marker) {
 			t.Errorf("dashboard.html lost its update banner marker %q — removing the pill must not take the banner with it", marker)
+		}
+	}
+}
+
+// Tailwind's sr-only inputs are absolutely positioned. Without a containing
+// block inside the desktop scroll area, controls far down a form can give
+// the document a second scrollbar.
+func TestDesktopScrollContainsHiddenControls(t *testing.T) {
+	layout, err := FS.ReadFile("templates/layout.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	scroll := regexp.MustCompile(`<div id="app-scroll" class="([^"]+)"`).FindSubmatch(layout)
+	if scroll == nil {
+		t.Fatal("missing app scroll container")
+	}
+	classes := strings.Fields(string(scroll[1]))
+	for _, class := range []string{"lg:relative", "lg:overflow-y-auto"} {
+		if !slices.Contains(classes, class) {
+			t.Errorf("#app-scroll needs %s to contain desktop form scrolling", class)
 		}
 	}
 }

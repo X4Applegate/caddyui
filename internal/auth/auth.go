@@ -60,7 +60,8 @@ func CreateSession(db *sql.DB, userID int64) (string, time.Time, error) {
 	if err != nil {
 		return "", time.Time{}, err
 	}
-	expires := time.Now().Add(SessionTTL)
+	// UTC: SQLite stores the zone name, and one like "+0530" cannot be read back.
+	expires := time.Now().UTC().Add(SessionTTL)
 	_, err = db.Exec(
 		`INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)`,
 		HashSessionToken(tok), userID, expires,
@@ -81,7 +82,7 @@ func CreateSessionWithTTL(db *sql.DB, userID int64, ttl time.Duration) (string, 
 	if err != nil {
 		return "", time.Time{}, err
 	}
-	expires := time.Now().Add(ttl)
+	expires := time.Now().UTC().Add(ttl) // UTC: see CreateSession
 	_, err = db.Exec(
 		`INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)`,
 		HashSessionToken(tok), userID, expires,
