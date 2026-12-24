@@ -9,6 +9,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ### Fixed
 
+- **A domain that leaves an internal-CA host gets a public certificate again.** CaddyUI now remembers which domains it put into its own internal-CA and DNS-01 certificate policies on each server, and a sync removes those no host needs any more, including after the last internal-CA host is deleted. Policies from a Caddyfile import, from a running Caddy you adopted, or added by hand are kept. Each cleanup is listed in the Activity Log (`sync_tls_policy_cleanup`). **After upgrading**, the first sync also cleans up domains already stuck: an internal-CA policy for a proxy host with Internal CA off is removed, and the domain gets a public certificate. If you imported such a site with `tls internal` and want to keep its internal certificate, turn on Internal CA for that host before upgrading. (#308, fixes #307)
 - **Concurrent Caddy updates.** When Caddy provides an ETag, saves and syncs stop and report a conflict instead of overwriting changes made after the config was read (#293, #314).
 
 ## [2.78.4] - 2026-12-23 - Time zone sign-in fix, Port check fix, desktop scrollbar fix
