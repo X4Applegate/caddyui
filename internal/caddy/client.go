@@ -287,13 +287,25 @@ func (c *Client) LoadConfig(cfg map[string]any) error {
 	return c.send(http.MethodPost, "/load", cfg)
 }
 
-// IsLoadRefusal reports whether err is Caddy answering a POST /load with
-// 400 Bad Request: it read the config and refused it (an unknown module, a
-// field it cannot provision), as opposed to an unreachable admin API, an
-// auth failure or a server error (T-1032).
+// IsLoadRefusal distinguishes provisioning failures from malformed
+// preconditions and unrelated admin API errors. Only refusals can safely
+// trigger isolation of individual tenant routes.
 func IsLoadRefusal(err error) bool {
-	return err != nil && (strings.HasPrefix(err.Error(), "caddy POST /load status 400:") ||
-		strings.HasPrefix(err.Error(), "caddy POST /config/ status 400:"))
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	if strings.HasPrefix(msg, "caddy POST /load status 400:") {
+		return true
+	}
+	body, ok := strings.CutPrefix(msg, "caddy POST /config/ status 500:")
+	if !ok {
+		return false
+	}
+	var response struct {
+		Error string `json:"error"`
+	}
+	return json.Unmarshal([]byte(body), &response) == nil && strings.HasPrefix(response.Error, "loading new config:")
 }
 
 // RestoreError reports that ProbeLoad could not put the original config back,

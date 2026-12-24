@@ -41,3 +41,24 @@ func TestConditionalConfigWrite(t *testing.T) {
 		t.Fatalf("conflict: %v, writes: %d", err, writes)
 	}
 }
+
+func TestConfigRefusalStatus(t *testing.T) {
+	for _, tc := range []struct {
+		status  int
+		message string
+		refused bool
+	}{
+		{500, "loading new config: invalid route", true},
+		{500, "unrelated server error", false},
+		{400, "malformed If-Match", false},
+	} {
+		api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Error(w, `{"error":"`+tc.message+`"}`, tc.status)
+		}))
+		err := New(api.URL, "", "").ReplaceConfigIfMatch(nil, `"/config/ 42"`)
+		api.Close()
+		if err == nil || IsLoadRefusal(err) != tc.refused {
+			t.Errorf("%v: want refusal=%t", err, tc.refused)
+		}
+	}
+}

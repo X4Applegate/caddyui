@@ -69,7 +69,7 @@ func (a *tagAdmin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if a.refuseFirst && len(a.writes) == 1 {
-				http.Error(w, "rejected row", http.StatusBadRequest)
+				http.Error(w, `{"error":"loading new config: rejected row"}`, http.StatusInternalServerError)
 				return
 			}
 			// Reuse the snapshot fixture's recording of full replacements.
