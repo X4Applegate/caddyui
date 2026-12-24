@@ -7,12 +7,24 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+## [2.79.0] - 2026-12-24 - Saves no longer overwrite outside changes, translatable forms
+
+Feature release. **CaddyUI only:** `applegater/caddyui-caddy` is unchanged and stays at v2.78.1. No schema change. Generated Caddy config changes only when a stale certificate policy is removed (see Fixed). **Before upgrading**, read the note about `tls internal` sites under Fixed. Rollback: `applegater/caddyui:v2.78.4`; it does not bring removed policies back.
+
+### Added
+
+- **The proxy host, redirection, certificate and middleware profile forms can be translated.** 1,204 new texts, all translated into Simplified Chinese. The other languages show English for them until they are translated. Thanks @csc-EricWu. (#306)
+
+### Changed
+
+- **A save no longer overwrites a change made in Caddy at the same time.** CaddyUI now sends each server's ETag with its writes, so Caddy refuses one that is based on an old config. The save or sync then stops, tells you the live config changed outside CaddyUI, keeps a snapshot, writes an Activity Log entry (`sync_config_conflict`) and sends a notification. Nothing is retried automatically: look at the change, then save or sync again. Changes made before the save are still replaced, as before. Without an ETag (a proxy in front of the admin API that removes or changes it), saves work as before, without this protection. In the REST API such a conflict answers `409` with `"saved": true`. Thanks @Thibault-MTZ. (#314, #293)
+
 ### Fixed
 
-- **A domain that leaves an internal-CA host gets a public certificate again.** CaddyUI now remembers which domains it put into its own internal-CA and DNS-01 certificate policies on each server, and a sync removes those no host needs any more, including after the last internal-CA host is deleted. Policies from a Caddyfile import, from a running Caddy you adopted, or added by hand are kept. Each cleanup is listed in the Activity Log (`sync_tls_policy_cleanup`). **After upgrading**, the first sync also cleans up domains already stuck: an internal-CA policy for a proxy host with Internal CA off is removed, and the domain gets a public certificate. If you imported such a site with `tls internal` and want to keep its internal certificate, turn on Internal CA for that host before upgrading. (#308, fixes #307)
-- **A save no longer overwrites a change made in Caddy at the same time.** CaddyUI now sends each server's ETag with its writes, so Caddy refuses one that is based on an old config. The save or sync then stops, tells you the live config changed outside CaddyUI, keeps a snapshot, writes an Activity Log entry (`sync_config_conflict`) and sends a notification. Nothing is retried automatically: look at the change, then save or sync again. Changes made before the save are still replaced, as before. Without an ETag (a proxy in front of the admin API that removes or changes it), saves work as before, without this protection. In the REST API such a conflict answers `409` with `"saved": true`. Thanks @Thibault-MTZ. (#314, #293)
+- **A domain that leaves an internal-CA host gets a public certificate again.** CaddyUI now remembers which domains it put into its own internal-CA and DNS-01 certificate policies on each server, and a sync removes those no host needs any more, including after the last internal-CA host is deleted. Policies from a Caddyfile import, from a running Caddy you adopted, or added by hand are kept. Each cleanup is listed in the Activity Log (`sync_tls_policy_cleanup`). **After upgrading**, the first sync also cleans up domains already stuck: an internal-CA policy for a proxy host with Internal CA off is removed, and the domain gets a public certificate. If you imported such a site with `tls internal` and want to keep its internal certificate, turn on Internal CA for that host before upgrading. Thanks @csc-EricWu. (#308, fixes #307)
 - **Saving a host on an external (read-only) server no longer writes to its Caddy.** The check before a save loaded the config there. (#314)
 - **After Caddy refused a non-admin's route, a failed sync could put a server's old config back on the default server instead.** It now goes back to the server it came from. Thanks @Thibault-MTZ. (#314)
+- **Proxy host form on translated pages.** In languages other than English, Simple mode did not hide the section links. They now follow Simple and Advanced mode in every language, and a link opens its section every time. The field search works on Proxy Hosts → Defaults. Thanks @csc-EricWu. (#306)
 
 ## [2.78.4] - 2026-12-23 - Time zone sign-in fix, Port check fix, desktop scrollbar fix
 
