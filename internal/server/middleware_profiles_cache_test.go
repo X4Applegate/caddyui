@@ -18,7 +18,7 @@ import (
 
 func cacheProfileForm(name string, extra url.Values) url.Values {
 	v := url.Values{"name": {name}, "cache_enabled": {"on"}, "cache_ttl_seconds": {"300"},
-		"cache_stale_seconds": {"60"}, "cache_exclude_regex": {"^/api/"}}
+		"cache_stale_seconds": {"60"}, "cache_include_regex": {`^/assets/`}, "cache_exclude_regex": {"^/api/"}}
 	for k, vals := range extra {
 		v[k] = vals
 	}
@@ -41,10 +41,10 @@ func setCacheModule(f *layer4FakeAdmin, mode string) {
 }
 
 func TestProfileCacheOverlayAndValidation(t *testing.T) {
-	prof := &models.MiddlewareProfile{Name: "cache", CacheEnabled: true, CacheTTLSeconds: 300, CacheStaleSeconds: 60, CacheExcludeRegex: "^/api/"}
+	prof := &models.MiddlewareProfile{Name: "cache", CacheEnabled: true, CacheTTLSeconds: 300, CacheStaleSeconds: 60, CacheIncludeRegex: `^/assets/`, CacheExcludeRegex: "^/api/"}
 	h := models.ProxyHost{}
 	applyProfileToHost(&h, prof)
-	if h.Cache == nil || h.Cache.TTLSeconds != 300 || h.Cache.StaleSeconds != 60 || h.Cache.ExcludeRegex != "^/api/" {
+	if h.Cache == nil || h.Cache.TTLSeconds != 300 || h.Cache.StaleSeconds != 60 || h.Cache.IncludeRegex != `^/assets/` || h.Cache.ExcludeRegex != "^/api/" {
 		t.Fatalf("cache not carried to the host copy: %+v", h.Cache)
 	}
 	// Off (or enabled without a TTL) carries nothing.
@@ -65,7 +65,7 @@ func TestProfileCacheOverlayAndValidation(t *testing.T) {
 	}
 
 	ok := func() *models.MiddlewareProfile {
-		return &models.MiddlewareProfile{Name: "p", CacheEnabled: true, CacheTTLSeconds: 300, CacheStaleSeconds: 60, CacheExcludeRegex: "^/api/"}
+		return &models.MiddlewareProfile{Name: "p", CacheEnabled: true, CacheTTLSeconds: 300, CacheStaleSeconds: 60, CacheIncludeRegex: `^/assets/`, CacheExcludeRegex: "^/api/"}
 	}
 	if msg := validateMiddlewareProfile(ok()); msg != "" {
 		t.Fatalf("valid cache profile refused: %s", msg)
@@ -76,6 +76,7 @@ func TestProfileCacheOverlayAndValidation(t *testing.T) {
 		"negative stale":  func(p *models.MiddlewareProfile) { p.CacheStaleSeconds = -1 },
 		"stale too large": func(p *models.MiddlewareProfile) { p.CacheStaleSeconds = 31 * 24 * 3600 },
 		"bad regex":       func(p *models.MiddlewareProfile) { p.CacheExcludeRegex = "[" },
+		"bad include":     func(p *models.MiddlewareProfile) { p.CacheIncludeRegex = "[" },
 		"huge regex":      func(p *models.MiddlewareProfile) { p.CacheExcludeRegex = strings.Repeat("a", 513) },
 		"newline regex":   func(p *models.MiddlewareProfile) { p.CacheExcludeRegex = "^/a/\n^/b/" },
 	} {
@@ -90,10 +91,10 @@ func TestProfileCacheOverlayAndValidation(t *testing.T) {
 	}
 	// Turning the cache off clears its fields, like the WAF.
 	offReq := httptest.NewRequest(http.MethodPost, "/middleware-profiles",
-		strings.NewReader(url.Values{"name": {"x"}, "cache_ttl_seconds": {"300"}, "cache_exclude_regex": {"^/api/"}}.Encode()))
+		strings.NewReader(url.Values{"name": {"x"}, "cache_ttl_seconds": {"300"}, "cache_include_regex": {`^/assets/`}, "cache_exclude_regex": {"^/api/"}}.Encode()))
 	offReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	off := parseMiddlewareProfileForm(offReq)
-	if off.CacheEnabled || off.CacheTTLSeconds != 0 || off.CacheExcludeRegex != "" {
+	if off.CacheEnabled || off.CacheTTLSeconds != 0 || off.CacheIncludeRegex != "" || off.CacheExcludeRegex != "" {
 		t.Errorf("a cache-off profile kept cache fields: %+v", off)
 	}
 }
@@ -116,7 +117,7 @@ func TestCacheProfileIsRefusedWhenCaddyHasNoCacheModuleAndAllowedWhenItDoes(t *t
 	// Module present: fine, and the fields round-trip.
 	setCacheModule(f.fSource, "present")
 	prof := f.createProfile(t, cacheProfileForm("Cache", nil))
-	if !prof.CacheEnabled || prof.CacheTTLSeconds != 300 || prof.CacheStaleSeconds != 60 || prof.CacheExcludeRegex != "^/api/" {
+	if !prof.CacheEnabled || prof.CacheTTLSeconds != 300 || prof.CacheStaleSeconds != 60 || prof.CacheIncludeRegex != `^/assets/` || prof.CacheExcludeRegex != "^/api/" {
 		t.Errorf("stored cache fields = %+v", prof)
 	}
 	// Could not ask (Caddy errors for another reason): do not block on it.
@@ -180,7 +181,7 @@ func TestSyncWritesTheCacheHandlerForHostsOnACacheProfile(t *testing.T) {
 	f.createProxy(t, "app.example.com", url.Values{"middleware_profile_id": {strconv.FormatInt(prof.ID, 10)}})
 	f.createProxy(t, "plain.example.com", nil)
 	routes := f.lastSrv0Routes(t, f.source)
-	for _, want := range []string{`"handler":"cache"`, `"ttl":"300s"`, `"stale":"60s"`, `"default_cache_control":"no-store"`, `"Authorization"`, `"Cookie"`} {
+	for _, want := range []string{`"handler":"cache"`, `"ttl":"300s"`, `"stale":"60s"`, `"default_cache_control":"no-store"`, `"disable_coalescing":true`, `"path_regexp":{"pattern":"^/assets/"}`, `"Authorization"`, `"Cookie"`} {
 		if !strings.Contains(routes, want) {
 			t.Errorf("live route lacks %s:\n%.900s", want, routes)
 		}
@@ -210,7 +211,7 @@ func TestProfileFormShowsTheCacheSectionWithSafeDefaults(t *testing.T) {
 	rec := httptest.NewRecorder()
 	f.s.newMiddlewareProfile(rec, cookieReq(t, "/middleware-profiles/new", nil, f.source))
 	body := rec.Body.String()
-	for _, want := range []string{`name="cache_enabled"`, `name="cache_ttl_seconds"`, `name="cache_stale_seconds"`, `name="cache_exclude_regex"`, "HTTP cache", "no-store"} {
+	for _, want := range []string{`name="cache_enabled"`, `name="cache_ttl_seconds"`, `name="cache_stale_seconds"`, `name="cache_include_regex"`, `name="cache_exclude_regex"`, "HTTP cache", "no-store", "woff2", "X-API-Key"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the profile form is missing %q", want)
 		}

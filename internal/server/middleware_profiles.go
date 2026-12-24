@@ -67,7 +67,7 @@ func applyProfileToHost(p *models.ProxyHost, prof *models.MiddlewareProfile) {
 	// are often per-client and requests carry no cookie to bypass on, so a
 	// shared cache could serve one client's response to another.
 	if prof.CacheEnabled && prof.CacheTTLSeconds > 0 && p.ClientAuthMode == "" {
-		p.Cache = &models.CacheSettings{TTLSeconds: prof.CacheTTLSeconds, StaleSeconds: prof.CacheStaleSeconds, ExcludeRegex: prof.CacheExcludeRegex}
+		p.Cache = &models.CacheSettings{TTLSeconds: prof.CacheTTLSeconds, StaleSeconds: prof.CacheStaleSeconds, IncludeRegex: prof.CacheIncludeRegex, ExcludeRegex: prof.CacheExcludeRegex}
 	}
 	p.CustomReqHeaders = mergeHeaderJSON(prof.CustomReqHeaders, p.CustomReqHeaders)
 	p.CustomRespHeaders = mergeHeaderJSON(prof.CustomRespHeaders, p.CustomRespHeaders)
@@ -210,12 +210,17 @@ func validateMiddlewareProfile(p *models.MiddlewareProfile) string {
 			return "Cache stale window must be between 0 and 30 days."
 		}
 	}
-	if p.CacheExcludeRegex != "" {
-		if len(p.CacheExcludeRegex) > 512 || hasControlChars(p.CacheExcludeRegex) {
-			return "Cache exclude pattern must be a single line of up to 512 characters."
+	for _, f := range []struct{ label, pattern string }{
+		{"include", p.CacheIncludeRegex}, {"exclude", p.CacheExcludeRegex},
+	} {
+		if f.pattern == "" {
+			continue
 		}
-		if _, err := regexp.Compile(p.CacheExcludeRegex); err != nil {
-			return "Cache exclude pattern is not a valid regular expression: " + err.Error()
+		if len(f.pattern) > 512 || hasControlChars(f.pattern) {
+			return "Cache " + f.label + " pattern must be a single line of up to 512 characters."
+		}
+		if _, err := regexp.Compile(f.pattern); err != nil {
+			return "Cache " + f.label + " pattern is not a valid regular expression: " + err.Error()
 		}
 	}
 	for label, raw := range map[string]string{"Request headers": p.CustomReqHeaders, "Response headers": p.CustomRespHeaders} {
@@ -253,12 +258,12 @@ func parseMiddlewareProfileForm(r *http.Request) *models.MiddlewareProfile {
 		CustomReqHeaders: t("custom_req_headers"), CustomRespHeaders: t("custom_resp_headers"),
 		WAFMode: t("waf_mode"), WAFCRS: r.FormValue("waf_crs") == "on", WAFDirectives: strings.TrimSpace(r.FormValue("waf_directives")),
 		WAFPreDirectives: strings.TrimSpace(r.FormValue("waf_pre_directives")),
-		CacheEnabled:     r.FormValue("cache_enabled") == "on", CacheExcludeRegex: t("cache_exclude_regex"),
+		CacheEnabled:     r.FormValue("cache_enabled") == "on", CacheIncludeRegex: t("cache_include_regex"), CacheExcludeRegex: t("cache_exclude_regex"),
 	}
 	p.CacheTTLSeconds, _ = strconv.Atoi(t("cache_ttl_seconds"))
 	p.CacheStaleSeconds, _ = strconv.Atoi(t("cache_stale_seconds"))
 	if !p.CacheEnabled {
-		p.CacheTTLSeconds, p.CacheStaleSeconds, p.CacheExcludeRegex = 0, 0, ""
+		p.CacheTTLSeconds, p.CacheStaleSeconds, p.CacheIncludeRegex, p.CacheExcludeRegex = 0, 0, "", ""
 	}
 	p.WAFParanoia, _ = strconv.Atoi(t("waf_paranoia"))
 	if p.WAFMode == models.WAFModeOff {
@@ -287,11 +292,12 @@ func (s *Server) listMiddlewareProfiles(w http.ResponseWriter, r *http.Request) 
 func (s *Server) renderMiddlewareProfileForm(w http.ResponseWriter, r *http.Request, p *models.MiddlewareProfile, errMsg string) {
 	s.render(w, r, "middleware_profile_form.html", map[string]any{
 		"User": s.currentUser(r), "Row": p, "Error": errMsg, "Section": "middleware",
+		"CacheIncludeDefault": models.DefaultCacheIncludeRegex,
 	})
 }
 
 func (s *Server) newMiddlewareProfile(w http.ResponseWriter, r *http.Request) {
-	s.renderMiddlewareProfileForm(w, r, &models.MiddlewareProfile{SecurityHeaders: true, WAFCRS: true, WAFParanoia: 1, CacheTTLSeconds: 300}, "")
+	s.renderMiddlewareProfileForm(w, r, &models.MiddlewareProfile{SecurityHeaders: true, WAFCRS: true, WAFParanoia: 1, CacheTTLSeconds: 300, CacheIncludeRegex: models.DefaultCacheIncludeRegex}, "")
 }
 
 func (s *Server) middlewareProfileFromURL(w http.ResponseWriter, r *http.Request) *models.MiddlewareProfile {

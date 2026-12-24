@@ -2506,6 +2506,7 @@ func migrate(db *sql.DB) error {
 		{"cache_enabled", `ALTER TABLE middleware_profiles ADD COLUMN cache_enabled INTEGER NOT NULL DEFAULT 0`},
 		{"cache_ttl_seconds", `ALTER TABLE middleware_profiles ADD COLUMN cache_ttl_seconds INTEGER NOT NULL DEFAULT 0`},
 		{"cache_stale_seconds", `ALTER TABLE middleware_profiles ADD COLUMN cache_stale_seconds INTEGER NOT NULL DEFAULT 0`},
+		{"cache_include_regex", `ALTER TABLE middleware_profiles ADD COLUMN cache_include_regex TEXT NOT NULL DEFAULT ''`},
 		{"cache_exclude_regex", `ALTER TABLE middleware_profiles ADD COLUMN cache_exclude_regex TEXT NOT NULL DEFAULT ''`},
 	} {
 		if !columnExists2(db, "middleware_profiles", col.name) {

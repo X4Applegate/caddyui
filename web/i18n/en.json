@@ -3435,12 +3435,14 @@
   "page.proxy_host_form.none_set": "None set.",
   "page.middleware_profiles.cache": "cache",
   "page.middleware_profile_form.cache_title": "HTTP cache",
-  "page.middleware_profile_form.cache_intro": "Stores cacheable responses in Caddy with the Souin cache module (http.handlers.cache), so repeat visits do not reach the upstream. Strict by default: only GET/HEAD requests without an Authorization or Cookie header can be answered from the cache, the cache key always includes the host, and a response with no Cache-Control is treated as no-store — only responses the upstream explicitly marks cacheable (public, s-maxage or max-age) are stored, so mark anything personal private or no-store upstream. Needs a Caddy built with github.com/caddyserver/cache-handler; CaddyUI checks this before saving. For public content only: anything the upstream marks cacheable (max-age) is shared with every visitor of the host.",
+  "page.middleware_profile_form.cache_intro": "Stores cacheable responses in Caddy with the Souin cache module (http.handlers.cache), so repeat visits do not reach the upstream. Strict by default: only GET/HEAD requests without an Authorization or Cookie header can be answered from the cache, the cache key always includes the host, and a response with no Cache-Control is treated as no-store — only responses the upstream explicitly marks cacheable (public, s-maxage or max-age) are stored, so mark anything personal private or no-store upstream. Needs a Caddy built with github.com/caddyserver/cache-handler; CaddyUI checks this before saving. For public content only: anything the upstream marks cacheable (max-age) is shared with every visitor of the host, including visitors identified by a custom header such as X-API-Key. Only paths matching the include pattern reach the cache (static files by default); matching responses are held in memory until complete, so keep downloads and streams out of the pattern.",
   "page.middleware_profile_form.cache_enable": "Enable the HTTP cache for hosts using this profile",
   "page.middleware_profile_form.cache_ttl": "TTL (seconds)",
   "page.middleware_profile_form.cache_ttl_hint": "(default freshness lifetime)",
   "page.middleware_profile_form.cache_stale": "Stale window (seconds)",
   "page.middleware_profile_form.cache_stale_hint": "(0 = never serve stale)",
+  "page.middleware_profile_form.cache_include": "Cache only paths matching (regular expression)",
+  "page.middleware_profile_form.cache_include_hint": "(default: static files; widen with care — matching responses are held in memory)",
   "page.middleware_profile_form.cache_exclude": "Exclude paths (regular expression)",
   "page.middleware_profile_form.cache_exclude_hint": "(optional; matching paths are never cached)"
 }

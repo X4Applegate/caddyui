@@ -136,6 +136,10 @@
         <input type="number" name="cache_stale_seconds" min="0" max="2592000" value="{{.Row.CacheStaleSeconds}}" class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:outline-none" /></div>
     </div>
     <div>
+      <label class="block text-xs text-ink-600 mb-1">{{t $ "page.middleware_profile_form.cache_include"}} <span class="text-ink-400">{{t $ "page.middleware_profile_form.cache_include_hint"}}</span></label>
+      <input name="cache_include_regex" value="{{if .Row.CacheIncludeRegex}}{{.Row.CacheIncludeRegex}}{{else}}{{.CacheIncludeDefault}}{{end}}" placeholder="{{.CacheIncludeDefault}}" class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:outline-none" />
+    </div>
+    <div>
       <label class="block text-xs text-ink-600 mb-1">{{t $ "page.middleware_profile_form.cache_exclude"}} <span class="text-ink-400">{{t $ "page.middleware_profile_form.cache_exclude_hint"}}</span></label>
       <input name="cache_exclude_regex" value="{{.Row.CacheExcludeRegex}}" placeholder="^/(api|admin)/" class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:outline-none" />
     </div>

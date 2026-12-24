@@ -4937,6 +4937,11 @@ func (c *Client) HasWAFModule() (present, known bool) {
 //     matcher, in case a cache-handler build ignores the field).
 //   - max_cacheable_body_bytes caps an entry at 1 MiB, since the store is
 //     in memory.
+//   - disable_coalescing: Souin otherwise merges concurrent requests for
+//     the same URL and gives everyone the first response — even no-store
+//     ones — so visitors identified by a custom header or client IP (not
+//     a cookie/Authorization, which the subroute already bypasses) could
+//     receive each other's pages.
 //   - No key/cache_keys override is ever emitted: Souin's default key
 //     includes scheme, host, method and URI, and CaddyUI offers no
 //     disable_host ("ignore host") option, so two hosts sharing a profile
@@ -4951,6 +4956,7 @@ func BuildCacheHandler(c *models.CacheSettings) map[string]any {
 		"allowed_http_verbs":       []any{"GET", "HEAD"},
 		"default_cache_control":    "no-store",
 		"max_cacheable_body_bytes": 1048576,
+		"disable_coalescing":       true,
 	}
 	if c.StaleSeconds > 0 {
 		dc["stale"] = fmt.Sprintf("%ds", c.StaleSeconds)
@@ -4962,15 +4968,24 @@ func BuildCacheHandler(c *models.CacheSettings) map[string]any {
 }
 
 // BuildCacheSubroute wraps the cache handler in a subroute whose matcher
-// only lets cacheable-shaped requests reach it: GET/HEAD without an
+// only lets cacheable-shaped requests reach it: GET/HEAD, on a path matching
+// the profile's include regexp (static files by default), without an
 // Authorization or Cookie header and outside the profile's exclude regexp.
 // Everything else falls through to the next handler (the reverse proxy)
 // untouched, so a credentialed response can neither be stored nor answered
-// from the cache. The exclude regexp is enforced here rather than through
-// Souin's regex.exclude (a per-handler DefaultCache field): the matcher form
-// keeps it per-profile when several profiles share one Caddy, and bypasses
-// the cache entirely instead of only excluding storage.
+// from the cache, and downloads/streams never enter it: cache-handler holds
+// every response it sees in memory until it is complete (its size cap is
+// checked afterwards), so the include matcher is what keeps a 300 MB
+// download or a log tail from being buffered whole. The exclude regexp is
+// enforced here rather than through Souin's regex.exclude (a per-handler
+// DefaultCache field): the matcher form keeps it per-profile when several
+// profiles share one Caddy, and bypasses the cache entirely instead of only
+// excluding storage.
 func BuildCacheSubroute(c *models.CacheSettings) map[string]any {
+	include := strings.TrimSpace(c.IncludeRegex)
+	if include == "" {
+		include = models.DefaultCacheIncludeRegex
+	}
 	not := []any{
 		map[string]any{"header_regexp": map[string]any{"Authorization": map[string]any{"pattern": "."}}},
 		map[string]any{"header_regexp": map[string]any{"Cookie": map[string]any{"pattern": "."}}},
@@ -4982,17 +4997,22 @@ func BuildCacheSubroute(c *models.CacheSettings) map[string]any {
 		"handler": "subroute",
 		"routes": []any{map[string]any{
 			"match": []any{map[string]any{
-				"method": []any{"GET", "HEAD"},
-				"not":    not,
+				"method":      []any{"GET", "HEAD"},
+				"path_regexp": map[string]any{"pattern": include},
+				"not":         not,
 			}},
 			"handle": []any{BuildCacheHandler(c), map[string]any{
 				// A cacheable response carrying Set-Cookie must never be
 				// stored and replayed to the next visitor: mark it private
-				// on the way back through the cache handler.
+				// on the way back through the cache handler. Souin reads
+				// Surrogate-Control / CDN-Cache-Control /
+				// Souin-Cache-Control before Cache-Control, so those are
+				// deleted too or the private marking would be ignored.
 				"handler": "headers",
 				"response": map[string]any{
 					"require": map[string]any{"headers": map[string]any{"Set-Cookie": []any{}}},
 					"set":     map[string]any{"Cache-Control": []any{"private"}},
+					"delete":  []any{"Souin-Cache-Control", "Surrogate-Control", "CDN-Cache-Control"},
 				},
 			}},
 		}},

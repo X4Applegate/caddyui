@@ -43,6 +43,11 @@ func TestBuildCacheHandlerIsStrictByDefault(t *testing.T) {
 	if dc["max_cacheable_body_bytes"] != 1048576 {
 		t.Errorf("max_cacheable_body_bytes = %v, want 1048576", dc["max_cacheable_body_bytes"])
 	}
+	// Coalescing must be off: Souin otherwise merges concurrent same-URL
+	// requests and hands everyone the first response, even no-store ones.
+	if dc["disable_coalescing"] != true {
+		t.Errorf("disable_coalescing = %v, want true", dc["disable_coalescing"])
+	}
 	// The cache key always includes the host: no key override is emitted,
 	// so there is no disable_host / cache_keys path to another host's entry.
 	for _, k := range []string{"key", "cache_keys"} {
@@ -66,18 +71,32 @@ func TestCacheSubrouteBypassesCredentialedAndExcludedRequests(t *testing.T) {
 		`"path_regexp":{"pattern":"^/api/"}`,
 		`"handler":"cache"`,
 		// A Set-Cookie response is marked private right after the cache,
-		// so it is never stored and replayed to the next visitor.
+		// so it is never stored and replayed to the next visitor; the CDN
+		// cache headers Souin reads before Cache-Control are deleted too,
+		// or the private marking would be ignored.
 		`"require":{"headers":{"Set-Cookie":[]}}`,
 		`"set":{"Cache-Control":["private"]}`,
+		`"delete":["Souin-Cache-Control","Surrogate-Control","CDN-Cache-Control"]`,
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("subroute lacks %s:\n%s", want, got)
 		}
 	}
-	// Without an exclude pattern there is no path matcher.
+	// Only matching paths reach the cache: with no include pattern set the
+	// matcher defaults to static files, so downloads and streams (held in
+	// memory whole by cache-handler) never enter it.
+	def, _ := json.Marshal(models.DefaultCacheIncludeRegex)
+	if !strings.Contains(got, `"path_regexp":{"pattern":`+string(def)+`}`) {
+		t.Errorf("default include matcher missing:\n%s", got)
+	}
 	b, _ = json.Marshal(BuildCacheSubroute(&models.CacheSettings{TTLSeconds: 300}))
-	if strings.Contains(string(b), "path_regexp") {
-		t.Errorf("empty exclude pattern produced a path matcher:\n%s", b)
+	if !strings.Contains(string(b), `"path_regexp":{"pattern":`+string(def)+`}`) {
+		t.Errorf("empty include pattern did not default to static files:\n%s", b)
+	}
+	// An admin can widen (or narrow) the include pattern.
+	b, _ = json.Marshal(BuildCacheSubroute(&models.CacheSettings{TTLSeconds: 300, IncludeRegex: `^/assets/`}))
+	if !strings.Contains(string(b), `"path_regexp":{"pattern":"^/assets/"}`) || strings.Contains(string(b), "woff2") {
+		t.Errorf("custom include pattern not honoured:\n%s", b)
 	}
 }
 
