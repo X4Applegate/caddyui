@@ -115,6 +115,8 @@ func TestCNAMECheckRecordNeverSendsFreeTextAndFormsUseText(t *testing.T) {
 // Fix 2: the DNS defaults, IP and tenant permission come from the host's
 // own server, never from the server selected in the UI.
 func TestCNAMEUsesTheHostsOwnServerNotTheSelectedOne(t *testing.T) {
+	// The fake DNS provider handles writes, but the tenant guard also resolves the host.
+	fakeDNS(t, map[string][]string{"alice.example.com": {"203.0.113.10"}})
 	c := newCNAMEEnv(t, fakeDNSCNAME)
 	srv1, _ := models.GetCaddyServer(c.db, 1)
 	sid2, err := models.CreateCaddyServer(c.db, &models.CaddyServer{Name: "second", AdminURL: srv1.AdminURL, Type: models.CaddyServerTypeManaged, PublicIP: "203.0.113.99"})
