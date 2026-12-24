@@ -20,7 +20,12 @@ const offsetZoneTimeGlob = `* [+-][0-9][0-9][0-9][0-9] [+-][0-9][0-9][0-9][0-9]*
 // of the server list fail, and the health check that would overwrite it reads
 // that list first, so it has to be cleared here. The sessions could never be
 // used, because the lookup failed.
+//
+// SQLite only: MariaDB stores a DATETIME without a zone name, and has no GLOB.
 func repairOffsetZoneTimes(db *sql.DB) {
+	if BackendOf(db) == BackendMariaDB {
+		return
+	}
 	for _, step := range []struct{ what, query string }{
 		{"server last-contact time(s)", `UPDATE caddy_servers SET last_contact_at = NULL WHERE CAST(last_contact_at AS TEXT) GLOB ?`},
 		{"session(s)", `DELETE FROM sessions WHERE CAST(expires_at AS TEXT) GLOB ?`},

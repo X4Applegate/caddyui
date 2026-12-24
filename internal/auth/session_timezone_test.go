@@ -86,7 +86,8 @@ func TestOpenRepairsUnreadableStoredTimes(t *testing.T) {
 	}
 	broken, good := newServer("broken"), newServer("good")
 	future := time.Now().Add(time.Hour)
-	offset := future.In(time.FixedZone("+0545", 5*3600+2700)) // with the monotonic suffix
+	offset := future.In(time.FixedZone("+0545", 5*3600+2700))
+	monotonic := offset.String() + " m=+1.500000001" // as stored from time.Now()
 	named := future.In(time.FixedZone("-03", -3*3600))
 	exec := func(q string, args ...any) {
 		t.Helper()
@@ -94,7 +95,7 @@ func TestOpenRepairsUnreadableStoredTimes(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	exec(`UPDATE caddy_servers SET last_contact_at = ? WHERE id = ?`, offset, broken)
+	exec(`UPDATE caddy_servers SET last_contact_at = ? WHERE id = ?`, monotonic, broken)
 	exec(`UPDATE caddy_servers SET last_contact_at = ? WHERE id = ?`, named, good)
 	exec(`INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)`, auth.HashSessionToken("dead"), uid, offset)
 	exec(`INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)`, auth.HashSessionToken("live"), uid, named)
