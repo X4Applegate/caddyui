@@ -5716,7 +5716,7 @@ func (t *APIToken) Expired() bool {
 func CreateAPIToken(db *sql.DB, userID int64, name, tokenHash, scopes string, expiresAt *time.Time) (int64, error) {
 	var exp any
 	if expiresAt != nil {
-		exp = *expiresAt
+		exp = expiresAt.UTC()
 	}
 	res, err := db.Exec(
 		`INSERT INTO api_tokens (user_id, name, token_hash, scopes, expires_at) VALUES (?, ?, ?, ?, ?)`,

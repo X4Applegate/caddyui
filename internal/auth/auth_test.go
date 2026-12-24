@@ -133,7 +133,7 @@ func TestUnknownAndExpiredSessionsRejected(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := conn.Exec(`UPDATE sessions SET expires_at = ? WHERE token = ?`,
-		time.Now().Add(-time.Hour), auth.HashSessionToken(token)); err != nil {
+		time.Now().UTC().Add(-time.Hour), auth.HashSessionToken(token)); err != nil {
 		t.Fatal(err)
 	}
 	if u, err := auth.UserFromSession(conn, token); err == nil && u != nil {
