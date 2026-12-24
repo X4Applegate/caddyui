@@ -63,7 +63,10 @@ func applyProfileToHost(p *models.ProxyHost, prof *models.MiddlewareProfile) {
 		}
 		p.WAF = &models.WAFSettings{Mode: prof.WAFMode, CRS: prof.WAFCRS, Paranoia: paranoia, Directives: prof.WAFDirectives, PreDirectives: prof.WAFPreDirectives}
 	}
-	if prof.CacheEnabled && prof.CacheTTLSeconds > 0 {
+	// Client-certificate (mTLS) hosts never get the cache: responses there
+	// are often per-client and requests carry no cookie to bypass on, so a
+	// shared cache could serve one client's response to another.
+	if prof.CacheEnabled && prof.CacheTTLSeconds > 0 && p.ClientAuthMode == "" {
 		p.Cache = &models.CacheSettings{TTLSeconds: prof.CacheTTLSeconds, StaleSeconds: prof.CacheStaleSeconds, ExcludeRegex: prof.CacheExcludeRegex}
 	}
 	p.CustomReqHeaders = mergeHeaderJSON(prof.CustomReqHeaders, p.CustomReqHeaders)

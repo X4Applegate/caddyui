@@ -56,6 +56,14 @@ func TestProfileCacheOverlayAndValidation(t *testing.T) {
 		}
 	}
 
+	// A client-certificate (mTLS) host never gets the cache: its responses
+	// are often per-client and carry no cookie to bypass on.
+	mtls := models.ProxyHost{ClientAuthMode: "require_and_verify"}
+	applyProfileToHost(&mtls, prof)
+	if mtls.Cache != nil {
+		t.Errorf("cache attached to an mTLS host: %+v", mtls.Cache)
+	}
+
 	ok := func() *models.MiddlewareProfile {
 		return &models.MiddlewareProfile{Name: "p", CacheEnabled: true, CacheTTLSeconds: 300, CacheStaleSeconds: 60, CacheExcludeRegex: "^/api/"}
 	}

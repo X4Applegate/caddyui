@@ -4922,9 +4922,9 @@ func (c *Client) HasWAFModule() (present, known bool) {
 }
 
 // BuildCacheHandler is the Souin cache handler (module http.handlers.cache,
-// caddyserver/cache-handler). Field names follow that module's JSON tags
-// (ttl/stale are duration strings such as "300s", as in its configuration.json
-// example).
+// caddyserver/cache-handler), in the shape its Caddyfile adapter produces:
+// the settings live under Configuration.DefaultCache (ttl/stale are duration
+// strings such as "300s").
 //
 // The defaults are deliberately strict for a shared cache:
 //   - default_cache_control "no-store": Souin treats a response with no
@@ -4935,21 +4935,30 @@ func (c *Client) HasWAFModule() (present, known bool) {
 //     honoured by Souin's RFC 7234 handling.
 //   - allowed_http_verbs GET/HEAD only (also enforced by the subroute
 //     matcher, in case a cache-handler build ignores the field).
+//   - max_cacheable_body_bytes caps an entry at 1 MiB, since the store is
+//     in memory.
 //   - No key/cache_keys override is ever emitted: Souin's default key
 //     includes scheme, host, method and URI, and CaddyUI offers no
 //     disable_host ("ignore host") option, so two hosts sharing a profile
 //     can never serve each other's cached responses.
 func BuildCacheHandler(c *models.CacheSettings) map[string]any {
-	h := map[string]any{
-		"handler":               "cache",
-		"ttl":                   fmt.Sprintf("%ds", c.TTLSeconds),
-		"allowed_http_verbs":    []any{"GET", "HEAD"},
-		"default_cache_control": "no-store",
+	// cache-handler v0.17.0 silently ignores handler-level ttl/stale/
+	// default_cache_control (it only copies them when the default cache is
+	// nil, which never happens); the Caddyfile adapter's shape under
+	// Configuration.DefaultCache is the one that takes effect.
+	dc := map[string]any{
+		"ttl":                      fmt.Sprintf("%ds", c.TTLSeconds),
+		"allowed_http_verbs":       []any{"GET", "HEAD"},
+		"default_cache_control":    "no-store",
+		"max_cacheable_body_bytes": 1048576,
 	}
 	if c.StaleSeconds > 0 {
-		h["stale"] = fmt.Sprintf("%ds", c.StaleSeconds)
+		dc["stale"] = fmt.Sprintf("%ds", c.StaleSeconds)
 	}
-	return h
+	return map[string]any{
+		"handler":       "cache",
+		"Configuration": map[string]any{"DefaultCache": dc},
+	}
 }
 
 // BuildCacheSubroute wraps the cache handler in a subroute whose matcher
@@ -4958,9 +4967,9 @@ func BuildCacheHandler(c *models.CacheSettings) map[string]any {
 // Everything else falls through to the next handler (the reverse proxy)
 // untouched, so a credentialed response can neither be stored nor answered
 // from the cache. The exclude regexp is enforced here rather than through
-// Souin's regex.exclude, which the cache handler's JSON form does not carry
-// per-handler (it is a global/default-cache option there); the matcher form
-// also keeps it per-profile when several profiles share one Caddy.
+// Souin's regex.exclude (a per-handler DefaultCache field): the matcher form
+// keeps it per-profile when several profiles share one Caddy, and bypasses
+// the cache entirely instead of only excluding storage.
 func BuildCacheSubroute(c *models.CacheSettings) map[string]any {
 	not := []any{
 		map[string]any{"header_regexp": map[string]any{"Authorization": map[string]any{"pattern": "."}}},
@@ -4976,7 +4985,16 @@ func BuildCacheSubroute(c *models.CacheSettings) map[string]any {
 				"method": []any{"GET", "HEAD"},
 				"not":    not,
 			}},
-			"handle": []any{BuildCacheHandler(c)},
+			"handle": []any{BuildCacheHandler(c), map[string]any{
+				// A cacheable response carrying Set-Cookie must never be
+				// stored and replayed to the next visitor: mark it private
+				// on the way back through the cache handler.
+				"handler": "headers",
+				"response": map[string]any{
+					"require": map[string]any{"headers": map[string]any{"Set-Cookie": []any{}}},
+					"set":     map[string]any{"Cache-Control": []any{"private"}},
+				},
+			}},
 		}},
 	}
 }

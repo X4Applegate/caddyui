@@ -6,6 +6,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -16,16 +19,29 @@ import (
 
 func TestBuildCacheHandlerIsStrictByDefault(t *testing.T) {
 	h := BuildCacheHandler(&models.CacheSettings{TTLSeconds: 300, StaleSeconds: 60})
-	if h["handler"] != "cache" || h["ttl"] != "300s" || h["stale"] != "60s" {
+	// cache-handler v0.17.0 ignores handler-level ttl/stale/
+	// default_cache_control; they must live under Configuration.DefaultCache
+	// (the Caddyfile adapter's shape) to take effect.
+	for _, k := range []string{"ttl", "stale", "default_cache_control", "allowed_http_verbs"} {
+		if _, ok := h[k]; ok {
+			t.Errorf("handler-level %q is silently ignored by cache-handler and must not be emitted: %v", k, h)
+		}
+	}
+	dc, _ := h["Configuration"].(map[string]any)["DefaultCache"].(map[string]any)
+	if h["handler"] != "cache" || dc["ttl"] != "300s" || dc["stale"] != "60s" {
 		t.Errorf("handler = %v", h)
 	}
 	// A response with no Cache-Control must not be stored: Souin would
 	// otherwise treat it as public.
-	if h["default_cache_control"] != "no-store" {
-		t.Errorf("default_cache_control = %v, want no-store", h["default_cache_control"])
+	if dc["default_cache_control"] != "no-store" {
+		t.Errorf("default_cache_control = %v, want no-store", dc["default_cache_control"])
 	}
-	if verbs, _ := json.Marshal(h["allowed_http_verbs"]); string(verbs) != `["GET","HEAD"]` {
+	if verbs, _ := json.Marshal(dc["allowed_http_verbs"]); string(verbs) != `["GET","HEAD"]` {
 		t.Errorf("allowed_http_verbs = %s", verbs)
+	}
+	// The store is in memory: cap an entry at 1 MiB.
+	if dc["max_cacheable_body_bytes"] != 1048576 {
+		t.Errorf("max_cacheable_body_bytes = %v, want 1048576", dc["max_cacheable_body_bytes"])
 	}
 	// The cache key always includes the host: no key override is emitted,
 	// so there is no disable_host / cache_keys path to another host's entry.
@@ -35,7 +51,7 @@ func TestBuildCacheHandlerIsStrictByDefault(t *testing.T) {
 		}
 	}
 	// No stale window unless the operator asked for one.
-	if _, ok := BuildCacheHandler(&models.CacheSettings{TTLSeconds: 10})["stale"]; ok {
+	if _, ok := BuildCacheHandler(&models.CacheSettings{TTLSeconds: 10})["Configuration"].(map[string]any)["DefaultCache"].(map[string]any)["stale"]; ok {
 		t.Error("stale emitted for a zero stale window")
 	}
 }
@@ -49,6 +65,10 @@ func TestCacheSubrouteBypassesCredentialedAndExcludedRequests(t *testing.T) {
 		`"Cookie":{"pattern":"."}`,
 		`"path_regexp":{"pattern":"^/api/"}`,
 		`"handler":"cache"`,
+		// A Set-Cookie response is marked private right after the cache,
+		// so it is never stored and replayed to the next visitor.
+		`"require":{"headers":{"Set-Cookie":[]}}`,
+		`"set":{"Cache-Control":["private"]}`,
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("subroute lacks %s:\n%s", want, got)
@@ -106,5 +126,37 @@ func TestHasCacheModuleUsesAdaptAndNeverLoadsConfig(t *testing.T) {
 		if h != "POST /adapt" {
 			t.Errorf("the probe made a %q request; it must only ever /adapt (a /load would reconfigure the live Caddy)", h)
 		}
+	}
+}
+
+// When a Caddy with the cache module is around, the generated config must
+// pass `caddy validate` (like TestCertificateKeyTypesValidateInRealCaddy).
+// A plain Caddy rejects the unknown cache handler, which is how the test
+// tells the two apart and skips.
+func TestCacheConfigValidatesInRealCaddy(t *testing.T) {
+	bin, err := exec.LookPath("caddy")
+	if err != nil {
+		t.Skip("SKIPPED: no `caddy` binary on PATH, so `caddy validate` did not run")
+	}
+	host := models.ProxyHost{Domains: "app.example.com", ForwardScheme: "http", ForwardHost: "10.0.0.5", ForwardPort: 80, Enabled: true,
+		Cache: &models.CacheSettings{TTLSeconds: 300, StaleSeconds: 60, ExcludeRegex: "^/api/"}}
+	cfg := map[string]any{"admin": map[string]any{"disabled": true}, "apps": map[string]any{
+		"http": map[string]any{"servers": map[string]any{"srv0": map[string]any{
+			"listen": []any{":0"},
+			"routes": []any{BuildProxyRoute(host, nil)},
+		}}},
+	}}
+	raw, _ := json.Marshal(cfg)
+	path := filepath.Join(t.TempDir(), "caddy.json")
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(bin, "validate", "--config", path)
+	cmd.Env = append(os.Environ(), "XDG_DATA_HOME="+t.TempDir(), "XDG_CONFIG_HOME="+t.TempDir(), "HOME="+t.TempDir())
+	if out, err := cmd.CombinedOutput(); err != nil {
+		if strings.Contains(string(out), "unknown module: http.handlers.cache") {
+			t.Skipf("SKIPPED: this caddy has no cache module, so validate cannot check the cache config: %s", out)
+		}
+		t.Fatalf("caddy validate: %v\n%s\nconfig: %s", err, out, raw)
 	}
 }
