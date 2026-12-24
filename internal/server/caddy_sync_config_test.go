@@ -388,10 +388,11 @@ func TestMergeAutomationPoliciesKeepsImportedPolicies(t *testing.T) {
 	}
 }
 
-// First full sync after upgrading: the seed is the live internal/DNS-01
+// First full sync after upgrading: the seed is the live internal-CA
 // subjects belonging to a proxy host or redirection. A subject stale from
 // #307 (domain still a proxy domain, no longer internal) is seeded and
-// then removed; an Advanced-route domain is not seeded and survives.
+// then removed; an Advanced-route domain and a DNS-01 policy are not seeded
+// and survive.
 func TestSeedAutomationSubjectsUpgradeSync(t *testing.T) {
 	existing := []any{
 		internalPolicy("moved.example.com"),
@@ -406,13 +407,13 @@ func TestSeedAutomationSubjectsUpgradeSync(t *testing.T) {
 	if len(recorded["internal"]) != 1 || recorded["internal"][0] != "moved.example.com" {
 		t.Fatalf("seed internal = %v, want [moved.example.com]", recorded["internal"])
 	}
-	if len(recorded["dns01"]) != 1 || recorded["dns01"][0] != "redir.example.com" {
-		t.Fatalf("seed dns01 = %v, want [redir.example.com]", recorded["dns01"])
+	if len(recorded["dns01"]) != 0 {
+		t.Fatalf("seed dns01 = %v, want none", recorded["dns01"])
 	}
-	// The upgrade sync's incoming set no longer has moved/redir.
+	// The upgrade sync's incoming set no longer has moved.
 	got := mergeAutomationPoliciesMode(existing, nil, recorded)
-	if len(got) != 1 {
-		t.Fatalf("policies = %#v, want only the Advanced-route policy", got)
+	if len(got) != 2 {
+		t.Fatalf("policies = %#v, want the Advanced-route and DNS-01 policies", got)
 	}
 	subs, _ := got[0].(map[string]any)["subjects"].([]any)
 	if len(subs) != 1 || subs[0] != "advanced.example.com" {

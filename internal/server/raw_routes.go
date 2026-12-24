@@ -463,6 +463,7 @@ func (s *Server) validateProposedConfigProfiles(serverID int64, proxies []models
 	var owned string
 	loaded := false
 	var previewPolicies []map[string]any
+	var dropped automationSubjects
 	attempt := func() error {
 		plan := &guardedPlan{s: s, cl: caddyCl, serverID: serverID}
 		s.guardPlan.Store(plan)
@@ -515,6 +516,7 @@ func (s *Server) validateProposedConfigProfiles(serverID int64, proxies []models
 		previewPolicies = withACMEKeyType(previewPolicies, s.certificateKeyType())                // T-1013
 		previewPolicies = append(previewPolicies, buildInternalTLSAutomationPolicies(proxies)...) // v2.46.0
 		recordedSubjects := s.recordedAutomationSubjects(serverID, proposed, proxies, redirs)
+		dropped = droppedAutomationSubjects(automationPoliciesOf(current), previewPolicies, recordedSubjects)
 		applyAutomationPolicies(proposed, previewPolicies, recordedSubjects)
 		// T-1013/T-1023: Caddy applies this config, so record the marker too.
 		owned = applyCatchAllKeyType(proposed, s.certificateKeyType(), s.certificateKeyTypeWritten(serverID))
@@ -549,6 +551,7 @@ func (s *Server) validateProposedConfigProfiles(serverID int64, proxies []models
 		// The preview /load applied these policies; record their subjects
 		// as a full sync would (#308).
 		s.recordAutomationPolicySubjectsWritten(serverID, previewPolicies)
+		s.logAutomationPolicyCleanup(serverID, dropped)
 	}
 	return ""
 }
@@ -1633,6 +1636,9 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool, iso *
 	// T-1032: the snapshot and the post-apply rollback use the config as it
 	// was before any isolation trial of this sync replaced it.
 	snapCurrent, snapCurrentJSON := iso.before(current, currentJSON)
+	// #308: likewise the policies to clean up: a trial already removed them
+	// from the live config, but only the final run records and logs it.
+	snapLive := snapCurrent
 	// Issue #293: and before the save preview replaced it, when the live
 	// config is still the preview's. iso.pre itself stays the live config:
 	// restoreAfterIsolation puts back what this sync found.
@@ -1653,7 +1659,7 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool, iso *
 	applyDisableAutomaticHTTPSRedirects(proposed, len(httpRoutes) > 0)
 	applySkipAccessLogs(proposed, skipAccessLogs)
 	applyTLSConnectionPolicies(proposed, tlsConnPolicies)
-	recordedSubjects := s.recordedAutomationSubjects(serverID, proposed, proxies, redirs)
+	recordedSubjects := s.recordedAutomationSubjects(serverID, snapLive, proxies, redirs)
 	applyAutomationPolicies(proposed, tlsAutomationPolicies, recordedSubjects)
 	// T-1023: the /load below already writes the catch-all key type, so the
 	// marker it returns is the one the automation push must start from.
@@ -1703,6 +1709,7 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool, iso *
 	s.rememberAccepted(serverID, iso, tg) // T-1079: Caddy accepted these rows, as built
 	s.recordCertificateKeyTypeWritten(serverID, keyTypeOwned)
 	s.recordAutomationPolicySubjectsWritten(serverID, tlsAutomationPolicies)
+	s.logAutomationPolicyCleanup(serverID, droppedAutomationSubjects(automationPoliciesOf(snapLive), tlsAutomationPolicies, recordedSubjects))
 
 	// Snapshot current state so we can roll back if anything goes wrong later.
 	if s.autoSnapshotsEnabled() && snapCurrentJSON != "" && snapCurrentJSON != "null" {

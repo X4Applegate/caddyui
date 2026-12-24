@@ -4,6 +4,8 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -22,7 +24,8 @@ import (
 // full sync. A full sync then removes only recorded subjects the new set
 // no longer has; everything else — imported, hand-written via the API,
 // catch-all — is left alone. The Caddyfile-import push never adds to the
-// record.
+// record. Nor does it need to take subjects out of it: the import runs a full
+// sync first, which already dropped the subjects of a host that is gone.
 //
 // The stored value is JSON: {"internal":[…],"dns01":[…]}. An absent
 // setting means no full sync has recorded yet (fresh install or upgrade);
@@ -102,43 +105,35 @@ func subjectsOfAutomationPolicies(incoming []map[string]any) automationSubjects 
 }
 
 // seedAutomationSubjects builds the initial record on the first full sync
-// after upgrading, when nothing is recorded yet: the internal/DNS-01
-// subjects in the live config that belong to a proxy host or redirection
-// on this server. That cleans up a policy already stale from #307 (its
-// domain moved off the internal-CA / Managed DNS host but is still a
-// proxy/redirection domain). Advanced-route domains are excluded: they
-// may come from a Caddyfile import.
+// after upgrading, when nothing is recorded yet: the internal-CA subjects in
+// the live config that belong to a proxy host or redirection on this server.
+// That cleans up a policy already stale from #307 (its domain moved off the
+// internal-CA host but is still a proxy/redirection domain). Advanced-route
+// domains are excluded: they may come from a Caddyfile import.
+//
+// DNS-01 subjects are not seeded. A Caddyfile import can turn a site with
+// `tls { dns … }` into a proxy host without Managed DNS, which looks exactly
+// like a stale one. Leaving a stale DNS-01 policy does no harm (renewals keep
+// working); removing a needed one only shows when a renewal fails.
 func seedAutomationSubjects(existing []any, ownedDomains map[string]bool) automationSubjects {
-	out := automationSubjects{}
-	seen := map[string]map[string]bool{}
+	var names []string
 	for _, policy := range existing {
 		m, ok := policy.(map[string]any)
-		if !ok {
-			continue
-		}
-		kind := automationPolicyKind(m)
-		if kind == "" {
+		if !ok || automationPolicyKind(m) != "internal" {
 			continue
 		}
 		subs, _ := m["subjects"].([]any)
 		for _, sub := range subs {
-			name, ok := sub.(string)
-			if !ok || !ownedDomains[strings.ToLower(name)] {
-				continue
-			}
-			if seen[kind] == nil {
-				seen[kind] = map[string]bool{}
-			}
-			if !seen[kind][name] {
-				seen[kind][name] = true
-				out[kind] = append(out[kind], name)
+			if name, ok := sub.(string); ok && ownedDomains[strings.ToLower(name)] {
+				names = append(names, name)
 			}
 		}
 	}
-	for kind := range out {
-		sort.Strings(out[kind])
+	if len(names) == 0 {
+		return automationSubjects{}
 	}
-	return out
+	slices.Sort(names)
+	return automationSubjects{"internal": slices.Compact(names)}
 }
 
 // proxyRedirectionDomains is the lowercase domain set of a server's proxy
@@ -160,13 +155,87 @@ func proxyRedirectionDomains(proxies []models.ProxyHost, redirs []models.Redirec
 
 // recordedAutomationSubjects resolves the record a full sync should
 // reconcile against: the stored record, or — first sync after upgrading —
-// a seed from the live policies in cfg. cfg is the proposed config before
+// a seed from the live policies in cfg. cfg is the live config, before
 // applyAutomationPolicies runs on it.
+//
+// A server CaddyUI never synced is not an upgrade: its live policies were
+// there before CaddyUI (a running Caddy adopted with Import from Caddy), so
+// nothing is seeded and they are all kept.
 func (s *Server) recordedAutomationSubjects(serverID int64, cfg map[string]any, proxies []models.ProxyHost, redirs []models.RedirectionHost) automationSubjects {
 	if recorded, ok := s.automationPolicySubjectsWritten(serverID); ok {
 		return recorded
 	}
+	if !s.syncedBefore(serverID) {
+		return automationSubjects{}
+	}
 	return seedAutomationSubjects(automationPoliciesOf(cfg), proxyRedirectionDomains(proxies, redirs))
+}
+
+// syncedBefore reports whether the Activity Log holds a successful full sync
+// of the server. When its retention removed them all the answer is no, and a
+// stale policy is kept rather than a wanted one removed.
+func (s *Server) syncedBefore(serverID int64) bool {
+	if s == nil || s.DB == nil {
+		return false
+	}
+	var one int
+	return s.DB.QueryRow(`SELECT 1 FROM activity_log WHERE server_id = ? AND action = 'sync_applied' LIMIT 1`, serverID).Scan(&one) == nil
+}
+
+// droppedAutomationSubjects is what mergeAutomationPoliciesMode removes from
+// existing: recorded subjects of the same kind that incoming does not name.
+func droppedAutomationSubjects(existing []any, incoming []map[string]any, recorded automationSubjects) automationSubjects {
+	claimed := map[string]bool{}
+	for _, p := range incoming {
+		subs, _ := p["subjects"].([]any)
+		for _, sub := range subs {
+			if name, ok := sub.(string); ok {
+				claimed[name] = true
+			}
+		}
+	}
+	out := automationSubjects{}
+	for _, policy := range existing {
+		m, _ := policy.(map[string]any)
+		kind := automationPolicyKind(m)
+		if kind == "" {
+			continue
+		}
+		subs, _ := m["subjects"].([]any)
+		for _, sub := range subs {
+			name, ok := sub.(string)
+			if ok && !claimed[name] && slices.Contains(recorded[kind], name) && !slices.Contains(out[kind], name) {
+				out[kind] = append(out[kind], name)
+			}
+		}
+	}
+	return out
+}
+
+// maxLoggedPolicySubjects caps the domains named in one cleanup entry.
+const maxLoggedPolicySubjects = 50
+
+// logAutomationPolicyCleanup writes one Activity Log entry naming the domains
+// a sync took out of CaddyUI's internal-CA / DNS-01 policies, so an
+// administrator can see why a domain moved to another certificate.
+func (s *Server) logAutomationPolicyCleanup(serverID int64, dropped automationSubjects) {
+	if s == nil || s.DB == nil || !dropped.hasSubjects() {
+		return
+	}
+	var parts []string
+	for _, k := range []struct{ kind, label string }{{"internal", "internal CA"}, {"dns01", "DNS-01"}} {
+		names := slices.Sorted(slices.Values(dropped[k.kind]))
+		if len(names) == 0 {
+			continue
+		}
+		more := ""
+		if n := len(names) - maxLoggedPolicySubjects; n > 0 {
+			names, more = names[:maxLoggedPolicySubjects], fmt.Sprintf(" and %d more", n)
+		}
+		parts = append(parts, k.label+": "+strings.Join(names, ", ")+more)
+	}
+	_ = models.LogActivity(s.DB, serverID, activitySystemActor, "sync_tls_policy_cleanup", "",
+		"removed from certificate policies no host uses any more: "+strings.Join(parts, "; "), true)
 }
 
 // automationPoliciesOf extracts apps.tls.automation.policies from cfg.
