@@ -18,6 +18,9 @@ func TestConditionalConfigWrite(t *testing.T) {
 			return
 		}
 		if r.Method == "GET" {
+			if got := r.Header.Get("Accept-Encoding"); got != "identity" {
+				t.Errorf("Accept-Encoding = %q, want identity", got)
+			}
 			w.Header().Set("ETag", tag)
 			w.Write([]byte("{}"))
 			return

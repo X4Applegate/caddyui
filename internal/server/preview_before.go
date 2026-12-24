@@ -166,6 +166,7 @@ func (s *Server) checkPreviewVersion(serverID int64, raw, tag string) error {
 // A rejected conditional request must never fall back to /load.
 func applyConfigVersion(cl *caddy.Client, proposed map[string]any, tag string) error {
 	if tag == "" {
+		log.Print("caddy sync: no ETag returned for /config/, falling back to /load without concurrent change protection")
 		return cl.LoadConfig(proposed)
 	}
 	return cl.ReplaceConfigIfMatch(proposed, tag)

@@ -33,6 +33,8 @@ func (c *Client) FetchConfigVersion() (map[string]any, string, string, error) {
 	if err != nil {
 		return nil, "", "", err
 	}
+	// A compressed response can carry a different ETag from the writable resource.
+	req.Header.Set("Accept-Encoding", "identity")
 	c.applyAuth(req)
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
