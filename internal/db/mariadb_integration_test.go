@@ -3,12 +3,15 @@
 package db_test
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,14 +25,22 @@ func TestMariaDBSchemaAndCoreQueries(t *testing.T) {
 		t.Skip("CADDYUI_TEST_MARIADB_DSN is not set")
 	}
 
+	var openLog bytes.Buffer
+	oldLog := log.Writer()
+	log.SetOutput(&openLog)
 	conn, err := appdb.OpenConfig(appdb.Config{
 		Backend:    appdb.BackendMariaDB,
 		MariaDBDSN: dsn,
 	})
+	log.SetOutput(oldLog)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer conn.Close()
+	// A SQLite-only upgrade step must not run here: it fails on every start.
+	if strings.Contains(openLog.String(), "MIGRATION FAILED") {
+		t.Errorf("opening MariaDB logged a failed migration:\n%s", openLog.String())
+	}
 	cleanMariaDBTestTables(t, conn)
 	defer cleanMariaDBTestTables(t, conn)
 

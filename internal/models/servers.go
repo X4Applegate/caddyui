@@ -385,7 +385,8 @@ func removeDefaultDeployTarget(db *sql.DB, deletedID int64) error {
 
 func SetCaddyServerStatus(db *sql.DB, id int64, status string, contactedAt *time.Time) error {
 	if contactedAt != nil {
-		_, err := db.Exec(`UPDATE caddy_servers SET status=?, last_contact_at=? WHERE id=?`, status, *contactedAt, id)
+		// UTC: SQLite stores the zone name, and one like "+0530" cannot be read back.
+		_, err := db.Exec(`UPDATE caddy_servers SET status=?, last_contact_at=? WHERE id=?`, status, contactedAt.UTC(), id)
 		return err
 	}
 	_, err := db.Exec(`UPDATE caddy_servers SET status=? WHERE id=?`, status, id)

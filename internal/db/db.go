@@ -2561,6 +2561,7 @@ func migrate(db *sql.DB) error {
 	// deleting the copy deleted the source's live record. Once, the copies
 	// forget those IDs; see migrateSharedDNSRecordIDs.
 	migrateSharedDNSRecordIDs(db)
+	repairOffsetZoneTimes(db)
 
 	// Issue #158: link an account to one stable identity at the identity
 	// provider (issuer + subject), so SSO matches the account by that identity
