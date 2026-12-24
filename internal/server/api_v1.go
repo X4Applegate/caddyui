@@ -725,10 +725,10 @@ func (s *Server) apiV1DeleteProxyHost(w http.ResponseWriter, r *http.Request) {
 	}
 	s.forgetLocalAddr(id) // T-1018
 	_ = models.LogActivity(s.DB, ph.ServerID, s.currentUserEmail(r), "proxy_delete", fmt.Sprintf("proxy:%d", id), ph.Domains, true)
+	s.propagateNotedDeletion(s.currentUserEmail(r), note) // v2.59.0 (issue #120)
 	if !s.syncSavedAPI(w, ph.ServerID, false, true) {
 		return
 	}
-	s.propagateNotedDeletion(s.currentUserEmail(r), note) // v2.59.0 (issue #120)
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": id})
 }
 
@@ -1109,10 +1109,10 @@ func (s *Server) apiV1DeleteRedirectionHost(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	_ = models.LogActivity(s.DB, s.currentServerID(r), s.currentUserEmail(r), "redirect_delete", fmt.Sprintf("redir:%d", id), "", true)
+	s.propagateNotedDeletion(s.currentUserEmail(r), note)
 	if !s.syncSavedAPI(w, s.currentServerID(r), false, true) {
 		return
 	}
-	s.propagateNotedDeletion(s.currentUserEmail(r), note)
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": id})
 }
 
@@ -1448,10 +1448,10 @@ func (s *Server) apiV1DeleteRawRoute(w http.ResponseWriter, r *http.Request) {
 	}
 	s.forgetRawLocalAddr(id) // T-1081
 	_ = models.LogActivity(s.DB, s.currentServerID(r), s.currentUserEmail(r), "rawroute_delete", fmt.Sprintf("rr:%d", id), "", true)
+	s.propagateNotedDeletion(s.currentUserEmail(r), note)
 	if !s.syncSavedAPI(w, s.currentServerID(r), false, true) {
 		return
 	}
-	s.propagateNotedDeletion(s.currentUserEmail(r), note)
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": id})
 }
 
