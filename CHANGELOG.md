@@ -10,6 +10,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 ### Fixed
 
 - Prevent a second vertical scrollbar on desktop when expanding color labels in host forms or choosing a Caddy server type.
+- **False “Port: unreachable” on virtual hosts.** When Caddy has no upstream entry, the Port indicator now checks the TCP connection without sending HTTP requests to the bare address. The App indicator still reports HTTP health independently.
 
 ## [2.78.3] - 2026-12-20 - Complete Russian and Simplified Chinese, CJK table fix
 
