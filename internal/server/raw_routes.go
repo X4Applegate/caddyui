@@ -447,6 +447,9 @@ func (s *Server) validateProposedConfigProfiles(serverID int64, proxies []models
 	if s.syncHoldFor(serverID) != nil {
 		return ""
 	}
+	if srv, err := models.GetCaddyServer(s.DB, serverID); err == nil && srv.Type == models.CaddyServerTypeExternal {
+		return "" // read-only: the preview is a real write, and its sync is skipped
+	}
 	caddyCl := s.caddyForServer(serverID)
 	proxies = s.applyMiddlewareProfilesWith(proxies, profiles)                   // v2.60.0 (issue #124)
 	proxies = s.withoutUnapprovedClientAuthCA(0, proxies)                        // v2.78.2, as syncCaddyInner
@@ -470,7 +473,7 @@ func (s *Server) validateProposedConfigProfiles(serverID int64, proxies []models
 		defer s.guardPlan.Store(nil)
 		current, currentJSON, tag, err := caddyCl.FetchConfigVersion()
 		if err != nil {
-			return s.previewReadError(serverID, err)
+			return s.previewReadError(serverID)
 		}
 		if err := s.checkPreviewVersion(serverID, currentJSON, tag); err != nil {
 			return err
@@ -1297,7 +1300,11 @@ func (s *Server) syncSavedForm(w http.ResponseWriter, serverID int64, forceTLS b
 	if !configVersionError(err) {
 		return true
 	}
-	http.Error(w, "Your changes were saved in CaddyUI, but synchronization stopped. "+configConflictReason(err).Error(), http.StatusConflict)
+	msg := "Your changes were saved in CaddyUI, but synchronization stopped. " + configConflictReason(err).Error()
+	if n, _ := models.CountCaddyServers(s.DB); n > 1 {
+		msg += " Copies on other servers were not updated; save this item again to deploy them."
+	}
+	http.Error(w, msg, http.StatusConflict)
 	return false
 }
 
@@ -1491,6 +1498,7 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool, iso *
 	// External servers are read-only — skip push.
 	if srv.Type == models.CaddyServerTypeExternal {
 		log.Printf("caddy sync skipped: server %d (%s) is external", serverID, srv.Name)
+		s.clearPreviewBefore(serverID) // of a preview from before it became external
 		return nil
 	}
 	// v2.38.0: while a post-apply check hold is set, automatic syncs are

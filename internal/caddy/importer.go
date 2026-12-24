@@ -50,12 +50,26 @@ func (c *Client) FetchConfigVersion() (map[string]any, string, string, error) {
 	}
 	var cfg map[string]any
 	if len(body) == 0 || string(body) == "null" {
-		return map[string]any{}, string(body), resp.Header.Get("ETag"), nil
+		return map[string]any{}, string(body), configETag(resp), nil
 	}
 	if err := json.Unmarshal(body, &cfg); err != nil {
 		return nil, string(body), "", fmt.Errorf("parse caddy config: %w", err)
 	}
-	return cfg, string(body), resp.Header.Get("ETag"), nil
+	return cfg, string(body), configETag(resp), nil
+}
+
+// configETag is the response's ETag when it is one Caddy accepts back in
+// If-Match: "<path> <hash>", quoted. Anything else (a proxy's own or weakened
+// ETag) would make Caddy answer every write with 400, so it counts as none.
+func configETag(resp *http.Response) string {
+	tag := resp.Header.Get("ETag")
+	if len(tag) < 2 || tag[0] != '"' || tag[len(tag)-1] != '"' {
+		return ""
+	}
+	if parts := strings.Fields(tag[1 : len(tag)-1]); len(parts) != 2 || parts[0] != "/config/" {
+		return ""
+	}
+	return tag
 }
 
 // FetchPath GETs /config/{path}. Returns (nil, nil) when Caddy returns `null`

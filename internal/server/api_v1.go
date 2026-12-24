@@ -216,11 +216,16 @@ func writeJSONError(w http.ResponseWriter, status int, msg string) {
 
 // syncSavedAPI runs after the database change. On a version conflict,
 // tell callers the row was saved so they do not replay the request.
-// Other sync failures retain the existing offline editing behavior.
-func (s *Server) syncSavedAPI(w http.ResponseWriter, serverID int64, forceTLS, allowEmpty bool) bool {
+// createdID is the new row's id, for a create. Other sync failures retain the
+// existing offline editing behavior.
+func (s *Server) syncSavedAPI(w http.ResponseWriter, serverID int64, forceTLS, allowEmpty bool, createdID ...int64) bool {
 	err := s.syncCaddyOpts(serverID, forceTLS, allowEmpty)
 	if configVersionError(err) {
-		writeJSONError(w, http.StatusConflict, "Your changes were saved in CaddyUI, but synchronization stopped. "+configConflictReason(err).Error())
+		body := map[string]any{"error": "Your changes were saved in CaddyUI, but synchronization stopped. " + configConflictReason(err).Error(), "saved": true}
+		if len(createdID) == 1 {
+			body["id"] = createdID[0]
+		}
+		writeJSON(w, http.StatusConflict, body)
 		return false
 	}
 	if err != nil {
@@ -471,7 +476,7 @@ func (s *Server) apiV1CreateProxyHost(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = models.LogActivity(s.DB, serverID, cu.Email, "proxy_create", fmt.Sprintf("proxy:%d", newID), ph.Domains, true)
 	resync.synced()
-	if !s.syncSavedAPI(w, serverID, false, false) {
+	if !s.syncSavedAPI(w, serverID, false, false, newID) {
 		return
 	}
 	created, _ := models.GetProxyHost(s.DB, newID)
@@ -967,7 +972,7 @@ func (s *Server) apiV1CreateRedirectionHost(w http.ResponseWriter, r *http.Reque
 	}
 	_ = models.LogActivity(s.DB, serverID, cu.Email, "redirect_create", fmt.Sprintf("redir:%d", newID), rh.Domains, true)
 	resync.synced()
-	if !s.syncSavedAPI(w, serverID, false, false) {
+	if !s.syncSavedAPI(w, serverID, false, false, newID) {
 		return
 	}
 	created, _ := models.GetRedirectionHost(s.DB, newID)
@@ -1313,7 +1318,7 @@ func (s *Server) apiV1CreateRawRoute(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = models.LogActivity(s.DB, serverID, cu.Email, "rawroute_create", fmt.Sprintf("rr:%d", newID), inp.Label, true)
 	resync.synced()
-	if !s.syncSavedAPI(w, serverID, false, false) {
+	if !s.syncSavedAPI(w, serverID, false, false, newID) {
 		return
 	}
 	created, _ := models.GetRawRoute(s.DB, newID)

@@ -27,6 +27,7 @@ type tagAdmin struct {
 	version     int
 	failRead    bool
 	omitTag     bool
+	weaken      bool
 	refuseFirst bool
 	writes      []string
 	before      func(*tagAdmin, *http.Request)
@@ -60,6 +61,9 @@ func (a *tagAdmin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if r.URL.Path == "/config/" && !a.omitTag {
 			w.Header().Set("ETag", a.tag())
+			if a.weaken {
+				w.Header().Set("ETag", "W/"+a.tag())
+			}
 		}
 	} else {
 		a.writes = append(a.writes, r.Method+" "+r.URL.Path+" "+r.Header.Get("If-Match"))
@@ -385,11 +389,13 @@ func TestETagReadFailure(t *testing.T) {
 			a := withTags(t, f)
 			a.before = func(a *tagAdmin, r *http.Request) { a.failRead = a.version == step }
 			w := saveTaggedHost(t, f)
-			if !strings.Contains(w.Body.String(), "could not read") {
-				t.Errorf("missing read error: status %d", w.Code)
+			// Nothing applied yet: the save goes on as offline editing, and
+			// the sync's banner reports the error.
+			if stopped := strings.Contains(w.Body.String(), "could not read"); stopped != (step == 1) {
+				t.Errorf("stopped = %v: status %d", stopped, w.Code)
 			}
 			hosts, err := models.ListProxyHosts(f.s.DB, f.sid, 0, true, nil)
-			if err != nil || len(hosts) != step+1 {
+			if err != nil || len(hosts) != 2 {
 				t.Errorf("unexpected DB state: %d hosts, %v", len(hosts), err)
 			}
 			if step == 1 {
@@ -439,4 +445,75 @@ func TestETagCertificateConflictStopsSave(t *testing.T) {
 		t.Fatalf("expected a conflict, got %d", w.Code)
 	}
 	assertPreviewRecovery(t, f)
+}
+
+// External servers are read-only: a save writes nothing to their Caddy, and
+// their own changes never stop a later save.
+func TestETagExternalServerIsNeverWritten(t *testing.T) {
+	f := newSnap293Fixture(t)
+	a := withTags(t, f)
+	srv, err := models.GetCaddyServer(f.s.DB, f.sid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.Type = models.CaddyServerTypeExternal
+	if err := models.UpdateCaddyServer(f.s.DB, srv); err != nil {
+		t.Fatal(err)
+	}
+	if w := saveTaggedHost(t, f); w.Code != http.StatusSeeOther {
+		t.Fatalf("first save: %d", w.Code)
+	}
+	a.mu.Lock()
+	a.changeOutside()
+	a.mu.Unlock()
+	hosts, err := models.ListProxyHosts(f.s.DB, f.sid, 0, true, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if msg := f.s.validateProposedConfig(f.sid, hosts, nil, nil, nil); msg != "" {
+		t.Errorf("later save refused: %s", msg)
+	}
+	if msg := f.s.previewLayer4Validate(f.sid, &models.Layer4Proxy{Name: "l4", Protocol: "tcp", ListenPort: 5432, UpstreamHost: "10.0.0.9", UpstreamPort: 5432, Enabled: true}); msg != "" {
+		t.Errorf("layer4 save refused: %s", msg)
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if len(a.writes) != 0 {
+		t.Errorf("wrote to a read-only server: %v", a.writes)
+	}
+}
+
+// When the recovery snapshot cannot be stored, one conflict must not refuse
+// every later sync.
+func TestETagConflictWithFailingSnapshotRecovers(t *testing.T) {
+	f := newSnap293Fixture(t)
+	a := withTags(t, f)
+	a.before = func(a *tagAdmin, r *http.Request) {
+		if a.version == 1 && r.Method == http.MethodGet && r.URL.Path == "/config/" {
+			a.changeOutside()
+			a.before = nil
+		}
+	}
+	if _, err := f.s.DB.Exec(`ALTER TABLE config_snapshots RENAME TO config_snapshots_gone`); err != nil {
+		t.Fatal(err)
+	}
+	if w := saveTaggedHost(t, f); w.Code != http.StatusConflict {
+		t.Fatalf("setup: save = %d, want a conflict", w.Code)
+	}
+	if err := f.s.syncCaddy(f.sid, false); err != nil {
+		t.Errorf("the next sync still fails: %v", err)
+	}
+}
+
+// A proxy that weakens the ETag: saves work, on the unprotected path.
+func TestETagWeakenedByProxyStillSaves(t *testing.T) {
+	f := newSnap293Fixture(t)
+	a := withTags(t, f)
+	a.weaken = true
+	if w := saveTaggedHost(t, f); w.Code != http.StatusSeeOther {
+		t.Fatalf("save: %d %s", w.Code, excerpt(w.Body.String(), "rror"))
+	}
+	if err := f.s.syncCaddy(f.sid, false); err != nil {
+		t.Errorf("sync: %v", err)
+	}
 }

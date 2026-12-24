@@ -7,7 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"net/url"
+	"sync"
 	"time"
 
 	"github.com/X4Applegate/caddyui/internal/caddy"
@@ -162,11 +162,16 @@ func (s *Server) checkPreviewVersion(serverID int64, raw, tag string) error {
 	return nil
 }
 
+// noETagLogged holds the endpoints whose missing ETag was logged, once each.
+var noETagLogged sync.Map
+
 // Preserve the legacy path for endpoints that never advertise an ETag.
 // A rejected conditional request must never fall back to /load.
 func applyConfigVersion(cl *caddy.Client, proposed map[string]any, tag string) error {
 	if tag == "" {
-		log.Print("caddy sync: no ETag returned for /config/, falling back to /load without concurrent change protection")
+		if _, logged := noETagLogged.LoadOrStore(cl.EndpointKey(), true); !logged {
+			log.Printf("caddy sync: %s returns no usable ETag for /config/, so changes made at the same time outside CaddyUI are not detected", redactAdminURL(cl.EndpointKey()))
+		}
 		return cl.LoadConfig(proposed)
 	}
 	return cl.ReplaceConfigIfMatch(proposed, tag)
@@ -244,18 +249,20 @@ func (s *Server) preserveFailedPreview(id int64) {
 		if _, err := models.CreateSnapshot(s.DB, id, models.SnapshotSourceAuto, "auto: before interrupted save", entry.cfgJSON); err != nil {
 			log.Printf("sync(server=%d): recovery snapshot failed: %v", id, err)
 			_ = models.LogActivity(s.DB, id, "system", "sync_snapshot_failed", "", err.Error(), false)
-			return
+		} else {
+			_ = models.PruneAutoSnapshots(s.DB, id, 20)
 		}
-		_ = models.PruneAutoSnapshots(s.DB, id, 20)
 	}
+	// Also when the snapshot failed: a kept entry would refuse every later
+	// save and sync of this server.
 	s.clearPreviewBefore(id)
 }
 
-// Keep offline editing available when no preview has been applied. Once
-// a protected preview is live, a failed read must stop the rest of the save.
-func (s *Server) previewReadError(id int64, err error) error {
-	var transport *url.Error
-	if errors.As(err, &transport) && !s.hasProtectedPreview(id) {
+// Keep offline editing available when no preview has been applied: the save
+// goes on, and its sync reports that Caddy cannot be read. Once a protected
+// preview is live, a failed read must stop the rest of the save.
+func (s *Server) previewReadError(id int64) error {
+	if !s.hasProtectedPreview(id) {
 		return nil
 	}
 	return errConfigRead

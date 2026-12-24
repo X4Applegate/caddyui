@@ -65,3 +65,26 @@ func TestConfigRefusalStatus(t *testing.T) {
 		}
 	}
 }
+
+// Caddy answers 400 to an If-Match it did not write itself, so such a tag
+// must count as none.
+func TestFetchConfigVersionIgnoresForeignETag(t *testing.T) {
+	for sent, want := range map[string]string{
+		`"/config/ 9e3d90c822bbe7f6"`:   `"/config/ 9e3d90c822bbe7f6"`,
+		`W/"/config/ 9e3d90c822bbe7f6"`: "",
+		`"9e3d90c822bbe7f6"`:            "",
+		`"/config/ a b"`:                "",
+		`"`:                             "",
+		"":                              "",
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("ETag", sent)
+			_, _ = w.Write([]byte("{}"))
+		}))
+		_, _, tag, err := New(srv.URL, "", "").FetchConfigVersion()
+		srv.Close()
+		if err != nil || tag != want {
+			t.Errorf("ETag %s: got %q, %v, want %q", sent, tag, err, want)
+		}
+	}
+}

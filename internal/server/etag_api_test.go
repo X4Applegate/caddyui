@@ -27,13 +27,20 @@ func TestETagAPILateConflict(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	f.s.apiV1CreateProxyHost(w, asUser(req, f.sid, f.admin, nil))
-	var body struct{ Error string }
+	var body struct {
+		Error string
+		ID    int64
+		Saved bool
+	}
 	if w.Code != http.StatusConflict || json.Unmarshal(w.Body.Bytes(), &body) != nil || !strings.Contains(body.Error, "saved in CaddyUI") || !strings.Contains(body.Error, "changed outside CaddyUI") {
 		t.Fatalf("want explicit JSON conflict, got %d: %s", w.Code, w.Body.String())
 	}
 	hosts, err := models.ListProxyHosts(f.s.DB, f.sid, 0, true, nil)
 	if err != nil || len(hosts) != 2 {
 		t.Fatalf("saved hosts: %d, err=%v", len(hosts), err)
+	}
+	if h, err := models.GetProxyHost(f.s.DB, body.ID); !body.Saved || err != nil || h.Domains != "api.example.test" {
+		t.Errorf("the conflict does not name the saved row: %+v", body)
 	}
 	// Admin API writes have no preview. The only write must be refused.
 	a.mu.Lock()

@@ -177,7 +177,7 @@ func parseLayer4Form(r *http.Request) *models.Layer4Proxy {
 // Caddy back to the database state.
 func (s *Server) previewLayer4Validate(serverID int64, p *models.Layer4Proxy) string {
 	srv, err := models.GetCaddyServer(s.DB, serverID)
-	if err != nil {
+	if err != nil || srv.Type == models.CaddyServerTypeExternal { // external servers are read-only
 		return ""
 	}
 	proxies, _ := models.ListLayer4Proxies(s.DB, serverID)
@@ -203,7 +203,7 @@ func (s *Server) previewLayer4Validate(serverID int64, p *models.Layer4Proxy) st
 	defer s.syncMu.Unlock()
 	current, currentJSON, tag, err := cl.FetchConfigVersion()
 	if err != nil {
-		if s.previewReadError(serverID, err) == nil {
+		if s.previewReadError(serverID) == nil {
 			return ""
 		}
 		s.preserveFailedPreview(serverID)
