@@ -224,7 +224,8 @@ func applyCatchAllKeyType(cfg map[string]any, keyType, owned string) string {
 
 // automationPushNeeded reports whether the sync must run the automation
 // push: there are policies, a key type is set, or one was set before (so a
-// catch-all key type may need removing).
-func (s *Server) automationPushNeeded(policies int, keyType string) bool {
-	return policies > 0 || keyType != "" || mustGetSetting(s.DB, settingCertificateKeyTypeUsed) == "1"
+// catch-all key type may need removing), or recorded internal/DNS-01
+// subjects may need clearing (#308).
+func (s *Server) automationPushNeeded(policies int, keyType string, recorded automationSubjects) bool {
+	return policies > 0 || keyType != "" || recorded.hasSubjects() || mustGetSetting(s.DB, settingCertificateKeyTypeUsed) == "1"
 }

@@ -4636,6 +4636,54 @@ func extractAdaptedLayer4App(cfg map[string]any) map[string]any {
 // This is reconciliation rather than append-only merging: changing a Managed
 // DNS provider/zone must replace the stale policy that previously owned a name.
 func mergeAutomationPolicies(existing []any, incoming []map[string]any) []any {
+	return mergeAutomationPoliciesMode(existing, incoming, nil)
+}
+
+// automationPolicyKind classifies a policy CaddyUI itself generates: the
+// internal-CA policy (every issuer is the internal module) and Managed DNS
+// DNS-01 policies (an ACME issuer with a DNS challenge). Anything else is
+// treated as hand-written and preserved across syncs.
+func automationPolicyKind(m map[string]any) string {
+	issuers, _ := m["issuers"].([]any)
+	if len(issuers) == 0 {
+		return ""
+	}
+	allInternal := true
+	for _, raw := range issuers {
+		issuer, ok := raw.(map[string]any)
+		if !ok {
+			return ""
+		}
+		switch issuer["module"] {
+		case "internal":
+		case "acme":
+			allInternal = false
+			challenges, _ := issuer["challenges"].(map[string]any)
+			if _, hasDNS := challenges["dns"]; hasDNS {
+				return "dns01"
+			}
+		default:
+			allInternal = false
+		}
+	}
+	if allInternal {
+		return "internal"
+	}
+	return ""
+}
+
+// mergeAutomationPoliciesMode merges incoming policies in front of existing
+// ones. On a full sync, recorded holds the internal-CA / DNS-01 subjects
+// CaddyUI wrote last time (automation_policy_subjects.go): a recorded
+// subject the incoming set no longer has is removed from its policy, and
+// a policy left with no subjects is dropped — so a domain that moved off
+// an internal-CA host, or the last internal-CA host being deleted, does
+// not leave a stale policy issuing self-signed certificates. Subjects
+// CaddyUI never recorded (an imported Caddyfile's tls internal /
+// tls { dns … }, a policy added via Caddy's API) are preserved, as are
+// hand-written and catch-all policies. A nil recorded is a partial push
+// (Caddyfile import): preserve everything not claimed by incoming.
+func mergeAutomationPoliciesMode(existing []any, incoming []map[string]any, recorded automationSubjects) []any {
 	claimed := map[string]bool{}
 	var prepend []any
 	for _, p := range incoming {
@@ -4669,16 +4717,21 @@ func mergeAutomationPolicies(existing []any, incoming []map[string]any) []any {
 			continue
 		}
 		subs, hasSubjects := m["subjects"].([]any)
-		if !hasSubjects {
-			preserved = append(preserved, policy) // catch-all policy
+		if !hasSubjects || len(subs) == 0 {
+			preserved = append(preserved, policy) // catch-all policy ("subjects": [] is one too)
 			continue
 		}
+		kind := automationPolicyKind(m)
 		kept := make([]any, 0, len(subs))
 		for _, subject := range subs {
 			name, ok := subject.(string)
-			if !ok || !claimed[name] {
-				kept = append(kept, subject)
+			if ok && claimed[name] {
+				continue // the incoming set owns this subject now
 			}
+			if ok && recorded != nil && kind != "" && slices.Contains(recorded[kind], name) {
+				continue // we wrote it last sync; the new set dropped it
+			}
+			kept = append(kept, subject)
 		}
 		if len(kept) == 0 {
 			continue
@@ -4702,6 +4755,14 @@ func mergeAutomationPolicies(existing []any, incoming []map[string]any) []any {
 // keys for managed DNS, so users don't enter secrets twice. The connected
 // Caddy build must include the corresponding caddy-dns provider module.
 func (s *Server) buildDNSAutomationPolicies(proxies []models.ProxyHost, redirs []models.RedirectionHost, raws []models.RawRoute, certs []models.Certificate) []map[string]any {
+	policies, _ := s.buildDNSAutomationPoliciesHeld(proxies, redirs, raws, certs)
+	return policies
+}
+
+// buildDNSAutomationPoliciesHeld also returns the domains that use Managed DNS
+// but got no policy, because the provider's credentials are missing or this
+// version does not know the provider (see automationSubjects.holdDNS01).
+func (s *Server) buildDNSAutomationPoliciesHeld(proxies []models.ProxyHost, redirs []models.RedirectionHost, raws []models.RawRoute, certs []models.Certificate) (policies []map[string]any, held []string) {
 	type bucket struct {
 		providerID string
 		zoneID     string
@@ -4727,7 +4788,8 @@ func (s *Server) buildDNSAutomationPolicies(proxies []models.ProxyHost, redirs [
 			b, ok := byProvider[key]
 			if !ok {
 				if _, found := dns.Lookup(providerID); !found {
-					return
+					held = append(held, d)
+					continue
 				}
 				b = &bucket{
 					providerID: providerID,
@@ -4781,7 +4843,6 @@ func (s *Server) buildDNSAutomationPolicies(proxies []models.ProxyHost, redirs [
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
-	var policies []map[string]any
 	for _, key := range keys {
 		b := byProvider[key]
 		if len(b.subjects) == 0 {
@@ -4790,6 +4851,7 @@ func (s *Server) buildDNSAutomationPolicies(proxies []models.ProxyHost, redirs [
 		cfg := caddyDNSProviderConfig(b.providerID, b.creds, b.zoneID)
 		if cfg == nil {
 			log.Printf("automation: skipping provider %q — DNS-01 mapping not implemented or credentials missing", b.providerID)
+			held = append(held, b.subjects...)
 			continue
 		}
 		// Convert []string → []any for the JSON marshaller.
@@ -4817,7 +4879,7 @@ func (s *Server) buildDNSAutomationPolicies(proxies []models.ProxyHost, redirs [
 			}},
 		})
 	}
-	return policies
+	return policies, held
 }
 
 // buildInternalTLSAutomationPolicies emits a single apps.tls.automation
@@ -4978,22 +5040,37 @@ func (s *Server) pushAutomationPolicies(r *http.Request, incoming []map[string]a
 		return nil
 	}
 	serverID := s.currentServerID(r)
-	owned, err := pushAutomationPoliciesVia(s.caddyForRequest(r), incoming, s.certificateKeyType(), s.certificateKeyTypeWritten(serverID))
+	owned, err := pushAutomationPoliciesVia(s.caddyForRequest(r), incoming, s.certificateKeyType(), s.certificateKeyTypeWritten(serverID), nil)
 	if err == nil {
 		s.recordCertificateKeyTypeWritten(serverID, owned)
 	}
 	return err
 }
 
-func applyAutomationPolicies(cfg map[string]any, incoming []map[string]any) {
-	if len(incoming) == 0 {
+// applyAutomationPolicies merges incoming into cfg's automation policies.
+// recorded nil = partial push (preserve); non-nil = full sync reconciling
+// against the recorded subjects, which must run even with no incoming
+// policies so the last recorded policy is cleared.
+func applyAutomationPolicies(cfg map[string]any, incoming []map[string]any, recorded automationSubjects) {
+	if len(incoming) == 0 && recorded == nil {
 		return
 	}
-	apps := ensureMap(cfg, "apps")
-	tlsApp := ensureMap(apps, "tls")
-	automation := ensureMap(tlsApp, "automation")
+	apps, _ := cfg["apps"].(map[string]any)
+	tlsApp, _ := apps["tls"].(map[string]any)
+	automation, _ := tlsApp["automation"].(map[string]any)
 	existing, _ := automation["policies"].([]any)
-	automation["policies"] = mergeAutomationPolicies(existing, incoming)
+	if len(incoming) == 0 && len(existing) == 0 {
+		return // nothing to add and no stale policy to clear; don't create the subtree
+	}
+	apps = ensureMap(cfg, "apps")
+	tlsApp = ensureMap(apps, "tls")
+	automation = ensureMap(tlsApp, "automation")
+	merged := mergeAutomationPoliciesMode(existing, incoming, recorded)
+	if len(merged) == 0 {
+		delete(automation, "policies")
+		return
+	}
+	automation["policies"] = merged
 }
 
 // pushAutomationPoliciesVia — v2.12.0: client-explicit variant of
@@ -5005,7 +5082,7 @@ func applyAutomationPolicies(cfg map[string]any, incoming []map[string]any) {
 // T-1013: keyType ("" = Caddy default) is also reconciled onto the catch-all
 // policy (applyCatchAllKeyType). Nothing is written when there are no
 // incoming policies and the key type leaves the live automation unchanged.
-func pushAutomationPoliciesVia(cl *caddy.Client, incoming []map[string]any, keyType, owned string) (string, error) {
+func pushAutomationPoliciesVia(cl *caddy.Client, incoming []map[string]any, keyType, owned string, recorded automationSubjects) (string, error) {
 	if cl == nil {
 		return owned, nil
 	}
@@ -5020,7 +5097,7 @@ func pushAutomationPoliciesVia(cl *caddy.Client, incoming []map[string]any, keyT
 	tlsApp, _ := apps["tls"].(map[string]any)
 	tlsAppExists := tlsApp != nil
 	before, _ := json.Marshal(tlsApp["automation"])
-	applyAutomationPolicies(cfg, incoming)
+	applyAutomationPolicies(cfg, incoming, recorded)
 	newOwned := applyCatchAllKeyType(cfg, keyType, owned)
 	apps, _ = cfg["apps"].(map[string]any)
 	tlsApp, _ = apps["tls"].(map[string]any)

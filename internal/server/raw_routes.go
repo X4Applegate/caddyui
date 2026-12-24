@@ -462,6 +462,8 @@ func (s *Server) validateProposedConfigProfiles(serverID int64, proxies []models
 	// accepted the proposed config (not when the fetch was skipped).
 	var owned string
 	loaded := false
+	var previewPolicies []map[string]any
+	var recorded, dropped automationSubjects
 	attempt := func() error {
 		plan := &guardedPlan{s: s, cl: caddyCl, serverID: serverID}
 		s.guardPlan.Store(plan)
@@ -510,10 +512,14 @@ func (s *Server) validateProposedConfigProfiles(serverID int64, proxies []models
 		removeUnsupportedSkipRedirects(proposed)
 		applyDisableAutomaticHTTPSRedirects(proposed, len(httpRoutes) > 0)
 		applySkipAccessLogs(proposed, buildSkipAccessLogs(proxies))
-		previewPolicies := s.buildDNSAutomationPolicies(proxies, redirs, httpsRawRoutes(raws), certs)
+		var held []string
+		previewPolicies, held = s.buildDNSAutomationPoliciesHeld(proxies, redirs, httpsRawRoutes(raws), certs)
 		previewPolicies = withACMEKeyType(previewPolicies, s.certificateKeyType())                // T-1013
 		previewPolicies = append(previewPolicies, buildInternalTLSAutomationPolicies(proxies)...) // v2.46.0
-		applyAutomationPolicies(proposed, previewPolicies)
+		recorded = s.recordedAutomationSubjects(serverID, proposed, proxies)
+		recordedSubjects, _ := recorded.holdDNS01(held)
+		dropped = droppedAutomationSubjects(automationPoliciesOf(current), previewPolicies, recordedSubjects)
+		applyAutomationPolicies(proposed, previewPolicies, recordedSubjects)
 		// T-1013/T-1023: Caddy applies this config, so record the marker too.
 		owned = applyCatchAllKeyType(proposed, s.certificateKeyType(), s.certificateKeyTypeWritten(serverID))
 		// Mirror syncCaddy: preview-validation must match the config we'd push
@@ -544,6 +550,10 @@ func (s *Server) validateProposedConfigProfiles(serverID int64, proxies []models
 	}
 	if loaded {
 		s.recordCertificateKeyTypeWritten(serverID, owned)
+		// The preview /load applied these policies; record their subjects.
+		// The old ones stay recorded until the save's sync succeeds (#308).
+		s.recordAutomationPolicySubjectsWritten(serverID, previewPolicies, recorded)
+		s.logAutomationPolicyCleanup(serverID, dropped)
 	}
 	return ""
 }
@@ -1608,7 +1618,8 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool, iso *
 	// T-1013: the global Certificate key type goes on the ACME policies and
 	// on the catch-all policy ("" = Caddy default, nothing written).
 	keyType := s.certificateKeyType()
-	tlsAutomationPolicies := withACMEKeyType(s.buildDNSAutomationPolicies(proxies, redirs, httpsRawRoutes(raws), certs), keyType)
+	dnsPolicies, heldDNS01 := s.buildDNSAutomationPoliciesHeld(proxies, redirs, httpsRawRoutes(raws), certs)
+	tlsAutomationPolicies := withACMEKeyType(dnsPolicies, keyType)
 	tlsAutomationPolicies = append(tlsAutomationPolicies, buildInternalTLSAutomationPolicies(proxies)...)
 
 	// v2.56.0 (issue #113): adapt the optional layer4 Caddyfile block through
@@ -1628,6 +1639,9 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool, iso *
 	// T-1032: the snapshot and the post-apply rollback use the config as it
 	// was before any isolation trial of this sync replaced it.
 	snapCurrent, snapCurrentJSON := iso.before(current, currentJSON)
+	// #308: likewise the policies to clean up: a trial already removed them
+	// from the live config, but only the final run records and logs it.
+	snapLive := snapCurrent
 	// Issue #293: and before the save preview replaced it, when the live
 	// config is still the preview's. iso.pre itself stays the live config:
 	// restoreAfterIsolation puts back what this sync found.
@@ -1648,7 +1662,9 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool, iso *
 	applyDisableAutomaticHTTPSRedirects(proposed, len(httpRoutes) > 0)
 	applySkipAccessLogs(proposed, skipAccessLogs)
 	applyTLSConnectionPolicies(proposed, tlsConnPolicies)
-	applyAutomationPolicies(proposed, tlsAutomationPolicies)
+	recorded := s.recordedAutomationSubjects(serverID, snapLive, proxies)
+	recordedSubjects, keptSubjects := recorded.holdDNS01(heldDNS01)
+	applyAutomationPolicies(proposed, tlsAutomationPolicies, recordedSubjects)
 	// T-1023: the /load below already writes the catch-all key type, so the
 	// marker it returns is the one the automation push must start from.
 	keyTypeOwned := applyCatchAllKeyType(proposed, keyType, s.certificateKeyTypeWritten(serverID))
@@ -1696,6 +1712,8 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool, iso *
 	s.clearPreviewBefore(serverID)        // issue #293: this sync's config replaced the preview's
 	s.rememberAccepted(serverID, iso, tg) // T-1079: Caddy accepted these rows, as built
 	s.recordCertificateKeyTypeWritten(serverID, keyTypeOwned)
+	s.recordAutomationPolicySubjectsWritten(serverID, tlsAutomationPolicies, recorded) // the new set alone once the sync succeeded
+	s.logAutomationPolicyCleanup(serverID, droppedAutomationSubjects(automationPoliciesOf(snapLive), tlsAutomationPolicies, recordedSubjects))
 
 	// Snapshot current state so we can roll back if anything goes wrong later.
 	if s.autoSnapshotsEnabled() && snapCurrentJSON != "" && snapCurrentJSON != "null" {
@@ -1809,8 +1827,8 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool, iso *
 	// or removed; it writes nothing when the live automation is unchanged.
 	// Skipped, as before T-1013, when there is nothing to push and no key
 	// type was ever chosen, so a default install makes no extra admin call.
-	if s.automationPushNeeded(len(tlsAutomationPolicies), keyType) {
-		owned, err := pushAutomationPoliciesVia(s.caddyClient(), tlsAutomationPolicies, keyType, keyTypeOwned)
+	if s.automationPushNeeded(len(tlsAutomationPolicies), keyType, recordedSubjects) {
+		owned, err := pushAutomationPoliciesVia(s.caddyClient(), tlsAutomationPolicies, keyType, keyTypeOwned, recordedSubjects)
 		if err != nil {
 			_ = models.LogActivity(s.DB, serverID, "system", "sync_apply_automation_failed", "", err.Error(), false)
 			return fmt.Errorf("apply TLS automation policies: %w", err)
@@ -1830,6 +1848,7 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool, iso *
 	if err := s.verifyAppliedConfig(serverID, srv.Name, s.caddyClient(), snapCurrent); err != nil {
 		return err
 	}
+	s.recordAutomationPolicySubjectsWritten(serverID, tlsAutomationPolicies, keptSubjects) // #308
 	return nil
 }
 
