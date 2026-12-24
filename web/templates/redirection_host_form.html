@@ -1,11 +1,11 @@
-{{define "title"}}{{if .Host.ID}}Edit{{else}}New{{end}} Redirection · CaddyUI{{end}}
+{{define "title"}}{{if .Host.ID}}{{t $ "ui.edit"}}{{else}}{{t $ "page.certificates.new"}}{{end}} {{t $ "page.redirection_host_form.redirection_caddyui"}}{{end}}
 {{define "content"}}
 <div class="mb-8">
   <a href="/redirection-hosts" class="text-xs text-ink-500 hover:text-ink-900 transition inline-flex items-center gap-1">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-3.5 h-3.5"><polyline points="15 18 9 12 15 6"/></svg>
-    Back to redirections
+    {{t $ "page.redirection_host_form.back_to_redirections"}}
   </a>
-  <h1 class="text-2xl font-semibold tracking-tight text-ink-900 mt-2">{{if .Host.ID}}Edit Redirection{{else}}New Redirection{{end}}</h1>
+  <h1 class="text-2xl font-semibold tracking-tight text-ink-900 mt-2">{{if .Host.ID}}{{t $ "page.redirection_host_form.edit_redirection"}}{{else}}{{t $ "page.redirection_host_form.new_redirection"}}{{end}}</h1>
 </div>
 
 {{if .Error}}
@@ -14,31 +14,31 @@
 
 <form method="post" action="{{if .Host.ID}}/redirection-hosts/{{.Host.ID}}{{else}}/redirection-hosts{{end}}" class="bg-white border border-ink-200 rounded-xl shadow-card p-6 space-y-5 max-w-3xl">
   <div>
-    <label class="block text-sm font-medium text-ink-800 mb-1.5">Domain names <span class="text-ink-400 font-normal">(comma separated)</span></label>
+    <label class="block text-sm font-medium text-ink-800 mb-1.5">{{t $ "page.proxy_host_form.domain_names"}} <span class="text-ink-400 font-normal">{{t $ "page.proxy_host_form.comma_separated"}}</span></label>
     <input name="domains" value="{{.Host.Domains}}" required placeholder="old.example.com" class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition" />
   </div>
 
   <div class="grid grid-cols-12 gap-3">
     <div class="col-span-3">
-      <label class="block text-sm font-medium text-ink-800 mb-1.5">Scheme</label>
+      <label class="block text-sm font-medium text-ink-800 mb-1.5">{{t $ "page.proxy_host_form.scheme"}}</label>
       <select name="forward_scheme" class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition">
-        <option value="auto" {{if eq .Host.ForwardScheme "auto"}}selected{{end}}>auto</option>
+        <option value="auto" {{if eq .Host.ForwardScheme "auto"}}selected{{end}}>{{t $ "page.snapshots.auto"}}</option>
         <option value="http" {{if eq .Host.ForwardScheme "http"}}selected{{end}}>http</option>
         <option value="https" {{if eq .Host.ForwardScheme "https"}}selected{{end}}>https</option>
       </select>
     </div>
     <div class="col-span-6">
-      <label class="block text-sm font-medium text-ink-800 mb-1.5">Forward Domain</label>
+      <label class="block text-sm font-medium text-ink-800 mb-1.5">{{t $ "page.redirection_host_form.forward_domain"}}</label>
       <input name="forward_domain" value="{{.Host.ForwardDomain}}" required placeholder="new.example.com" class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition" />
     </div>
     <div class="col-span-3">
-      <label class="block text-sm font-medium text-ink-800 mb-1.5">HTTP Code</label>
+      <label class="block text-sm font-medium text-ink-800 mb-1.5">{{t $ "page.redirection_host_form.http_code"}}</label>
       <select name="forward_http_code" class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition">
         {{$code := .Host.ForwardHTTPCode}}
-        <option value="301" {{if eq $code 301}}selected{{end}}>301 — Moved Permanently</option>
-        <option value="302" {{if eq $code 302}}selected{{end}}>302 — Found (Temporary)</option>
-        <option value="307" {{if eq $code 307}}selected{{end}}>307 — Temporary Redirect</option>
-        <option value="308" {{if eq $code 308}}selected{{end}}>308 — Permanent Redirect</option>
+        <option value="301" {{if eq $code 301}}selected{{end}}>{{t $ "page.redirection_host_form.301_moved_permanently"}}</option>
+        <option value="302" {{if eq $code 302}}selected{{end}}>{{t $ "page.redirection_host_form.302_found_temporary"}}</option>
+        <option value="307" {{if eq $code 307}}selected{{end}}>{{t $ "page.redirection_host_form.307_temporary_redirect"}}</option>
+        <option value="308" {{if eq $code 308}}selected{{end}}>{{t $ "page.redirection_host_form.308_permanent_redirect"}}</option>
       </select>
     </div>
   </div>
@@ -46,24 +46,24 @@
   <div class="bg-brand-50 border border-brand-100 rounded-lg px-4 py-3 text-xs text-ink-700 leading-relaxed">
     <div class="font-semibold text-brand-700 mb-1.5 flex items-center gap-1.5">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-3.5 h-3.5"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
-      Which HTTP redirect code should I pick?
+      {{t $ "page.redirection_host_form.which_http_redirect_code_should_i_pick"}}
     </div>
     <ul class="space-y-1 ml-0.5">
-      <li><span class="inline-block font-mono font-semibold text-brand-700 w-8">301</span><strong>Moved Permanently</strong> — browsers and search engines cache this forever. Best for SEO when a URL has permanently changed. <span class="text-ink-500">(GET/POST may become GET)</span></li>
-      <li><span class="inline-block font-mono font-semibold text-brand-700 w-8">302</span><strong>Found / Temporary</strong> — not cached. Use when the redirect is temporary or might change. <span class="text-ink-500">(GET/POST may become GET)</span></li>
-      <li><span class="inline-block font-mono font-semibold text-brand-700 w-8">307</span><strong>Temporary Redirect</strong> — like 302 but <em>preserves</em> the original method (POST stays POST). Safer for APIs.</li>
-      <li><span class="inline-block font-mono font-semibold text-brand-700 w-8">308</span><strong>Permanent Redirect</strong> — like 301 but <em>preserves</em> the original method. Modern replacement for 301.</li>
+      <li><span class="inline-block font-mono font-semibold text-brand-700 w-8">301</span><strong>{{t $ "page.docs.moved_permanently"}}</strong> {{t $ "page.redirection_host_form.browsers_and_search_engines_cache_this_forever_b"}} <span class="text-ink-500">{{t $ "page.redirection_host_form.get_post_may_become_get"}}</span></li>
+      <li><span class="inline-block font-mono font-semibold text-brand-700 w-8">302</span><strong>{{t $ "page.docs.found_temporary"}}</strong> {{t $ "page.redirection_host_form.not_cached_use_when_the_redirect_is_temporary_or"}} <span class="text-ink-500">{{t $ "page.redirection_host_form.get_post_may_become_get"}}</span></li>
+      <li><span class="inline-block font-mono font-semibold text-brand-700 w-8">307</span><strong>{{t $ "page.docs.temporary_redirect"}}</strong> {{t $ "page.redirection_host_form.like_302_but"}} <em>{{t $ "page.redirection_host_form.preserves"}}</em> {{t $ "page.redirection_host_form.the_original_method_post_stays_post_safer_for_ap"}}</li>
+      <li><span class="inline-block font-mono font-semibold text-brand-700 w-8">308</span><strong>{{t $ "page.docs.permanent_redirect"}}</strong> {{t $ "page.redirection_host_form.like_301_but"}} <em>{{t $ "page.redirection_host_form.preserves"}}</em> {{t $ "page.redirection_host_form.the_original_method_modern_replacement_for_301"}}</li>
     </ul>
-    <div class="mt-2 text-ink-500"><strong class="text-ink-700">Not sure?</strong> Pick <span class="font-mono font-semibold">301</span> for permanent domain moves, or <span class="font-mono font-semibold">302</span> for short-term redirects.</div>
+    <div class="mt-2 text-ink-500"><strong class="text-ink-700">{{t $ "page.redirection_host_form.not_sure"}}</strong> {{t $ "page.redirection_host_form.pick"}} <span class="font-mono font-semibold">301</span> {{t $ "page.redirection_host_form.for_permanent_domain_moves_or"}} <span class="font-mono font-semibold">302</span> {{t $ "page.redirection_host_form.for_short_term_redirects"}}</div>
   </div>
 
   <div class="pt-2">
-    <div class="text-xs uppercase tracking-wider text-ink-500 font-medium mb-3">Options</div>
+    <div class="text-xs uppercase tracking-wider text-ink-500 font-medium mb-3">{{t $ "page.redirection_host_form.options"}}</div>
     <div class="grid grid-cols-2 gap-3">
-      <label class="flex items-center gap-2.5 text-sm text-ink-700 cursor-pointer"><input type="checkbox" name="enabled" {{if .Host.Enabled}}checked{{end}} class="rounded border-ink-300 text-brand-600 focus:ring-brand-500" /> Enabled</label>
-      <label class="flex items-center gap-2.5 text-sm text-ink-700 cursor-pointer"><input type="checkbox" name="preserve_path" {{if .Host.PreservePath}}checked{{end}} class="rounded border-ink-300 text-brand-600 focus:ring-brand-500" /> Preserve path</label>
-      <label class="flex items-center gap-2.5 text-sm text-ink-700 cursor-pointer"><input type="checkbox" name="ssl_enabled" {{if .Host.SSLEnabled}}checked{{end}} class="rounded border-ink-300 text-brand-600 focus:ring-brand-500" /> Auto SSL</label>
-      <label class="flex items-center gap-2.5 text-sm text-ink-700 cursor-pointer"><input type="checkbox" name="ssl_forced" {{if .Host.SSLForced}}checked{{end}} class="rounded border-ink-300 text-brand-600 focus:ring-brand-500" /> Force SSL</label>
+      <label class="flex items-center gap-2.5 text-sm text-ink-700 cursor-pointer"><input type="checkbox" name="enabled" {{if .Host.Enabled}}checked{{end}} class="rounded border-ink-300 text-brand-600 focus:ring-brand-500" /> {{t $ "ui.enabled"}}</label>
+      <label class="flex items-center gap-2.5 text-sm text-ink-700 cursor-pointer"><input type="checkbox" name="preserve_path" {{if .Host.PreservePath}}checked{{end}} class="rounded border-ink-300 text-brand-600 focus:ring-brand-500" /> {{t $ "page.docs.preserve_path"}}</label>
+      <label class="flex items-center gap-2.5 text-sm text-ink-700 cursor-pointer"><input type="checkbox" name="ssl_enabled" {{if .Host.SSLEnabled}}checked{{end}} class="rounded border-ink-300 text-brand-600 focus:ring-brand-500" /> {{t $ "page.docs.auto_ssl"}}</label>
+      <label class="flex items-center gap-2.5 text-sm text-ink-700 cursor-pointer"><input type="checkbox" name="ssl_forced" {{if .Host.SSLForced}}checked{{end}} class="rounded border-ink-300 text-brand-600 focus:ring-brand-500" /> {{t $ "page.redirection_host_form.force_ssl"}}</label>
     </div>
   </div>
 
@@ -72,25 +72,25 @@
        keep the form short; auto-opens when any of the three has content. */}}
   <details class="pt-4 border-t border-ink-100"{{if or .Host.RedirectStripPathPrefix .Host.RedirectWildcardSubdomain .Host.SunsetAt}} open{{end}}>
     <summary class="cursor-pointer select-none text-xs uppercase tracking-wider text-ink-500 hover:text-ink-700 font-medium transition">
-      Redirect refinements <span class="font-normal normal-case">(optional)</span>
+      {{t $ "page.redirection_host_form.redirect_refinements"}} <span class="font-normal normal-case">{{t $ "settings.security.optional"}}</span>
     </summary>
     <div class="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-4">
       <div class="sm:col-span-2">
-        <label class="block text-sm font-medium text-ink-800 mb-1.5">Strip path prefix</label>
-        <input name="redirect_strip_path_prefix" value="{{.Host.RedirectStripPathPrefix}}" placeholder="e.g. /old-blog" class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition" />
-        <p class="text-xs text-ink-500 mt-1.5">If set and Preserve Path is on, drops this prefix from the path before redirecting. <code class="font-mono bg-ink-100 px-1 rounded">/old-blog/post/123</code> → <code class="font-mono bg-ink-100 px-1 rounded">{{`{{`}}destination{{`}}`}}/post/123</code> instead of <code class="font-mono bg-ink-100 px-1 rounded">{{`{{`}}destination{{`}}`}}/old-blog/post/123</code>.</p>
+        <label class="block text-sm font-medium text-ink-800 mb-1.5">{{t $ "page.redirection_host_form.strip_path_prefix"}}</label>
+        <input name="redirect_strip_path_prefix" value="{{.Host.RedirectStripPathPrefix}}" placeholder="{{t $ "page.redirection_host_form.e_g_old_blog"}}" class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition" />
+        <p class="text-xs text-ink-500 mt-1.5">{{t $ "page.redirection_host_form.if_set_and_preserve_path_is_on_drops_this_prefix"}} <code class="font-mono bg-ink-100 px-1 rounded">/old-blog/post/123</code> → <code class="font-mono bg-ink-100 px-1 rounded">{{`{{`}}destination{{`}}`}}/post/123</code> {{t $ "page.docs.instead_of"}} <code class="font-mono bg-ink-100 px-1 rounded">{{`{{`}}destination{{`}}`}}/old-blog/post/123</code>.</p>
       </div>
       <div>
         <label class="flex items-center gap-2.5 text-sm text-ink-700 cursor-pointer">
           <input type="checkbox" name="redirect_wildcard_subdomain" {{if .Host.RedirectWildcardSubdomain}}checked{{end}} class="rounded border-ink-300 text-brand-600 focus:ring-brand-500" />
-          Wildcard subdomain capture
+          {{t $ "page.redirection_host_form.wildcard_subdomain_capture"}}
         </label>
-        <p class="text-xs text-ink-500 mt-1.5">When enabled, a literal <code class="font-mono bg-ink-100 px-1 rounded">*</code> in the destination is replaced with the matched subdomain label. Use for <code class="font-mono bg-ink-100 px-1 rounded">*.old.com → *.new.com</code> migrations. The Domains field must include the <code class="font-mono bg-ink-100 px-1 rounded">*.old.com</code> wildcard.</p>
+        <p class="text-xs text-ink-500 mt-1.5">{{t $ "page.redirection_host_form.when_enabled_a_literal"}} <code class="font-mono bg-ink-100 px-1 rounded">*</code> {{t $ "page.redirection_host_form.in_the_destination_is_replaced_with_the_matched"}} <code class="font-mono bg-ink-100 px-1 rounded">*.old.com → *.new.com</code> {{t $ "page.redirection_host_form.migrations_the_domains_field_must_include_the"}} <code class="font-mono bg-ink-100 px-1 rounded">*.old.com</code> {{t $ "page.redirection_host_form.wildcard"}}</p>
       </div>
       <div>
-        <label class="block text-sm font-medium text-ink-800 mb-1.5">Sunset date</label>
+        <label class="block text-sm font-medium text-ink-800 mb-1.5">{{t $ "page.redirection_host_form.sunset_date"}}</label>
         <input type="date" name="sunset_at" value="{{.Host.SunsetAt}}" class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition" />
-        <p class="text-xs text-ink-500 mt-1.5">After this date the redirect returns <strong>410 Gone</strong> instead. Empty = no sunset.</p>
+        <p class="text-xs text-ink-500 mt-1.5">{{t $ "page.redirection_host_form.after_this_date_the_redirect_returns"}} <strong>{{t $ "page.proxy_host_form.410_gone"}}</strong> {{t $ "page.redirection_host_form.instead_empty_no_sunset"}}</p>
       </div>
     </div>
   </details>
@@ -104,14 +104,14 @@
        the row already has rules. */}}
   <details class="pt-4 border-t border-ink-100"{{if .Host.RedirectRules}} open{{end}}>
     <summary class="cursor-pointer select-none text-xs uppercase tracking-wider text-ink-500 hover:text-ink-700 font-medium transition">
-      Path-based redirect rules <span class="font-normal normal-case">(optional, overrides the host-wide redirect for matching paths)</span>
+      {{t $ "page.redirection_host_form.path_based_redirect_rules"}} <span class="font-normal normal-case">{{t $ "page.redirection_host_form.optional_overrides_the_host_wide_redirect_for_ma"}}</span>
     </summary>
     <div class="mt-3 space-y-3">
-      <p class="text-xs text-ink-500">Each rule overrides the host-wide redirect above for paths that match. Use Caddy path patterns: <code class="font-mono bg-ink-100 px-1 rounded">/old-blog/*</code> matches a prefix, <code class="font-mono bg-ink-100 px-1 rounded">/legal/terms</code> matches exactly. In the destination, <code class="font-mono bg-ink-100 px-1 rounded">{uri}</code> is the original path+query, <code class="font-mono bg-ink-100 px-1 rounded">{http.request.uri.path}</code> is just the path. Leave Destination empty to return the status code without redirecting (e.g. <strong>410 Gone</strong> for retired URLs).</p>
+      <p class="text-xs text-ink-500">{{t $ "page.redirection_host_form.each_rule_overrides_the_host_wide_redirect_above"}} <code class="font-mono bg-ink-100 px-1 rounded">/old-blog/*</code> {{t $ "page.proxy_host_form.matches_a_prefix"}} <code class="font-mono bg-ink-100 px-1 rounded">/legal/terms</code> {{t $ "page.redirection_host_form.matches_exactly_in_the_destination"}} <code class="font-mono bg-ink-100 px-1 rounded">{uri}</code> {{t $ "page.redirection_host_form.is_the_original_path_query"}} <code class="font-mono bg-ink-100 px-1 rounded">{http.request.uri.path}</code> {{t $ "page.redirection_host_form.is_just_the_path_leave_destination_empty_to_retu"}} <strong>{{t $ "page.proxy_host_form.410_gone"}}</strong> {{t $ "page.redirection_host_form.for_retired_urls"}}</p>
       <div id="rr-rules-table" class="space-y-2"></div>
       <button type="button" id="rr-add-rule" class="text-xs px-3 py-1.5 border border-ink-200 rounded-lg hover:bg-ink-50 transition inline-flex items-center gap-1.5">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-3.5 h-3.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-        Add rule
+        {{t $ "page.proxy_host_form.add_rule"}}
       </button>
       <input type="hidden" name="redirect_rules" id="rr-rules-json" value="{{.Host.RedirectRules}}" />
     </div>
@@ -185,16 +185,16 @@
        edit when a custom cert is already bound. */}}
   <details class="pt-4 border-t border-ink-100"{{if gt .Host.CertificateID 0}} open{{end}}>
     <summary class="cursor-pointer select-none text-xs uppercase tracking-wider text-ink-500 hover:text-ink-700 font-medium transition">
-      TLS Certificate <span class="font-normal normal-case">(optional, defaults to auto Let's Encrypt)</span>
+      {{t $ "page.proxy_host_form.tls_certificate"}} <span class="font-normal normal-case">{{t $ "page.proxy_host_form.optional_defaults_to_auto_lets_encrypt"}}</span>
     </summary>
     <div class="mt-3">
       <select name="certificate_id" class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition">
-        <option value="0" {{if eq .Host.CertificateID 0}}selected{{end}}>Auto (Let's Encrypt / ZeroSSL)</option>
+        <option value="0" {{if eq .Host.CertificateID 0}}selected{{end}}>{{t $ "page.docs.auto_let_s_encrypt_zerossl"}}</option>
         {{range .Certificates}}
         <option value="{{.ID}}" {{if eq $.Host.CertificateID .ID}}selected{{end}}>{{.Name}} — {{.Domains}}</option>
         {{end}}
       </select>
-      <p class="text-xs text-ink-500 mt-1.5"><a href="/certificates" class="text-brand-600 hover:text-brand-700">Manage certificates &rarr;</a></p>
+      <p class="text-xs text-ink-500 mt-1.5"><a href="/certificates" class="text-brand-600 hover:text-brand-700">{{t $ "page.proxy_host_form.manage_certificates"}} &rarr;</a></p>
     </div>
   </details>
 
@@ -205,29 +205,29 @@
   {{$rhProvider := .Host.DNSProvider}}
   <details class="pt-4 border-t border-ink-100"{{if $rhProvider}} open{{end}}>
     <summary class="cursor-pointer select-none text-xs uppercase tracking-wider text-ink-500 hover:text-ink-700 font-medium transition">
-      Managed DNS <span class="font-normal normal-case">(optional)</span>
+      {{t $ "page.proxy_host_form.managed_dns"}} <span class="font-normal normal-case">{{t $ "settings.security.optional"}}</span>
     </summary>
-    <p class="text-xs text-ink-400 mt-3 mb-3">Choose credentials and the authoritative zone for Let's Encrypt's <strong>DNS-01</strong> challenge. Public A-record creation is optional for internal or split-DNS redirects.</p>
+    <p class="text-xs text-ink-400 mt-3 mb-3">{{t $ "page.proxy_host_form.choose_credentials_and_the_authoritative_zone_fo"}} <strong>DNS-01</strong> {{t $ "page.redirection_host_form.challenge_public_a_record_creation_is_optional_f"}}</p>
     {{template "dns_record_default_note" .}}
 
     <div class="grid grid-cols-1 sm:grid-cols-12 gap-3">
       {{$rhProfile := .Host.DNSProfileID}}
       <div class="sm:col-span-4">
-        <label class="block text-sm font-medium text-ink-800 mb-1.5">DNS credentials</label>
+        <label class="block text-sm font-medium text-ink-800 mb-1.5">{{t $ "page.proxy_host_form.dns_credentials"}}</label>
         <input type="hidden" id="dns-provider-hidden" name="dns_provider" value="{{$rhProvider}}" />
         <select id="dns-provider-select" name="dns_profile_id"
           class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition">
-          <option value="" data-provider="" {{if eq $rhProvider ""}}selected{{end}}>None</option>
+          <option value="" data-provider="" {{if eq $rhProvider ""}}selected{{end}}>{{t $ "settings.smtp.none"}}</option>
           {{range .DNSProfiles}}
           <option value="{{.ID}}" data-provider="{{.ProviderID}}" {{if and (eq $rhProfile "") (eq $rhProvider .ProviderID) .Legacy}}selected{{else if eq $rhProfile .ID}}selected{{end}}>{{.DisplayName}}</option>
           {{end}}
         </select>
       </div>
       <div id="dns-zone-wrap" class="sm:col-span-8 {{if eq $rhProvider ""}}hidden{{end}}">
-        <label class="block text-sm font-medium text-ink-800 mb-1.5">Zone / Domain</label>
+        <label class="block text-sm font-medium text-ink-800 mb-1.5">{{t $ "page.proxy_host_form.zone_domain"}}</label>
         <select id="dns-zone-select" name="dns_zone_id"
           class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition">
-          <option value="">{{if eq $rhProvider ""}}Select a provider first{{else}}Loading zones…{{end}}</option>
+          <option value="">{{if eq $rhProvider ""}}{{t $ "page.proxy_host_form.select_a_provider_first"}}{{else}}{{t $ "page.proxy_host_form.loading_zones"}}{{end}}</option>
         </select>
         <input type="hidden" id="dns-zone-name" name="dns_zone_name" value="{{.Host.DNSZoneName}}" />
         <p id="dns-zone-hint" class="text-xs text-ink-400 mt-1 hidden"></p>
@@ -238,7 +238,7 @@
 
     <label class="mt-3 flex items-start gap-2.5 text-sm text-ink-700 cursor-pointer">
       <input id="dns-create-record" type="checkbox" name="dns_create_record" {{if not .Host.DNSSkipRecord}}checked{{end}} class="mt-0.5 rounded border-ink-300 text-brand-600 focus:ring-brand-500" />
-      <span>{{t $ "proxy.dns.create_records"}}<span class="block text-xs text-ink-500 mt-0.5 font-normal">Turn off for internal or split-DNS services. DNS-01 TXT records remain enabled.</span></span>
+      <span>{{t $ "proxy.dns.create_records"}}<span class="block text-xs text-ink-500 mt-0.5 font-normal">{{t $ "page.redirection_host_form.turn_off_for_internal_or_split_dns_services_dns"}}</span></span>
     </label>
 
     {{/* T-1182: live per-hostname existing-record check, record-type aware
@@ -254,7 +254,7 @@
         <div class="flex-1 min-w-0">
           <div id="dns-record-warn-msg" class="font-medium"></div>
           <div id="dns-record-warn-detail" class="mt-1 font-mono text-[11px] opacity-80 break-all"></div>
-          <div id="dns-record-warn-help" class="mt-2 opacity-90">Delete the existing record in your provider's console, then save again — CaddyUI won't overwrite records it didn't create.</div>
+          <div id="dns-record-warn-help" class="mt-2 opacity-90">{{t $ "page.proxy_host_form.delete_the_existing_record_in_your_providers_con"}}</div>
         </div>
       </div>
     </div>
@@ -262,13 +262,13 @@
     {{template "dns_record_status" .}}
     {{if .Host.DNSRecordID}}
     {{if eq .Host.DNSManagedType "CNAME"}}
-    <p class="text-xs text-green-600 mt-3">✓ {{t $ "proxy.dns.cname_active"}} <span class="font-mono">{{.Host.DNSManagedTarget}}</span> &mdash; record IDs: <span class="font-mono break-all">{{.Host.DNSRecordID}}</span></p>
+    <p class="text-xs text-green-600 mt-3">✓ {{t $ "proxy.dns.cname_active"}} <span class="font-mono">{{.Host.DNSManagedTarget}}</span> &mdash; {{t $ "page.redirection_host_form.record_ids"}} <span class="font-mono break-all">{{.Host.DNSRecordID}}</span></p>
     {{else}}
-    <p class="text-xs text-green-600 mt-3">✓ DNS record(s) active &mdash; record IDs: <span class="font-mono break-all">{{.Host.DNSRecordID}}</span></p>
+    <p class="text-xs text-green-600 mt-3">{{t $ "page.redirection_host_form.dns_record_s_active_record_ids"}} <span class="font-mono break-all">{{.Host.DNSRecordID}}</span></p>
     {{end}}
     {{end}}
     {{if and .Host.DNSProvider .Host.DNSSkipRecord}}
-    <p class="text-xs text-blue-600 mt-3">DNS-01 only &mdash; public A-record creation is disabled.</p>
+    <p class="text-xs text-blue-600 mt-3">{{t $ "page.proxy_host_form.dns_01_only_public_a_record_creation_is_disabled"}}</p>
     {{end}}
   </details>
 
@@ -477,13 +477,13 @@
 
   {{if .OtherServers}}
   <div class="pt-4 border-t border-ink-100">
-    <div class="text-xs uppercase tracking-wider text-ink-500 font-medium mb-2">Also deploy to</div>
-    <p class="text-xs text-ink-400 mb-3">Push a copy of this redirect to additional servers at the same time. Certificates are not mirrored — each server will use its own auto-SSL.</p>
+    <div class="text-xs uppercase tracking-wider text-ink-500 font-medium mb-2">{{t $ "page.docs.also_deploy_to"}}</div>
+    <p class="text-xs text-ink-400 mb-3">{{t $ "page.redirection_host_form.push_a_copy_of_this_redirect_to_additional_serve"}}</p>
     <div class="space-y-2">
       {{range .OtherServers}}
       <label class="flex items-center gap-2.5 cursor-pointer select-none">
         <input type="checkbox" name="deploy_to" value="{{.ID}}" {{if .IsDefaultDeployTarget}}checked disabled{{end}} class="rounded border-ink-300 text-brand-600 focus:ring-brand-500" />
-        <span class="text-sm text-ink-700 font-medium">{{.Name}}</span>{{if .IsDefaultDeployTarget}}<span class="text-[10px] uppercase tracking-wide rounded bg-brand-50 text-brand-700 px-1.5 py-0.5 shrink-0" title="A default deployment target of this server — always deployed to. Change it under Caddy Fleet → edit this server.">default</span>{{end}}
+        <span class="text-sm text-ink-700 font-medium">{{.Name}}</span>{{if .IsDefaultDeployTarget}}<span class="text-[10px] uppercase tracking-wide rounded bg-brand-50 text-brand-700 px-1.5 py-0.5 shrink-0" title="{{t $ "page.proxy_host_form.a_default_deployment_target_of_this_server_alway"}}">{{t $ "settings.general.word_default"}}</span>{{end}}
         {{if eq .Status "online"}}<span class="w-2 h-2 rounded-full bg-green-500 shrink-0"></span>{{else if eq .Status "offline"}}<span class="w-2 h-2 rounded-full bg-red-400 shrink-0"></span>{{else}}<span class="w-2 h-2 rounded-full bg-ink-300 shrink-0"></span>{{end}}
         <span class="text-xs text-ink-400 font-mono truncate">{{.AdminURL}}</span>
       </label>
@@ -494,71 +494,71 @@
 
   {{if .Users}}
   <div class="pt-4 border-t border-ink-100">
-    <label class="block text-sm font-medium text-ink-800 mb-1.5">Owner <span class="text-ink-400 font-normal">(admin only)</span></label>
+    <label class="block text-sm font-medium text-ink-800 mb-1.5">{{t $ "page.certificates.column.owner"}} <span class="text-ink-400 font-normal">{{t $ "page.proxy_host_form.admin_only"}}</span></label>
     <select name="owner_id" class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition">
-      <option value="0" {{if not .Host.OwnerID.Valid}}selected{{end}}>Global (admin — managed by you)</option>
+      <option value="0" {{if not .Host.OwnerID.Valid}}selected{{end}}>{{t $ "page.proxy_host_form.global_admin_managed_by_you"}}</option>
       {{range .Users}}
       <option value="{{.ID}}" {{if and $.Host.OwnerID.Valid (eq $.Host.OwnerID.Int64 .ID)}}selected{{end}}>{{.Email}}{{if .Name}} — {{.Name}}{{end}}</option>
       {{end}}
     </select>
-    <p class="text-xs text-ink-500 mt-1.5">Hand this redirect off to a specific customer — they'll see and manage it in their own dashboard.</p>
+    <p class="text-xs text-ink-500 mt-1.5">{{t $ "page.redirection_host_form.hand_this_redirect_off_to_a_specific_customer_th"}}</p>
   </div>
   {{end}}
 
   <details class="pt-4 border-t border-ink-100">
     <summary class="cursor-pointer select-none text-xs uppercase tracking-wider text-ink-500 hover:text-ink-700 font-medium transition">
-      Tags &amp; Notes <span class="font-normal normal-case">(optional)</span>
+      {{t $ "page.redirection_host_form.tags_notes"}} <span class="font-normal normal-case">{{t $ "settings.security.optional"}}</span>
     </summary>
     <div class="mt-3 space-y-4">
       <div>
-        <label class="block text-sm font-medium text-ink-800 mb-1.5">Tags <span class="text-ink-400 font-normal">(comma separated)</span></label>
-        <input name="rh_tags" value="{{.Host.Tags}}" placeholder="e.g. legacy, marketing, temp" class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition" />
-        <p class="text-xs text-ink-400 mt-1.5">Tags help you filter and organise redirections from the list view.</p>
+        <label class="block text-sm font-medium text-ink-800 mb-1.5">{{t $ "page.proxy_host_form.tags"}} <span class="text-ink-400 font-normal">{{t $ "page.proxy_host_form.comma_separated"}}</span></label>
+        <input name="rh_tags" value="{{.Host.Tags}}" placeholder="{{t $ "page.redirection_host_form.e_g_legacy_marketing_temp"}}" class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition" />
+        <p class="text-xs text-ink-400 mt-1.5">{{t $ "page.redirection_host_form.tags_help_you_filter_and_organise_redirections_f"}}</p>
       </div>
       <div>
-        <label class="block text-sm font-medium text-ink-800 mb-1.5">Notes</label>
-        <textarea name="rh_notes" rows="3" placeholder="Internal notes about this redirection…" class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition resize-y">{{.Host.Notes}}</textarea>
+        <label class="block text-sm font-medium text-ink-800 mb-1.5">{{t $ "page.proxy_host_form.notes"}}</label>
+        <textarea name="rh_notes" rows="3" placeholder="{{t $ "page.redirection_host_form.internal_notes_about_this_redirection"}}" class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition resize-y">{{.Host.Notes}}</textarea>
       </div>
       <div>
-        <label class="block text-sm font-medium text-ink-800 mb-2">Color label <span class="text-ink-400 font-normal">(optional, for visual grouping)</span></label>
+        <label class="block text-sm font-medium text-ink-800 mb-2">{{t $ "page.proxy_host_form.color_label"}} <span class="text-ink-400 font-normal">{{t $ "page.proxy_host_form.optional_for_visual_grouping"}}</span></label>
         <div class="flex items-center gap-2 flex-wrap">
-          <label class="cursor-pointer" title="No color">
+          <label class="cursor-pointer" title="{{t $ "page.proxy_host_form.no_color"}}">
             <input type="radio" name="color" value="" {{if eq .Host.Color ""}}checked{{end}} class="sr-only peer" />
             <span class="inline-flex items-center justify-center w-7 h-7 rounded-full border-2 border-ink-300 peer-checked:border-brand-600 peer-checked:ring-2 peer-checked:ring-brand-400 bg-white text-ink-400 text-xs transition">✕</span>
           </label>
-          <label class="cursor-pointer" title="Red">
+          <label class="cursor-pointer" title="{{t $ "page.onboarding.red"}}">
             <input type="radio" name="color" value="red" {{if eq .Host.Color "red"}}checked{{end}} class="sr-only peer" />
             <span class="inline-block w-7 h-7 rounded-full border-2 border-transparent peer-checked:border-brand-600 peer-checked:ring-2 peer-checked:ring-brand-400 transition bg-red-400"></span>
           </label>
-          <label class="cursor-pointer" title="Orange">
+          <label class="cursor-pointer" title="{{t $ "page.proxy_host_form.orange"}}">
             <input type="radio" name="color" value="orange" {{if eq .Host.Color "orange"}}checked{{end}} class="sr-only peer" />
             <span class="inline-block w-7 h-7 rounded-full border-2 border-transparent peer-checked:border-brand-600 peer-checked:ring-2 peer-checked:ring-brand-400 transition bg-orange-400"></span>
           </label>
-          <label class="cursor-pointer" title="Yellow">
+          <label class="cursor-pointer" title="{{t $ "page.proxy_host_form.yellow"}}">
             <input type="radio" name="color" value="yellow" {{if eq .Host.Color "yellow"}}checked{{end}} class="sr-only peer" />
             <span class="inline-block w-7 h-7 rounded-full border-2 border-transparent peer-checked:border-brand-600 peer-checked:ring-2 peer-checked:ring-brand-400 transition bg-yellow-400"></span>
           </label>
-          <label class="cursor-pointer" title="Green">
+          <label class="cursor-pointer" title="{{t $ "page.onboarding.green"}}">
             <input type="radio" name="color" value="green" {{if eq .Host.Color "green"}}checked{{end}} class="sr-only peer" />
             <span class="inline-block w-7 h-7 rounded-full border-2 border-transparent peer-checked:border-brand-600 peer-checked:ring-2 peer-checked:ring-brand-400 transition bg-green-400"></span>
           </label>
-          <label class="cursor-pointer" title="Teal">
+          <label class="cursor-pointer" title="{{t $ "page.proxy_host_form.teal"}}">
             <input type="radio" name="color" value="teal" {{if eq .Host.Color "teal"}}checked{{end}} class="sr-only peer" />
             <span class="inline-block w-7 h-7 rounded-full border-2 border-transparent peer-checked:border-brand-600 peer-checked:ring-2 peer-checked:ring-brand-400 transition bg-teal-400"></span>
           </label>
-          <label class="cursor-pointer" title="Blue">
+          <label class="cursor-pointer" title="{{t $ "page.onboarding.blue"}}">
             <input type="radio" name="color" value="blue" {{if eq .Host.Color "blue"}}checked{{end}} class="sr-only peer" />
             <span class="inline-block w-7 h-7 rounded-full border-2 border-transparent peer-checked:border-brand-600 peer-checked:ring-2 peer-checked:ring-brand-400 transition bg-blue-400"></span>
           </label>
-          <label class="cursor-pointer" title="Purple">
+          <label class="cursor-pointer" title="{{t $ "page.proxy_host_form.purple"}}">
             <input type="radio" name="color" value="purple" {{if eq .Host.Color "purple"}}checked{{end}} class="sr-only peer" />
             <span class="inline-block w-7 h-7 rounded-full border-2 border-transparent peer-checked:border-brand-600 peer-checked:ring-2 peer-checked:ring-brand-400 transition bg-purple-400"></span>
           </label>
-          <label class="cursor-pointer" title="Pink">
+          <label class="cursor-pointer" title="{{t $ "page.proxy_host_form.pink"}}">
             <input type="radio" name="color" value="pink" {{if eq .Host.Color "pink"}}checked{{end}} class="sr-only peer" />
             <span class="inline-block w-7 h-7 rounded-full border-2 border-transparent peer-checked:border-brand-600 peer-checked:ring-2 peer-checked:ring-brand-400 transition bg-pink-400"></span>
           </label>
-          <label class="cursor-pointer" title="Gray">
+          <label class="cursor-pointer" title="{{t $ "page.onboarding.gray"}}">
             <input type="radio" name="color" value="gray" {{if eq .Host.Color "gray"}}checked{{end}} class="sr-only peer" />
             <span class="inline-block w-7 h-7 rounded-full border-2 border-transparent peer-checked:border-brand-600 peer-checked:ring-2 peer-checked:ring-brand-400 transition bg-gray-400"></span>
           </label>
@@ -566,65 +566,65 @@
       </div>
       <!-- v2.9.39: sort order -->
       <div class="mb-4">
-        <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Sort Order</label>
+        <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">{{t $ "page.proxy_host_form.sort_order"}}</label>
         <input type="number" name="sort_order" value="{{.Host.SortOrder}}"
           class="w-32 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white px-3 py-1.5 text-sm"
           min="0" max="9999" placeholder="0">
-        <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Lower values appear first in the list (0 = default).</p>
+        <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">{{t $ "page.proxy_host_form.lower_values_appear_first_in_the_list_0_default"}}</p>
       </div>
     </div>
   </details>
 
   <details class="pt-4 border-t border-ink-100"{{if or .Host.CrowdSecSkip .Host.AppSecEnabled}} open{{end}}>
     <summary class="cursor-pointer select-none text-xs uppercase tracking-wider text-ink-500 hover:text-ink-700 font-medium transition">
-      Access Control &amp; Maintenance <span class="font-normal normal-case">(optional)</span>
+      {{t $ "page.redirection_host_form.access_control_maintenance"}} <span class="font-normal normal-case">{{t $ "settings.security.optional"}}</span>
     </summary>
     <div class="mt-3 space-y-4">
       {{/* Issue #183: per-route CrowdSec / AppSec (layout.html). */}}
       {{template "crowdsecRouteOptions" (dict "V" $.CrowdSecRoute "Skip" .Host.CrowdSecSkip "AppSec" .Host.AppSecEnabled "Lang" $.Lang)}}
       <div>
-        <label class="block text-sm font-medium text-ink-800 mb-1.5">IP Blocklist</label>
+        <label class="block text-sm font-medium text-ink-800 mb-1.5">{{t $ "page.proxy_host_form.ip_blocklist"}}</label>
         <textarea name="ip_blocklist" rows="3" placeholder="One CIDR per line, e.g. 10.0.0.0/8&#10;192.168.1.0/24" class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition resize-y">{{.Host.IPBlocklist}}</textarea>
-        <p class="text-xs text-ink-400 mt-1.5">CIDRs listed here receive 403 Forbidden before the redirect fires. Takes priority over the allowlist. Leave blank to block nothing.</p>
+        <p class="text-xs text-ink-400 mt-1.5">{{t $ "page.redirection_host_form.cidrs_listed_here_receive_403_forbidden_before_t"}}</p>
       </div>
       <div>
-        <label class="block text-sm font-medium text-ink-800 mb-1.5">IP Allowlist</label>
+        <label class="block text-sm font-medium text-ink-800 mb-1.5">{{t $ "page.redirection_host_form.ip_allowlist"}}</label>
         <textarea name="access_list" rows="3" placeholder="One CIDR per line, e.g. 10.0.0.0/8&#10;192.168.1.0/24" class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition resize-y">{{.Host.AccessList}}</textarea>
-        <p class="text-xs text-ink-400 mt-1.5">Leave blank to allow all IPs. When set, requests from unlisted IPs receive 403 Forbidden before the redirect fires.</p>
+        <p class="text-xs text-ink-400 mt-1.5">{{t $ "page.redirection_host_form.leave_blank_to_allow_all_ips_when_set_requests_f"}}</p>
       </div>
       <div>
         <label class="flex items-center gap-2.5 cursor-pointer select-none">
           <input type="checkbox" name="maintenance_mode" {{if .Host.MaintenanceMode}}checked{{end}} class="h-4 w-4 rounded border-ink-300 text-brand-600 focus:ring-brand-500" />
-          <span class="text-sm font-medium text-ink-800">Maintenance mode</span>
+          <span class="text-sm font-medium text-ink-800">{{t $ "page.proxy_host_form.maintenance_mode"}}</span>
         </label>
-        <p class="text-xs text-ink-400 mt-1.5 ml-6.5">When enabled, returns 503 instead of redirecting. The redirect URL is preserved for when you disable maintenance mode.</p>
+        <p class="text-xs text-ink-400 mt-1.5 ml-6.5">{{t $ "page.redirection_host_form.when_enabled_returns_503_instead_of_redirecting"}}</p>
       </div>
       <div>
-        <label class="block text-sm font-medium text-ink-800 mb-1.5">Maintenance message <span class="text-ink-400 font-normal">(optional)</span></label>
-        <textarea name="maintenance_msg" rows="2" placeholder="Service temporarily unavailable for maintenance." class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition resize-y">{{.Host.MaintenanceMsg}}</textarea>
+        <label class="block text-sm font-medium text-ink-800 mb-1.5">{{t $ "page.redirection_host_form.maintenance_message"}} <span class="text-ink-400 font-normal">{{t $ "settings.security.optional"}}</span></label>
+        <textarea name="maintenance_msg" rows="2" placeholder="{{t $ "page.redirection_host_form.service_temporarily_unavailable_for_maintenance"}}" class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition resize-y">{{.Host.MaintenanceMsg}}</textarea>
       </div>
       <!-- v2.9.38: maintenance status code -->
       <div class="mb-4" id="rh-maint-status-wrap">
-        <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Maintenance Status Code</label>
+        <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">{{t $ "page.redirection_host_form.maintenance_status_code"}}</label>
         <select name="maintenance_status_code"
           class="rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white px-3 py-1.5 text-sm">
-          <option value="503" {{if eq .Host.MaintenanceStatusCode 503}}selected{{end}}>503 Service Unavailable (default)</option>
-          <option value="429" {{if eq .Host.MaintenanceStatusCode 429}}selected{{end}}>429 Too Many Requests</option>
-          <option value="502" {{if eq .Host.MaintenanceStatusCode 502}}selected{{end}}>502 Bad Gateway</option>
-          <option value="520" {{if eq .Host.MaintenanceStatusCode 520}}selected{{end}}>520 Unknown Error</option>
+          <option value="503" {{if eq .Host.MaintenanceStatusCode 503}}selected{{end}}>{{t $ "page.redirection_host_form.503_service_unavailable_default"}}</option>
+          <option value="429" {{if eq .Host.MaintenanceStatusCode 429}}selected{{end}}>{{t $ "page.proxy_host_form.429_too_many_requests"}}</option>
+          <option value="502" {{if eq .Host.MaintenanceStatusCode 502}}selected{{end}}>{{t $ "page.proxy_host_form.502_bad_gateway"}}</option>
+          <option value="520" {{if eq .Host.MaintenanceStatusCode 520}}selected{{end}}>{{t $ "page.proxy_host_form.520_unknown_error"}}</option>
         </select>
-        <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">HTTP status code returned when maintenance mode is active.</p>
+        <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">{{t $ "page.redirection_host_form.http_status_code_returned_when_maintenance_mode"}}</p>
       </div>
       <div>
-        <label class="block text-sm font-medium text-ink-800 mb-1.5">Custom response headers <span class="text-ink-400 font-normal">(optional)</span></label>
+        <label class="block text-sm font-medium text-ink-800 mb-1.5">{{t $ "page.redirection_host_form.custom_response_headers"}} <span class="text-ink-400 font-normal">{{t $ "settings.security.optional"}}</span></label>
         <textarea name="custom_resp_headers" rows="3" placeholder='{"X-Robots-Tag": "noindex", "Cache-Control": "no-store"}' class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition resize-y">{{if and .Host.CustomRespHeaders (ne .Host.CustomRespHeaders "{}")}}{{.Host.CustomRespHeaders}}{{end}}</textarea>
-        <p class="text-xs text-ink-400 mt-1.5">JSON object of header name → value pairs to add to every redirect response. Set value to <span class="font-mono">""</span> to remove a header.</p>
+        <p class="text-xs text-ink-400 mt-1.5">{{t $ "page.redirection_host_form.json_object_of_header_name_value_pairs_to_add_to"}} <span class="font-mono">""</span> {{t $ "page.redirection_host_form.to_remove_a_header"}}</p>
       </div>
       <div>
         <label class="block text-sm font-medium text-ink-800 mb-1.5">HSTS <span class="text-ink-400 font-normal">(Strict-Transport-Security)</span></label>
         <div class="flex items-center gap-4 mb-2">
-          <input type="number" name="hsts_max_age_sec" value="{{.Host.HSTSMaxAgeSec}}" min="0" placeholder="0 = disabled" class="w-40 rounded-lg border border-ink-200 px-3 py-2 text-sm bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition" />
-          <span class="text-xs text-ink-500">seconds (0 = disabled)</span>
+          <input type="number" name="hsts_max_age_sec" value="{{.Host.HSTSMaxAgeSec}}" min="0" placeholder="{{t $ "page.proxy_host_form.0_disabled"}}" class="w-40 rounded-lg border border-ink-200 px-3 py-2 text-sm bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition" />
+          <span class="text-xs text-ink-500">{{t $ "page.redirection_host_form.seconds_0_disabled"}}</span>
         </div>
         <div class="flex flex-col gap-1.5">
           <label class="flex items-center gap-2.5 cursor-pointer select-none">
@@ -636,28 +636,28 @@
             <span class="text-sm text-ink-700">preload</span>
           </label>
         </div>
-        <p class="text-xs text-ink-400 mt-1.5">Injects <span class="font-mono">Strict-Transport-Security</span> into redirect responses. Set max-age &gt; 0 to enable. Only effective when redirecting to HTTPS.</p>
+        <p class="text-xs text-ink-400 mt-1.5">{{t $ "page.redirection_host_form.injects"}} <span class="font-mono">Strict-Transport-Security</span> {{t $ "page.redirection_host_form.into_redirect_responses_set_max_age_0_to_enable"}}</p>
       </div>
     </div>
   </details>
 
   <details class="group rounded-xl border border-ink-200 bg-white overflow-hidden">
     <summary class="flex items-center justify-between px-4 py-3 cursor-pointer select-none hover:bg-ink-50 transition">
-      <span class="text-sm font-semibold text-ink-800">Advanced config</span>
+      <span class="text-sm font-semibold text-ink-800">{{t $ "page.proxy_host_form.advanced_config"}}</span>
       <svg class="h-4 w-4 text-ink-400 group-open:rotate-180 transition-transform" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
     </summary>
     <div class="px-4 pb-4 mt-3">
       <div>
-        <label class="block text-sm font-medium text-ink-800 mb-1.5">Raw Caddy handlers <span class="text-ink-400 font-normal">(JSON array, optional)</span></label>
+        <label class="block text-sm font-medium text-ink-800 mb-1.5">{{t $ "page.redirection_host_form.raw_caddy_handlers"}} <span class="text-ink-400 font-normal">{{t $ "page.redirection_host_form.json_array_optional"}}</span></label>
         <textarea name="rh_advanced_config" rows="6" placeholder='[{"handler":"headers","response":{"set":{"X-Custom-Header":["value"]}}}]' class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition resize-y">{{.Host.AdvancedConfig}}</textarea>
-        <p class="text-xs text-ink-400 mt-1.5">JSON array of <a href="https://caddyserver.com/docs/json/apps/http/servers/routes/handle/" class="underline hover:text-ink-700" target="_blank">Caddy handler objects</a> injected before the redirect. Applied after IP filtering but before the redirect response. Invalid JSON is silently ignored at sync time.</p>
+        <p class="text-xs text-ink-400 mt-1.5">{{t $ "page.redirection_host_form.json_array_of"}} <a href="https://caddyserver.com/docs/json/apps/http/servers/routes/handle/" class="underline hover:text-ink-700" target="_blank">{{t $ "page.redirection_host_form.caddy_handler_objects"}}</a> {{t $ "page.redirection_host_form.injected_before_the_redirect_applied_after_ip_fi"}}</p>
       </div>
     </div>
   </details>
 
   <div class="flex items-center gap-3 pt-4 border-t border-ink-100">
-    <button class="inline-flex items-center bg-brand-600 hover:bg-brand-700 text-white font-medium text-sm px-5 py-2 rounded-lg shadow-sm transition">{{if .Host.ID}}Save changes{{else}}Create{{end}}</button>
-    <a href="/redirection-hosts" class="text-sm text-ink-500 hover:text-ink-900 transition">Cancel</a>
+    <button class="inline-flex items-center bg-brand-600 hover:bg-brand-700 text-white font-medium text-sm px-5 py-2 rounded-lg shadow-sm transition">{{if .Host.ID}}{{t $ "page.proxy_host_form.save_changes"}}{{else}}{{t $ "topbar.create"}}{{end}}</button>
+    <a href="/redirection-hosts" class="text-sm text-ink-500 hover:text-ink-900 transition">{{t $ "ui.cancel"}}</a>
   </div>
 </form>
 {{end}}

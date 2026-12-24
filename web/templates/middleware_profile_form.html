@@ -1,9 +1,9 @@
-{{define "title"}}{{if .Row.ID}}Edit{{else}}New{{end}} middleware profile · CaddyUI{{end}}
+{{define "title"}}{{if .Row.ID}}{{t $ "ui.edit"}}{{else}}{{t $ "page.certificates.new"}}{{end}} {{t $ "page.middleware_profile_form.middleware_profile_caddyui"}}{{end}}
 {{define "content"}}
 <div class="mb-8">
-  <a href="/middleware-profiles" class="text-xs text-ink-500 hover:text-ink-900 transition inline-flex items-center gap-1">&larr; Back to middleware profiles</a>
-  <h1 class="text-2xl font-semibold tracking-tight text-ink-900 mt-2">{{if .Row.ID}}Edit middleware profile{{else}}New middleware profile{{end}}</h1>
-  <p class="text-sm text-ink-500 mt-1 max-w-2xl">Everything below is optional. On a host, a value set on the host itself wins over the profile; empty host fields inherit it. Saving re-syncs every server that has a host using this profile.</p>
+  <a href="/middleware-profiles" class="text-xs text-ink-500 hover:text-ink-900 transition inline-flex items-center gap-1">&larr; {{t $ "page.middleware_profile_form.back_to_middleware_profiles"}}</a>
+  <h1 class="text-2xl font-semibold tracking-tight text-ink-900 mt-2">{{if .Row.ID}}{{t $ "page.middleware_profile_form.edit_middleware_profile"}}{{else}}{{t $ "page.middleware_profile_form.new_middleware_profile"}}{{end}}</h1>
+  <p class="text-sm text-ink-500 mt-1 max-w-2xl">{{t $ "page.middleware_profile_form.everything_below_is_optional_on_a_host_a_value_s"}}</p>
 </div>
 
 {{if .Error}}
@@ -13,25 +13,25 @@
 <form method="post" action="{{if .Row.ID}}/middleware-profiles/{{.Row.ID}}{{else}}/middleware-profiles{{end}}" class="bg-white border border-ink-200 rounded-xl shadow-card p-6 space-y-7 max-w-3xl">
   <div class="space-y-4">
     <div>
-      <label class="block text-sm font-medium text-ink-800 mb-1.5">Name</label>
-      <input name="name" value="{{.Row.Name}}" required maxlength="80" placeholder="e.g. Internal SSO"
+      <label class="block text-sm font-medium text-ink-800 mb-1.5">{{t $ "page.certificates.column.name"}}</label>
+      <input name="name" value="{{.Row.Name}}" required maxlength="80" placeholder="{{t $ "page.middleware_profile_form.e_g_internal_sso"}}"
         class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition" />
     </div>
     <div>
-      <label class="block text-sm font-medium text-ink-800 mb-1.5">Description <span class="text-ink-400 font-normal text-xs">(optional)</span></label>
-      <input name="description" value="{{.Row.Description}}" maxlength="200" placeholder="Shown next to the name in the host picker"
+      <label class="block text-sm font-medium text-ink-800 mb-1.5">{{t $ "ui.description"}} <span class="text-ink-400 font-normal text-xs">{{t $ "settings.security.optional"}}</span></label>
+      <input name="description" value="{{.Row.Description}}" maxlength="200" placeholder="{{t $ "page.middleware_profile_form.shown_next_to_the_name_in_the_host_picker"}}"
         class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none transition" />
     </div>
   </div>
 
   <fieldset class="space-y-3 border-t border-ink-100 pt-5">
-    <legend class="text-sm font-semibold text-ink-900">Security headers</legend>
+    <legend class="text-sm font-semibold text-ink-900">{{t $ "page.middleware_profile_form.security_headers"}}</legend>
     <label class="flex items-start gap-2.5 cursor-pointer text-sm text-ink-700">
       <input type="checkbox" name="security_headers" {{if .Row.SecurityHeaders}}checked{{end}} class="mt-0.5 rounded border-ink-300 text-brand-600 focus:ring-brand-500" />
-      <span>Add the standard security headers (HSTS, X-Content-Type-Options, X-Frame-Options, Referrer-Policy)</span>
+      <span>{{t $ "page.middleware_profile_form.add_the_standard_security_headers_hsts_x_content"}}</span>
     </label>
     <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-      <div><label class="block text-xs text-ink-600 mb-1">X-Frame-Options <span class="text-ink-400">(default SAMEORIGIN)</span></label>
+      <div><label class="block text-xs text-ink-600 mb-1">X-Frame-Options <span class="text-ink-400">{{t $ "page.middleware_profile_form.default_sameorigin"}}</span></label>
         <input name="x_frame_options" value="{{.Row.XFrameOptions}}" placeholder="DENY" class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:outline-none" /></div>
       <div><label class="block text-xs text-ink-600 mb-1">Referrer-Policy</label>
         <input name="referrer_policy" value="{{.Row.ReferrerPolicy}}" placeholder="strict-origin-when-cross-origin" class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:outline-none" /></div>
@@ -43,88 +43,88 @@
   </fieldset>
 
   <fieldset class="space-y-3 border-t border-ink-100 pt-5">
-    <legend class="text-sm font-semibold text-ink-900">Forward auth</legend>
-    <p class="text-xs text-ink-500">Delegate authentication to an external service (Authentik, Authelia, …) before proxying. A 2xx answer lets the request through and copies the listed headers to the upstream; anything else is shown to the visitor. A host with its own forward auth URL keeps its own settings.</p>
+    <legend class="text-sm font-semibold text-ink-900">{{t $ "page.middleware_profile_form.forward_auth"}}</legend>
+    <p class="text-xs text-ink-500">{{t $ "page.middleware_profile_form.delegate_authentication_to_an_external_service_a"}}</p>
     <div>
-      <label class="block text-xs text-ink-600 mb-1">Auth URL</label>
+      <label class="block text-xs text-ink-600 mb-1">{{t $ "page.middleware_profile_form.auth_url"}}</label>
       <input name="forward_auth_url" value="{{.Row.ForwardAuthURL}}" placeholder="http://authentik:9000/outpost.goauthentik.io/auth/caddy" class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:outline-none" />
     </div>
     <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-      <div><label class="block text-xs text-ink-600 mb-1">Method</label>
+      <div><label class="block text-xs text-ink-600 mb-1">{{t $ "ui.method"}}</label>
         <select name="forward_auth_method" class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm bg-white focus:border-brand-500 focus:outline-none">
-          <option value="" {{if eq .Row.ForwardAuthMethod ""}}selected{{end}}>GET (default)</option>
+          <option value="" {{if eq .Row.ForwardAuthMethod ""}}selected{{end}}>{{t $ "page.proxy_host_form.get_default"}}</option>
           <option value="POST" {{if eq .Row.ForwardAuthMethod "POST"}}selected{{end}}>POST</option>
           <option value="HEAD" {{if eq .Row.ForwardAuthMethod "HEAD"}}selected{{end}}>HEAD</option>
         </select></div>
-      <div><label class="block text-xs text-ink-600 mb-1">Headers prefix <span class="text-ink-400">(optional)</span></label>
+      <div><label class="block text-xs text-ink-600 mb-1">{{t $ "page.middleware_profile_form.headers_prefix"}} <span class="text-ink-400">{{t $ "settings.security.optional"}}</span></label>
         <input name="forward_auth_headers_prefix" value="{{.Row.ForwardAuthHeadersPrefix}}" placeholder="X-Auth-" class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:outline-none" /></div>
     </div>
     <div>
-      <label class="block text-xs text-ink-600 mb-1">Copy headers <span class="text-ink-400">(comma-separated, from the auth response)</span></label>
+      <label class="block text-xs text-ink-600 mb-1">{{t $ "page.middleware_profile_form.copy_headers"}} <span class="text-ink-400">{{t $ "page.middleware_profile_form.comma_separated_from_the_auth_response"}}</span></label>
       <input name="forward_auth_copy_headers" value="{{.Row.ForwardAuthCopyHeaders}}" placeholder="X-Authentik-Username, X-Authentik-Groups" class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:outline-none" />
     </div>
     <div>
-      <label class="block text-xs text-ink-600 mb-1">Skip paths <span class="text-ink-400">(comma-separated prefixes that bypass auth)</span></label>
+      <label class="block text-xs text-ink-600 mb-1">{{t $ "page.middleware_profile_form.skip_paths"}} <span class="text-ink-400">{{t $ "page.middleware_profile_form.comma_separated_prefixes_that_bypass_auth"}}</span></label>
       <input name="forward_auth_skip_paths" value="{{.Row.ForwardAuthSkipPaths}}" placeholder="/health, /metrics" class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:outline-none" />
     </div>
   </fieldset>
 
   <fieldset class="space-y-3 border-t border-ink-100 pt-5">
-    <legend class="text-sm font-semibold text-ink-900">IP restrictions</legend>
+    <legend class="text-sm font-semibold text-ink-900">{{t $ "page.middleware_profiles.ip_restrictions"}}</legend>
     <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-      <div><label class="block text-xs text-ink-600 mb-1">Allowlist <span class="text-ink-400">(only these may connect; empty = everyone)</span></label>
+      <div><label class="block text-xs text-ink-600 mb-1">{{t $ "page.middleware_profile_form.allowlist"}} <span class="text-ink-400">{{t $ "page.middleware_profile_form.only_these_may_connect_empty_everyone"}}</span></label>
         <textarea name="access_list" rows="3" placeholder="10.0.0.0/8, 192.168.0.0/16" class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:outline-none">{{.Row.AccessList}}</textarea></div>
-      <div><label class="block text-xs text-ink-600 mb-1">Blocklist <span class="text-ink-400">(answered with 403)</span></label>
+      <div><label class="block text-xs text-ink-600 mb-1">{{t $ "page.middleware_profile_form.blocklist"}} <span class="text-ink-400">{{t $ "page.middleware_profile_form.answered_with_403"}}</span></label>
         <textarea name="ip_blocklist" rows="3" placeholder="203.0.113.0/24" class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:outline-none">{{.Row.IPBlocklist}}</textarea></div>
     </div>
   </fieldset>
 
   <fieldset class="space-y-3 border-t border-ink-100 pt-5">
-    <legend class="text-sm font-semibold text-ink-900">Extra headers</legend>
-    <p class="text-xs text-ink-500">JSON objects of header name to value. A header set on the host with the same name wins.</p>
+    <legend class="text-sm font-semibold text-ink-900">{{t $ "page.middleware_profile_form.extra_headers"}}</legend>
+    <p class="text-xs text-ink-500">{{t $ "page.middleware_profile_form.json_objects_of_header_name_to_value_a_header_se"}}</p>
     <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-      <div><label class="block text-xs text-ink-600 mb-1">Request headers <span class="text-ink-400">(sent to the upstream)</span></label>
+      <div><label class="block text-xs text-ink-600 mb-1">{{t $ "page.proxy_host_form.request_headers"}} <span class="text-ink-400">{{t $ "page.middleware_profile_form.sent_to_the_upstream"}}</span></label>
         <textarea name="custom_req_headers" rows="4" placeholder='{"X-Env": "prod"}' class="w-full rounded-lg border border-ink-200 px-3 py-2 text-xs font-mono bg-white focus:border-brand-500 focus:outline-none">{{.Row.CustomReqHeaders}}</textarea></div>
-      <div><label class="block text-xs text-ink-600 mb-1">Response headers <span class="text-ink-400">(sent to the visitor)</span></label>
+      <div><label class="block text-xs text-ink-600 mb-1">{{t $ "page.proxy_host_form.response_headers"}} <span class="text-ink-400">{{t $ "page.middleware_profile_form.sent_to_the_visitor"}}</span></label>
         <textarea name="custom_resp_headers" rows="4" placeholder='{"X-Robots-Tag": "noindex"}' class="w-full rounded-lg border border-ink-200 px-3 py-2 text-xs font-mono bg-white focus:border-brand-500 focus:outline-none">{{.Row.CustomRespHeaders}}</textarea></div>
     </div>
   </fieldset>
 
   <fieldset class="space-y-3 border-t border-ink-100 pt-5">
-    <legend class="text-sm font-semibold text-ink-900">Web application firewall <span class="text-ink-400 font-normal text-xs">(Coraza)</span></legend>
-    <p class="text-xs text-ink-500 max-w-2xl">Inspects requests with <a href="https://coraza.io" class="text-brand-600 hover:text-brand-700" target="_blank" rel="noopener">Coraza</a> and the OWASP Core Rule Set (SQL injection, XSS, path traversal, scanners…) before they reach the upstream. <strong>Start with Detection only</strong>: it logs what it <em>would</em> block (visible under Server Logs) without blocking anything, so you can see false positives before switching to Block. Needs a Caddy built with the Coraza module — <span class="font-mono">applegater/caddyui-caddy</span> v2.61.0 or newer; CaddyUI checks this before saving.</p>
+    <legend class="text-sm font-semibold text-ink-900">{{t $ "page.middleware_profile_form.web_application_firewall"}} <span class="text-ink-400 font-normal text-xs">(Coraza)</span></legend>
+    <p class="text-xs text-ink-500 max-w-2xl">{{t $ "page.middleware_profile_form.inspects_requests_with"}} <a href="https://coraza.io" class="text-brand-600 hover:text-brand-700" target="_blank" rel="noopener">Coraza</a> {{t $ "page.middleware_profile_form.and_the_owasp_core_rule_set_sql_injection_xss_pa"}} <strong>{{t $ "page.middleware_profile_form.start_with_detection_only"}}</strong>{{t $ "page.middleware_profile_form.it_logs_what_it"}} <em>{{t $ "page.middleware_profile_form.would"}}</em> {{t $ "page.middleware_profile_form.block_visible_under_server_logs_without_blocking"}} <span class="font-mono">applegater/caddyui-caddy</span> {{t $ "page.middleware_profile_form.v2_61_0_or_newer_caddyui_checks_this_before_savi"}}</p>
     <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-      <div><label class="block text-xs text-ink-600 mb-1">Mode</label>
+      <div><label class="block text-xs text-ink-600 mb-1">{{t $ "page.middleware_profile_form.mode"}}</label>
         <select name="waf_mode" class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm bg-white focus:border-brand-500 focus:outline-none">
-          <option value="" {{if eq .Row.WAFMode ""}}selected{{end}}>Off</option>
-          <option value="detect" {{if eq .Row.WAFMode "detect"}}selected{{end}}>Detection only (log, never block)</option>
-          <option value="block" {{if eq .Row.WAFMode "block"}}selected{{end}}>Block (answer 403)</option>
+          <option value="" {{if eq .Row.WAFMode ""}}selected{{end}}>{{t $ "settings.security.captcha.off"}}</option>
+          <option value="detect" {{if eq .Row.WAFMode "detect"}}selected{{end}}>{{t $ "page.middleware_profile_form.detection_only_log_never_block"}}</option>
+          <option value="block" {{if eq .Row.WAFMode "block"}}selected{{end}}>{{t $ "page.middleware_profile_form.block_answer_403"}}</option>
         </select></div>
-      <div><label class="block text-xs text-ink-600 mb-1">Paranoia level <span class="text-ink-400">(higher = stricter, more false positives)</span></label>
+      <div><label class="block text-xs text-ink-600 mb-1">{{t $ "page.middleware_profile_form.paranoia_level"}} <span class="text-ink-400">{{t $ "page.middleware_profile_form.higher_stricter_more_false_positives"}}</span></label>
         <select name="waf_paranoia" class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm bg-white focus:border-brand-500 focus:outline-none">
-          <option value="1" {{if or (eq .Row.WAFParanoia 1) (eq .Row.WAFParanoia 0)}}selected{{end}}>1 (recommended)</option>
+          <option value="1" {{if or (eq .Row.WAFParanoia 1) (eq .Row.WAFParanoia 0)}}selected{{end}}>{{t $ "page.middleware_profile_form.1_recommended"}}</option>
           <option value="2" {{if eq .Row.WAFParanoia 2}}selected{{end}}>2</option>
           <option value="3" {{if eq .Row.WAFParanoia 3}}selected{{end}}>3</option>
-          <option value="4" {{if eq .Row.WAFParanoia 4}}selected{{end}}>4 (strictest)</option>
+          <option value="4" {{if eq .Row.WAFParanoia 4}}selected{{end}}>{{t $ "page.middleware_profile_form.4_strictest"}}</option>
         </select></div>
     </div>
     <label class="flex items-start gap-2.5 cursor-pointer text-sm text-ink-700">
       <input type="checkbox" name="waf_crs" {{if .Row.WAFCRS}}checked{{end}} class="mt-0.5 rounded border-ink-300 text-brand-600 focus:ring-brand-500" />
-      <span>Load the OWASP Core Rule Set <span class="block text-xs text-ink-500">Recommended. Without it only Coraza's base configuration and your own directives apply.</span></span>
+      <span>{{t $ "page.middleware_profile_form.load_the_owasp_core_rule_set"}} <span class="block text-xs text-ink-500">{{t $ "page.middleware_profile_form.recommended_without_it_only_corazas_base_configu"}}</span></span>
     </label>
     <div>
-      <label class="block text-xs text-ink-600 mb-1">Directives before the Core Rule Set <span class="text-ink-400">(optional SecLang, placed before the rules are loaded — for conditional exclusions such as <span class="font-mono">ctl:ruleRemoveById</span> and rule set settings such as <span class="font-mono">setvar:tx.…</span>; rules run in the order they are declared, so a <span class="font-mono">ctl:</span> exclusion placed after the rules has no effect on rules of its own phase)</span></label>
-      <textarea name="waf_pre_directives" rows="4" placeholder='SecRule REQUEST_URI "@beginsWith /api/upload" "id:1000001,phase:1,pass,nolog,ctl:ruleRemoveById=920420"' class="w-full rounded-lg border border-ink-200 px-3 py-2 text-xs font-mono bg-white focus:border-brand-500 focus:outline-none">{{.Row.WAFPreDirectives}}</textarea>
+      <label class="block text-xs text-ink-600 mb-1">{{t $ "page.middleware_profile_form.directives_before_the_core_rule_set"}} <span class="text-ink-400">{{t $ "page.middleware_profile_form.optional_seclang_placed_before_the_rules_are_loa"}} <span class="font-mono">ctl:ruleRemoveById</span> {{t $ "page.middleware_profile_form.and_rule_set_settings_such_as"}} <span class="font-mono">setvar:tx.…</span>{{t $ "page.middleware_profile_form.rules_run_in_the_order_they_are_declared_so_a"}} <span class="font-mono">ctl:</span> {{t $ "page.middleware_profile_form.exclusion_placed_after_the_rules_has_no_effect_o"}}</span></label>
+      <textarea name="waf_pre_directives" rows="4" placeholder='{{t $ "page.middleware_profile_form.secrule_request_uri_beginswith_api_upload_id_100"}}' class="w-full rounded-lg border border-ink-200 px-3 py-2 text-xs font-mono bg-white focus:border-brand-500 focus:outline-none">{{.Row.WAFPreDirectives}}</textarea>
     </div>
     <div>
-      <label class="block text-xs text-ink-600 mb-1">Custom directives <span class="text-ink-400">(optional SecLang, applied last — for example <span class="font-mono">SecRuleRemoveById 942100</span> to silence one rule)</span></label>
+      <label class="block text-xs text-ink-600 mb-1">{{t $ "page.middleware_profile_form.custom_directives"}} <span class="text-ink-400">{{t $ "page.middleware_profile_form.optional_seclang_applied_last_for_example"}} <span class="font-mono">SecRuleRemoveById 942100</span> {{t $ "page.middleware_profile_form.to_silence_one_rule"}}</span></label>
       <textarea name="waf_directives" rows="4" placeholder="SecRuleRemoveById 942100" class="w-full rounded-lg border border-ink-200 px-3 py-2 text-xs font-mono bg-white focus:border-brand-500 focus:outline-none">{{.Row.WAFDirectives}}</textarea>
     </div>
   </fieldset>
 
   <div class="flex items-center gap-3 pt-2 border-t border-ink-100">
-    <button type="submit" class="bg-brand-600 hover:bg-brand-700 text-white text-sm font-medium px-5 py-2 rounded-lg shadow-sm transition mt-4">{{if .Row.ID}}Save changes{{else}}Create profile{{end}}</button>
-    <a href="/middleware-profiles" class="text-sm text-ink-600 hover:text-ink-900 mt-4">Cancel</a>
+    <button type="submit" class="bg-brand-600 hover:bg-brand-700 text-white text-sm font-medium px-5 py-2 rounded-lg shadow-sm transition mt-4">{{if .Row.ID}}{{t $ "page.proxy_host_form.save_changes"}}{{else}}{{t $ "page.middleware_profile_form.create_profile"}}{{end}}</button>
+    <a href="/middleware-profiles" class="text-sm text-ink-600 hover:text-ink-900 mt-4">{{t $ "ui.cancel"}}</a>
   </div>
 </form>
 {{end}}
