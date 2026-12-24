@@ -108,6 +108,9 @@ type syncIsolation struct {
 	pre     map[string]any
 	preJSON string
 	havePre bool
+	// Last known config of this server when using If-Match, including
+	// accepted isolation trials. nil means a legacy unversioned endpoint.
+	expected map[string]any
 	// guard is the sync's tenant guard, made by the first run and reused by
 	// every isolation trial and the final run (T-1044 item 3).
 	guard *tenantGuard
@@ -333,9 +336,11 @@ func (s *Server) isolatePass(serverID int64, forceTLS, allowEmpty bool, first *s
 		}
 		iso := &syncIsolation{trial: trial, exclude: exclude, recorded: true, candidates: first.candidates,
 			pinned: true, tenancy: first.tenancy, serverID: serverID,
-			pre: first.pre, preJSON: first.preJSON, havePre: first.havePre, guard: first.guard}
+			expected: first.expected, pre: first.pre, preJSON: first.preJSON, havePre: first.havePre, guard: first.guard}
 		s.lastGuardPlan.Store(nil)
-		return s.syncCaddyInner(serverID, forceTLS, allowEmpty, iso)
+		err := s.syncCaddyInner(serverID, forceTLS, allowEmpty, iso)
+		first.expected = iso.expected
+		return err
 	}
 	excludeAllBut := func(keep []isolationRow) map[string]bool {
 		ex := make(map[string]bool, len(first.candidates))
@@ -350,6 +355,9 @@ func (s *Server) isolatePass(serverID int64, forceTLS, allowEmpty bool, first *s
 
 	// Check 1: everything but the rows to check.
 	if terr := run(excludeAllBut(base), true); terr != nil {
+		if configVersionError(terr) {
+			return nil, terr, true
+		}
 		log.Printf("caddy sync: server %d: config refused even without %d non-admin row(s); not isolating them", serverID, len(cands))
 		return nil, nil, false
 	}
@@ -377,6 +385,8 @@ func (s *Server) isolatePass(serverID int64, forceTLS, allowEmpty bool, first *s
 		terr := run(excludeAllBut(append(slices.Clone(accepted), g...)), true)
 		var r *syncLoadRefusedError
 		switch {
+		case configVersionError(terr):
+			return nil, terr, true
 		case terr == nil:
 			accepted = append(accepted, g...)
 		case errors.As(terr, &r) && len(g) == 1 && len(accepted) == len(base):
@@ -395,6 +405,8 @@ func (s *Server) isolatePass(serverID int64, forceTLS, allowEmpty bool, first *s
 			loads++
 			aerr := run(excludeAllBut(append(slices.Clone(base), g...)), true)
 			switch {
+			case configVersionError(aerr):
+				return nil, aerr, true
 			case aerr == nil:
 				conflicted = append(conflicted, g[0])
 			case errors.As(aerr, &r):
@@ -417,6 +429,9 @@ func (s *Server) isolatePass(serverID int64, forceTLS, allowEmpty bool, first *s
 	}
 	exclude := excludeAllBut(accepted)
 	err = s.restoreAfterIsolation(serverID, first, run(exclude, false))
+	if configVersionError(err) {
+		return nil, err, true
+	}
 	s.rememberRefused(serverID, append(slices.Clone(refused), conflicted...))
 	skips = first.memoSkips()
 	refusedDetail := caddy.GuardSkipCaddyRefused
@@ -594,13 +609,20 @@ func (g *tenantGuard) outputHash(key string) string {
 // before its own post-apply rollback (code review r1), the original config
 // is loaded back so a refused sync still leaves the live config unchanged.
 func (s *Server) restoreAfterIsolation(serverID int64, first *syncIsolation, err error) error {
-	if err == nil || s.syncHoldFor(serverID) != nil || !first.havePre || first.pre == nil {
+	if err == nil || configVersionError(err) || s.syncHoldFor(serverID) != nil || !first.havePre || first.pre == nil {
 		return err
 	}
-	if rerr := s.caddyClient().LoadConfig(first.pre); rerr != nil {
+	// syncCaddyInner already restored the default client. Target the same
+	// fleet node that ran the trials, never the default one.
+	srv, lookupErr := models.GetCaddyServer(s.DB, serverID)
+	if lookupErr != nil {
+		return fmt.Errorf("%w; cannot look up server for rollback: %v", err, lookupErr)
+	}
+	cl := newCaddyClient(srv.AdminURL, srv.AdminUsername, srv.AdminPassword)
+	if rerr := restoreConfigVersion(cl, first.pre, first.expected); rerr != nil {
 		log.Printf("caddy sync: server %d: restoring the config from before the isolation checks failed: %v", serverID, rerr)
 		_ = models.LogActivity(s.DB, serverID, "system", "sync_isolation_restore_failed", "", rerr.Error(), false)
-		return fmt.Errorf("%w; restoring the previous config also failed: %v", err, rerr)
+		return fmt.Errorf("%w; restoring the previous config also failed: %w", err, rerr)
 	}
 	log.Printf("caddy sync: server %d: final sync failed after the isolation checks; previous config restored", serverID)
 	return err

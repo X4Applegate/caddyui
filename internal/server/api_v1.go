@@ -214,6 +214,26 @@ func writeJSONError(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
 }
 
+// syncSavedAPI runs after the database change. On a version conflict,
+// tell callers the row was saved so they do not replay the request.
+// createdID is the new row's id, for a create. Other sync failures retain the
+// existing offline editing behavior.
+func (s *Server) syncSavedAPI(w http.ResponseWriter, serverID int64, forceTLS, allowEmpty bool, createdID ...int64) bool {
+	err := s.syncCaddyOpts(serverID, forceTLS, allowEmpty)
+	if configVersionError(err) {
+		body := map[string]any{"error": "Your changes were saved in CaddyUI, but synchronization stopped. " + configConflictReason(err).Error(), "saved": true}
+		if len(createdID) == 1 {
+			body["id"] = createdID[0]
+		}
+		writeJSON(w, http.StatusConflict, body)
+		return false
+	}
+	if err != nil {
+		log.Printf("API sync(server=%d, forceTLS=%v): %v", serverID, forceTLS, err)
+	}
+	return true
+}
+
 // validateClientAuthInput rejects a client-certificate (mTLS) configuration
 // that Caddy would accept but that could not admit anyone: an unknown mode,
 // or a verifying mode with no trusted CA to verify against.
@@ -456,7 +476,9 @@ func (s *Server) apiV1CreateProxyHost(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = models.LogActivity(s.DB, serverID, cu.Email, "proxy_create", fmt.Sprintf("proxy:%d", newID), ph.Domains, true)
 	resync.synced()
-	s.trySyncCaddy(serverID, false)
+	if !s.syncSavedAPI(w, serverID, false, false, newID) {
+		return
+	}
 	created, _ := models.GetProxyHost(s.DB, newID)
 	if created == nil {
 		created = ph
@@ -666,7 +688,9 @@ func (s *Server) apiV1UpdateProxyHost(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = models.LogActivity(s.DB, existing.ServerID, s.currentUserEmail(r), "proxy_update", fmt.Sprintf("proxy:%d", id), existing.Domains, true)
 	resync.synced()
-	s.trySyncCaddy(existing.ServerID, existing.CertificateID != 0)
+	if !s.syncSavedAPI(w, existing.ServerID, existing.CertificateID != 0, false) {
+		return
+	}
 	updated, _ := models.GetProxyHost(s.DB, id)
 	if updated == nil {
 		updated = existing
@@ -706,8 +730,10 @@ func (s *Server) apiV1DeleteProxyHost(w http.ResponseWriter, r *http.Request) {
 	}
 	s.forgetLocalAddr(id) // T-1018
 	_ = models.LogActivity(s.DB, ph.ServerID, s.currentUserEmail(r), "proxy_delete", fmt.Sprintf("proxy:%d", id), ph.Domains, true)
-	s.trySyncCaddyAfterDelete(ph.ServerID, false)
 	s.propagateNotedDeletion(s.currentUserEmail(r), note) // v2.59.0 (issue #120)
+	if !s.syncSavedAPI(w, ph.ServerID, false, true) {
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": id})
 }
 
@@ -750,7 +776,9 @@ func (s *Server) apiV1ToggleProxyHost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resync.synced()
-	s.trySyncCaddy(ph.ServerID, false)
+	if !s.syncSavedAPI(w, ph.ServerID, false, false) {
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"id": id, "enabled": ph.Enabled})
 }
 
@@ -801,7 +829,9 @@ func (s *Server) apiV1ToggleMaintenanceProxyHost(w http.ResponseWriter, r *http.
 		return
 	}
 	resync.synced()
-	s.trySyncCaddy(ph.ServerID, false)
+	if !s.syncSavedAPI(w, ph.ServerID, false, false) {
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"id": id, "maintenance_mode": ph.MaintenanceMode})
 }
 
@@ -942,7 +972,9 @@ func (s *Server) apiV1CreateRedirectionHost(w http.ResponseWriter, r *http.Reque
 	}
 	_ = models.LogActivity(s.DB, serverID, cu.Email, "redirect_create", fmt.Sprintf("redir:%d", newID), rh.Domains, true)
 	resync.synced()
-	s.trySyncCaddy(serverID, false)
+	if !s.syncSavedAPI(w, serverID, false, false, newID) {
+		return
+	}
 	created, _ := models.GetRedirectionHost(s.DB, newID)
 	if created == nil {
 		created = rh
@@ -1046,7 +1078,9 @@ func (s *Server) apiV1UpdateRedirectionHost(w http.ResponseWriter, r *http.Reque
 	}
 	_ = models.LogActivity(s.DB, s.currentServerID(r), s.currentUserEmail(r), "redirect_update", fmt.Sprintf("redir:%d", id), existing.Domains, true)
 	resync.synced()
-	s.trySyncCaddy(s.currentServerID(r), false)
+	if !s.syncSavedAPI(w, s.currentServerID(r), false, false) {
+		return
+	}
 	updated, _ := models.GetRedirectionHost(s.DB, id)
 	if updated == nil {
 		updated = existing
@@ -1080,8 +1114,10 @@ func (s *Server) apiV1DeleteRedirectionHost(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	_ = models.LogActivity(s.DB, s.currentServerID(r), s.currentUserEmail(r), "redirect_delete", fmt.Sprintf("redir:%d", id), "", true)
-	s.trySyncCaddyAfterDelete(s.currentServerID(r), false)
 	s.propagateNotedDeletion(s.currentUserEmail(r), note)
+	if !s.syncSavedAPI(w, s.currentServerID(r), false, true) {
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": id})
 }
 
@@ -1125,7 +1161,9 @@ func (s *Server) apiV1ToggleRedirectionHost(w http.ResponseWriter, r *http.Reque
 	rh, _ := models.GetRedirectionHost(s.DB, id)
 	resync.synced()
 	if rh != nil {
-		s.syncCaddy(s.currentServerID(r), false)
+		if !s.syncSavedAPI(w, s.currentServerID(r), false, false) {
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"id": id, "enabled": enabled})
 }
@@ -1280,7 +1318,9 @@ func (s *Server) apiV1CreateRawRoute(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = models.LogActivity(s.DB, serverID, cu.Email, "rawroute_create", fmt.Sprintf("rr:%d", newID), inp.Label, true)
 	resync.synced()
-	s.trySyncCaddy(serverID, false)
+	if !s.syncSavedAPI(w, serverID, false, false, newID) {
+		return
+	}
 	created, _ := models.GetRawRoute(s.DB, newID)
 	if created == nil {
 		created = rr
@@ -1376,7 +1416,9 @@ func (s *Server) apiV1UpdateRawRoute(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = models.LogActivity(s.DB, s.currentServerID(r), s.currentUserEmail(r), "rawroute_update", fmt.Sprintf("rr:%d", id), existing.Label, true)
 	resync.synced()
-	s.trySyncCaddy(s.currentServerID(r), false)
+	if !s.syncSavedAPI(w, s.currentServerID(r), false, false) {
+		return
+	}
 	updated, _ := models.GetRawRoute(s.DB, id)
 	if updated == nil {
 		updated = existing
@@ -1411,8 +1453,10 @@ func (s *Server) apiV1DeleteRawRoute(w http.ResponseWriter, r *http.Request) {
 	}
 	s.forgetRawLocalAddr(id) // T-1081
 	_ = models.LogActivity(s.DB, s.currentServerID(r), s.currentUserEmail(r), "rawroute_delete", fmt.Sprintf("rr:%d", id), "", true)
-	s.trySyncCaddyAfterDelete(s.currentServerID(r), false)
 	s.propagateNotedDeletion(s.currentUserEmail(r), note)
+	if !s.syncSavedAPI(w, s.currentServerID(r), false, true) {
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": id})
 }
 
@@ -1456,7 +1500,9 @@ func (s *Server) apiV1ToggleRawRoute(w http.ResponseWriter, r *http.Request) {
 	rr, _ := models.GetRawRoute(s.DB, id)
 	resync.synced()
 	if rr != nil {
-		s.syncCaddy(s.currentServerID(r), false)
+		if !s.syncSavedAPI(w, s.currentServerID(r), false, false) {
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"id": id, "enabled": enabled})
 }

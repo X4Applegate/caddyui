@@ -2331,7 +2331,9 @@ func (s *Server) createProxyHost(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = models.LogActivity(s.DB, s.currentServerID(r), s.currentUserEmail(r), "proxy_create", fmt.Sprintf("proxy:%d", id), p.Domains, true)
 	resync.synced()
-	s.trySyncCaddy(s.currentServerID(r), p.CertificateID != 0)
+	if !s.syncSavedForm(w, s.currentServerID(r), p.CertificateID != 0) {
+		return
+	}
 	{
 		// v2.12.51: sendNotification fans out to every configured channel
 		// (generic webhook + ntfy + future Telegram/Discord/Gotify) and
@@ -2637,7 +2639,9 @@ func (s *Server) updateProxyHost(w http.ResponseWriter, r *http.Request) {
 	_ = models.LogActivity(s.DB, s.currentServerID(r), s.currentUserEmail(r), "proxy_update", fmt.Sprintf("proxy:%d", id), p.Domains, true)
 	forceTLS := old != nil && old.CertificateID != p.CertificateID
 	resync.synced()
-	s.trySyncCaddy(s.currentServerID(r), forceTLS)
+	if !s.syncSavedForm(w, s.currentServerID(r), forceTLS) {
+		return
+	}
 	{
 		sendNotification(s.DB, proxyHostNotifyEvent("updated", p.Domains, time.Now()))
 	}

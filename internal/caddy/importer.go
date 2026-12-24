@@ -23,31 +23,53 @@ type ImportResult struct {
 }
 
 func (c *Client) FetchConfig() (map[string]any, string, error) {
+	cfg, raw, _, err := c.FetchConfigVersion()
+	return cfg, raw, err
+}
+
+// FetchConfigVersion returns the ETag from the same response as the config.
+func (c *Client) FetchConfigVersion() (map[string]any, string, string, error) {
 	req, err := http.NewRequest(http.MethodGet, c.AdminURL+"/config/", nil)
 	if err != nil {
-		return nil, "", err
+		return nil, "", "", err
 	}
+	// A compressed response can carry a different ETag from the writable resource.
+	req.Header.Set("Accept-Encoding", "identity")
 	c.applyAuth(req)
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		return nil, "", err
+		return nil, "", "", err
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, "", err
+		return nil, "", "", err
 	}
 	if resp.StatusCode >= 300 {
-		return nil, string(body), fmt.Errorf("caddy admin status %d", resp.StatusCode)
+		return nil, string(body), "", fmt.Errorf("caddy admin status %d", resp.StatusCode)
 	}
 	var cfg map[string]any
 	if len(body) == 0 || string(body) == "null" {
-		return map[string]any{}, string(body), nil
+		return map[string]any{}, string(body), configETag(resp), nil
 	}
 	if err := json.Unmarshal(body, &cfg); err != nil {
-		return nil, string(body), fmt.Errorf("parse caddy config: %w", err)
+		return nil, string(body), "", fmt.Errorf("parse caddy config: %w", err)
 	}
-	return cfg, string(body), nil
+	return cfg, string(body), configETag(resp), nil
+}
+
+// configETag is the response's ETag when it is one Caddy accepts back in
+// If-Match: "<path> <hash>", quoted. Anything else (a proxy's own or weakened
+// ETag) would make Caddy answer every write with 400, so it counts as none.
+func configETag(resp *http.Response) string {
+	tag := resp.Header.Get("ETag")
+	if len(tag) < 2 || tag[0] != '"' || tag[len(tag)-1] != '"' {
+		return ""
+	}
+	if parts := strings.Fields(tag[1 : len(tag)-1]); len(parts) != 2 || parts[0] != "/config/" {
+		return ""
+	}
+	return tag
 }
 
 // FetchPath GETs /config/{path}. Returns (nil, nil) when Caddy returns `null`

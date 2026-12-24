@@ -287,12 +287,25 @@ func (c *Client) LoadConfig(cfg map[string]any) error {
 	return c.send(http.MethodPost, "/load", cfg)
 }
 
-// IsLoadRefusal reports whether err is Caddy answering a POST /load with
-// 400 Bad Request: it read the config and refused it (an unknown module, a
-// field it cannot provision), as opposed to an unreachable admin API, an
-// auth failure or a server error (T-1032).
+// IsLoadRefusal distinguishes provisioning failures from malformed
+// preconditions and unrelated admin API errors. Only refusals can safely
+// trigger isolation of individual tenant routes.
 func IsLoadRefusal(err error) bool {
-	return err != nil && strings.HasPrefix(err.Error(), "caddy POST /load status 400:")
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	if strings.HasPrefix(msg, "caddy POST /load status 400:") {
+		return true
+	}
+	body, ok := strings.CutPrefix(msg, "caddy POST /config/ status 500:")
+	if !ok {
+		return false
+	}
+	var response struct {
+		Error string `json:"error"`
+	}
+	return json.Unmarshal([]byte(body), &response) == nil && strings.HasPrefix(response.Error, "loading new config:")
 }
 
 // RestoreError reports that ProbeLoad could not put the original config back,
@@ -542,6 +555,21 @@ func (e sanitizedError) Error() string { return e.msg }
 func (e sanitizedError) Unwrap() error { return e.err }
 
 func (c *Client) send(method, path string, val any) error {
+	return c.sendConditional(method, path, val, "")
+}
+
+var ErrConfigChanged = errors.New("The live configuration changed outside CaddyUI. Review it before trying again.")
+var ErrMissingConfigETag = errors.New("Caddy did not return an ETag for /config/")
+
+// ReplaceConfigIfMatch uses /config/ because /load ignores If-Match.
+func (c *Client) ReplaceConfigIfMatch(cfg map[string]any, tag string) error {
+	if tag == "" {
+		return ErrMissingConfigETag
+	}
+	return c.sendConditional(http.MethodPost, "/config/", cfg, tag)
+}
+
+func (c *Client) sendConditional(method, path string, val any, tag string) error {
 	body, err := json.Marshal(val)
 	if err != nil {
 		return err
@@ -551,12 +579,18 @@ func (c *Client) send(method, path string, val any) error {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if tag != "" {
+		req.Header.Set("If-Match", tag)
+	}
 	c.applyAuth(req)
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
 		return fmt.Errorf("caddy %s %s: %w", method, path, err)
 	}
 	defer resp.Body.Close()
+	if tag != "" && resp.StatusCode == http.StatusPreconditionFailed {
+		return ErrConfigChanged
+	}
 	if resp.StatusCode >= 300 {
 		msg, _ := io.ReadAll(resp.Body)
 		return fmt.Errorf("caddy %s %s status %d: %s", method, path, resp.StatusCode, string(msg))

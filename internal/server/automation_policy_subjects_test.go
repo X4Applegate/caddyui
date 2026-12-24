@@ -4,6 +4,8 @@ package server
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -22,6 +24,11 @@ import (
 // refusedDomain in a config makes policyFixture's Caddy refuse it.
 const refusedDomain = "refused.example.test"
 
+// policyFixtureETag: policyFixture's Caddy sends an ETag, as a real one does,
+// so syncs replace the config with If-Match. Without one they use /load and
+// the subtree writes; TestPolicyCleanupWithoutETag runs the tests that way.
+var policyFixtureETag = true
+
 // policyFixture is snap293Fixture (one proxy host, first.example.test) whose
 // Caddy starts with the given automation policies and answers /adapt with
 // adapted.
@@ -36,10 +43,25 @@ func policyFixture(t *testing.T, adapted string, policies ...map[string]any) *sn
 	f.caddy.live = map[string]any{"apps": map[string]any{"tls": map[string]any{"automation": map[string]any{"policies": live}}}}
 	f.caddy.mu.Unlock()
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		refusal := http.StatusBadRequest // as /load; POST /config/ answers 500
+		if policyFixtureETag && r.URL.Path == "/config/" {
+			sum := sha256.Sum256([]byte(f.liveJSON()))
+			tag := fmt.Sprintf(`"/config/ %x"`, sum[:8])
+			if r.Method == http.MethodGet {
+				w.Header().Set("ETag", tag)
+			} else if r.Method == http.MethodPost {
+				if r.Header.Get("If-Match") != tag {
+					http.Error(w, "stale", http.StatusPreconditionFailed)
+					return
+				}
+				refusal = http.StatusInternalServerError
+				r.URL.Path = "/load" // a full replacement
+			}
+		}
 		if r.URL.Path == "/load" {
 			b, _ := io.ReadAll(r.Body)
 			if strings.Contains(string(b), refusedDomain) {
-				http.Error(w, `{"error":"refused row"}`, http.StatusBadRequest)
+				http.Error(w, `{"error":"loading new config: refused row"}`, refusal)
 				return
 			}
 			r.Body = io.NopCloser(bytes.NewReader(b))
@@ -61,6 +83,12 @@ func policyFixture(t *testing.T, adapted string, policies ...map[string]any) *sn
 		t.Fatal(err)
 	}
 	return f
+}
+
+func (f *snap293Fixture) liveJSON() string {
+	f.caddy.mu.Lock()
+	defer f.caddy.mu.Unlock()
+	return f.caddy.liveJSON()
 }
 
 // kindOf is the kind of the live policy that names domain, "" for none.
@@ -427,5 +455,22 @@ func TestMergeAutomationPoliciesKeepsEmptySubjectsCatchAll(t *testing.T) {
 	all := map[string]any{"subjects": []any{}, "issuers": []any{map[string]any{"module": "acme", "email": "a@example.test"}}}
 	if got := mergeAutomationPoliciesMode([]any{all}, nil, automationSubjects{}); len(got) != 1 {
 		t.Errorf("policies = %#v, want the catch-all kept", got)
+	}
+}
+
+func TestPolicyCleanupWithoutETag(t *testing.T) {
+	policyFixtureETag = false
+	defer func() { policyFixtureETag = true }()
+	for name, test := range map[string]func(*testing.T){
+		"upgrade":             TestUpgradeSyncCleansInternalNotDNS01,
+		"adopted":             TestFirstSyncAfterAdoptingCaddyKeepsPolicies,
+		"import":              TestImportReusingInternalDomainKeepsPolicy,
+		"logged":              TestPolicyCleanupIsLogged,
+		"isolation":           TestPolicyCleanupDuringIsolation,
+		"rollback":            TestPolicyCleanupSurvivesRollback,
+		"unreadable record":   TestUnreadablePolicyRecordRemovesNothing,
+		"missing credentials": TestMissingDNSCredentialsKeepPolicy,
+	} {
+		t.Run(name, test)
 	}
 }

@@ -177,7 +177,7 @@ func parseLayer4Form(r *http.Request) *models.Layer4Proxy {
 // Caddy back to the database state.
 func (s *Server) previewLayer4Validate(serverID int64, p *models.Layer4Proxy) string {
 	srv, err := models.GetCaddyServer(s.DB, serverID)
-	if err != nil {
+	if err != nil || srv.Type == models.CaddyServerTypeExternal { // external servers are read-only
 		return ""
 	}
 	proxies, _ := models.ListLayer4Proxies(s.DB, serverID)
@@ -201,9 +201,19 @@ func (s *Server) previewLayer4Validate(serverID int64, p *models.Layer4Proxy) st
 	}
 	s.syncMu.Lock() // a sync must not land between the read and the load (T-0966)
 	defer s.syncMu.Unlock()
-	current, currentJSON, err := cl.FetchConfig()
+	current, currentJSON, tag, err := cl.FetchConfigVersion()
 	if err != nil {
-		return ""
+		if s.previewReadError(serverID) == nil {
+			return ""
+		}
+		s.preserveFailedPreview(serverID)
+		s.noteGuardedSyncResult(serverID, errConfigRead, nil)
+		return errConfigRead.Error()
+	}
+	if err := s.checkPreviewVersion(serverID, currentJSON, tag); err != nil {
+		s.preserveFailedPreview(serverID)
+		s.noteGuardedSyncResult(serverID, err, nil)
+		return err.Error()
 	}
 	proposed, err := deepCopyMap(current)
 	if err != nil {
@@ -213,10 +223,15 @@ func (s *Server) previewLayer4Validate(serverID int64, p *models.Layer4Proxy) st
 	s.applyLayer4ListenerWrappers(proposed, serverID, proxies) // v2.61.0 (issue #126)
 	s.scrubGuardedTransport(serverID, cl, proposed)            // T-1011
 	// Applies the config when Caddy accepts it (T-0965).
-	if err := cl.LoadConfig(proposed); err != nil {
+	if err := applyConfigVersion(cl, proposed, tag); err != nil {
+		if err == caddy.ErrConfigChanged {
+			s.noteGuardedSyncResult(serverID, err, nil)
+			s.preserveFailedPreview(serverID)
+			return err.Error()
+		}
 		return "Caddy rejected this layer4 proxy: " + err.Error() + " (Layer4 needs a Caddy build with the caddy-l4 module, such as applegater/caddyui-caddy.)"
 	}
-	s.recordPreviewBefore(serverID, current, currentJSON, proposed) // issue #293
+	s.recordPreviewBefore(serverID, current, currentJSON, proposed, tag != "") // issue #293
 	return ""
 }
 
@@ -310,7 +325,9 @@ func (s *Server) createLayer4Proxy(w http.ResponseWriter, r *http.Request) {
 	p.ID, p.ServerID = id, sid
 	_ = models.LogActivity(s.DB, sid, s.currentUserEmail(r), "layer4_create", fmt.Sprintf("layer4:%d", id), p.Name+" "+p.ListenKey(), true)
 	resync.synced()
-	s.trySyncCaddy(sid, false)
+	if !s.syncSavedForm(w, sid, false) {
+		return
+	}
 	if len(deployTo) > 0 {
 		s.crossDeployLayer4Proxy(s.currentUserEmail(r), sid, p, deployTo)
 	}
@@ -336,7 +353,9 @@ func (s *Server) updateLayer4Proxy(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = models.LogActivity(s.DB, p.ServerID, s.currentUserEmail(r), "layer4_update", fmt.Sprintf("layer4:%d", p.ID), p.Name+" "+p.ListenKey(), true)
 	resync.synced()
-	s.trySyncCaddy(p.ServerID, false)
+	if !s.syncSavedForm(w, p.ServerID, false) {
+		return
+	}
 	if len(deployTo) > 0 {
 		s.crossDeployLayer4Proxy(s.currentUserEmail(r), p.ServerID, p, deployTo)
 	}

@@ -742,7 +742,9 @@ func (s *Server) createCertificate(w http.ResponseWriter, r *http.Request) {
 	c.ID = id
 	_ = models.LogActivity(s.DB, s.currentServerID(r), s.currentUserEmail(r), "cert_create", fmt.Sprintf("cert:%d", id), c.Name, true)
 	resync.synced()
-	s.trySyncCaddy(s.currentServerID(r), true)
+	if !s.syncSavedForm(w, s.currentServerID(r), true) {
+		return
+	}
 	s.probeCertificateSoon(s.currentServerID(r), *c)
 	s.exportCertificateSoon(s.currentServerID(r), *c)
 	s.crossDeployCertificate(s.currentUserEmail(r), s.currentServerID(r), *c, s.certificateDeployTargets(r))
@@ -857,7 +859,9 @@ func (s *Server) updateCertificate(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = models.LogActivity(s.DB, s.currentServerID(r), s.currentUserEmail(r), "cert_update", fmt.Sprintf("cert:%d", id), c.Name, true)
 	resync.synced()
-	s.trySyncCaddy(s.currentServerID(r), true)
+	if !s.syncSavedForm(w, s.currentServerID(r), true) {
+		return
+	}
 	s.probeCertificateSoon(s.currentServerID(r), *c)
 	s.exportCertificateSoon(s.currentServerID(r), *c)
 	s.crossDeployCertificate(s.currentUserEmail(r), s.currentServerID(r), *c, s.certificateDeployTargets(r))
