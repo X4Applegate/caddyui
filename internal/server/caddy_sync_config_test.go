@@ -389,7 +389,7 @@ func TestMergeAutomationPoliciesKeepsImportedPolicies(t *testing.T) {
 }
 
 // First full sync after upgrading: the seed is the live internal-CA
-// subjects belonging to a proxy host or redirection. A subject stale from
+// subjects belonging to a proxy host. A subject stale from
 // #307 (domain still a proxy domain, no longer internal) is seeded and
 // then removed; an Advanced-route domain and a DNS-01 policy are not seeded
 // and survive.
@@ -399,10 +399,7 @@ func TestSeedAutomationSubjectsUpgradeSync(t *testing.T) {
 		internalPolicy("advanced.example.com"),
 		dns01Policy("redir.example.com"),
 	}
-	owned := proxyRedirectionDomains(
-		[]models.ProxyHost{{Domains: "moved.example.com, www.example.com"}},
-		[]models.RedirectionHost{{Domains: "redir.example.com"}},
-	)
+	owned := proxyHostDomains([]models.ProxyHost{{Domains: "moved.example.com, www.example.com"}, {Domains: "redir.example.com"}})
 	recorded := seedAutomationSubjects(existing, owned)
 	if len(recorded["internal"]) != 1 || recorded["internal"][0] != "moved.example.com" {
 		t.Fatalf("seed internal = %v, want [moved.example.com]", recorded["internal"])

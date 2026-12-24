@@ -5,6 +5,7 @@ package server
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"slices"
 	"sort"
 	"strconv"
@@ -41,29 +42,45 @@ func automationPolicySubjectsWrittenKey(serverID int64) string {
 }
 
 // automationPolicySubjectsWritten returns the recorded subjects and
-// whether a record exists at all.
+// whether a record exists at all. A record that cannot be read counts as an
+// empty one: the sync then removes nothing. Reported as absent, it would be
+// seeded again and could take a policy imported since.
 func (s *Server) automationPolicySubjectsWritten(serverID int64) (automationSubjects, bool) {
 	if s == nil || s.DB == nil {
 		return nil, false
 	}
-	raw := mustGetSetting(s.DB, automationPolicySubjectsWrittenKey(serverID))
-	if raw == "" {
+	raw, err := models.GetSetting(s.DB, automationPolicySubjectsWrittenKey(serverID))
+	if err == nil && raw == "" {
 		return nil, false
 	}
 	out := automationSubjects{}
-	if err := json.Unmarshal([]byte(raw), &out); err != nil {
-		return nil, false
+	if err == nil {
+		err = json.Unmarshal([]byte(raw), &out)
+	}
+	if err != nil || out == nil {
+		log.Printf("caddy sync: server %d: the record of certificate policy domains is unreadable (%v); removing no policy this time", serverID, err)
+		return automationSubjects{}, true
 	}
 	return out, true
 }
 
 // recordAutomationPolicySubjectsWritten stores the subjects of the
-// internal/DNS-01 policies in incoming after Caddy accepted them.
-func (s *Server) recordAutomationPolicySubjectsWritten(serverID int64, incoming []map[string]any) {
+// internal/DNS-01 policies in incoming after Caddy accepted them, together
+// with the subjects in keep.
+//
+// Until a sync has fully succeeded, keep is the old record: a rollback puts
+// the old policies back, and they must still be known as CaddyUI's.
+func (s *Server) recordAutomationPolicySubjectsWritten(serverID int64, incoming []map[string]any, keep ...automationSubjects) {
 	if s == nil || s.DB == nil {
 		return
 	}
-	raw, err := json.Marshal(subjectsOfAutomationPolicies(incoming))
+	record := subjectsOfAutomationPolicies(incoming)
+	for _, k := range keep {
+		for kind, names := range k {
+			record[kind] = slices.Compact(slices.Sorted(slices.Values(slices.Concat(record[kind], names))))
+		}
+	}
+	raw, err := json.Marshal(record)
 	if err != nil {
 		return
 	}
@@ -71,6 +88,24 @@ func (s *Server) recordAutomationPolicySubjectsWritten(serverID int64, incoming 
 		return
 	}
 	_ = models.SetSetting(s.DB, automationPolicySubjectsWrittenKey(serverID), string(raw))
+}
+
+// holdDNS01 splits the DNS-01 subjects in held off the record. held are the
+// domains of hosts that still use Managed DNS but got no policy this time
+// (missing credentials): the policy in Caddy may be all that renews them, so
+// it stays, and stays recorded.
+func (a automationSubjects) holdDNS01(held []string) (removable, kept automationSubjects) {
+	removable, kept = automationSubjects{}, automationSubjects{}
+	for kind, names := range a {
+		for _, name := range names {
+			if kind == "dns01" && slices.Contains(held, name) {
+				kept[kind] = append(kept[kind], name)
+			} else {
+				removable[kind] = append(removable[kind], name)
+			}
+		}
+	}
+	return removable, kept
 }
 
 // subjectsOfAutomationPolicies collects the subjects of the internal-CA
@@ -106,10 +141,11 @@ func subjectsOfAutomationPolicies(incoming []map[string]any) automationSubjects 
 
 // seedAutomationSubjects builds the initial record on the first full sync
 // after upgrading, when nothing is recorded yet: the internal-CA subjects in
-// the live config that belong to a proxy host or redirection on this server.
-// That cleans up a policy already stale from #307 (its domain moved off the
-// internal-CA host but is still a proxy/redirection domain). Advanced-route
-// domains are excluded: they may come from a Caddyfile import.
+// the live config that belong to a proxy host on this server. That cleans up
+// a policy already stale from #307 (its domain moved off the internal-CA host
+// to another proxy host). Advanced-route and redirection domains are excluded:
+// they may come from a Caddyfile import, and have no Internal CA setting an
+// administrator could turn on to keep the policy.
 //
 // DNS-01 subjects are not seeded. A Caddyfile import can turn a site with
 // `tls { dns … }` into a proxy host without Managed DNS, which looks exactly
@@ -136,17 +172,12 @@ func seedAutomationSubjects(existing []any, ownedDomains map[string]bool) automa
 	return automationSubjects{"internal": slices.Compact(names)}
 }
 
-// proxyRedirectionDomains is the lowercase domain set of a server's proxy
-// hosts and redirections, for upgrade seeding.
-func proxyRedirectionDomains(proxies []models.ProxyHost, redirs []models.RedirectionHost) map[string]bool {
+// proxyHostDomains is the lowercase domain set of a server's proxy hosts,
+// for upgrade seeding.
+func proxyHostDomains(proxies []models.ProxyHost) map[string]bool {
 	out := map[string]bool{}
 	for _, p := range proxies {
 		for _, d := range p.DomainList() {
-			out[strings.ToLower(d)] = true
-		}
-	}
-	for _, r := range redirs {
-		for _, d := range r.DomainList() {
 			out[strings.ToLower(d)] = true
 		}
 	}
@@ -161,14 +192,14 @@ func proxyRedirectionDomains(proxies []models.ProxyHost, redirs []models.Redirec
 // A server CaddyUI never synced is not an upgrade: its live policies were
 // there before CaddyUI (a running Caddy adopted with Import from Caddy), so
 // nothing is seeded and they are all kept.
-func (s *Server) recordedAutomationSubjects(serverID int64, cfg map[string]any, proxies []models.ProxyHost, redirs []models.RedirectionHost) automationSubjects {
+func (s *Server) recordedAutomationSubjects(serverID int64, cfg map[string]any, proxies []models.ProxyHost) automationSubjects {
 	if recorded, ok := s.automationPolicySubjectsWritten(serverID); ok {
 		return recorded
 	}
 	if !s.syncedBefore(serverID) {
 		return automationSubjects{}
 	}
-	return seedAutomationSubjects(automationPoliciesOf(cfg), proxyRedirectionDomains(proxies, redirs))
+	return seedAutomationSubjects(automationPoliciesOf(cfg), proxyHostDomains(proxies))
 }
 
 // syncedBefore reports whether the Activity Log holds a successful full sync

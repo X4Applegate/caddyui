@@ -323,3 +323,109 @@ func TestDeletingServerForgetsPolicyRecord(t *testing.T) {
 		t.Error("the deleted server's record is still stored")
 	}
 }
+
+// Upgrading leaves a redirection's policy alone: a Caddyfile import can have
+// pushed it, and a redirection has no Internal CA setting to keep it with.
+func TestUpgradeSyncKeepsRedirectionPolicy(t *testing.T) {
+	f := policyFixture(t, `{}`, internalPolicy("redir.example.test"))
+	if _, err := models.CreateRedirectionHost(f.s.DB, f.sid, 0, &models.RedirectionHost{Domains: "redir.example.test", ForwardScheme: "https",
+		ForwardDomain: "to.example.test", ForwardHTTPCode: 301, Enabled: true, SSLEnabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	f.earlierSync(t)
+	f.sync(t)
+	if k := f.kindOf("redir.example.test"); k != "internal" {
+		t.Errorf("policy = %q, want kept", k)
+	}
+}
+
+// Post-apply checks that fail roll Caddy back, stale policy included. It must
+// still be known as CaddyUI's, so the next good sync removes it.
+func TestPolicyCleanupSurvivesRollback(t *testing.T) {
+	f := policyFixture(t, `{}`, internalPolicy("moved.example.test"))
+	f.host(t, "moved.example.test", false)
+	f.earlierSync(t)
+	broken := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusServiceUnavailable) }))
+	defer broken.Close()
+	checked := models.ProxyHost{Domains: hostportOf(t, broken.URL), ForwardScheme: "http", ForwardHost: "10.0.0.7", ForwardPort: 80, Enabled: true,
+		Expectations: `[{"label":"home","method":"GET","scheme":"http","path":"/","expect_status":200}]`}
+	id, err := models.CreateProxyHost(f.s.DB, f.sid, 0, &checked)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.syncCaddy(f.sid, false); err == nil {
+		t.Fatal("setup: the post-apply check did not fail the sync")
+	}
+	if k := f.kindOf("moved.example.test"); k != "internal" {
+		t.Fatalf("setup: not rolled back, policy = %q", k)
+	}
+	f.s.clearSyncHold(f.sid)
+	if err := models.DeleteProxyHost(f.s.DB, id); err != nil {
+		t.Fatal(err)
+	}
+	f.sync(t)
+	if k := f.kindOf("moved.example.test"); k != "" {
+		t.Errorf("stale policy = %q after re-applying, want removed", k)
+	}
+}
+
+// A record that cannot be read is not an upgrade: nothing is removed.
+func TestUnreadablePolicyRecordRemovesNothing(t *testing.T) {
+	f := policyFixture(t, `{}`, internalPolicy("imported.example.test"))
+	f.host(t, "imported.example.test", false)
+	f.earlierSync(t)
+	if err := models.SetSetting(f.s.DB, automationPolicySubjectsWrittenKey(f.sid), `{"internal":`); err != nil {
+		t.Fatal(err)
+	}
+	f.sync(t)
+	f.sync(t)
+	if k := f.kindOf("imported.example.test"); k != "internal" {
+		t.Errorf("policy = %q, want kept", k)
+	}
+}
+
+// A host that still uses Managed DNS keeps its DNS-01 policy while the
+// provider's credentials are missing, and loses it once it stops using it.
+func TestMissingDNSCredentialsKeepPolicy(t *testing.T) {
+	f := policyFixture(t, `{}`)
+	set := func(v string) {
+		if err := models.SetSetting(f.s.DB, "cf_api_token", v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set("token")
+	p := models.ProxyHost{Domains: "*.wild.example.test", ForwardScheme: "http", ForwardHost: "10.0.0.6", ForwardPort: 8081,
+		Enabled: true, SSLEnabled: true, DNSProvider: "cloudflare", DNSZoneID: "z", DNSZoneName: "example.test"}
+	id, err := models.CreateProxyHost(f.s.DB, f.sid, 0, &p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.sync(t)
+	if k := f.kindOf("*.wild.example.test"); k != "dns01" {
+		t.Fatalf("setup: policy = %q", k)
+	}
+	set("")
+	f.sync(t)
+	f.sync(t)
+	if k := f.kindOf("*.wild.example.test"); k != "dns01" {
+		t.Errorf("policy = %q while the credentials are missing, want kept", k)
+	}
+	if got := f.cleanups(t); len(got) != 0 {
+		t.Errorf("cleanup entries = %q, want none", got)
+	}
+	if err := models.DeleteProxyHost(f.s.DB, id); err != nil {
+		t.Fatal(err)
+	}
+	f.sync(t)
+	if k := f.kindOf("*.wild.example.test"); k != "" {
+		t.Errorf("policy = %q after the host is gone, want removed", k)
+	}
+}
+
+// Caddy treats "subjects": [] as a catch-all, so it stays.
+func TestMergeAutomationPoliciesKeepsEmptySubjectsCatchAll(t *testing.T) {
+	all := map[string]any{"subjects": []any{}, "issuers": []any{map[string]any{"module": "acme", "email": "a@example.test"}}}
+	if got := mergeAutomationPoliciesMode([]any{all}, nil, automationSubjects{}); len(got) != 1 {
+		t.Errorf("policies = %#v, want the catch-all kept", got)
+	}
+}

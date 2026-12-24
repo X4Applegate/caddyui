@@ -4717,8 +4717,8 @@ func mergeAutomationPoliciesMode(existing []any, incoming []map[string]any, reco
 			continue
 		}
 		subs, hasSubjects := m["subjects"].([]any)
-		if !hasSubjects {
-			preserved = append(preserved, policy) // catch-all policy
+		if !hasSubjects || len(subs) == 0 {
+			preserved = append(preserved, policy) // catch-all policy ("subjects": [] is one too)
 			continue
 		}
 		kind := automationPolicyKind(m)
@@ -4755,6 +4755,14 @@ func mergeAutomationPoliciesMode(existing []any, incoming []map[string]any, reco
 // keys for managed DNS, so users don't enter secrets twice. The connected
 // Caddy build must include the corresponding caddy-dns provider module.
 func (s *Server) buildDNSAutomationPolicies(proxies []models.ProxyHost, redirs []models.RedirectionHost, raws []models.RawRoute, certs []models.Certificate) []map[string]any {
+	policies, _ := s.buildDNSAutomationPoliciesHeld(proxies, redirs, raws, certs)
+	return policies
+}
+
+// buildDNSAutomationPoliciesHeld also returns the domains that use Managed DNS
+// but got no policy, because the provider's credentials are missing or this
+// version does not know the provider (see automationSubjects.holdDNS01).
+func (s *Server) buildDNSAutomationPoliciesHeld(proxies []models.ProxyHost, redirs []models.RedirectionHost, raws []models.RawRoute, certs []models.Certificate) (policies []map[string]any, held []string) {
 	type bucket struct {
 		providerID string
 		zoneID     string
@@ -4780,7 +4788,8 @@ func (s *Server) buildDNSAutomationPolicies(proxies []models.ProxyHost, redirs [
 			b, ok := byProvider[key]
 			if !ok {
 				if _, found := dns.Lookup(providerID); !found {
-					return
+					held = append(held, d)
+					continue
 				}
 				b = &bucket{
 					providerID: providerID,
@@ -4834,7 +4843,6 @@ func (s *Server) buildDNSAutomationPolicies(proxies []models.ProxyHost, redirs [
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
-	var policies []map[string]any
 	for _, key := range keys {
 		b := byProvider[key]
 		if len(b.subjects) == 0 {
@@ -4843,6 +4851,7 @@ func (s *Server) buildDNSAutomationPolicies(proxies []models.ProxyHost, redirs [
 		cfg := caddyDNSProviderConfig(b.providerID, b.creds, b.zoneID)
 		if cfg == nil {
 			log.Printf("automation: skipping provider %q — DNS-01 mapping not implemented or credentials missing", b.providerID)
+			held = append(held, b.subjects...)
 			continue
 		}
 		// Convert []string → []any for the JSON marshaller.
@@ -4870,7 +4879,7 @@ func (s *Server) buildDNSAutomationPolicies(proxies []models.ProxyHost, redirs [
 			}},
 		})
 	}
-	return policies
+	return policies, held
 }
 
 // buildInternalTLSAutomationPolicies emits a single apps.tls.automation
