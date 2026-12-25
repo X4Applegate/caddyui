@@ -112,7 +112,7 @@ func TestIssue293PreviewBeforeMatchesRealCaddy(t *testing.T) {
 	if err := cl.LoadConfig(proposed); err != nil {
 		t.Fatalf("caddy refused the preview config: %v", err)
 	}
-	s.recordPreviewBefore(7, current, currentJSON, proposed)
+	s.recordPreviewBefore(7, current, currentJSON, proposed, false)
 
 	// The sync: what Caddy returns now must be recognised as the preview's.
 	_, liveJSON, err := cl.FetchConfig()

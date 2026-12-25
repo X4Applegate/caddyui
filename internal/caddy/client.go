@@ -287,12 +287,25 @@ func (c *Client) LoadConfig(cfg map[string]any) error {
 	return c.send(http.MethodPost, "/load", cfg)
 }
 
-// IsLoadRefusal reports whether err is Caddy answering a POST /load with
-// 400 Bad Request: it read the config and refused it (an unknown module, a
-// field it cannot provision), as opposed to an unreachable admin API, an
-// auth failure or a server error (T-1032).
+// IsLoadRefusal distinguishes provisioning failures from malformed
+// preconditions and unrelated admin API errors. Only refusals can safely
+// trigger isolation of individual tenant routes.
 func IsLoadRefusal(err error) bool {
-	return err != nil && strings.HasPrefix(err.Error(), "caddy POST /load status 400:")
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	if strings.HasPrefix(msg, "caddy POST /load status 400:") {
+		return true
+	}
+	body, ok := strings.CutPrefix(msg, "caddy POST /config/ status 500:")
+	if !ok {
+		return false
+	}
+	var response struct {
+		Error string `json:"error"`
+	}
+	return json.Unmarshal([]byte(body), &response) == nil && strings.HasPrefix(response.Error, "loading new config:")
 }
 
 // RestoreError reports that ProbeLoad could not put the original config back,
@@ -542,6 +555,21 @@ func (e sanitizedError) Error() string { return e.msg }
 func (e sanitizedError) Unwrap() error { return e.err }
 
 func (c *Client) send(method, path string, val any) error {
+	return c.sendConditional(method, path, val, "")
+}
+
+var ErrConfigChanged = errors.New("The live configuration changed outside CaddyUI. Review it before trying again.")
+var ErrMissingConfigETag = errors.New("Caddy did not return an ETag for /config/")
+
+// ReplaceConfigIfMatch uses /config/ because /load ignores If-Match.
+func (c *Client) ReplaceConfigIfMatch(cfg map[string]any, tag string) error {
+	if tag == "" {
+		return ErrMissingConfigETag
+	}
+	return c.sendConditional(http.MethodPost, "/config/", cfg, tag)
+}
+
+func (c *Client) sendConditional(method, path string, val any, tag string) error {
 	body, err := json.Marshal(val)
 	if err != nil {
 		return err
@@ -551,12 +579,18 @@ func (c *Client) send(method, path string, val any) error {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if tag != "" {
+		req.Header.Set("If-Match", tag)
+	}
 	c.applyAuth(req)
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
 		return fmt.Errorf("caddy %s %s: %w", method, path, err)
 	}
 	defer resp.Body.Close()
+	if tag != "" && resp.StatusCode == http.StatusPreconditionFailed {
+		return ErrConfigChanged
+	}
 	if resp.StatusCode >= 300 {
 		msg, _ := io.ReadAll(resp.Body)
 		return fmt.Errorf("caddy %s %s status %d: %s", method, path, resp.StatusCode, string(msg))
@@ -4921,49 +4955,61 @@ func (c *Client) HasWAFModule() (present, known bool) {
 	return false, false
 }
 
+// CacheMaxEntries and CacheMaxBodyBytes bound the cache's memory. Otter counts
+// entries, not bytes, and Souin stores two per response, so together they are
+// the limit: in tests a flood of 255 KB files stayed around 640 MB.
+const (
+	CacheMaxEntries   = 2000
+	CacheMaxBodyBytes = 256 * 1024
+)
+
 // BuildCacheHandler is the Souin cache handler (module http.handlers.cache,
 // caddyserver/cache-handler), in the shape its Caddyfile adapter produces:
-// the settings live under Configuration.DefaultCache (ttl/stale are duration
-// strings such as "300s").
+// the settings live under Configuration.DefaultCache.
 //
 // The defaults are deliberately strict for a shared cache:
 //   - default_cache_control "no-store": Souin treats a response with no
-//     Cache-Control as public unless told otherwise, so without this an
-//     upstream that says nothing (including one setting cookies) would be
-//     stored. Only responses the upstream explicitly marks cacheable
-//     (public / s-maxage / max-age) are kept; private and no-store are
-//     honoured by Souin's RFC 7234 handling.
+//     Cache-Control as public unless told otherwise. Only responses the
+//     upstream explicitly marks cacheable are kept.
 //   - allowed_http_verbs GET/HEAD only (also enforced by the subroute
 //     matcher, in case a cache-handler build ignores the field).
-//   - max_cacheable_body_bytes caps an entry at 1 MiB, since the store is
-//     in memory.
+//   - otter: the storage. Without it Souin uses a map that never stops
+//     growing, and only logs an error when the module is missing, which is
+//     why HasCacheModule asks for the tester module that brings both.
+//   - SurrogateKeyDisabled: the tag index grows with every new URL and is
+//     never trimmed. The spelling matters: cache-handler has no JSON tag for
+//     it, and "disable_surrogate_key" is ignored.
 //   - disable_coalescing: Souin otherwise merges concurrent requests for
-//     the same URL and gives everyone the first response — even no-store
-//     ones — so visitors identified by a custom header or client IP (not
-//     a cookie/Authorization, which the subroute already bypasses) could
-//     receive each other's pages.
+//     the same URL and hands everyone the first response, even with
+//     no-store, so visitors identified by an API key header or client IP
+//     could get each other's pages.
+//   - No stale window: with "stale" set, Souin v1.7.9 can send a file twice in
+//     one response (darkweak/souin#846), and Otter drops the body too early
+//     anyway (darkweak/storages#70).
 //   - No key/cache_keys override is ever emitted: Souin's default key
-//     includes scheme, host, method and URI, and CaddyUI offers no
-//     disable_host ("ignore host") option, so two hosts sharing a profile
+//     includes scheme, host, method and URI, so two hosts sharing a profile
 //     can never serve each other's cached responses.
 func BuildCacheHandler(c *models.CacheSettings) map[string]any {
-	// cache-handler v0.17.0 silently ignores handler-level ttl/stale/
+	// cache-handler v0.17.0 silently ignores handler-level ttl/
 	// default_cache_control (it only copies them when the default cache is
 	// nil, which never happens); the Caddyfile adapter's shape under
 	// Configuration.DefaultCache is the one that takes effect.
-	dc := map[string]any{
-		"ttl":                      fmt.Sprintf("%ds", c.TTLSeconds),
-		"allowed_http_verbs":       []any{"GET", "HEAD"},
-		"default_cache_control":    "no-store",
-		"max_cacheable_body_bytes": 1048576,
-		"disable_coalescing":       true,
-	}
-	if c.StaleSeconds > 0 {
-		dc["stale"] = fmt.Sprintf("%ds", c.StaleSeconds)
-	}
 	return map[string]any{
-		"handler":       "cache",
-		"Configuration": map[string]any{"DefaultCache": dc},
+		"handler": "cache",
+		"Configuration": map[string]any{
+			"SurrogateKeyDisabled": true,
+			"DefaultCache": map[string]any{
+				"ttl":                      fmt.Sprintf("%ds", c.TTLSeconds),
+				"allowed_http_verbs":       []any{"GET", "HEAD"},
+				"default_cache_control":    "no-store",
+				"max_cacheable_body_bytes": CacheMaxBodyBytes,
+				"disable_coalescing":       true,
+				"otter": map[string]any{
+					"found":         true,
+					"configuration": map[string]any{"size": CacheMaxEntries},
+				},
+			},
+		},
 	}
 }
 
@@ -5019,21 +5065,22 @@ func BuildCacheSubroute(c *models.CacheSettings) map[string]any {
 	}
 }
 
-// cacheProbeCaddyfile adapts only when the Souin cache module is compiled
-// in: the global option and the handler directive are both "cache".
-const cacheProbeCaddyfile = "{\n\tcache {\n\t\tttl 120s\n\t}\n}\n:65532 {\n\tcache {\n\t\tttl 120s\n\t}\n\trespond \"ok\"\n}\n"
+// cacheProbeCaddyfile adapts only on a Caddy with caddymodules/cachetester,
+// which brings the cache handler and its size-limited storage together. The
+// "cache" directive alone would not do: Caddy adapts and even loads a config
+// that names a missing storage.
+const cacheProbeCaddyfile = "{\n\tcaddyui_cache_tester\n}\n:65532 {\n\trespond \"ok\"\n}\n"
 
-// HasCacheModule reports whether this Caddy has the Souin cache module
-// (http.handlers.cache). Like HasWAFModule it only uses /adapt, which never
-// applies anything. known is false when Caddy could not be asked, in which
-// case callers should not block on it.
+// HasCacheModule reports whether this Caddy can run the experimental HTTP
+// cache. Like HasWAFModule it only uses /adapt, which never applies anything.
+// known is false when Caddy could not be asked, in which case callers should
+// not block on it.
 func (c *Client) HasCacheModule() (present, known bool) {
 	_, err := c.Adapt(cacheProbeCaddyfile)
 	if err == nil {
 		return true, true
 	}
-	msg := err.Error()
-	if strings.Contains(msg, "not a registered directive") || strings.Contains(msg, "unrecognized directive") || strings.Contains(msg, "unrecognized global option") {
+	if strings.Contains(err.Error(), "unrecognized global option") {
 		return false, true
 	}
 	return false, false

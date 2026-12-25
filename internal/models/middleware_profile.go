@@ -55,7 +55,6 @@ type MiddlewareProfile struct {
 	// module before saving, like the Coraza WAF above.
 	CacheEnabled      bool
 	CacheTTLSeconds   int    // default freshness lifetime; 0 = unset (form default 300)
-	CacheStaleSeconds int    // serve-stale window after expiry; 0 = never serve stale
 	CacheIncludeRegex string // only paths matching this regexp can be cached; empty = DefaultCacheIncludeRegex
 	CacheExcludeRegex string // paths matching this regexp are never cached
 
@@ -91,7 +90,6 @@ type WAFSettings struct {
 // never stored on the host row.
 type CacheSettings struct {
 	TTLSeconds   int    // default freshness lifetime in seconds (>0)
-	StaleSeconds int    // serve-stale window in seconds (0 = never serve stale)
 	IncludeRegex string // only paths matching this regexp can be cached; empty = DefaultCacheIncludeRegex
 	ExcludeRegex string // paths matching this regexp bypass the cache
 }
@@ -111,7 +109,7 @@ const middlewareProfileCols = `id, name, COALESCE(description,''), COALESCE(secu
 	COALESCE(forward_auth_copy_headers,''), COALESCE(forward_auth_headers_prefix,''), COALESCE(forward_auth_skip_paths,''),
 	COALESCE(access_list,''), COALESCE(ip_blocklist,''), COALESCE(custom_req_headers,''), COALESCE(custom_resp_headers,''), created_at, updated_at,
 	COALESCE(waf_mode,''), COALESCE(waf_crs,0), COALESCE(waf_paranoia,0), COALESCE(waf_directives,''), COALESCE(waf_pre_directives,''),
-	COALESCE(cache_enabled,0), COALESCE(cache_ttl_seconds,0), COALESCE(cache_stale_seconds,0), COALESCE(cache_include_regex,''), COALESCE(cache_exclude_regex,'')`
+	COALESCE(cache_enabled,0), COALESCE(cache_ttl_seconds,0), COALESCE(cache_include_regex,''), COALESCE(cache_exclude_regex,'')`
 
 func scanMiddlewareProfile(sc interface{ Scan(...any) error }) (MiddlewareProfile, error) {
 	var p MiddlewareProfile
@@ -120,7 +118,7 @@ func scanMiddlewareProfile(sc interface{ Scan(...any) error }) (MiddlewareProfil
 		&p.ForwardAuthCopyHeaders, &p.ForwardAuthHeadersPrefix, &p.ForwardAuthSkipPaths,
 		&p.AccessList, &p.IPBlocklist, &p.CustomReqHeaders, &p.CustomRespHeaders, &p.CreatedAt, &p.UpdatedAt,
 		&p.WAFMode, &p.WAFCRS, &p.WAFParanoia, &p.WAFDirectives, &p.WAFPreDirectives,
-		&p.CacheEnabled, &p.CacheTTLSeconds, &p.CacheStaleSeconds, &p.CacheIncludeRegex, &p.CacheExcludeRegex)
+		&p.CacheEnabled, &p.CacheTTLSeconds, &p.CacheIncludeRegex, &p.CacheExcludeRegex)
 	return p, err
 }
 
@@ -192,13 +190,13 @@ func CreateMiddlewareProfile(db *sql.DB, p *MiddlewareProfile) (int64, error) {
 		(name, description, security_headers, x_frame_options, referrer_policy, permissions_policy, csp_header,
 		 forward_auth_url, forward_auth_method, forward_auth_copy_headers, forward_auth_headers_prefix, forward_auth_skip_paths,
 		 access_list, ip_blocklist, custom_req_headers, custom_resp_headers, waf_mode, waf_crs, waf_paranoia, waf_directives, waf_pre_directives,
-		 cache_enabled, cache_ttl_seconds, cache_stale_seconds, cache_include_regex, cache_exclude_regex)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		 cache_enabled, cache_ttl_seconds, cache_include_regex, cache_exclude_regex)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		strings.TrimSpace(p.Name), p.Description, p.SecurityHeaders, p.XFrameOptions, p.ReferrerPolicy, p.PermissionsPolicy, p.CSPHeader,
 		p.ForwardAuthURL, p.ForwardAuthMethod, p.ForwardAuthCopyHeaders, p.ForwardAuthHeadersPrefix, p.ForwardAuthSkipPaths,
 		p.AccessList, p.IPBlocklist, p.CustomReqHeaders, p.CustomRespHeaders,
 		p.WAFMode, p.WAFCRS, p.WAFParanoia, p.WAFDirectives, p.WAFPreDirectives,
-		p.CacheEnabled, p.CacheTTLSeconds, p.CacheStaleSeconds, p.CacheIncludeRegex, p.CacheExcludeRegex)
+		p.CacheEnabled, p.CacheTTLSeconds, p.CacheIncludeRegex, p.CacheExcludeRegex)
 	if err != nil {
 		return 0, err
 	}
@@ -210,12 +208,12 @@ func UpdateMiddlewareProfile(db *sql.DB, p *MiddlewareProfile) error {
 		permissions_policy=?, csp_header=?, forward_auth_url=?, forward_auth_method=?, forward_auth_copy_headers=?,
 		forward_auth_headers_prefix=?, forward_auth_skip_paths=?, access_list=?, ip_blocklist=?, custom_req_headers=?,
 		custom_resp_headers=?, waf_mode=?, waf_crs=?, waf_paranoia=?, waf_directives=?, waf_pre_directives=?,
-		cache_enabled=?, cache_ttl_seconds=?, cache_stale_seconds=?, cache_include_regex=?, cache_exclude_regex=?, updated_at=CURRENT_TIMESTAMP WHERE id=?`,
+		cache_enabled=?, cache_ttl_seconds=?, cache_include_regex=?, cache_exclude_regex=?, updated_at=CURRENT_TIMESTAMP WHERE id=?`,
 		strings.TrimSpace(p.Name), p.Description, p.SecurityHeaders, p.XFrameOptions, p.ReferrerPolicy,
 		p.PermissionsPolicy, p.CSPHeader, p.ForwardAuthURL, p.ForwardAuthMethod, p.ForwardAuthCopyHeaders,
 		p.ForwardAuthHeadersPrefix, p.ForwardAuthSkipPaths, p.AccessList, p.IPBlocklist, p.CustomReqHeaders,
 		p.CustomRespHeaders, p.WAFMode, p.WAFCRS, p.WAFParanoia, p.WAFDirectives, p.WAFPreDirectives,
-		p.CacheEnabled, p.CacheTTLSeconds, p.CacheStaleSeconds, p.CacheIncludeRegex, p.CacheExcludeRegex, p.ID)
+		p.CacheEnabled, p.CacheTTLSeconds, p.CacheIncludeRegex, p.CacheExcludeRegex, p.ID)
 	return err
 }
 

@@ -112,7 +112,7 @@ func TestVerifyAppliedConfigRollsBackAndHolds(t *testing.T) {
 	previous := map[string]any{"apps": map[string]any{"http": map[string]any{"servers": map[string]any{"srv0": map[string]any{"listen": []any{":443"}}}}}}
 	client := newCaddyClient(admin.URL, "", "")
 
-	err = s.verifyAppliedConfig(1, "Primary", client, previous)
+	err = s.verifyAppliedConfig(1, "Primary", client, previous, nil)
 	if err == nil || !strings.Contains(err.Error(), "rolled back") {
 		t.Fatalf("expected a rolled-back error, got %v", err)
 	}
@@ -141,7 +141,7 @@ func TestVerifyAppliedConfigRollsBackAndHolds(t *testing.T) {
 	mu.Lock()
 	loads = nil
 	mu.Unlock()
-	if err := s.verifyAppliedConfig(1, "Primary", client, previous); err != nil {
+	if err := s.verifyAppliedConfig(1, "Primary", client, previous, nil); err != nil {
 		t.Fatalf("report-only mode must not return an error, got %v", err)
 	}
 	mu.Lock()
@@ -160,7 +160,7 @@ func TestVerifyAppliedConfigRollsBackAndHolds(t *testing.T) {
 	if err := models.UpdateProxyHost(conn, got); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.verifyAppliedConfig(1, "Primary", client, previous); err != nil {
+	if err := s.verifyAppliedConfig(1, "Primary", client, previous, nil); err != nil {
 		t.Fatalf("passing checks must not error, got %v", err)
 	}
 	mu.Lock()

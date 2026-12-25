@@ -32,6 +32,7 @@ The base is the official `caddy:alpine` image; the current build ships **Caddy 2
 | `:vX.Y.Z-pN` | Base-layer refresh **N** of that release — same Caddy build, newer Alpine layer. Immutable. |
 | `:stable` | The newest build, i.e. the highest `-pN` of the newest `vX.Y.Z`. |
 | `:latest` | Kept in lockstep with `:stable`. |
+| `:cache-tester` | **For testing only, not for production.** `:stable` plus an experimental HTTP cache. [How to test it](https://github.com/X4Applegate/caddyui/blob/main/docs/cache-tester.md). |
 
 The image is **not rebuilt on every CaddyUI release** — only when its modules, Caddy version or security fixes change — so a plugin never changes under you silently.
 

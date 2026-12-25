@@ -402,7 +402,7 @@ func TestIssue293PreviewBeforeIsPerServer(t *testing.T) {
 	s := &Server{}
 	cur := map[string]any{"a": 1.0}
 	loaded := map[string]any{"b": 2.0}
-	s.recordPreviewBefore(1, cur, `{"a":1}`, loaded)
+	s.recordPreviewBefore(1, cur, `{"a":1}`, loaded, false)
 	if _, _, ok := s.previewBeforeFor(2, `{"b":2}`); ok {
 		t.Fatal("server 2 used server 1's preview")
 	}

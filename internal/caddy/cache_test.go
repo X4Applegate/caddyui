@@ -18,7 +18,7 @@ import (
 // Issue #304: Souin HTTP cache from a middleware profile.
 
 func TestBuildCacheHandlerIsStrictByDefault(t *testing.T) {
-	h := BuildCacheHandler(&models.CacheSettings{TTLSeconds: 300, StaleSeconds: 60})
+	h := BuildCacheHandler(&models.CacheSettings{TTLSeconds: 300})
 	// cache-handler v0.17.0 ignores handler-level ttl/stale/
 	// default_cache_control; they must live under Configuration.DefaultCache
 	// (the Caddyfile adapter's shape) to take effect.
@@ -27,9 +27,21 @@ func TestBuildCacheHandlerIsStrictByDefault(t *testing.T) {
 			t.Errorf("handler-level %q is silently ignored by cache-handler and must not be emitted: %v", k, h)
 		}
 	}
-	dc, _ := h["Configuration"].(map[string]any)["DefaultCache"].(map[string]any)
-	if h["handler"] != "cache" || dc["ttl"] != "300s" || dc["stale"] != "60s" {
+	conf, _ := h["Configuration"].(map[string]any)
+	dc, _ := conf["DefaultCache"].(map[string]any)
+	if h["handler"] != "cache" || dc["ttl"] != "300s" {
 		t.Errorf("handler = %v", h)
+	}
+	// Both parts of the memory limit, and the storage they apply to.
+	if b, _ := json.Marshal(dc["otter"]); string(b) != `{"configuration":{"size":2000},"found":true}` || dc["max_cacheable_body_bytes"] != 262144 {
+		t.Errorf("no memory limit: otter %s, body %v", b, dc["max_cacheable_body_bytes"])
+	}
+	// In exactly this spelling: cache-handler ignores any other.
+	if conf["SurrogateKeyDisabled"] != true {
+		t.Errorf("the tag index, which never shrinks, is on: %v", conf)
+	}
+	if _, ok := dc["stale"]; ok {
+		t.Error("stale is set: Souin v1.7.9 can then send a file twice in one response")
 	}
 	// A response with no Cache-Control must not be stored: Souin would
 	// otherwise treat it as public.
@@ -38,10 +50,6 @@ func TestBuildCacheHandlerIsStrictByDefault(t *testing.T) {
 	}
 	if verbs, _ := json.Marshal(dc["allowed_http_verbs"]); string(verbs) != `["GET","HEAD"]` {
 		t.Errorf("allowed_http_verbs = %s", verbs)
-	}
-	// The store is in memory: cap an entry at 1 MiB.
-	if dc["max_cacheable_body_bytes"] != 1048576 {
-		t.Errorf("max_cacheable_body_bytes = %v, want 1048576", dc["max_cacheable_body_bytes"])
 	}
 	// Coalescing must be off: Souin otherwise merges concurrent same-URL
 	// requests and hands everyone the first response, even no-store ones.
@@ -54,10 +62,6 @@ func TestBuildCacheHandlerIsStrictByDefault(t *testing.T) {
 		if _, ok := h[k]; ok {
 			t.Errorf("handler must not carry a %q override: %v", k, h)
 		}
-	}
-	// No stale window unless the operator asked for one.
-	if _, ok := BuildCacheHandler(&models.CacheSettings{TTLSeconds: 10})["Configuration"].(map[string]any)["DefaultCache"].(map[string]any)["stale"]; ok {
-		t.Error("stale emitted for a zero stale window")
 	}
 }
 
@@ -135,7 +139,7 @@ func TestHasCacheModuleUsesAdaptAndNeverLoadsConfig(t *testing.T) {
 	if present, known := mk(200, `{"result":{"apps":{}}}`).HasCacheModule(); !present || !known {
 		t.Errorf("module present: got present=%v known=%v", present, known)
 	}
-	if present, known := mk(400, `{"error":"adapting config using caddyfile: cache is not a registered directive, at Caddyfile:2"}`).HasCacheModule(); present || !known {
+	if present, known := mk(400, `{"error":"adapting config using caddyfile: Caddyfile:2: unrecognized global option: caddyui_cache_tester"}`).HasCacheModule(); present || !known {
 		t.Errorf("module missing: got present=%v known=%v", present, known)
 	}
 	if present, known := mk(500, `{"error":"something unrelated"}`).HasCacheModule(); present || known {
@@ -158,7 +162,7 @@ func TestCacheConfigValidatesInRealCaddy(t *testing.T) {
 		t.Skip("SKIPPED: no `caddy` binary on PATH, so `caddy validate` did not run")
 	}
 	host := models.ProxyHost{Domains: "app.example.com", ForwardScheme: "http", ForwardHost: "10.0.0.5", ForwardPort: 80, Enabled: true,
-		Cache: &models.CacheSettings{TTLSeconds: 300, StaleSeconds: 60, ExcludeRegex: "^/api/"}}
+		Cache: &models.CacheSettings{TTLSeconds: 300, ExcludeRegex: "^/api/"}}
 	cfg := map[string]any{"admin": map[string]any{"disabled": true}, "apps": map[string]any{
 		"http": map[string]any{"servers": map[string]any{"srv0": map[string]any{
 			"listen": []any{":0"},

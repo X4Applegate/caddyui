@@ -23,7 +23,7 @@ import (
 // image use is lower-case ASCII letters, digits and underscores (the only
 // exception, "tls-alpn", is in the TLS app, which a route cannot reach).
 // The Souin cache handler is the other exception: its adapter emits
-// "Configuration"/"DefaultCache" capitalised, so those two keys are allowed
+// "Configuration"/"DefaultCache"/"SurrogateKeyDisabled" capitalised, so those are allowed
 // in exactly that spelling inside a "cache" handler (which the tenant guard
 // separately holds to the exact handler an admin profile builds).
 // Such a key cannot fold-match any field but the one of exactly its name:
@@ -355,7 +355,7 @@ func (c tenantKeyCheck) handler(v any) {
 		// Caddyfile adapter spells them; everything below is strict.
 		c.exactObject(t, map[string]func(any){
 			"Configuration": func(x any) {
-				c.exactObject(x, map[string]func(any){"DefaultCache": c.strict})
+				c.exactObject(x, map[string]func(any){"DefaultCache": c.strict, "SurrogateKeyDisabled": c.strict})
 			},
 		})
 		return

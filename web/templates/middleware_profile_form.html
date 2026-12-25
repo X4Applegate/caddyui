@@ -124,6 +124,9 @@
 
   <fieldset class="space-y-3 border-t border-ink-100 pt-5">
     <legend class="text-sm font-semibold text-ink-900">{{t $ "page.middleware_profile_form.cache_title"}} <span class="text-ink-400 font-normal text-xs">(Souin)</span></legend>
+    <div class="rounded-lg border border-amber-200 bg-amber-50 text-amber-800 text-xs px-3 py-2 max-w-2xl">
+      <strong>{{t $ "page.middleware_profile_form.cache_warning_title"}}</strong> {{t $ "page.middleware_profile_form.cache_warning"}}
+    </div>
     <p class="text-xs text-ink-500 max-w-2xl">{{t $ "page.middleware_profile_form.cache_intro"}}</p>
     <label class="flex items-start gap-2.5 cursor-pointer text-sm text-ink-700">
       <input type="checkbox" name="cache_enabled" {{if .Row.CacheEnabled}}checked{{end}} class="mt-0.5 rounded border-ink-300 text-brand-600 focus:ring-brand-500" />
@@ -132,8 +135,6 @@
     <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
       <div><label class="block text-xs text-ink-600 mb-1">{{t $ "page.middleware_profile_form.cache_ttl"}} <span class="text-ink-400">{{t $ "page.middleware_profile_form.cache_ttl_hint"}}</span></label>
         <input type="number" name="cache_ttl_seconds" min="1" max="2592000" value="{{if .Row.CacheTTLSeconds}}{{.Row.CacheTTLSeconds}}{{else}}300{{end}}" class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:outline-none" /></div>
-      <div><label class="block text-xs text-ink-600 mb-1">{{t $ "page.middleware_profile_form.cache_stale"}} <span class="text-ink-400">{{t $ "page.middleware_profile_form.cache_stale_hint"}}</span></label>
-        <input type="number" name="cache_stale_seconds" min="0" max="2592000" value="{{.Row.CacheStaleSeconds}}" class="w-full rounded-lg border border-ink-200 px-3 py-2 text-sm font-mono bg-white focus:border-brand-500 focus:outline-none" /></div>
     </div>
     <div>
       <label class="block text-xs text-ink-600 mb-1">{{t $ "page.middleware_profile_form.cache_include"}} <span class="text-ink-400">{{t $ "page.middleware_profile_form.cache_include_hint"}}</span></label>

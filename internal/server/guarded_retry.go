@@ -66,7 +66,8 @@ func (s *Server) noteGuardedSyncResult(serverID int64, err error, skipped []guar
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	st := r.by[serverID]
-	if err == nil && !heldBackOnProbe(skipped) {
+	// Even a previously queued retry must not overwrite an external edit.
+	if configVersionError(err) || (err == nil && !heldBackOnProbe(skipped)) {
 		if st != nil {
 			if st.timer != nil {
 				st.timer.Stop()

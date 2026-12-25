@@ -18,7 +18,7 @@ import (
 
 func cacheProfileForm(name string, extra url.Values) url.Values {
 	v := url.Values{"name": {name}, "cache_enabled": {"on"}, "cache_ttl_seconds": {"300"},
-		"cache_stale_seconds": {"60"}, "cache_include_regex": {`^/assets/`}, "cache_exclude_regex": {"^/api/"}}
+		"cache_include_regex": {`^/assets/`}, "cache_exclude_regex": {"^/api/"}}
 	for k, vals := range extra {
 		v[k] = vals
 	}
@@ -34,17 +34,17 @@ func setCacheModule(f *layer4FakeAdmin, mode string) {
 	case "present":
 		f.adaptStatus, f.adaptBody = http.StatusOK, `{"result":{"apps":{}}}`
 	case "missing":
-		f.adaptStatus, f.adaptBody = http.StatusBadRequest, `{"error":"adapting config using caddyfile: cache is not a registered directive, at Caddyfile:2"}`
+		f.adaptStatus, f.adaptBody = http.StatusBadRequest, `{"error":"adapting config using caddyfile: Caddyfile:2: unrecognized global option: caddyui_cache_tester"}`
 	case "broken":
 		f.adaptStatus, f.adaptBody = http.StatusInternalServerError, `{"error":"unrelated"}`
 	}
 }
 
 func TestProfileCacheOverlayAndValidation(t *testing.T) {
-	prof := &models.MiddlewareProfile{Name: "cache", CacheEnabled: true, CacheTTLSeconds: 300, CacheStaleSeconds: 60, CacheIncludeRegex: `^/assets/`, CacheExcludeRegex: "^/api/"}
+	prof := &models.MiddlewareProfile{Name: "cache", CacheEnabled: true, CacheTTLSeconds: 300, CacheIncludeRegex: `^/assets/`, CacheExcludeRegex: "^/api/"}
 	h := models.ProxyHost{}
 	applyProfileToHost(&h, prof)
-	if h.Cache == nil || h.Cache.TTLSeconds != 300 || h.Cache.StaleSeconds != 60 || h.Cache.IncludeRegex != `^/assets/` || h.Cache.ExcludeRegex != "^/api/" {
+	if h.Cache == nil || h.Cache.TTLSeconds != 300 || h.Cache.IncludeRegex != `^/assets/` || h.Cache.ExcludeRegex != "^/api/" {
 		t.Fatalf("cache not carried to the host copy: %+v", h.Cache)
 	}
 	// Off (or enabled without a TTL) carries nothing.
@@ -65,20 +65,18 @@ func TestProfileCacheOverlayAndValidation(t *testing.T) {
 	}
 
 	ok := func() *models.MiddlewareProfile {
-		return &models.MiddlewareProfile{Name: "p", CacheEnabled: true, CacheTTLSeconds: 300, CacheStaleSeconds: 60, CacheIncludeRegex: `^/assets/`, CacheExcludeRegex: "^/api/"}
+		return &models.MiddlewareProfile{Name: "p", CacheEnabled: true, CacheTTLSeconds: 300, CacheIncludeRegex: `^/assets/`, CacheExcludeRegex: "^/api/"}
 	}
 	if msg := validateMiddlewareProfile(ok()); msg != "" {
 		t.Fatalf("valid cache profile refused: %s", msg)
 	}
 	for name, mod := range map[string]func(*models.MiddlewareProfile){
-		"ttl 0 enabled":   func(p *models.MiddlewareProfile) { p.CacheTTLSeconds = 0 },
-		"ttl too large":   func(p *models.MiddlewareProfile) { p.CacheTTLSeconds = 31 * 24 * 3600 },
-		"negative stale":  func(p *models.MiddlewareProfile) { p.CacheStaleSeconds = -1 },
-		"stale too large": func(p *models.MiddlewareProfile) { p.CacheStaleSeconds = 31 * 24 * 3600 },
-		"bad regex":       func(p *models.MiddlewareProfile) { p.CacheExcludeRegex = "[" },
-		"bad include":     func(p *models.MiddlewareProfile) { p.CacheIncludeRegex = "[" },
-		"huge regex":      func(p *models.MiddlewareProfile) { p.CacheExcludeRegex = strings.Repeat("a", 513) },
-		"newline regex":   func(p *models.MiddlewareProfile) { p.CacheExcludeRegex = "^/a/\n^/b/" },
+		"ttl 0 enabled": func(p *models.MiddlewareProfile) { p.CacheTTLSeconds = 0 },
+		"ttl too large": func(p *models.MiddlewareProfile) { p.CacheTTLSeconds = 31 * 24 * 3600 },
+		"bad regex":     func(p *models.MiddlewareProfile) { p.CacheExcludeRegex = "[" },
+		"bad include":   func(p *models.MiddlewareProfile) { p.CacheIncludeRegex = "[" },
+		"huge regex":    func(p *models.MiddlewareProfile) { p.CacheExcludeRegex = strings.Repeat("a", 513) },
+		"newline regex": func(p *models.MiddlewareProfile) { p.CacheExcludeRegex = "^/a/\n^/b/" },
 	} {
 		p := ok()
 		mod(p)
@@ -104,7 +102,7 @@ func TestCacheProfileIsRefusedWhenCaddyHasNoCacheModuleAndAllowedWhenItDoes(t *t
 	setCacheModule(f.fSource, "missing")
 	rec := httptest.NewRecorder()
 	f.s.createMiddlewareProfile(rec, cookieReq(t, "/middleware-profiles", cacheProfileForm("Cache", nil), f.source))
-	if rec.Code == http.StatusSeeOther || !strings.Contains(rec.Body.String(), "http.handlers.cache") {
+	if rec.Code == http.StatusSeeOther || !strings.Contains(rec.Body.String(), "caddyui-caddy:cache-tester") {
 		t.Fatalf("a cache profile was accepted for a Caddy without the module (%d)", rec.Code)
 	}
 	if rows, _ := models.ListMiddlewareProfiles(f.conn); len(rows) != 0 {
@@ -117,7 +115,7 @@ func TestCacheProfileIsRefusedWhenCaddyHasNoCacheModuleAndAllowedWhenItDoes(t *t
 	// Module present: fine, and the fields round-trip.
 	setCacheModule(f.fSource, "present")
 	prof := f.createProfile(t, cacheProfileForm("Cache", nil))
-	if !prof.CacheEnabled || prof.CacheTTLSeconds != 300 || prof.CacheStaleSeconds != 60 || prof.CacheIncludeRegex != `^/assets/` || prof.CacheExcludeRegex != "^/api/" {
+	if !prof.CacheEnabled || prof.CacheTTLSeconds != 300 || prof.CacheIncludeRegex != `^/assets/` || prof.CacheExcludeRegex != "^/api/" {
 		t.Errorf("stored cache fields = %+v", prof)
 	}
 	// Could not ask (Caddy errors for another reason): do not block on it.
@@ -181,7 +179,7 @@ func TestSyncWritesTheCacheHandlerForHostsOnACacheProfile(t *testing.T) {
 	f.createProxy(t, "app.example.com", url.Values{"middleware_profile_id": {strconv.FormatInt(prof.ID, 10)}})
 	f.createProxy(t, "plain.example.com", nil)
 	routes := f.lastSrv0Routes(t, f.source)
-	for _, want := range []string{`"handler":"cache"`, `"ttl":"300s"`, `"stale":"60s"`, `"default_cache_control":"no-store"`, `"disable_coalescing":true`, `"path_regexp":{"pattern":"^/assets/"}`, `"Authorization"`, `"Cookie"`} {
+	for _, want := range []string{`"handler":"cache"`, `"ttl":"300s"`, `"SurrogateKeyDisabled":true`, `"otter":{"configuration":{"size":2000},"found":true}`, `"default_cache_control":"no-store"`, `"disable_coalescing":true`, `"path_regexp":{"pattern":"^/assets/"}`, `"Authorization"`, `"Cookie"`} {
 		if !strings.Contains(routes, want) {
 			t.Errorf("live route lacks %s:\n%.900s", want, routes)
 		}
@@ -201,7 +199,7 @@ func TestSyncWritesTheCacheHandlerForHostsOnACacheProfile(t *testing.T) {
 
 func TestFriendlyCaddyErrorExplainsAMissingCacheModule(t *testing.T) {
 	msg := friendlyCaddyError(`loading new config: unknown module: http.handlers.cache`)
-	if !strings.Contains(msg, "Souin") || !strings.Contains(msg, "caddyserver/cache-handler") {
+	if !strings.Contains(msg, "turn the cache off") || !strings.Contains(msg, "caddyui-caddy:cache-tester") {
 		t.Errorf("no hint added: %s", msg)
 	}
 }
@@ -211,13 +209,18 @@ func TestProfileFormShowsTheCacheSectionWithSafeDefaults(t *testing.T) {
 	rec := httptest.NewRecorder()
 	f.s.newMiddlewareProfile(rec, cookieReq(t, "/middleware-profiles/new", nil, f.source))
 	body := rec.Body.String()
-	for _, want := range []string{`name="cache_enabled"`, `name="cache_ttl_seconds"`, `name="cache_stale_seconds"`, `name="cache_include_regex"`, `name="cache_exclude_regex"`, "HTTP cache", "no-store", "woff2", "X-API-Key"} {
+	for _, want := range []string{`name="cache_enabled"`, `name="cache_ttl_seconds"`, `name="cache_include_regex"`, `name="cache_exclude_regex"`, "HTTP cache", "no-store", "woff2", "X-API-Key", "Do not use this in production"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the profile form is missing %q", want)
 		}
 	}
 	if strings.Contains(body, `name="cache_enabled" checked`) {
 		t.Error("a new profile must not default to an enabled cache")
+	}
+	for _, lang := range []string{"en", "zh-CN"} {
+		if got := translations().T(lang, "page.middleware_profile_form.cache_warning"); !strings.Contains(got, "applegater/caddyui-caddy:cache-tester") {
+			t.Errorf("%s warning = %q", lang, got)
+		}
 	}
 	// The section is translated, not English-only like the WAF section.
 	if got := translations().T("zh-CN", "page.middleware_profile_form.cache_title"); got != "HTTP 缓存" {
@@ -239,7 +242,7 @@ func TestTenantGuardAllowsOnlyProfileCacheHandlers(t *testing.T) {
 	setCacheModule(f.fSource, "present")
 	f.createProfile(t, cacheProfileForm("Cache", nil))
 	host := models.ProxyHost{Domains: "app.example.com", ForwardScheme: "http", ForwardHost: "203.0.113.10", ForwardPort: 8080, Enabled: true,
-		Cache: &models.CacheSettings{TTLSeconds: 300, StaleSeconds: 60, ExcludeRegex: "^/api/"}}
+		Cache: &models.CacheSettings{TTLSeconds: 300, ExcludeRegex: "^/api/"}}
 	if why := f.s.tenantRouteViolation(caddy.BuildProxyRoute(host, nil)); why != "" {
 		t.Errorf("the profile's own cache handler was refused for a non-admin: %s", why)
 	}

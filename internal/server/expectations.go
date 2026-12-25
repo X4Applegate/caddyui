@@ -280,7 +280,7 @@ func (s *Server) activeSyncHolds(servers []models.CaddyServer) []syncHold {
 // apply; on failure with auto-rollback on it is loaded back into Caddy
 // through client. Returns an error when the applied config was rolled back
 // (or a rollback was needed but failed) so callers can surface it.
-func (s *Server) verifyAppliedConfig(serverID int64, serverName string, client *caddy.Client, previous map[string]any) error {
+func (s *Server) verifyAppliedConfig(serverID int64, serverName string, client *caddy.Client, previous, applied map[string]any) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*expectationProbeTimeout)
 	defer cancel()
 	results, failed := s.runServerExpectations(ctx, serverID)
@@ -314,12 +314,12 @@ func (s *Server) verifyAppliedConfig(serverID int64, serverName string, client *
 		s.storeExpectationResults(serverID, results, false)
 		return fmt.Errorf("post-apply checks failed and no previous config was available to roll back to: %s", strings.Join(failures, "; "))
 	}
-	if err := client.Load(previous); err != nil {
+	if err := restoreConfigVersion(client, previous, applied); err != nil {
 		hold.Detail = detail + " — rollback FAILED: " + err.Error()
 		s.setSyncHold(hold)
 		s.storeExpectationResults(serverID, results, false)
 		_ = models.LogActivity(s.DB, serverID, "system", "sync_rollback_failed", "", err.Error(), false)
-		return fmt.Errorf("post-apply checks failed and rolling back also failed: %v (checks: %s)", err, strings.Join(failures, "; "))
+		return fmt.Errorf("post-apply checks failed and rolling back also failed: %w (checks: %s)", err, strings.Join(failures, "; "))
 	}
 	rolledBack = true
 	hold.RolledBack = true

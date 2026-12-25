@@ -67,7 +67,7 @@ func applyProfileToHost(p *models.ProxyHost, prof *models.MiddlewareProfile) {
 	// are often per-client and requests carry no cookie to bypass on, so a
 	// shared cache could serve one client's response to another.
 	if prof.CacheEnabled && prof.CacheTTLSeconds > 0 && p.ClientAuthMode == "" {
-		p.Cache = &models.CacheSettings{TTLSeconds: prof.CacheTTLSeconds, StaleSeconds: prof.CacheStaleSeconds, IncludeRegex: prof.CacheIncludeRegex, ExcludeRegex: prof.CacheExcludeRegex}
+		p.Cache = &models.CacheSettings{TTLSeconds: prof.CacheTTLSeconds, IncludeRegex: prof.CacheIncludeRegex, ExcludeRegex: prof.CacheExcludeRegex}
 	}
 	p.CustomReqHeaders = mergeHeaderJSON(prof.CustomReqHeaders, p.CustomReqHeaders)
 	p.CustomRespHeaders = mergeHeaderJSON(prof.CustomRespHeaders, p.CustomRespHeaders)
@@ -206,9 +206,6 @@ func validateMiddlewareProfile(p *models.MiddlewareProfile) string {
 		if p.CacheTTLSeconds < 1 || p.CacheTTLSeconds > 30*24*3600 {
 			return "Cache TTL must be between 1 second and 30 days."
 		}
-		if p.CacheStaleSeconds < 0 || p.CacheStaleSeconds > 30*24*3600 {
-			return "Cache stale window must be between 0 and 30 days."
-		}
 	}
 	for _, f := range []struct{ label, pattern string }{
 		{"include", p.CacheIncludeRegex}, {"exclude", p.CacheExcludeRegex},
@@ -261,9 +258,8 @@ func parseMiddlewareProfileForm(r *http.Request) *models.MiddlewareProfile {
 		CacheEnabled:     r.FormValue("cache_enabled") == "on", CacheIncludeRegex: t("cache_include_regex"), CacheExcludeRegex: t("cache_exclude_regex"),
 	}
 	p.CacheTTLSeconds, _ = strconv.Atoi(t("cache_ttl_seconds"))
-	p.CacheStaleSeconds, _ = strconv.Atoi(t("cache_stale_seconds"))
 	if !p.CacheEnabled {
-		p.CacheTTLSeconds, p.CacheStaleSeconds, p.CacheIncludeRegex, p.CacheExcludeRegex = 0, 0, "", ""
+		p.CacheTTLSeconds, p.CacheIncludeRegex, p.CacheExcludeRegex = 0, "", ""
 	}
 	p.WAFParanoia, _ = strconv.Atoi(t("waf_paranoia"))
 	if p.WAFMode == models.WAFModeOff {
@@ -485,7 +481,7 @@ func (s *Server) cachePreflight(serverIDs []int64) string {
 	if len(missing) == 0 {
 		return ""
 	}
-	return "The Caddy on " + strings.Join(missing, ", ") + " has no Souin cache module (http.handlers.cache). Build Caddy with github.com/caddyserver/cache-handler (for example: xcaddy build --with github.com/caddyserver/cache-handler) before turning the cache on, or leave it off."
+	return "The Caddy on " + strings.Join(missing, ", ") + " cannot run the HTTP cache. It is experimental and needs the tester image, applegater/caddyui-caddy:cache-tester (or a Caddy built with caddymodules/cachetester). Do not use it in production. Otherwise leave the cache off."
 }
 
 // profileModulePreflight runs the module checks a profile needs (Coraza WAF,
@@ -520,7 +516,7 @@ func friendlyCaddyError(msg string) string {
 		return msg + " — this Caddy has no Coraza WAF module; update to applegater/caddyui-caddy v2.61.0 or newer, or detach the WAF middleware profile from the hosts on this server."
 	}
 	if strings.Contains(msg, "unknown module: http.handlers.cache") {
-		return msg + " — this Caddy has no Souin cache module; build Caddy with github.com/caddyserver/cache-handler, or turn the cache off in the middleware profile used by the hosts on this server."
+		return msg + " — this Caddy cannot run the experimental HTTP cache: turn the cache off in the middleware profile used by the hosts on this server, or use the tester image applegater/caddyui-caddy:cache-tester."
 	}
 	return msg
 }
