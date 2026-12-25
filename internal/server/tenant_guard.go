@@ -181,7 +181,6 @@ func (s *Server) tenantRouteViolationG(g *tenantGuard, route any) string {
 		return why
 	}
 	var wafAllowed map[string]bool
-	var cacheAllowed map[string]bool
 	var reason string
 	var walk func(v any)
 	walk = func(v any) {
@@ -227,18 +226,13 @@ func (s *Server) tenantRouteViolationG(g *tenantGuard, route any) string {
 						return
 					}
 				}
-				// The cache handler can point at storage on (or reachable
-				// from) the Caddy server and can be keyed without the host;
-				// only the handler an administrator's middleware profile
-				// builds is allowed (issue #304).
+				// The cache handler can use storage on the Caddy server, and
+				// shares it with every other host; a non-admin's host never
+				// gets one, not even from a profile (issue #304,
+				// applyMiddlewareProfilesWith).
 				if h == "cache" {
-					if cacheAllowed == nil {
-						cacheAllowed = s.profileCacheHandlers()
-					}
-					if b, _ := json.Marshal(t); !cacheAllowed[string(b)] {
-						reason = "the \"cache\" handler can use storage on the Caddy server and is admin-only (use a middleware profile)"
-						return
-					}
+					reason = "the \"cache\" handler is admin-only"
+					return
 				}
 				if h == "reverse_proxy" {
 					reason = reverseProxyViolation(t, g)
@@ -2309,32 +2303,6 @@ func (s *Server) profileWAFHandlers() map[string]bool {
 			continue
 		}
 		if v, err := jsonRoundTrip(caddy.BuildWAFHandler(p.WAF)); err == nil {
-			if b, err := json.Marshal(v); err == nil {
-				out[string(b)] = true
-			}
-		}
-	}
-	return out
-}
-
-// profileCacheHandlers is profileWAFHandlers for the Souin cache: the exact
-// handler JSON each cache-enabled middleware profile builds.
-func (s *Server) profileCacheHandlers() map[string]bool {
-	out := map[string]bool{}
-	if s == nil || s.DB == nil {
-		return out
-	}
-	profiles, err := models.ListMiddlewareProfiles(s.DB)
-	if err != nil {
-		return out
-	}
-	for i := range profiles {
-		var p models.ProxyHost
-		applyProfileToHost(&p, &profiles[i])
-		if p.Cache == nil {
-			continue
-		}
-		if v, err := jsonRoundTrip(caddy.BuildCacheHandler(p.Cache)); err == nil {
 			if b, err := json.Marshal(v); err == nil {
 				out[string(b)] = true
 			}

@@ -132,9 +132,15 @@ func (s *Server) applyMiddlewareProfilesWith(proxies []models.ProxyHost, overrid
 	}
 	out := make([]models.ProxyHost, len(proxies))
 	copy(out, proxies)
+	owners := &ownerTenancy{s: s}
 	for i := range out {
 		if prof := byID[assoc[out[i].ID]]; prof != nil {
 			applyProfileToHost(&out[i], prof)
+			// The experimental cache is for administrators' own hosts: its
+			// storage is shared, and what an upstream sends steers it.
+			if out[i].Cache != nil && owners.tenant(out[i].OwnerID) {
+				out[i].Cache = nil
+			}
 		}
 	}
 	return out

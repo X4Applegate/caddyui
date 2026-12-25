@@ -1468,6 +1468,16 @@ func (s *Server) effectiveDeployTargets(sourceServerID int64, formTargets []int6
 	return out
 }
 
+// hostSaveServers is every server a save of the host form writes to: the
+// host's own and, unless it is node-local, its deployment targets.
+func (s *Server) hostSaveServers(r *http.Request, serverID int64) []int64 {
+	out := []int64{serverID}
+	if r.FormValue("node_local") == "on" {
+		return out
+	}
+	return append(out, s.effectiveDeployTargets(serverID, parseDeployTo(r))...)
+}
+
 // otherManagedServersExcept returns all managed Caddy servers except excludeID.
 // v2.56.0 (issue #113): the Caddy server form's layer4 fleet-replication
 // picker needs this directly rather than through otherManagedServers — unlike
@@ -2174,7 +2184,7 @@ func (s *Server) createProxyHost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if pid := s.hostProfileFromForm(r); pid != 0 { // WAF/cache profiles need their Caddy modules
-		if errMsg := s.profileIDModulePreflight(pid, []int64{s.currentServerID(r)}); errMsg != "" {
+		if errMsg := s.profileIDModulePreflight(pid, s.hostSaveServers(r, s.currentServerID(r))); errMsg != "" {
 			s.renderProxyHostFormError(w, r, p, errMsg)
 			return
 		}
@@ -2462,7 +2472,7 @@ func (s *Server) updateProxyHost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if pid := s.hostProfileFromForm(r); pid != 0 { // WAF/cache profiles need their Caddy modules
-		if errMsg := s.profileIDModulePreflight(pid, []int64{hostServer}); errMsg != "" {
+		if errMsg := s.profileIDModulePreflight(pid, s.hostSaveServers(r, hostServer)); errMsg != "" {
 			s.renderProxyHostFormError(w, r, p, errMsg)
 			return
 		}

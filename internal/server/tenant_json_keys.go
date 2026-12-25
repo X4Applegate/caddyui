@@ -22,10 +22,6 @@ import (
 // Every JSON field name Caddy's http app and the modules in CaddyUI's Caddy
 // image use is lower-case ASCII letters, digits and underscores (the only
 // exception, "tls-alpn", is in the TLS app, which a route cannot reach).
-// The Souin cache handler is the other exception: its adapter emits
-// "Configuration"/"DefaultCache"/"SurrogateKeyDisabled" capitalised, so those are allowed
-// in exactly that spelling inside a "cache" handler (which the tenant guard
-// separately holds to the exact handler an admin profile builds).
 // Such a key cannot fold-match any field but the one of exactly its name:
 // folding maps no other character onto a-z, 0-9 or _, and the delimiter
 // characters are compared as they are (encoding/json keeps v1 matching, in
@@ -137,27 +133,6 @@ func (c tenantKeyCheck) object(v any, sub map[string]func(any)) {
 		} else {
 			c.strict(t[k])
 		}
-	}
-}
-
-// exactObject is object for a struct whose field names include the
-// capitalised keys of sub, allowed only in exactly that spelling; any other
-// key is held to the usual rule.
-func (c tenantKeyCheck) exactObject(v any, sub map[string]func(any)) {
-	t, ok := v.(map[string]any)
-	if !ok {
-		c.strict(v)
-		return
-	}
-	for _, k := range sortedKeys(t) {
-		if f := sub[k]; f != nil {
-			f(t[k])
-			continue
-		}
-		if !c.field(k) || !c.expression(k, t[k]) {
-			return
-		}
-		c.strict(t[k])
 	}
 }
 
@@ -350,15 +325,6 @@ func (c tenantKeyCheck) handler(v any) {
 		sub = map[string]func(any){"rate_limits": func(x any) {
 			c.dataMap(x, func(z any) { c.object(z, c.matcherSetFields(inRateLimitZone, nil)) })
 		}}
-	case "cache":
-		// Souin cache: Configuration.DefaultCache, capitalised as its
-		// Caddyfile adapter spells them; everything below is strict.
-		c.exactObject(t, map[string]func(any){
-			"Configuration": func(x any) {
-				c.exactObject(x, map[string]func(any){"DefaultCache": c.strict, "SurrogateKeyDisabled": c.strict})
-			},
-		})
-		return
 	case "map":
 		sub = map[string]func(any){
 			"mappings": func(x any) { c.each(x, func(m any) { c.object(m, map[string]func(any){"outputs": c.data}) }) },

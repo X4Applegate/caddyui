@@ -4092,11 +4092,10 @@ func BuildProxyRoute(p models.ProxyHost, advancedHandlers []any) map[string]any 
 	// Issue #304: Souin HTTP cache from the host's middleware profile, last
 	// before the upstream — after the WAF (first in the chain), forward auth,
 	// IP restrictions and rewrites, so a cached response is only ever served
-	// to a request that already passed every check, and the cache key sees
-	// the final path. The subroute matcher keeps credentialed and non-GET/HEAD
+	// to a request that already passed every check. The subroute matcher keeps credentialed and non-GET/HEAD
 	// requests out of the cache entirely (see BuildCacheSubroute).
 	if p.Cache != nil && p.Cache.TTLSeconds > 0 {
-		handlers = append(handlers, BuildCacheSubroute(p.Cache))
+		handlers = append(handlers, BuildCacheSubroute(p.Cache, p.ID))
 	}
 	handlers = append(handlers, reverseProxy)
 
@@ -4963,14 +4962,27 @@ const (
 	CacheMaxBodyBytes = 256 * 1024
 )
 
+// cacheBackendTimeout is how long the cache waits for the upstream. Souin's own
+// default of 10 seconds would turn a slow file into a 504.
+const cacheBackendTimeout = "120s"
+
+// cacheNoCCHeader marks, between the cache handler and the outer headers
+// handler of BuildCacheSubroute, a response the upstream sent without
+// Cache-Control. It never reaches the client.
+const cacheNoCCHeader = "X-Caddyui-No-Cache-Control"
+
 // BuildCacheHandler is the Souin cache handler (module http.handlers.cache,
-// caddyserver/cache-handler), in the shape its Caddyfile adapter produces:
-// the settings live under Configuration.DefaultCache.
+// caddyserver/cache-handler) of one proxy host, in the shape its Caddyfile
+// adapter produces: the settings live under Configuration.DefaultCache.
 //
 // The defaults are deliberately strict for a shared cache:
+//   - key: every host has its own namespace, and the path is the one the
+//     visitor asked for. All cache handlers of a Caddy share one storage, and
+//     Souin's default key uses the Host header and path as rewritten for the
+//     upstream, so two hosts that send the same Host, or strip a path prefix,
+//     would serve each other's files.
 //   - default_cache_control "no-store": Souin treats a response with no
-//     Cache-Control as public unless told otherwise. Only responses the
-//     upstream explicitly marks cacheable are kept.
+//     Cache-Control as public unless told otherwise.
 //   - allowed_http_verbs GET/HEAD only (also enforced by the subroute
 //     matcher, in case a cache-handler build ignores the field).
 //   - otter: the storage. Without it Souin uses a map that never stops
@@ -4986,10 +4998,7 @@ const (
 //   - No stale window: with "stale" set, Souin v1.7.9 can send a file twice in
 //     one response (darkweak/souin#846), and Otter drops the body too early
 //     anyway (darkweak/storages#70).
-//   - No key/cache_keys override is ever emitted: Souin's default key
-//     includes scheme, host, method and URI, so two hosts sharing a profile
-//     can never serve each other's cached responses.
-func BuildCacheHandler(c *models.CacheSettings) map[string]any {
+func BuildCacheHandler(c *models.CacheSettings, hostID int64) map[string]any {
 	// cache-handler v0.17.0 silently ignores handler-level ttl/
 	// default_cache_control (it only copies them when the default cache is
 	// nil, which never happens); the Caddyfile adapter's shape under
@@ -5004,6 +5013,10 @@ func BuildCacheHandler(c *models.CacheSettings) map[string]any {
 				"default_cache_control":    "no-store",
 				"max_cacheable_body_bytes": CacheMaxBodyBytes,
 				"disable_coalescing":       true,
+				"timeout":                  map[string]any{"backend": cacheBackendTimeout},
+				"key": map[string]any{
+					"template": fmt.Sprintf("host%d-{http.request.method}-{http.request.scheme}-{http.request.host}-{http.request.orig_uri}", hostID),
+				},
 				"otter": map[string]any{
 					"found":         true,
 					"configuration": map[string]any{"size": CacheMaxEntries},
@@ -5014,20 +5027,22 @@ func BuildCacheHandler(c *models.CacheSettings) map[string]any {
 }
 
 // BuildCacheSubroute wraps the cache handler in a subroute whose matcher
-// only lets cacheable-shaped requests reach it: GET/HEAD, on a path matching
+// only lets cacheable-shaped requests reach it: GET/HEAD for a path matching
 // the profile's include regexp (static files by default), without an
-// Authorization or Cookie header and outside the profile's exclude regexp.
-// Everything else falls through to the next handler (the reverse proxy)
-// untouched, so a credentialed response can neither be stored nor answered
-// from the cache, and downloads/streams never enter it: cache-handler holds
-// every response it sees in memory until it is complete (its size cap is
-// checked afterwards), so the include matcher is what keeps a 300 MB
-// download or a log tail from being buffered whole. The exclude regexp is
-// enforced here rather than through Souin's regex.exclude (a per-handler
-// DefaultCache field): the matcher form keeps it per-profile when several
-// profiles share one Caddy, and bypasses the cache entirely instead of only
-// excluding storage.
-func BuildCacheSubroute(c *models.CacheSettings) map[string]any {
+// Authorization or Cookie header and outside the exclude regexp. Everything
+// else falls through to the next handler (the reverse proxy) untouched, so a
+// credentialed response can neither be stored nor answered from the cache.
+//
+// cache-handler holds a response in memory until it is complete, even one it
+// will not store (the size cap is only checked afterwards), so the include
+// matcher is what keeps a 300 MB download or an event stream out. The
+// exclude regexp is enforced here rather than through Souin's regex.exclude:
+// it stays per-profile and bypasses the cache instead of only excluding
+// storage. Both see the path as rewritten for the upstream.
+//
+// The headers handlers around the cache change the upstream's response before
+// Souin reads it (the last one first), and the client's on the way out.
+func BuildCacheSubroute(c *models.CacheSettings, hostID int64) map[string]any {
 	include := strings.TrimSpace(c.IncludeRegex)
 	if include == "" {
 		include = models.DefaultCacheIncludeRegex
@@ -5039,6 +5054,19 @@ func BuildCacheSubroute(c *models.CacheSettings) map[string]any {
 	if strings.TrimSpace(c.ExcludeRegex) != "" {
 		not = append(not, map[string]any{"path_regexp": map[string]any{"pattern": c.ExcludeRegex}})
 	}
+	onResponse := func(require, set map[string]any, del ...any) map[string]any {
+		ops := map[string]any{"deferred": true}
+		if require != nil {
+			ops["require"] = map[string]any{"headers": require}
+		}
+		if set != nil {
+			ops["set"] = set
+		}
+		if len(del) > 0 {
+			ops["delete"] = del
+		}
+		return map[string]any{"handler": "headers", "response": ops}
+	}
 	return map[string]any{
 		"handler": "subroute",
 		"routes": []any{map[string]any{
@@ -5047,20 +5075,24 @@ func BuildCacheSubroute(c *models.CacheSettings) map[string]any {
 				"path_regexp": map[string]any{"pattern": include},
 				"not":         not,
 			}},
-			"handle": []any{BuildCacheHandler(c), map[string]any{
-				// A cacheable response carrying Set-Cookie must never be
-				// stored and replayed to the next visitor: mark it private
-				// on the way back through the cache handler. Souin reads
-				// Surrogate-Control / CDN-Cache-Control /
-				// Souin-Cache-Control before Cache-Control, so those are
-				// deleted too or the private marking would be ignored.
-				"handler": "headers",
-				"response": map[string]any{
-					"require": map[string]any{"headers": map[string]any{"Set-Cookie": []any{}}},
-					"set":     map[string]any{"Cache-Control": []any{"private"}},
-					"delete":  []any{"Souin-Cache-Control", "Surrogate-Control", "CDN-Cache-Control"},
-				},
-			}},
+			"handle": []any{
+				// Out: Souin writes default_cache_control into the client's
+				// response. Without this, browsers would stop caching files
+				// the upstream sends without Cache-Control.
+				onResponse(map[string]any{cacheNoCCHeader: []any{"1"}}, nil, "Cache-Control", cacheNoCCHeader),
+				BuildCacheHandler(c, hostID),
+				onResponse(map[string]any{"Cache-Control": nil}, map[string]any{"Cache-Control": []any{"no-store"}, cacheNoCCHeader: []any{"1"}}),
+				// A response carrying Set-Cookie must never be stored and
+				// replayed to the next visitor. Souin reads the three CDN
+				// headers before Cache-Control, so they go too.
+				onResponse(map[string]any{"Set-Cookie": []any{}}, map[string]any{"Cache-Control": []any{"private"}},
+					"Souin-Cache-Control", "Surrogate-Control", "CDN-Cache-Control"),
+				// Souin stores a no-store response that also has an Expires.
+				onResponse(map[string]any{"Cache-Control": []any{"*no-store*"}}, nil, "Expires"),
+				// The upstream must not steer the cache: an X-Souin-Storer
+				// with an unknown name crashes the whole Caddy (souin v1.7.9).
+				onResponse(nil, nil, "X-Souin-*", cacheNoCCHeader),
+			},
 		}},
 	}
 }

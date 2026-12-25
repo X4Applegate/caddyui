@@ -101,10 +101,26 @@ jobs:
           build-args: |
             FLOOR_STRICT=1
           push: ${{ inputs.push }}
-          tags: |
-            ${{ env.IMAGE }}:${{ env.TAG }}
-            ${{ env.IMAGE }}:cache-tester
+          tags: ${{ env.IMAGE }}:${{ env.TAG }}
           labels: |
             org.opencontainers.image.title=CaddyUI Caddy with the experimental HTTP cache (testing only)
             org.opencontainers.image.version=${{ env.TAG }}
             org.opencontainers.image.source=https://github.com/X4Applegate/caddyui
+
+      # The pushed image is a second build, and only it has the arm64 half.
+      # :cache-tester moves after both are scanned, and never to an older release.
+      - name: Scan the pushed image and move :cache-tester
+        if: inputs.push
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          for arch in amd64 arm64; do
+            trivy image --quiet --ignore-unfixed --exit-code 1 --platform "linux/$arch" "$IMAGE:$TAG"
+          done
+          newest="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)"
+          if [ "$VERSION" = "$newest" ]; then
+            docker buildx imagetools create --tag "$IMAGE:cache-tester" "$IMAGE:$TAG"
+          else
+            echo "::notice::$VERSION is not the newest release ($newest), so :cache-tester was not moved"
+          fi

@@ -18,7 +18,7 @@ import (
 // Issue #304: Souin HTTP cache from a middleware profile.
 
 func TestBuildCacheHandlerIsStrictByDefault(t *testing.T) {
-	h := BuildCacheHandler(&models.CacheSettings{TTLSeconds: 300})
+	h := BuildCacheHandler(&models.CacheSettings{TTLSeconds: 300}, 7)
 	// cache-handler v0.17.0 ignores handler-level ttl/stale/
 	// default_cache_control; they must live under Configuration.DefaultCache
 	// (the Caddyfile adapter's shape) to take effect.
@@ -56,17 +56,19 @@ func TestBuildCacheHandlerIsStrictByDefault(t *testing.T) {
 	if dc["disable_coalescing"] != true {
 		t.Errorf("disable_coalescing = %v, want true", dc["disable_coalescing"])
 	}
-	// The cache key always includes the host: no key override is emitted,
-	// so there is no disable_host / cache_keys path to another host's entry.
-	for _, k := range []string{"key", "cache_keys"} {
-		if _, ok := h[k]; ok {
-			t.Errorf("handler must not carry a %q override: %v", k, h)
-		}
+	// Every host has its own keys, on the path the visitor asked for: hosts
+	// that send the same Host upstream, or strip a prefix, share nothing.
+	if key, _ := dc["key"].(map[string]any); key["template"] != "host7-{http.request.method}-{http.request.scheme}-{http.request.host}-{http.request.orig_uri}" {
+		t.Errorf("key = %v", dc["key"])
+	}
+	// Souin gives up after 10 seconds by itself: a slow file would be a 504.
+	if to, _ := dc["timeout"].(map[string]any); to["backend"] != "120s" {
+		t.Errorf("timeout = %v", dc["timeout"])
 	}
 }
 
 func TestCacheSubrouteBypassesCredentialedAndExcludedRequests(t *testing.T) {
-	b, _ := json.Marshal(BuildCacheSubroute(&models.CacheSettings{TTLSeconds: 300, ExcludeRegex: "^/api/"}))
+	b, _ := json.Marshal(BuildCacheSubroute(&models.CacheSettings{TTLSeconds: 300, ExcludeRegex: "^/api/"}, 7))
 	got := string(b)
 	for _, want := range []string{
 		`"method":["GET","HEAD"]`,
@@ -81,6 +83,8 @@ func TestCacheSubrouteBypassesCredentialedAndExcludedRequests(t *testing.T) {
 		`"require":{"headers":{"Set-Cookie":[]}}`,
 		`"set":{"Cache-Control":["private"]}`,
 		`"delete":["Souin-Cache-Control","Surrogate-Control","CDN-Cache-Control"]`,
+		// An X-Souin-Storer from the upstream would crash Caddy.
+		`"delete":["X-Souin-*","X-Caddyui-No-Cache-Control"]`,
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("subroute lacks %s:\n%s", want, got)
@@ -93,12 +97,12 @@ func TestCacheSubrouteBypassesCredentialedAndExcludedRequests(t *testing.T) {
 	if !strings.Contains(got, `"path_regexp":{"pattern":`+string(def)+`}`) {
 		t.Errorf("default include matcher missing:\n%s", got)
 	}
-	b, _ = json.Marshal(BuildCacheSubroute(&models.CacheSettings{TTLSeconds: 300}))
+	b, _ = json.Marshal(BuildCacheSubroute(&models.CacheSettings{TTLSeconds: 300}, 7))
 	if !strings.Contains(string(b), `"path_regexp":{"pattern":`+string(def)+`}`) {
 		t.Errorf("empty include pattern did not default to static files:\n%s", b)
 	}
 	// An admin can widen (or narrow) the include pattern.
-	b, _ = json.Marshal(BuildCacheSubroute(&models.CacheSettings{TTLSeconds: 300, IncludeRegex: `^/assets/`}))
+	b, _ = json.Marshal(BuildCacheSubroute(&models.CacheSettings{TTLSeconds: 300, IncludeRegex: `^/assets/`}, 7))
 	if !strings.Contains(string(b), `"path_regexp":{"pattern":"^/assets/"}`) || strings.Contains(string(b), "woff2") {
 		t.Errorf("custom include pattern not honoured:\n%s", b)
 	}

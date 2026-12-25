@@ -234,22 +234,68 @@ func TestProfileFormShowsTheCacheSectionWithSafeDefaults(t *testing.T) {
 	}
 }
 
-// A non-admin may not smuggle their own cache handler (storage paths,
-// disable_host keys) through Advanced config; only the exact handler an
-// administrator's profile builds may appear in their route.
-func TestTenantGuardAllowsOnlyProfileCacheHandlers(t *testing.T) {
+// The cache storage is shared by all hosts, so a non-admin gets none of it: a
+// profile's cache is left off their host, and no cache handler of theirs is
+// accepted, not even the one a profile builds.
+func TestNonAdminHostsNeverGetTheCache(t *testing.T) {
 	f := newL4Fleet(t)
 	setCacheModule(f.fSource, "present")
-	f.createProfile(t, cacheProfileForm("Cache", nil))
-	host := models.ProxyHost{Domains: "app.example.com", ForwardScheme: "http", ForwardHost: "203.0.113.10", ForwardPort: 8080, Enabled: true,
-		Cache: &models.CacheSettings{TTLSeconds: 300, ExcludeRegex: "^/api/"}}
-	if why := f.s.tenantRouteViolation(caddy.BuildProxyRoute(host, nil)); why != "" {
-		t.Errorf("the profile's own cache handler was refused for a non-admin: %s", why)
+	prof := f.createProfile(t, cacheProfileForm("Cache", nil))
+	uid, err := models.CreateUser(f.conn, "tenant@example.test", "x", "Tenant", models.RoleUser)
+	if err != nil {
+		t.Fatal(err)
 	}
-	rogue := map[string]any{"match": []any{map[string]any{"host": []any{"app.example.com"}}},
-		"handle": []any{map[string]any{"handler": "cache", "ttl": "300s",
-			"key": map[string]any{"disable_host": true}}}}
-	if why := f.s.tenantRouteViolation(rogue); why == "" {
-		t.Error("a non-admin's own cache handler (disable_host) was allowed")
+	host := func(owner int64, domain string) models.ProxyHost {
+		id, err := models.CreateProxyHost(f.conn, f.source, owner, &models.ProxyHost{Domains: domain, ForwardScheme: "http", ForwardHost: "203.0.113.10", ForwardPort: 8080, Enabled: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := models.SetProxyHostProfile(f.conn, id, prof.ID); err != nil {
+			t.Fatal(err)
+		}
+		p, err := models.GetProxyHost(f.conn, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return *p
+	}
+	got := f.s.applyMiddlewareProfiles([]models.ProxyHost{host(0, "admin.example.com"), host(uid, "tenant.example.com")})
+	if got[0].Cache == nil || got[1].Cache != nil {
+		t.Errorf("cache on admin host = %v, on tenant host = %v", got[0].Cache, got[1].Cache)
+	}
+	if why := f.s.tenantRouteViolation(caddy.BuildProxyRoute(got[1], nil)); why != "" {
+		t.Errorf("the tenant's host with that profile is refused: %s", why)
+	}
+	for name, h := range map[string]any{
+		"profile's own": caddy.BuildCacheHandler(&models.CacheSettings{TTLSeconds: 300}, 1),
+		"with bypass":   caddy.BuildCacheSubroute(&models.CacheSettings{TTLSeconds: 300}, 1),
+	} {
+		if why := f.s.tenantRouteViolation(map[string]any{"match": []any{map[string]any{"host": []any{"tenant.example.com"}}}, "handle": []any{h}}); why == "" {
+			t.Errorf("a non-admin's %s cache handler was allowed", name)
+		}
+	}
+}
+
+// A host's deployment targets need the module too.
+func TestCacheProfileChecksDeploymentTargets(t *testing.T) {
+	f := newL4Fleet(t)
+	setCacheModule(f.fSource, "present")
+	prof := f.createProfile(t, cacheProfileForm("Cache", nil))
+	setCacheModule(f.fEdge1, "missing")
+	save := func(extra url.Values) *httptest.ResponseRecorder {
+		form := url.Values{"domains": {"app.example.com"}, "forward_scheme": {"http"}, "forward_host": {"203.0.113.10"}, "forward_port": {"8080"}, "enabled": {"on"},
+			"middleware_profile_id": {strconv.FormatInt(prof.ID, 10)}, "deploy_to": {strconv.FormatInt(f.edge1, 10)}}
+		for k, v := range extra {
+			form[k] = v
+		}
+		rec := httptest.NewRecorder()
+		f.s.createProxyHost(rec, cookieReq(t, "/proxy-hosts", form, f.source))
+		return rec
+	}
+	if rec := save(nil); rec.Code == http.StatusSeeOther || !strings.Contains(rec.Body.String(), "Edge 1") {
+		t.Errorf("deploying to a server without the module was allowed: %d", rec.Code)
+	}
+	if rec := save(url.Values{"node_local": {"on"}}); rec.Code != http.StatusSeeOther {
+		t.Errorf("a node-local host was refused because of another server: %d", rec.Code)
 	}
 }
