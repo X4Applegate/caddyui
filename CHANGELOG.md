@@ -7,6 +7,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+## [2.80.0] - 2026-12-25 - Experimental HTTP cache for testers
+
+Feature release. **The cache is off by default and for testing only.** `applegater/caddyui-caddy` keeps its modules; use `:stable` or `:v2.79.0-p1`, which carries five Alpine (busybox) security fixes from the same day. The cache is only in the separate `:cache-tester` image. Four columns are added to `middleware_profiles` on first start (SQLite and MariaDB). No change to generated Caddy config while the cache is off. Rollback: `applegater/caddyui:v2.79.0`; it ignores the new columns, and the cache is off again after the next sync.
+
 ### Added
 
 - **Experimental HTTP cache, for testers.** A middleware profile can keep static files (CSS, JavaScript, images, fonts) in Caddy's memory for every proxy host that uses it. **Do not use it in production:** the cache library still has known bugs. It is off by default and needs a separate Caddy image, `applegater/caddyui-caddy:cache-tester`; the normal image does not contain the cache, and CaddyUI refuses a cache profile on it. Only `GET` and `HEAD` requests without a cookie or `Authorization` header use the cache, only files the upstream marks cacheable are stored, every host has its own part of the cache, and memory use is limited. Hosts of non-admin accounts and hosts with client certificates never use it. **Turn the cache off in CaddyUI before you change back to the normal Caddy image**, or Caddy does not start. How to test: [docs/cache-tester.md](docs/cache-tester.md). Thanks @csc-EricWu. (#304, #310)
