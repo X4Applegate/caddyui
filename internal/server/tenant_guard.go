@@ -226,6 +226,14 @@ func (s *Server) tenantRouteViolationG(g *tenantGuard, route any) string {
 						return
 					}
 				}
+				// The cache handler can use storage on the Caddy server, and
+				// shares it with every other host; a non-admin's host never
+				// gets one, not even from a profile (issue #304,
+				// applyMiddlewareProfilesWith).
+				if h == "cache" {
+					reason = "the \"cache\" handler is admin-only"
+					return
+				}
 				if h == "reverse_proxy" {
 					reason = reverseProxyViolation(t, g)
 					if reason != "" {

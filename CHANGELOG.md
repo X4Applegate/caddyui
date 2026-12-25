@@ -7,6 +7,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+### Added
+
+- **Experimental HTTP cache, for testers.** A middleware profile can keep static files (CSS, JavaScript, images, fonts) in Caddy's memory for every proxy host that uses it. **Do not use it in production:** the cache library still has known bugs. It is off by default and needs a separate Caddy image, `applegater/caddyui-caddy:cache-tester`; the normal image does not contain the cache, and CaddyUI refuses a cache profile on it. Only `GET` and `HEAD` requests without a cookie or `Authorization` header use the cache, only files the upstream marks cacheable are stored, every host has its own part of the cache, and memory use is limited. Hosts of non-admin accounts and hosts with client certificates never use it. **Turn the cache off in CaddyUI before you change back to the normal Caddy image**, or Caddy does not start. How to test: [docs/cache-tester.md](docs/cache-tester.md). Thanks @csc-EricWu. (#304, #310)
+
+### Changed
+
+- **Saving a proxy host with a middleware profile also checks the servers it is deployed to.** If one of them has no Coraza WAF module (or cannot run the experimental cache), the save is refused and names that server. Before, that server refused its whole config afterwards. (#310)
+
 ## [2.79.0] - 2026-12-24 - Saves no longer overwrite outside changes, translatable forms
 
 Feature release. **CaddyUI only:** `applegater/caddyui-caddy` is unchanged and stays at v2.78.1. No schema change. Generated Caddy config changes only when a stale certificate policy is removed (see Fixed). **Before upgrading**, read the note about `tls internal` sites under Fixed. Rollback: `applegater/caddyui:v2.78.4`; it does not bring removed policies back.

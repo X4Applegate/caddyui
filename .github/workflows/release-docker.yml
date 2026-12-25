@@ -273,7 +273,9 @@ jobs:
             # T-0976: the image also compiles caddymodules/ (CaddyUI's own
             # caddyui_guarded transport, a local --with), so a change there is
             # a change to the image's source exactly like a Dockerfile edit.
-            elif ! git diff --quiet "$prev" "$version" -- Dockerfile.caddy caddymodules/; then
+            # Not caddymodules/cachetester: only cache-tester-image.yml
+            # builds that, and :stable never contains it.
+            elif ! git diff --quiet "$prev" "$version" -- Dockerfile.caddy caddymodules/ ':!caddymodules/cachetester'; then
               caddy=true
               caddy_changed=true
               caddy_reason="Dockerfile.caddy or caddymodules/ changed since ${prev}"

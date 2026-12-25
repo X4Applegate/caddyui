@@ -63,6 +63,12 @@ func applyProfileToHost(p *models.ProxyHost, prof *models.MiddlewareProfile) {
 		}
 		p.WAF = &models.WAFSettings{Mode: prof.WAFMode, CRS: prof.WAFCRS, Paranoia: paranoia, Directives: prof.WAFDirectives, PreDirectives: prof.WAFPreDirectives}
 	}
+	// Client-certificate (mTLS) hosts never get the cache: responses there
+	// are often per-client and requests carry no cookie to bypass on, so a
+	// shared cache could serve one client's response to another.
+	if prof.CacheEnabled && prof.CacheTTLSeconds > 0 && p.ClientAuthMode == "" {
+		p.Cache = &models.CacheSettings{TTLSeconds: prof.CacheTTLSeconds, IncludeRegex: prof.CacheIncludeRegex, ExcludeRegex: prof.CacheExcludeRegex}
+	}
 	p.CustomReqHeaders = mergeHeaderJSON(prof.CustomReqHeaders, p.CustomReqHeaders)
 	p.CustomRespHeaders = mergeHeaderJSON(prof.CustomRespHeaders, p.CustomRespHeaders)
 }
@@ -126,9 +132,15 @@ func (s *Server) applyMiddlewareProfilesWith(proxies []models.ProxyHost, overrid
 	}
 	out := make([]models.ProxyHost, len(proxies))
 	copy(out, proxies)
+	owners := &ownerTenancy{s: s}
 	for i := range out {
 		if prof := byID[assoc[out[i].ID]]; prof != nil {
 			applyProfileToHost(&out[i], prof)
+			// The experimental cache is for administrators' own hosts: its
+			// storage is shared, and what an upstream sends steers it.
+			if out[i].Cache != nil && owners.tenant(out[i].OwnerID) {
+				out[i].Cache = nil
+			}
 		}
 	}
 	return out
@@ -196,6 +208,24 @@ func validateMiddlewareProfile(p *models.MiddlewareProfile) string {
 	if len(p.WAFPreDirectives) > 8192 || strings.ContainsRune(p.WAFPreDirectives, 0) {
 		return "WAF directives before the Core Rule Set must be plain text up to 8 KB."
 	}
+	if p.CacheEnabled {
+		if p.CacheTTLSeconds < 1 || p.CacheTTLSeconds > 30*24*3600 {
+			return "Cache TTL must be between 1 second and 30 days."
+		}
+	}
+	for _, f := range []struct{ label, pattern string }{
+		{"include", p.CacheIncludeRegex}, {"exclude", p.CacheExcludeRegex},
+	} {
+		if f.pattern == "" {
+			continue
+		}
+		if len(f.pattern) > 512 || hasControlChars(f.pattern) {
+			return "Cache " + f.label + " pattern must be a single line of up to 512 characters."
+		}
+		if _, err := regexp.Compile(f.pattern); err != nil {
+			return "Cache " + f.label + " pattern is not a valid regular expression: " + err.Error()
+		}
+	}
 	for label, raw := range map[string]string{"Request headers": p.CustomReqHeaders, "Response headers": p.CustomRespHeaders} {
 		if strings.TrimSpace(raw) == "" {
 			continue
@@ -231,6 +261,11 @@ func parseMiddlewareProfileForm(r *http.Request) *models.MiddlewareProfile {
 		CustomReqHeaders: t("custom_req_headers"), CustomRespHeaders: t("custom_resp_headers"),
 		WAFMode: t("waf_mode"), WAFCRS: r.FormValue("waf_crs") == "on", WAFDirectives: strings.TrimSpace(r.FormValue("waf_directives")),
 		WAFPreDirectives: strings.TrimSpace(r.FormValue("waf_pre_directives")),
+		CacheEnabled:     r.FormValue("cache_enabled") == "on", CacheIncludeRegex: t("cache_include_regex"), CacheExcludeRegex: t("cache_exclude_regex"),
+	}
+	p.CacheTTLSeconds, _ = strconv.Atoi(t("cache_ttl_seconds"))
+	if !p.CacheEnabled {
+		p.CacheTTLSeconds, p.CacheIncludeRegex, p.CacheExcludeRegex = 0, "", ""
 	}
 	p.WAFParanoia, _ = strconv.Atoi(t("waf_paranoia"))
 	if p.WAFMode == models.WAFModeOff {
@@ -259,11 +294,12 @@ func (s *Server) listMiddlewareProfiles(w http.ResponseWriter, r *http.Request) 
 func (s *Server) renderMiddlewareProfileForm(w http.ResponseWriter, r *http.Request, p *models.MiddlewareProfile, errMsg string) {
 	s.render(w, r, "middleware_profile_form.html", map[string]any{
 		"User": s.currentUser(r), "Row": p, "Error": errMsg, "Section": "middleware",
+		"CacheIncludeDefault": models.DefaultCacheIncludeRegex,
 	})
 }
 
 func (s *Server) newMiddlewareProfile(w http.ResponseWriter, r *http.Request) {
-	s.renderMiddlewareProfileForm(w, r, &models.MiddlewareProfile{SecurityHeaders: true, WAFCRS: true, WAFParanoia: 1}, "")
+	s.renderMiddlewareProfileForm(w, r, &models.MiddlewareProfile{SecurityHeaders: true, WAFCRS: true, WAFParanoia: 1, CacheTTLSeconds: 300, CacheIncludeRegex: models.DefaultCacheIncludeRegex}, "")
 }
 
 func (s *Server) middlewareProfileFromURL(w http.ResponseWriter, r *http.Request) *models.MiddlewareProfile {
@@ -299,11 +335,9 @@ func (s *Server) createMiddlewareProfile(w http.ResponseWriter, r *http.Request)
 		s.renderMiddlewareProfileForm(w, r, p, fmt.Sprintf("A profile named %q already exists.", p.Name))
 		return
 	}
-	if p.WAFMode != models.WAFModeOff {
-		if msg := s.wafPreflight([]int64{s.currentServerID(r)}); msg != "" {
-			s.renderMiddlewareProfileForm(w, r, p, msg)
-			return
-		}
+	if msg := s.profileModulePreflight(p, []int64{s.currentServerID(r)}); msg != "" {
+		s.renderMiddlewareProfileForm(w, r, p, msg)
+		return
 	}
 	id, err := models.CreateMiddlewareProfile(s.DB, p)
 	if err != nil {
@@ -332,12 +366,10 @@ func (s *Server) updateMiddlewareProfile(w http.ResponseWriter, r *http.Request)
 		s.renderMiddlewareProfileForm(w, r, p, fmt.Sprintf("Another profile is already named %q.", p.Name))
 		return
 	}
-	if p.WAFMode != models.WAFModeOff {
-		servers, _ := models.ServersUsingProfile(s.DB, p.ID)
-		if msg := s.wafPreflight(append(servers, s.currentServerID(r))); msg != "" {
-			s.renderMiddlewareProfileForm(w, r, p, msg)
-			return
-		}
+	servers, _ := models.ServersUsingProfile(s.DB, p.ID)
+	if msg := s.profileModulePreflight(p, append(servers, s.currentServerID(r))); msg != "" {
+		s.renderMiddlewareProfileForm(w, r, p, msg)
+		return
 	}
 	if err := models.UpdateMiddlewareProfile(s.DB, p); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -432,16 +464,65 @@ func (s *Server) wafPreflight(serverIDs []int64) string {
 	return "The Caddy on " + strings.Join(missing, ", ") + " has no Coraza WAF module (http.handlers.waf). Update it to an image that includes it — applegater/caddyui-caddy v2.61.0 or newer — before turning the WAF on."
 }
 
-// profileWAFOn reports whether the profile with this ID has a WAF enabled.
-func (s *Server) profileWAFOn(profileID int64) bool {
+// cachePreflight is wafPreflight for the Souin cache: it refuses a cache
+// that a Caddy cannot run, instead of letting the whole config for that
+// server be rejected ("unknown module: http.handlers.cache") on the next
+// sync. Servers whose Caddy cannot be asked are not blocked on.
+func (s *Server) cachePreflight(serverIDs []int64) string {
+	var missing []string
+	seen := map[int64]bool{}
+	for _, id := range serverIDs {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		srv, err := models.GetCaddyServer(s.DB, id)
+		if err != nil || srv == nil || srv.Type == models.CaddyServerTypeExternal {
+			continue
+		}
+		if present, known := s.caddyForServer(id).HasCacheModule(); known && !present {
+			missing = append(missing, srv.Name)
+		}
+	}
+	if len(missing) == 0 {
+		return ""
+	}
+	return "The Caddy on " + strings.Join(missing, ", ") + " cannot run the HTTP cache. It is experimental and needs the tester image, applegater/caddyui-caddy:cache-tester (or a Caddy built with caddymodules/cachetester). Do not use it in production. Otherwise leave the cache off."
+}
+
+// profileModulePreflight runs the module checks a profile needs (Coraza WAF,
+// Souin cache) against the given servers, returning the first refusal.
+func (s *Server) profileModulePreflight(p *models.MiddlewareProfile, serverIDs []int64) string {
+	if p == nil {
+		return ""
+	}
+	if p.WAFMode == models.WAFModeDetect || p.WAFMode == models.WAFModeBlock {
+		if msg := s.wafPreflight(serverIDs); msg != "" {
+			return msg
+		}
+	}
+	if p.CacheEnabled {
+		if msg := s.cachePreflight(serverIDs); msg != "" {
+			return msg
+		}
+	}
+	return ""
+}
+
+// profileIDModulePreflight is profileModulePreflight for a stored profile ID
+// (attaching it to a host, making it a default, …).
+func (s *Server) profileIDModulePreflight(profileID int64, serverIDs []int64) string {
 	prof, _ := models.GetMiddlewareProfile(s.DB, profileID)
-	return prof != nil && (prof.WAFMode == models.WAFModeDetect || prof.WAFMode == models.WAFModeBlock)
+	return s.profileModulePreflight(prof, serverIDs)
 }
 
 // friendlyCaddyError adds the fix to the one Caddy rejection people will meet.
 func friendlyCaddyError(msg string) string {
 	if strings.Contains(msg, "unknown module: http.handlers.waf") {
 		return msg + " — this Caddy has no Coraza WAF module; update to applegater/caddyui-caddy v2.61.0 or newer, or detach the WAF middleware profile from the hosts on this server."
+	}
+	if strings.Contains(msg, "unknown module: http.handlers.cache") {
+		return msg + " — this Caddy cannot run the experimental HTTP cache: turn the cache off in the middleware profile used by the hosts on this server, or use the tester image applegater/caddyui-caddy:cache-tester."
 	}
 	return msg
 }

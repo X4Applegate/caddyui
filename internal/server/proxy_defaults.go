@@ -122,6 +122,7 @@ var proxyDefaultsExcluded = map[string]string{
 	"CreatedAt":                 pdState,
 	"UpdatedAt":                 pdState,
 	"WAF":                       pdState,
+	"Cache":                     pdState, // issue #304: profile-only, like WAF
 	"GlobalStripHeaders":        pdState,
 
 	"BasicAuthEnabled":      pdCredential,

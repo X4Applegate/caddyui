@@ -114,6 +114,15 @@ jobs:
           go vet ./...
           go test ./...
 
+      # The module of the experimental :cache-tester image (docs/cache-tester.md),
+      # and that its Dockerfile can still be made from Dockerfile.caddy.
+      - name: Test the cache tester module
+        run: |
+          (cd caddymodules/cachetester && go vet ./... && go test ./...)
+          cp Dockerfile.caddy "$RUNNER_TEMP/Dockerfile.caddy"
+          ./scripts/cache-tester-dockerfile.sh
+          cp "$RUNNER_TEMP/Dockerfile.caddy" Dockerfile.caddy
+
   # T-1402: the same license policy for the caddyui-caddy binary. Its module
   # set comes from Dockerfile.caddy's xcaddy plugins, so the only faithful
   # module list is the one in the binary that Dockerfile.caddy builds. The

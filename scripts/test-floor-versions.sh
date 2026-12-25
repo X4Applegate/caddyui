@@ -855,13 +855,14 @@ PY
     *)           parsed=yes ;;
   esac
   check "workflows parsed, steps found"          "yes" "$parsed"
-  # EXACTLY 4, not merely ">0": the live count of Dockerfile.caddy build steps
+  # EXACTLY 6, not merely ">0": the live count of Dockerfile.caddy build steps
   # across every workflow today (caddy-image-refresh.yml's 2 scan builds + 1
-  # publish build, release-docker.yml's 1 publish build). A step silently
+  # publish build, release-docker.yml's 1 publish build, cache-tester-image.yml's
+  # check build and publish build). A step silently
   # removed or renamed out of scope must fail THIS check, not read as
   # "nothing to report". When a step is legitimately added or removed, update
   # this number in the same change.
-  check "exactly 4 Dockerfile.caddy build steps found" "4" "${st_total:-0}"
+  check "exactly 6 Dockerfile.caddy build steps found" "6" "${st_total:-0}"
   check "every Dockerfile.caddy build is strict" "0"   "${st_missing:-unparsed}"
   [ "${st_missing:-1}" = "0" ] || grep '^BAD ' "$WORK/strict.txt" || true
   # The probe must be able to FAIL, against EVERY workflow file that has a
