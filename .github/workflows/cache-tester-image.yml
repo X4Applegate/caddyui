@@ -66,7 +66,8 @@ jobs:
           context: .
           file: Dockerfile.caddy
           platforms: linux/amd64
-          build-args: FLOOR_STRICT=1
+          build-args: |
+            FLOOR_STRICT=1
           load: true
           tags: cache-tester:check
 
@@ -97,7 +98,8 @@ jobs:
           context: .
           file: Dockerfile.caddy
           platforms: linux/amd64,linux/arm64
-          build-args: FLOOR_STRICT=1
+          build-args: |
+            FLOOR_STRICT=1
           push: ${{ inputs.push }}
           tags: |
             ${{ env.IMAGE }}:${{ env.TAG }}
