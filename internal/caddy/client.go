@@ -187,7 +187,7 @@ type LoadedConfig struct {
 }
 
 func (c *Client) Load(cfg map[string]any) error {
-	return c.send(http.MethodPost, "/load", cfg)
+	return c.writeConfig("/load", cfg, "")
 }
 
 // UpstreamStatus is one entry from Caddy's /reverse_proxy/upstreams response.
@@ -284,7 +284,7 @@ func (c *Client) GetUpstreamHealth(ctx context.Context) ([]UpstreamStatus, error
 // without keeping it, use ProbeLoad; to ask whether a module exists, use
 // /adapt (see HasWAFModule and HasCrowdSecModule).
 func (c *Client) LoadConfig(cfg map[string]any) error {
-	return c.send(http.MethodPost, "/load", cfg)
+	return c.writeConfig("/load", cfg, "")
 }
 
 // IsLoadRefusal distinguishes provisioning failures from malformed
@@ -358,8 +358,8 @@ func (c *Client) ProbeLoad(mutate func(cfg map[string]any)) error {
 	if mutate != nil {
 		mutate(cfg)
 	}
-	probeErr := c.send(http.MethodPost, "/load", cfg)
-	if restoreErr := c.send(http.MethodPost, "/load", original); restoreErr != nil {
+	probeErr := c.writeConfig("/load", cfg, "")
+	if restoreErr := c.writeConfig("/load", original, ""); restoreErr != nil {
 		return &RestoreError{Probe: probeErr, Restore: restoreErr}
 	}
 	return probeErr
@@ -566,7 +566,7 @@ func (c *Client) ReplaceConfigIfMatch(cfg map[string]any, tag string) error {
 	if tag == "" {
 		return ErrMissingConfigETag
 	}
-	return c.sendConditional(http.MethodPost, "/config/", cfg, tag)
+	return c.writeConfig("/config/", cfg, tag)
 }
 
 func (c *Client) sendConditional(method, path string, val any, tag string) error {

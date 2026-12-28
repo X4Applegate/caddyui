@@ -7,6 +7,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+### Changed
+
+- **French translation completed.** The proxy host, redirection, certificate and middleware profile forms, including the HTTP cache options, and the webhook settings are now in French. Thanks @Thibault-MTZ. (#320)
+
+### Fixed
+
+- **A save no longer fails when Caddy drops the connection.** After every config change Caddy restarts its admin API, and it can drop a request that arrives at that moment. The save then failed with `EOF` or `connection reset by peer`, although nothing was wrong. CaddyUI now reads the config back and sends the change once more. If someone changed Caddy outside CaddyUI in between, a save stops with the usual message and keeps their change (this needs Caddy's ETag, which a proxy in front of the admin API can remove).
+
 ## [2.80.0] - 2026-12-25 - Experimental HTTP cache for testers
 
 Feature release. **The cache is off by default and for testing only.** `applegater/caddyui-caddy` keeps its modules; use `:stable` or `:v2.79.0-p1`, which carries five Alpine (busybox) security fixes from the same day. The cache is only in the separate `:cache-tester` image. Four columns are added to `middleware_profiles` on first start (SQLite and MariaDB). No change to generated Caddy config while the cache is off. Rollback: `applegater/caddyui:v2.79.0`; it ignores the new columns, and the cache is off again after the next sync.
