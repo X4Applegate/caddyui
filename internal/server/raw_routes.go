@@ -1805,6 +1805,7 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool, iso *
 			return err
 		}
 		s.recordAutomationPolicySubjectsWritten(serverID, tlsAutomationPolicies, keptSubjects) // #308
+		s.recordRouteSync(serverID, srv.AdminURL, snapCurrent, proposed)
 		return nil
 	}
 	if tag != "" {

@@ -60,10 +60,11 @@ type Server struct {
 	// volume, guaranteed writable by our UID) — `os.TempDir()` → /tmp doesn't
 	// exist in the scratch final image, and creating it at runtime as a
 	// non-root UID isn't allowed. v2.7.5.
-	DBPath      string
-	pendingTOTP sync.Map   // token → userID (int64), auto-deleted after 5 min
-	setupMu     sync.Mutex // serializes first-run setup (see postSetup)
-	syncMu      sync.Mutex // serializes syncCaddy: it swaps the shared s.Caddy client
+	DBPath        string
+	pendingTOTP   sync.Map      // token → userID (int64), auto-deleted after 5 min
+	setupMu       sync.Mutex    // serializes first-run setup (see postSetup)
+	syncMu        sync.Mutex    // serializes syncCaddy: it swaps the shared s.Caddy client
+	routeRestores map[int64]int // under syncMu, restores waiting for a Caddy response
 	// previewBefore is, per server, the live config a save preview replaced
 	// with its /load, for the next sync's auto snapshot (issue #293,
 	// preview_before.go).
@@ -5470,7 +5471,7 @@ func (s *Server) restoreSnapshot(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = models.PruneAutoSnapshots(s.DB, s.currentServerID(r), 20)
 	}
-	if err := caddyCl.Load(cfg); err != nil {
+	if err := s.loadRestoredConfig(s.currentServerID(r), caddyCl, cfg); err != nil {
 		_ = models.LogActivity(s.DB, s.currentServerID(r), s.currentUserEmail(r), "snapshot_restore_failed",
 			fmt.Sprintf("snapshot:%d", id), err.Error(), false)
 		http.Error(w, err.Error(), http.StatusBadGateway)

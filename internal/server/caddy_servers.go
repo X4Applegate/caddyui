@@ -492,6 +492,7 @@ func (s *Server) deleteServer(w http.ResponseWriter, r *http.Request) {
 	s.forgetServerIsolation(id)                              // T-1044 item 4
 	_ = models.DeleteSetting(s.DB, managedChainProbeKey(id)) // T-1028
 	_ = models.DeleteSetting(s.DB, automationPolicySubjectsWrittenKey(id))
+	_ = models.DeleteSetting(s.DB, routeReferenceKey(id))
 	_ = models.LogActivity(s.DB, s.currentServerID(r), s.currentUserEmail(r), "server_delete", fmt.Sprintf("server:%d", id), c.Name, true)
 	http.Redirect(w, r, "/servers", http.StatusSeeOther)
 }
@@ -606,7 +607,14 @@ func (s *Server) pollOneServer(ctx context.Context, srv models.CaddyServer) {
 	// the server.
 	pingCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	code, err := client.Ping(pingCtx)
+	var prior string
+	if srv.Type != models.CaddyServerTypeExternal {
+		prior, _ = models.GetSetting(s.DB, routeReferenceKey(srv.ID))
+	}
+	code, body, err := client.PingConfig(pingCtx)
+	if prior != "" && len(body) != 0 {
+		s.observePolledRoutes(srv.ID, client.EndpointKey(), prior, body)
+	}
 	failed := err != nil || code >= 500
 
 	s.healthMu.Lock()
