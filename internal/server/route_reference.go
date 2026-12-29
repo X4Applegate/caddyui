@@ -46,6 +46,13 @@ func decodeRouteReference(raw, endpoint string) routeReference {
 	return ref
 }
 
+type importRouteReport struct {
+	Waiting  bool
+	Live     []routeChange
+	Previous []routeChange
+	SeenAt   time.Time
+}
+
 // A pending preview is a real write, never an outside change. The caller
 // holds syncMu only while checking local state, never during an API request.
 func (s *Server) routesStillCurrent(id int64, prior string) bool {
@@ -60,6 +67,27 @@ func (s *Server) routesStillCurrent(id int64, prior string) bool {
 	}
 	now, err := models.GetSetting(s.DB, routeReferenceKey(id))
 	return err == nil && now == prior
+}
+
+// GET /import must never consume the pending preview or send notifications.
+func (s *Server) importRouteReport(id int64, endpoint, prior string, cfg map[string]any) *importRouteReport {
+	if !s.syncMu.TryLock() {
+		return nil
+	}
+	stable := s.routesStillCurrent(id, prior)
+	s.syncMu.Unlock()
+	if !stable {
+		return nil
+	}
+	ref := decodeRouteReference(prior, endpoint)
+	if ref.Written == nil {
+		return &importRouteReport{Waiting: true}
+	}
+	live, err := inventoryRoutes(cfg)
+	if err != nil {
+		return nil
+	}
+	return &importRouteReport{Live: routeDifferences(ref.Written, live), Previous: ref.Last, SeenAt: ref.SeenAt}
 }
 
 // Caddy can serve a restored config before /load returns. Exclude it from

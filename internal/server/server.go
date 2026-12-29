@@ -3272,6 +3272,18 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 		dnsProfileIDs[p.ID] = true
 	}
 	currentServer, _ := models.GetCaddyServer(s.DB, sid)
+	routeNotice := false
+	var lastRouteChange *time.Time
+	if isAdmin && currentServer != nil && currentServer.Type != models.CaddyServerTypeExternal {
+		if ref, err := s.routeReference(sid, currentServer.AdminURL); err == nil {
+			routeNotice = ref.Active
+			// A save can replace the edit before the first health poll.
+			// Keep a dated link to the report without repeating the warning.
+			if !ref.Active && len(ref.Last) > 0 {
+				lastRouteChange = &ref.SeenAt
+			}
+		}
+	}
 	serverReady := currentServer != nil && currentServer.Status == models.CaddyServerStatusOnline
 	readinessSteps := requiredReadinessSteps(serverReady, len(hosts) > 0)
 	// v2.64.2 (issue #138): the banner clears once the required foundations
@@ -3307,6 +3319,8 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 	})
 
 	s.render(w, r, "dashboard.html", map[string]any{
+		"RouteNotice":          routeNotice,
+		"LastRouteChange":      lastRouteChange,
 		"User":                 s.currentUser(r),
 		"ProxyHosts":           hosts,
 		"RedirectionHosts":     redirs,
@@ -3916,14 +3930,35 @@ func (s *Server) reloadCaddy(w http.ResponseWriter, r *http.Request) {
 // --- Import from live Caddy ---
 
 func (s *Server) getImport(w http.ResponseWriter, r *http.Request) {
-	result, err := s.caddyForRequest(r).Import()
 	data := map[string]any{
 		"User":    s.currentUser(r),
 		"Section": "import",
 	}
+	id := s.currentServerID(r)
+	srv, err := models.GetCaddyServer(s.DB, id)
 	if err != nil {
-		data["Error"] = err.Error()
+		data["Error"] = true
+		s.render(w, r, "import.html", data)
+		return
+	}
+	cl := caddy.New(srv.AdminURL, srv.AdminUsername, srv.AdminPassword)
+	// Use a single live read for both the report and the existing importer.
+	// Never hold syncMu while waiting for an admin endpoint.
+	prior, readErr := models.GetSetting(s.DB, routeReferenceKey(id))
+	cfg, _, err := cl.FetchConfig()
+	if err != nil {
+		data["Error"] = true
 	} else {
+		if srv.Type != models.CaddyServerTypeExternal && readErr == nil {
+			data["RouteReport"] = s.importRouteReport(id, cl.EndpointKey(), prior, cfg)
+		}
+		// Redact this request's display copy only. POST still imports the
+		// unmodified configuration from Caddy.
+		redactProxyRoutePreview(cfg)
+		result := caddy.ClassifyConfig(cfg)
+		if b, err := json.MarshalIndent(cfg, "", "  "); err == nil {
+			result.RawJSON = string(b)
+		}
 		data["Result"] = result
 	}
 	s.render(w, r, "import.html", data)

@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -228,5 +229,293 @@ func TestExternalRouteNotice(t *testing.T) {
 	receiver.Close()
 	if len(messages) != 0 {
 		t.Fatal("duplicate notification")
+	}
+}
+
+func importHTML(t *testing.T, f *snap293Fixture, language string) string {
+	t.Helper()
+	r := httptest.NewRequest(http.MethodGet, "/import", nil)
+	r.Header.Set("Accept-Language", language)
+	w := httptest.NewRecorder()
+	f.s.getImport(w, asUser(r, f.sid, f.admin, nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /import: %d", w.Code)
+	}
+	return w.Body.String()
+}
+
+func TestExternalRouteReport(t *testing.T) {
+	f := newSnap293Fixture(t)
+	a := withTags(t, f)
+	if !strings.Contains(importHTML(t, f, "en"), "first successful sync") {
+		t.Fatal("missing initial state")
+	}
+	f.sync(t)
+	if strings.Contains(importHTML(t, f, "en"), "id=\"route-report\"") {
+		t.Fatal("unchanged sync flagged")
+	}
+	addExternalRoute(t, a, "outside.example.test")
+	before, _ := models.GetSetting(f.s.DB, routeReferenceKey(f.sid))
+	n := len(a.writes)
+	html := importHTML(t, f, "en")
+	section, _, ok := strings.Cut(html, "</section>")
+	if !ok || !strings.Contains(section, "HTTP routes differ") || !strings.Contains(section, "outside.example.test") {
+		t.Fatal("live difference missing")
+	}
+	// Language catalogs can land separately. Exercise both a translated
+	// report and the normal English fallback for missing keys.
+	if page := importHTML(t, f, "fr"); !strings.Contains(page, translations().T("fr", "page.import.routes.live")) || !strings.Contains(page, translations().T("fr", "page.import.routes.added")) {
+		t.Fatal("localized live report missing")
+	}
+	after, _ := models.GetSetting(f.s.DB, routeReferenceKey(f.sid))
+	if len(a.writes) != n || before != after {
+		t.Fatal("GET /import changed Caddy or the route reference")
+	}
+	f.sync(t)
+	html = importHTML(t, f, "en")
+	if !strings.Contains(html, "Last observed differences") || !strings.Contains(html, "outside.example.test") || strings.Contains(html, "HTTP routes differ") {
+		t.Fatal("previous changes incorrectly shown as live")
+	}
+	if !strings.Contains(importHTML(t, f, "fr"), translations().T("fr", "page.import.routes.previous")) {
+		t.Fatal("localized report history missing")
+	}
+}
+
+func routeDashboard(t *testing.T, f *snap293Fixture, user *models.User) string {
+	t.Helper()
+	w := httptest.NewRecorder()
+	f.s.dashboard(w, asUser(httptest.NewRequest(http.MethodGet, "/", nil), f.sid, user, nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("dashboard: %d", w.Code)
+	}
+	return w.Body.String()
+}
+
+func TestExternalRouteBetweenPolls(t *testing.T) {
+	f := newSnap293Fixture(t)
+	a := withTags(t, f)
+	f.sync(t)
+	if strings.Contains(routeDashboard(t, f, f.admin), "/import#route-report") {
+		t.Fatal("no history before the first difference")
+	}
+	// A save can replace an external edit before the first health poll.
+	addExternalRoute(t, a, "short-lived.example.test")
+	f.sync(t)
+	seen := readRouteRef(t, f).SeenAt
+	for range 2 {
+		page := routeDashboard(t, f, f.admin)
+		if !strings.Contains(page, "/import#route-report") || !strings.Contains(page, "Last observed differences") {
+			t.Fatal("the admin cannot find the change between two polls")
+		}
+		if strings.Contains(page, "HTTP routes differ") || strings.Contains(page, "short-lived.example.test") {
+			t.Fatal("a past change should not be a live warning or expose hosts on the dashboard")
+		}
+		if !strings.Contains(importHTML(t, f, "en"), "short-lived.example.test") {
+			t.Fatal("the report lost the previous change")
+		}
+		f.sync(t)
+		if !readRouteRef(t, f).SeenAt.Equal(seen) {
+			t.Fatal("a clean sync changed the detection time")
+		}
+	}
+	if strings.Contains(routeDashboard(t, f, &models.User{ID: f.admin.ID + 1, Role: models.RoleUser}), "/import#route-report") {
+		t.Fatal("route history leaked to a non-admin")
+	}
+}
+
+func TestExternalRouteReportAdminOnly(t *testing.T) {
+	e := newSecEnv(t)
+	for _, who := range []string{"alice", "viewer", ""} {
+		w := e.do(t, who, http.MethodGet, "/import", nil)
+		if w.Code == http.StatusOK || strings.Contains(w.Body.String(), "first successful sync") {
+			t.Fatalf("%q has access to the report", who)
+		}
+	}
+	w := e.do(t, "admin", http.MethodGet, "/import", nil)
+	html := w.Body.String()
+	if w.Code != http.StatusOK || !strings.Contains(html, "first successful sync") || !strings.Contains(html, "load_pem") || strings.Contains(html, secKeyMaterial) || strings.Contains(html, secDNSToken) {
+		t.Fatalf("unexpected admin preview or credentials exposed (status %d)", w.Code)
+	}
+}
+
+func TestExternalRouteHealthPoll(t *testing.T) {
+	f := newSnap293Fixture(t)
+	a := withTags(t, f)
+	f.s.healthFailures = map[int64]int{}
+	f.sync(t)
+	srv, err := models.GetCaddyServer(f.s.DB, f.sid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, _ := models.GetSetting(f.s.DB, routeReferenceKey(f.sid))
+	addExternalRoute(t, a, "api-writer.example.test")
+	n := len(a.writes)
+	var reads atomic.Int32
+	a.before = func(_ *tagAdmin, r *http.Request) {
+		if r.Method == "GET" && r.URL.Path == "/config/" {
+			reads.Add(1)
+		}
+	}
+	poll := func() { f.s.pollOneServer(t.Context(), *srv) }
+	f.s.syncMu.Lock()
+	poll()
+	f.s.syncMu.Unlock()
+	if readRouteRef(t, f).Active {
+		t.Fatal("poll reported transient sync state")
+	}
+	f.s.recordPreviewBefore(f.sid, map[string]any{}, "{}", map[string]any{}, true)
+	poll()
+	if readRouteRef(t, f).Active {
+		t.Fatal("poll reported transient preview")
+	}
+	f.s.clearPreviewBefore(f.sid)
+	poll()
+	ref := readRouteRef(t, f)
+	if !ref.Active || len(ref.Last) != 1 || ref.Last[0].Hosts != "api-writer.example.test" {
+		t.Fatal("no alert before sync")
+	}
+	poll()
+	if next := readRouteRef(t, f); !ref.SeenAt.Equal(next.SeenAt) || reads.Load() != 4 || len(a.writes) != n {
+		t.Fatal("poll repeated the notice or made extra requests")
+	}
+	dashboard := func(u *models.User) bool {
+		t.Helper()
+		page := routeDashboard(t, f, u)
+		return strings.Contains(page, "/import#route-report") && strings.Contains(page, translations().T(u.Locale, "page.import.routes.review"))
+	}
+	f.admin.Locale = "fr"
+	if !dashboard(f.admin) || dashboard(&models.User{ID: f.admin.ID + 1, Role: models.RoleUser}) {
+		t.Fatal("notice must be visible to admins only")
+	}
+	delayed := f.liveJSON()
+	f.sync(t)
+	f.s.observePolledRoutes(f.sid, srv.AdminURL, before, []byte(delayed))
+	if next := readRouteRef(t, f); next.Active || !next.SeenAt.Equal(ref.SeenAt) || dashboard(f.admin) {
+		t.Fatal("a late health poll or sync renewed the same warning")
+	}
+}
+
+func TestExternalRouteIncompletePoll(t *testing.T) {
+	f := newSnap293Fixture(t)
+	f.s.healthFailures = map[int64]int{}
+	srv, err := models.GetCaddyServer(f.s.DB, f.sid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Even a valid JSON prefix must not turn a partial read into a removal.
+	for _, body := range []string{"{", "null", "{}" + strings.Repeat(" ", 1<<20)} {
+		api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, body) }))
+		srv.AdminURL = api.URL
+		cfg := map[string]any{}
+		applyRoutes(cfg, []any{map[string]any{"terminal": true}})
+		f.s.recordRouteSync(f.sid, api.URL, nil, cfg)
+		f.s.pollOneServer(t.Context(), *srv)
+		api.Close()
+		ref, _ := f.s.routeReference(f.sid, srv.AdminURL)
+		loaded, _ := models.GetCaddyServer(f.s.DB, f.sid)
+		if ref.Active || len(ref.Last) != 0 || loaded.Status != models.CaddyServerStatusOnline {
+			t.Fatal("bad or oversized response changed health or alerted")
+		}
+	}
+}
+
+func TestExternalRouteLargeConfig(t *testing.T) {
+	f := newSnap293Fixture(t)
+	a := withTags(t, f)
+	f.s.healthFailures = map[int64]int{}
+	f.sync(t)
+	srv, err := models.GetCaddyServer(f.s.DB, f.sid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	addExternalRoute(t, a, "large.example.test")
+	a.store.mu.Lock()
+	a.store.live.(map[string]any)["padding"] = strings.Repeat("x", 1<<20)
+	a.store.mu.Unlock()
+
+	// A bounded health check skips the comparison. The two full reads
+	// still see the edit, first live and then in the saved report.
+	f.s.pollOneServer(t.Context(), *srv)
+	if ref := readRouteRef(t, f); ref.Active || len(ref.Last) != 0 {
+		t.Fatal("health poll compared a partial response")
+	}
+	html := importHTML(t, f, "en")
+	if !strings.Contains(html, "HTTP routes differ") || !strings.Contains(html, "large.example.test") {
+		t.Fatal("missing live report for a large configuration")
+	}
+	f.sync(t)
+	if ref := readRouteRef(t, f); ref.Active || len(ref.Last) != 1 || ref.Last[0].Hosts != "large.example.test" {
+		t.Fatal("missing historical report after sync")
+	}
+}
+
+// Use Caddy's API as a second writer, then exercise the actual admin page
+// and save flow. The UI must see the external route before and after the
+// preview, without issuing any extra write or exposing its header value.
+func TestExternalRouteWithRealCaddy(t *testing.T) {
+	client, endpoint := localSyncCaddy(t)
+	f := newSnap293Fixture(t)
+	srv, err := models.GetCaddyServer(f.s.DB, f.sid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.AdminURL = endpoint
+	if err := models.UpdateCaddyServer(f.s.DB, srv); err != nil {
+		t.Fatal(err)
+	}
+	f.sync(t)
+	if strings.Contains(importHTML(t, f, "en"), "id=\"route-report\"") {
+		t.Fatal("Caddy round trip reported as external")
+	}
+	cfg, _, err := client.FetchConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := configGet(cfg, []string{"apps", "http", "servers", "srv0"}).(map[string]any)
+	route := map[string]any{
+		"match":  []any{map[string]any{"host": []string{"api-writer.example.test"}}},
+		"handle": []any{map[string]any{"handler": "static_response", "body": "external", "headers": map[string][]string{"Set-Cookie": {"sid=sensitive-example"}}}},
+	}
+	server["routes"] = append([]any{route}, server["routes"].([]any)...)
+	if err := client.LoadConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	_, raw, tag, err := client.FetchConfigVersion()
+	if err != nil || tag == "" || !strings.Contains(raw, "sensitive-example") {
+		t.Fatal("external writer did not apply the route")
+	}
+	f.s.healthFailures = map[int64]int{}
+	f.s.pollOneServer(t.Context(), *srv)
+	notice := readRouteRef(t, f)
+	if !notice.Active || len(notice.Last) != 1 || notice.Last[0].Hosts != "api-writer.example.test" {
+		t.Fatal("health check did not detect the API change before sync")
+	}
+	html := importHTML(t, f, "en")
+	if !strings.Contains(html, "HTTP routes differ") || !strings.Contains(html, "api-writer.example.test") || strings.Contains(html, "sensitive-example") {
+		t.Fatal("live report missing or secret leaked")
+	}
+	_, after, afterTag, err := client.FetchConfigVersion()
+	if err != nil || tag != afterTag || raw != after {
+		t.Fatal("import preview changed live configuration")
+	}
+	w := saveTaggedHost(t, f)
+	if w.Code != http.StatusSeeOther || f.s.syncErrorFor(f.sid) != nil {
+		t.Fatalf("save failed: %d / %v", w.Code, f.s.syncErrorFor(f.sid))
+	}
+	_, raw, err = client.FetchConfig()
+	if err != nil || strings.Contains(raw, "api-writer.example.test") || !strings.Contains(raw, "other.example.test") {
+		t.Fatal("unexpected sync result")
+	}
+	html = importHTML(t, f, "en")
+	if ref := readRouteRef(t, f); ref.Active || !ref.SeenAt.Equal(notice.SeenAt) {
+		t.Fatal("sync did not close the active alert or repeated the notification")
+	}
+	stored, _ := models.GetSetting(f.s.DB, routeReferenceKey(f.sid))
+	if !strings.Contains(html, "Last observed differences") || !strings.Contains(html, "api-writer.example.test") || strings.Contains(stored, "sensitive-example") {
+		t.Fatal("missing or unredacted history")
+	}
+	snaps := f.autoSnapshots(t)
+	if len(snaps) == 0 || !strings.Contains(snaps[0].ConfigJSON, "api-writer.example.test") {
+		t.Fatal("missing pre-preview route in recovery snapshot")
 	}
 }

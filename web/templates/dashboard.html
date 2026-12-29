@@ -55,6 +55,12 @@
   </section>
   {{end}}
 
+  {{if .RouteNotice}}
+  <div class="ops-alert ops-alert--warning" role="status">
+    <span><strong>{{t $ "page.import.routes.live"}}</strong> · <a href="/import#route-report">{{t $ "page.import.routes.review"}}</a></span>
+  </div>
+  {{end}}
+
   {{if .ExpiringSoon}}
   <div class="ops-alert ops-alert--warning">
     <svg class="ops-alert__icon" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01M10.3 3.8 2.4 18a2 2 0 0 0 1.75 3h15.7a2 2 0 0 0 1.75-3L13.7 3.8a2 2 0 0 0-3.4 0Z"/></svg>
@@ -109,6 +115,13 @@
         </div>
       </dl>
     </div>
+
+    {{with .LastRouteChange}}
+    <p class="mt-3 text-sm text-ink-500">
+      <a class="text-brand-700 underline" href="/import#route-report">{{t $ "page.import.routes.previous"}}</a>
+      · <time datetime="{{.Format "2006-01-02T15:04:05Z07:00"}}">{{fmtIn . "2006-01-02 15:04"}}</time>
+    </p>
+    {{end}}
 
     <div class="ops-route-grid" aria-label="{{t $ "dashboard.routes.aria"}}">
       <a href="/proxy-hosts" class="ops-route-metric">
