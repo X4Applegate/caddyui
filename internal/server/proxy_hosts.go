@@ -1291,10 +1291,9 @@ func redactPreviewURL(raw string) string {
 
 func previewSensitiveKey(key string) bool {
 	normalized := strings.ToLower(strings.ReplaceAll(key, "_", "-"))
-	if normalized == "key" || normalized == "private-key" || normalized == "client-key" {
-		return true // includes apps.tls.certificates.load_pem[].key on /import
-	}
-	if normalized == "authorization" || normalized == "proxy-authorization" || normalized == "cookie" || normalized == "set-cookie" {
+	switch normalized {
+	case "private-key", "client-key", "mac-key", "account-key", "access-key",
+		"authorization", "proxy-authorization", "cookie", "set-cookie":
 		return true
 	}
 	return strings.Contains(normalized, "password") ||

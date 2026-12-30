@@ -3929,6 +3929,24 @@ func (s *Server) reloadCaddy(w http.ResponseWriter, r *http.Request) {
 
 // --- Import from live Caddy ---
 
+// Mask "key" on TLS certificate entries, where it holds a private key or
+// its path. Elsewhere it can be a rate limit key or a query parameter name.
+func redactImportPreview(cfg map[string]any) {
+	redactProxyRoutePreview(cfg)
+	apps, _ := cfg["apps"].(map[string]any)
+	tlsApp, _ := apps["tls"].(map[string]any)
+	certs, _ := tlsApp["certificates"].(map[string]any)
+	for _, loader := range []string{"load_pem", "load_files"} {
+		entries, _ := certs[loader].([]any)
+		for _, entry := range entries {
+			cert, _ := entry.(map[string]any)
+			if _, ok := cert["key"]; ok {
+				cert["key"] = previewRedacted
+			}
+		}
+	}
+}
+
 func (s *Server) getImport(w http.ResponseWriter, r *http.Request) {
 	data := map[string]any{
 		"User":    s.currentUser(r),
@@ -3958,10 +3976,14 @@ func (s *Server) getImport(w http.ResponseWriter, r *http.Request) {
 		}
 		// Redact this request's display copy only. POST still imports the
 		// unmodified configuration from Caddy.
-		redactProxyRoutePreview(cfg)
+		redactImportPreview(cfg)
 		result := caddy.ClassifyConfig(cfg)
-		if b, err := json.MarshalIndent(cfg, "", "  "); err == nil {
-			result.RawJSON = string(b)
+		var b strings.Builder
+		enc := json.NewEncoder(&b)
+		enc.SetIndent("", "  ")
+		enc.SetEscapeHTML(false) // html/template escapes the text in <pre>.
+		if err := enc.Encode(cfg); err == nil {
+			result.RawJSON = strings.TrimSuffix(b.String(), "\n")
 		}
 		data["Result"] = result
 	}

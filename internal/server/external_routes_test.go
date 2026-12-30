@@ -339,6 +339,22 @@ func TestExternalRouteBetweenPolls(t *testing.T) {
 	}
 }
 
+func TestImportPreviewKeys(t *testing.T) {
+	f := newSnap293Fixture(t)
+	f.caddy.setLive(t, `{"apps":{"tls":{
+		"certificates":{"load_pem":[{"key":"test-secret-pem"}],"load_files":[{"key":"test-secret-file"}]},
+		"automation":{"policies":[{"issuers":[{"account_key":"test-secret-account","external_account":{"mac_key":"test-secret-mac"}}]}]}
+	}},"storage":{"access_key":"test-secret-access"},"other":{"key":"<visible>"}}`)
+
+	page := importHTML(t, f, "en")
+	if strings.Contains(page, "test-secret-") || strings.Count(page, "&lt;redacted&gt;") != 5 {
+		t.Error("expected five masked values rendered as readable text")
+	}
+	if !strings.Contains(page, "&lt;visible&gt;") || strings.Contains(page, "<visible>") {
+		t.Error("unrelated keys should stay visible as escaped HTML")
+	}
+}
+
 func TestExternalRouteReportAdminOnly(t *testing.T) {
 	e := newSecEnv(t)
 	for _, who := range []string{"alice", "viewer", ""} {

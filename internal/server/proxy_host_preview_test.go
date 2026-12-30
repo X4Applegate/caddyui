@@ -22,6 +22,8 @@ func TestAPIProxyHostPreviewReturnsCaddyfileAndRouteJSON(t *testing.T) {
 		"forward_port":              {"8443"},
 		"ssl_enabled":               {"on"},
 		"enabled":                   {"on"},
+		"rate_limit_enabled":        {"on"},
+		"add_req_query_params":      {"region=west"},
 		"extra_upstream":            {"app-backup.internal:8443"},
 		"basicauth_enabled":         {"on"},
 		"basicauth_realm":           {"Members"},
@@ -71,6 +73,11 @@ func TestAPIProxyHostPreviewReturnsCaddyfileAndRouteJSON(t *testing.T) {
 		t.Fatal("route JSON preview is empty")
 	}
 	responseJSON := recorder.Body.String()
+	for _, key := range []string{caddy.RateLimitClientKey, "region"} {
+		if !strings.Contains(responseJSON, `"key": "`+key+`"`) {
+			t.Errorf("missing rate limit or query key %q in route preview", key)
+		}
+	}
 	for _, expected := range []string{`"handler": "authentication"`, `"username": "alice"`, `"realm": "Members"`} {
 		if !strings.Contains(responseJSON, expected) {
 			t.Fatalf("Basic Auth preview missing %q:\n%s", expected, responseJSON)

@@ -910,7 +910,7 @@
   "page.import.routes.changed": "Changed",
   "page.import.routes.reordered": "Route order changed",
   "page.import.routes.hostless": "No host to display",
-  "page.import.routes.redacted": "Configuration preview (sensitive fields masked)",
+  "page.import.routes.redacted": "Configuration preview (known sensitive fields masked)",
   "page.import.redirects": "Redirects",
   "page.import.raw_json_preserved_verbatim": "raw JSON, preserved verbatim",
   "page.import.skipped": "Skipped",
