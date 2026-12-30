@@ -28,7 +28,16 @@ func (c *Client) FetchConfig() (map[string]any, string, error) {
 }
 
 // FetchConfigVersion returns the ETag from the same response as the config.
-func (c *Client) FetchConfigVersion() (map[string]any, string, string, error) {
+func (c *Client) FetchConfigVersion() (cfg map[string]any, raw, tag string, err error) {
+	err = retryDroppedRead(func() error {
+		var e error
+		cfg, raw, tag, e = c.fetchConfigVersion()
+		return e
+	})
+	return cfg, raw, tag, err
+}
+
+func (c *Client) fetchConfigVersion() (map[string]any, string, string, error) {
 	req, err := http.NewRequest(http.MethodGet, c.AdminURL+"/config/", nil)
 	if err != nil {
 		return nil, "", "", err
@@ -74,7 +83,16 @@ func configETag(resp *http.Response) string {
 
 // FetchPath GETs /config/{path}. Returns (nil, nil) when Caddy returns `null`
 // (i.e. that config branch is unset). Errors on network failure or non-2xx.
-func (c *Client) FetchPath(path string) (any, error) {
+func (c *Client) FetchPath(path string) (val any, err error) {
+	err = retryDroppedRead(func() error {
+		var e error
+		val, e = c.fetchPath(path)
+		return e
+	})
+	return val, err
+}
+
+func (c *Client) fetchPath(path string) (any, error) {
 	req, err := http.NewRequest(http.MethodGet, c.AdminURL+path, nil)
 	if err != nil {
 		return nil, err

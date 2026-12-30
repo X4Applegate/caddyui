@@ -179,3 +179,30 @@ func TestETagRealCaddyRefusedTenant(t *testing.T) {
 		t.Fatalf("expected only the valid host: %v %s", err, raw)
 	}
 }
+
+// Caddy 2.11 panics on a null upstream: it drops the connection, keeps the
+// old config running and shows the new one on /config/. That must stay an
+// error, or a save would be reported as applied when it is not.
+func TestConfigThatPanicsCaddyIsNeverReportedAsApplied(t *testing.T) {
+	for _, tagged := range []bool{false, true} {
+		client, original, _, tag := startETagCaddy(t)
+		bad := map[string]any{"admin": original["admin"], "apps": map[string]any{"http": map[string]any{"servers": map[string]any{"srv0": map[string]any{
+			"listen": []any{"127.0.0.1:0"},
+			"routes": []any{map[string]any{"handle": []any{map[string]any{"handler": "reverse_proxy", "upstreams": []any{nil}}}}},
+		}}}}}
+		var err error
+		if tagged {
+			err = client.ReplaceConfigIfMatch(bad, tag)
+		} else {
+			err = client.LoadConfig(bad)
+		}
+		if err == nil || errors.Is(err, caddy.ErrConfigChanged) {
+			t.Errorf("tagged=%t: error = %v, want Caddy's failure", tagged, err)
+		}
+		t.Logf("tagged=%t: %v", tagged, err)
+		// A good config still loads afterwards.
+		if err := client.LoadConfig(original); err != nil {
+			t.Errorf("tagged=%t: Caddy did not recover: %v", tagged, err)
+		}
+	}
+}
