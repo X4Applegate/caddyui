@@ -3937,7 +3937,7 @@ func (s *Server) getImport(w http.ResponseWriter, r *http.Request) {
 	id := s.currentServerID(r)
 	srv, err := models.GetCaddyServer(s.DB, id)
 	if err != nil {
-		data["Error"] = true
+		data["Error"] = err.Error()
 		s.render(w, r, "import.html", data)
 		return
 	}
@@ -3947,7 +3947,11 @@ func (s *Server) getImport(w http.ResponseWriter, r *http.Request) {
 	prior, readErr := models.GetSetting(s.DB, routeReferenceKey(id))
 	cfg, _, err := cl.FetchConfig()
 	if err != nil {
-		data["Error"] = true
+		// Keep the transport error but omit the admin URL and its credentials.
+		if e, ok := err.(*url.Error); ok {
+			err = e.Err
+		}
+		data["Error"] = err.Error()
 	} else {
 		if srv.Type != models.CaddyServerTypeExternal && readErr == nil {
 			data["RouteReport"] = s.importRouteReport(id, cl.EndpointKey(), prior, cfg)

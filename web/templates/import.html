@@ -10,6 +10,7 @@
 {{if .Error}}
 <div data-toast="error" class="bg-red-50 border border-red-200 text-red-800 px-4 py-3 rounded-xl mb-4">
   <div class="font-medium text-sm">{{t $ "page.import.couldn_t_fetch_caddy_config"}}</div>
+  <div class="text-xs mt-1 font-mono">{{.Error}}</div>
 </div>
 {{end}}
 
@@ -24,7 +25,7 @@
   <p class="text-sm text-ink-600 mt-1">{{t $ "page.import.routes.risk"}}</p>
   {{else}}
   {{$changes = .Previous}}
-  <h2 id="route-report" class="text-sm font-semibold text-ink-900">{{t $ "page.import.routes.previous"}} · <time datetime="{{.SeenAt.Format "2006-01-02T15:04:05Z07:00"}}">{{.SeenAt.Format "2006-01-02 15:04:05 MST"}}</time></h2>
+  <h2 id="route-report" class="text-sm font-semibold text-ink-900">{{t $ "page.import.routes.previous"}} · <time datetime="{{.SeenAt.Format "2006-01-02T15:04:05Z07:00"}}">{{fmtIn .SeenAt "2006-01-02 15:04:05 MST"}}</time></h2>
   <p class="text-sm text-ink-600 mt-1">{{t $ "page.import.routes.history"}}</p>
   {{end}}
   <ul class="mt-4 text-sm">

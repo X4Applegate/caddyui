@@ -244,6 +244,16 @@ func importHTML(t *testing.T, f *snap293Fixture, language string) string {
 	return w.Body.String()
 }
 
+func TestImportConfigReadError(t *testing.T) {
+	f := newSnap293Fixture(t)
+	a := withTags(t, f)
+	a.failRead = true
+	page := importHTML(t, f, "en")
+	if !strings.Contains(page, ">caddy admin status 503<") {
+		t.Fatal("show the reason for the failed read, without the response body")
+	}
+}
+
 func TestExternalRouteReport(t *testing.T) {
 	f := newSnap293Fixture(t)
 	a := withTags(t, f)
@@ -272,7 +282,13 @@ func TestExternalRouteReport(t *testing.T) {
 		t.Fatal("GET /import changed Caddy or the route reference")
 	}
 	f.sync(t)
+	zone := time.FixedZone("TEST", 2*60*60)
+	previous := activeLoc.Swap(zone)
+	t.Cleanup(func() { activeLoc.Store(previous) })
 	html = importHTML(t, f, "en")
+	if !strings.Contains(html, readRouteRef(t, f).SeenAt.In(zone).Format("2006-01-02 15:04:05 MST")) {
+		t.Fatal("missing report time in the configured time zone")
+	}
 	if !strings.Contains(html, "Last observed differences") || !strings.Contains(html, "outside.example.test") || strings.Contains(html, "HTTP routes differ") {
 		t.Fatal("previous changes incorrectly shown as live")
 	}
