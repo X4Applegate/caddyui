@@ -7,13 +7,19 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+## [2.80.1] - 2026-12-30 - Saves survive a dropped Caddy connection
+
+Patch release. No database change and no change to generated Caddy config. `applegater/caddyui-caddy` is rebuilt with the same Caddy, plugins and plugin versions, and with the current Alpine packages; it fixes nothing that `:v2.79.0-p1` doesn't already fix, so there is no hurry to update it. The `:cache-tester` image is not rebuilt. Rollback: `applegater/caddyui:v2.80.0`.
+
 ### Changed
 
 - **French translation completed.** The proxy host, redirection, certificate and middleware profile forms, including the HTTP cache options, and the webhook settings are now in French. Thanks @Thibault-MTZ. (#320)
+- Go dependencies: golang.org/x/crypto 0.62.0, AWS SDK for Go v2 1.51.1 (Route 53 1.76.1, credentials 1.22.2), cel-go 0.33.5. (#321)
+- The two Caddy plugin modules in this repository now list the fixed versions of their dependencies. This clears the Dependabot alerts from December 25 to 30. The published images already used the fixed versions. (#318, #325)
 
 ### Fixed
 
-- **A save no longer fails when Caddy drops the connection.** After every config change Caddy restarts its admin API, and it can drop a request that arrives at that moment. The save then failed with `EOF` or `connection reset by peer`, although nothing was wrong. CaddyUI now reads the config back and sends the change once more. If someone changed Caddy outside CaddyUI in between, a save stops with the usual message and keeps their change (this needs Caddy's ETag, which a proxy in front of the admin API can remove).
+- **A save no longer fails when Caddy drops the connection.** After every config change Caddy restarts its admin API, and it can drop a request that arrives at that moment. The save then failed with `EOF` or `connection reset by peer`, although nothing was wrong. CaddyUI now reads the config back and sends the change once more. If someone changed Caddy outside CaddyUI in between, a save stops with the usual message and keeps their change (this needs Caddy's ETag, which a proxy in front of the admin API can remove). Thanks @Thibault-MTZ for noticing it. (#322)
 
 ## [2.80.0] - 2026-12-25 - Experimental HTTP cache for testers
 
