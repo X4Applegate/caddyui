@@ -223,7 +223,7 @@ func (s *Server) previewLayer4Validate(serverID int64, p *models.Layer4Proxy) st
 	s.applyLayer4ListenerWrappers(proposed, serverID, proxies) // v2.61.0 (issue #126)
 	s.scrubGuardedTransport(serverID, cl, proposed)            // T-1011
 	// Applies the config when Caddy accepts it (T-0965).
-	if err := applyConfigVersion(cl, proposed, tag); err != nil {
+	if err := s.applyConfigVersion(serverID, cl, current, proposed, tag); err != nil {
 		if err == caddy.ErrConfigChanged {
 			s.noteGuardedSyncResult(serverID, err, nil)
 			s.preserveFailedPreview(serverID)

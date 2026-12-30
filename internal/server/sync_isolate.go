@@ -619,7 +619,7 @@ func (s *Server) restoreAfterIsolation(serverID int64, first *syncIsolation, err
 		return fmt.Errorf("%w; cannot look up server for rollback: %v", err, lookupErr)
 	}
 	cl := newCaddyClient(srv.AdminURL, srv.AdminUsername, srv.AdminPassword)
-	if rerr := restoreConfigVersion(cl, first.pre, first.expected); rerr != nil {
+	if rerr := s.restoreConfigVersion(serverID, cl, first.pre, first.expected); rerr != nil {
 		log.Printf("caddy sync: server %d: restoring the config from before the isolation checks failed: %v", serverID, rerr)
 		_ = models.LogActivity(s.DB, serverID, "system", "sync_isolation_restore_failed", "", rerr.Error(), false)
 		return fmt.Errorf("%w; restoring the previous config also failed: %w", err, rerr)

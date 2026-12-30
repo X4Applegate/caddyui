@@ -899,7 +899,7 @@
   "page.api_tokens.tokens_authenticate_as_the_user_who_created_them": "Tokens authenticate as the user who created them and carry that user's permissions. Revoke tokens you no longer use. Tokens are stored as SHA-256 hashes — the raw value cannot be recovered.",
   "page.import.scans_your_current_caddy_config_via_the_admin_ap": "Scans your current Caddy config via the admin API. Simple reverse-proxies and redirects become editable entries; routes with per-path routing, multiple upstreams, or unsupported handlers are imported as advanced routes (raw JSON) so nothing is lost.",
   "page.import.couldn_t_fetch_caddy_config": "Couldn't fetch Caddy config",
-  "page.import.routes.waiting": "Route comparison starts after the first successful sync on this server.",
+  "page.import.routes.waiting": "Route comparison starts after CaddyUI first writes a full configuration to this server.",
   "page.import.routes.live": "HTTP routes differ from the last CaddyUI write",
   "page.import.routes.risk": "These changes are live. A sync may replace them. Viewing this list does not change Caddy or import routes.",
   "page.import.routes.review": "Review changes",

@@ -8,17 +8,18 @@ these changes.**
 
 ## Reading the report
 
-- Each server needs a first successful sync or snapshot restore to establish
-  its own reference. Changing the admin endpoint starts a fresh comparison.
+- Each server gets its own reference when Caddy first accepts a full
+  configuration from CaddyUI. Previews, syncs, rollbacks and snapshot
+  restores update it. Changing the admin endpoint starts a fresh comparison.
 - A live report groups additions, removals and edits by listener and host.
   It also detects changes in route order. A changed hostname can appear as a
   removal and an addition.
 - A dashboard warning links to the live report. Repeated observations of the
   same change share one notification through the configured channels.
-- An edit can happen between health checks. A successful sync also checks
-  the configuration from before its preview. When the routes match again,
-  the dashboard links to the last dated report. Only the most recent report
-  is kept.
+- An edit can happen between health checks. CaddyUI also checks the
+  configuration it replaces, including before a preview. When the routes
+  match again, the dashboard links to the last dated report. Only the most
+  recent report is kept.
 
 The report stores labels and fingerprints. It cannot restore a route.
 The existing import button still imports all eligible entries from the

@@ -158,7 +158,7 @@ func TestExternalRouteRestoreDuringPoll(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.s.recordRouteSync(peerID, peer.URL, nil, map[string]any{})
+	f.s.recordRouteWrite(peerID, peer.URL, nil, map[string]any{})
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
 			_, _ = io.WriteString(w, snap293Live)
@@ -173,7 +173,7 @@ func TestExternalRouteRestoreDuringPoll(t *testing.T) {
 	if err := models.UpdateCaddyServer(f.s.DB, srv); err != nil {
 		t.Fatal(err)
 	}
-	f.s.recordRouteSync(f.sid, api.URL, nil, map[string]any{})
+	f.s.recordRouteWrite(f.sid, api.URL, nil, map[string]any{})
 	if err := models.SetSetting(f.s.DB, settingAutoSnapshots, "0"); err != nil {
 		t.Fatal(err)
 	}

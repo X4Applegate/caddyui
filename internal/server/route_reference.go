@@ -17,6 +17,7 @@ import (
 // A sync may have replaced the very routes the administrator needs to see.
 type routeReference struct {
 	Endpoint string
+	Writes   uint64
 	Written  routeInventory
 	Last     []routeChange `json:",omitempty"`
 	SeenAt   time.Time
@@ -108,15 +109,14 @@ func (s *Server) loadRestoredConfig(id int64, cl *caddy.Client, cfg map[string]a
 		delete(s.routeRestores, id)
 	}
 	if err == nil {
-		s.recordRouteSync(id, cl.EndpointKey(), nil, cfg)
+		s.recordRouteWrite(id, cl.EndpointKey(), nil, cfg)
 	}
 	return err
 }
 
-// Called only after the final write passes post-apply checks. Use the same
-// pre-preview config as the snapshot, never a rebuild from pending DB edits.
-// Reporting is best effort and cannot turn an accepted sync into an error.
-func (s *Server) recordRouteSync(id int64, endpoint string, before, written map[string]any) {
+// Compare the live config each write replaced. A rollback or restore only
+// resets the reference. Reporting must never fail an accepted write.
+func (s *Server) recordRouteWrite(id int64, endpoint string, before, written map[string]any) {
 	if err := s.updateRouteReference(id, endpoint, before, written); err != nil {
 		log.Printf("sync(server=%d): could not record the HTTP route comparison", id)
 	}
@@ -137,15 +137,14 @@ func (s *Server) updateRouteReference(id int64, endpoint string, before, written
 		if err != nil {
 			return err
 		}
-		wasActive, last := ref.Active, ref.Notified
 		notify = ref.observe(live)
-		if !wasActive && last == ref.Notified && len(routeDifferences(ref.Written, next)) == 0 {
-			return nil
-		}
 	} else {
 		ref.Notified = ""
 	}
 	ref.Active = false
+	// A poll can read a temporary config between a write and its rollback.
+	// Keep routesStillCurrent from accepting it even if the routes match again.
+	ref.Writes++
 	ref.Written = next
 	return s.saveRouteReference(id, ref, notify)
 }

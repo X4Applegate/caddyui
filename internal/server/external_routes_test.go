@@ -121,6 +121,99 @@ func TestExternalRouteBeforePreview(t *testing.T) {
 	}
 }
 
+func TestExternalRouteInterruptedPreview(t *testing.T) {
+	for _, step := range []string{"sync failure", "restart"} {
+		t.Run(step, func(t *testing.T) {
+			f := newSnap293Fixture(t)
+			a := withTags(t, f)
+			f.sync(t)
+			f.host(t, "preview.example.test", false)
+			hosts, redirs, raws, certs, ok := f.s.serverResources(f.sid)
+			if !ok {
+				t.Fatal("could not load server resources")
+			}
+			if msg := f.s.validateProposedConfig(f.sid, hosts, redirs, raws, certs); msg != "" {
+				t.Fatal(msg)
+			}
+			if !strings.Contains(f.liveJSON(), "preview.example.test") || !f.s.hasProtectedPreview(f.sid) {
+				t.Fatal("expected the preview to be live")
+			}
+			if step == "restart" {
+				f.s = newRenderingTestServer(t, f.s.DB)
+			} else {
+				a.mu.Lock()
+				a.failRead = true
+				a.mu.Unlock()
+				err := f.s.syncCaddy(f.sid, false)
+				a.mu.Lock()
+				a.failRead = false
+				a.mu.Unlock()
+				if err == nil || f.s.hasProtectedPreview(f.sid) {
+					t.Fatal("expected sync to fail and release the preview")
+				}
+			}
+			srv, err := models.GetCaddyServer(f.s.DB, f.sid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.s.healthFailures = map[int64]int{}
+			f.s.pollOneServer(t.Context(), *srv)
+			if ref := readRouteRef(t, f); ref.Active || len(ref.Last) != 0 || ref.Notified != "" {
+				t.Fatalf("reported our own preview: %+v", ref.Last)
+			}
+			addExternalRoute(t, a, "outside.example.test")
+			f.s.pollOneServer(t.Context(), *srv)
+			if ref := readRouteRef(t, f); !ref.Active || len(ref.Last) != 1 || ref.Last[0].Hosts != "outside.example.test" {
+				t.Fatalf("expected just the outside change: %+v", ref.Last)
+			}
+		})
+	}
+}
+
+func TestExternalRoutePollAcrossRollback(t *testing.T) {
+	f := newSnap293Fixture(t)
+	withTags(t, f)
+	f.sync(t)
+	srv, err := models.GetCaddyServer(f.s.DB, f.sid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prior, err := models.GetSetting(f.s.DB, routeReferenceKey(f.sid))
+	if err != nil {
+		t.Fatal(err)
+	}
+	unhealthy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer unhealthy.Close()
+	host := &models.ProxyHost{Domains: hostportOf(t, unhealthy.URL), ForwardScheme: "http", ForwardHost: "app", ForwardPort: 8080, Enabled: true,
+		Expectations: `[{"label":"home","method":"GET","scheme":"http","path":"/","expect_status":200}]`}
+	if _, err := models.CreateProxyHost(f.s.DB, f.sid, 0, host); err != nil {
+		t.Fatal(err)
+	}
+	err = f.s.syncCaddy(f.sid, false)
+	if hold := f.s.syncHoldFor(f.sid); err == nil || hold == nil || !hold.RolledBack {
+		t.Fatalf("expected a failed check and rollback, got %v, %v", err, hold)
+	}
+	// The poll started before the sync, read the short-lived config and
+	// finished after the rollback restored the original routes.
+	f.caddy.mu.Lock()
+	loads := slices.Clone(f.caddy.loads)
+	f.caddy.mu.Unlock()
+	if len(loads) != 3 || !strings.Contains(loads[1].body, "app:8080") {
+		t.Fatal("expected the initial write, the temporary host and the rollback")
+	}
+	f.s.observePolledRoutes(f.sid, srv.AdminURL, prior, []byte(loads[1].body))
+	initial := decodeRouteReference(prior, srv.AdminURL)
+	ref := readRouteRef(t, f)
+	if ref.Writes != initial.Writes+2 || len(routeDifferences(ref.Written, initial.Written)) != 0 {
+		t.Fatal("the write and rollback should advance the counter and restore the original routes")
+	}
+	if ref.Active || len(ref.Last) != 0 {
+		t.Fatalf("late poll reported our temporary config: %+v", ref.Last)
+	}
+}
+
 func readRouteRef(t *testing.T, f *snap293Fixture) routeReference {
 	t.Helper()
 	srv, err := models.GetCaddyServer(f.s.DB, f.sid)
@@ -207,7 +300,7 @@ func TestExternalRouteNotice(t *testing.T) {
 		t.Helper()
 		cfg := map[string]any{}
 		applyRoutes(cfg, []any{map[string]any{"handle": []any{map[string]any{"body": body}}}})
-		f.s.recordRouteSync(f.sid, "http://example.test", cfg, map[string]any{})
+		f.s.recordRouteWrite(f.sid, "http://example.test", cfg, map[string]any{})
 	}
 	received := func() {
 		t.Helper()
@@ -257,7 +350,7 @@ func TestImportConfigReadError(t *testing.T) {
 func TestExternalRouteReport(t *testing.T) {
 	f := newSnap293Fixture(t)
 	a := withTags(t, f)
-	if !strings.Contains(importHTML(t, f, "en"), "first successful sync") {
+	if !strings.Contains(importHTML(t, f, "en"), translations().T("en", "page.import.routes.waiting")) {
 		t.Fatal("missing initial state")
 	}
 	f.sync(t)
@@ -357,15 +450,16 @@ func TestImportPreviewKeys(t *testing.T) {
 
 func TestExternalRouteReportAdminOnly(t *testing.T) {
 	e := newSecEnv(t)
+	waiting := translations().T("en", "page.import.routes.waiting")
 	for _, who := range []string{"alice", "viewer", ""} {
 		w := e.do(t, who, http.MethodGet, "/import", nil)
-		if w.Code == http.StatusOK || strings.Contains(w.Body.String(), "first successful sync") {
+		if w.Code == http.StatusOK || strings.Contains(w.Body.String(), waiting) {
 			t.Fatalf("%q has access to the report", who)
 		}
 	}
 	w := e.do(t, "admin", http.MethodGet, "/import", nil)
 	html := w.Body.String()
-	if w.Code != http.StatusOK || !strings.Contains(html, "first successful sync") || !strings.Contains(html, "load_pem") || strings.Contains(html, secKeyMaterial) || strings.Contains(html, secDNSToken) {
+	if w.Code != http.StatusOK || !strings.Contains(html, waiting) || !strings.Contains(html, "load_pem") || strings.Contains(html, secKeyMaterial) || strings.Contains(html, secDNSToken) {
 		t.Fatalf("unexpected admin preview or credentials exposed (status %d)", w.Code)
 	}
 }
@@ -440,7 +534,7 @@ func TestExternalRouteIncompletePoll(t *testing.T) {
 		srv.AdminURL = api.URL
 		cfg := map[string]any{}
 		applyRoutes(cfg, []any{map[string]any{"terminal": true}})
-		f.s.recordRouteSync(f.sid, api.URL, nil, cfg)
+		f.s.recordRouteWrite(f.sid, api.URL, nil, cfg)
 		f.s.pollOneServer(t.Context(), *srv)
 		api.Close()
 		ref, _ := f.s.routeReference(f.sid, srv.AdminURL)
