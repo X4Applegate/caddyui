@@ -444,21 +444,26 @@ echo "=== the live network path (skipped without a token) ==="
 # not read as one that passed.
 gh_tok="${GH_TOKEN:-${GITHUB_TOKEN:-}}"
 if [ -z "$gh_tok" ]; then
-  skipped "16 live sweep of caddy@2.11.7 reports exactly 5" \
+  skipped "16 live sweep of caddy@2.11.7 reports the 5 of 2026-11-04" \
     "no GH_TOKEN/GITHUB_TOKEN; the unauthenticated 60/hour budget cannot cover this"
 else
   rl="$(curl -fsS -H "Authorization: Bearer $gh_tok" https://api.github.com/rate_limit 2>/dev/null \
         | jq -r '.rate.remaining' 2>/dev/null || echo 0)"
   if [ "${rl:-0}" -lt 10 ]; then
-    skipped "16 live sweep of caddy@2.11.7 reports exactly 5" \
+    skipped "16 live sweep of caddy@2.11.7 reports the 5 of 2026-11-04" \
       "only $rl GitHub API calls remaining"
   else
     PINWATCH_GRAPH_CAP=0 "$SCRIPT" --dockerfile "$WORK/df-ok" \
       --out-dir "$WORK/o-live" --json \
       --also github.com/caddyserver/caddy@2.11.7 >/dev/null 2>&1 || true
+    # Named, not counted: Caddy can publish another advisory that reaches
+    # 2.11.7 at any time (GHSA-q34h-28rj-5hjm did, 2026-12-24), and an exact
+    # total turns that into a failure here.
     n="$(awk -F'\t' '$1=="github.com/caddyserver/caddy" && $2=="2.11.7"' \
-          "$WORK/o-live/image-extra.tsv" 2>/dev/null | wc -l | tr -d ' ')"
-    check "16 live sweep of caddy@2.11.7 reports exactly 5" "5" "$n"
+          "$WORK/o-live/image-extra.tsv" 2>/dev/null \
+          | grep -oE 'GHSA-(jf74-f69g-hcj9|r766-rf9f-588h|25cw-38mq-q7m6|69hv-5jfc-mvmv|f278-mgc7-46j3)' \
+          | sort -u | wc -l | tr -d ' ')"
+    check "16 live sweep of caddy@2.11.7 reports the 5 of 2026-11-04" "5" "$n"
     n9="$(awk -F'\t' '$1=="github.com/caddyserver/caddy" && $2=="2.11.9"' \
            "$WORK/o-live/image-extra.tsv" 2>/dev/null | wc -l | tr -d ' ')"
     check "16b live sweep of the shipped 2.11.9 base reports 0" "0" "$n9"

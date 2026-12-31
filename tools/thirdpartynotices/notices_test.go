@@ -119,7 +119,7 @@ func TestParsePolicyRejects(t *testing.T) {
 		}
 	}
 	// Review-only grants are admissible.
-	mustPolicy(t, "license-file a/b F "+h+" OFL-1.1,WTFPL,LicenseRef-Public-Domain,MIT fonts")
+	mustPolicy(t, "license-file a/b F "+h+" OFL-1.1,Unicode-3.0,WTFPL,LicenseRef-Public-Domain,MIT fonts")
 }
 
 func TestFileKind(t *testing.T) {

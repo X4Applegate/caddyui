@@ -22,7 +22,9 @@ A prebuilt **[Caddy](https://caddyserver.com/)** for use with **[CaddyUI](https:
 | [`caddy-l4`](https://github.com/mholt/caddy-l4) | TCP/UDP routing, and sharing port 443/80 with other protocols (CaddyUI's Layer4 proxies) |
 | [`coraza-caddy`](https://github.com/corazawaf/coraza-caddy) | Coraza web application firewall with the OWASP Core Rule Set (CaddyUI's middleware profiles, **v2.61.0+**) |
 
-The base is the official `caddy:alpine` image; the current build ships **Caddy 2.11.9**.
+The base is the official `caddy:alpine` image; the current build ships **Caddy 2.11.9**, **Coraza 3.9.0** and the **OWASP Core Rule Set 4.32.0**.
+
+> **Using the WAF and updating to v2.80.2 or later?** Two things to check first. Requests with more than 1000 values or 100 files are now refused unless you raise the limit. And if you set `tx.allowed_methods` or `tx.allowed_http_versions` yourself, write each entry between pipes (`|GET| |HEAD| |POST|`), or every request is blocked. Details are in the [release notes](https://github.com/X4Applegate/caddyui/releases/tag/v2.80.2).
 
 ## Tags
 

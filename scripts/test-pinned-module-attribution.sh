@@ -53,16 +53,28 @@ command -v jq >/dev/null 2>&1 || { echo "FATAL: jq is required (it is the code u
 # --- shims -----------------------------------------------------------------
 # curl: the per-repository advisory endpoint is answered from fixtures ($ADV_DIR
 # so a case can swap in a modified copy); a repo with no fixture gets an empty
-# list; every other URL fails like an unreachable host.
+# list; every other URL fails like an unreachable host. A repo with a
+# `.page2` file answers its first page with a Link header, like GitHub does
+# past 100 advisories; an empty `.page2` is a second page that cannot be read.
 mkshims() { # $1 = shim dir, $2 = advisory dir, $3 = "deps-ok" | "deps-fail"
   mkdir -p "$1"
   cat > "$1/curl" <<SHIM
 #!/usr/bin/env bash
+hdr=/dev/null; prev=""
+for a in "\$@"; do [ "\$prev" = -D ] && hdr="\$a"; prev="\$a"; done
 for a in "\$@"; do
   case "\$a" in
     https://api.github.com/repos/*/security-advisories*)
       r="\${a#https://api.github.com/repos/}"; r="\${r%%/security-advisories*}"
       f="$2/\${r%%/*}-\${r#*/}-advisories.json"
+      [ -f "\$f.nohdr" ] || printf 'HTTP/2 200\r\n' > "\$hdr"
+      if [ -f "\$f.unquoted" ]; then printf 'link: <https://api.github.com/x?after=Y3Vyc29y>; rel=next\r\n' >> "\$hdr"; fi
+      if [ -f "\$f.page2" ]; then
+        case "\$a" in
+          *"&after=Y3Vyc29y%3D%3D") [ -s "\$f.page2" ] || exit 22; f="\$f.page2" ;;
+          *) printf 'Link: <https://api.github.com/repositories/1/security-advisories?per_page=100&after=Y3Vyc29y%%3D%%3D>; rel="next"\r\n\r\n' >> "\$hdr" ;;
+        esac
+      fi
       if [ -f "\$f" ]; then cat "\$f"; else echo '[]'; fi
       exit 0 ;;
   esac
@@ -209,6 +221,55 @@ mkbin "$WORK/bare-bin" 'nothing-here'
 t="$(runbin bare "$FIX" "$WORK/bare-bin")"
 check "8  no function table -> GHSA-xmrv-pmrh-hhx2 kept on the root graph row" \
   "1" "$(rows "$t" "$ROOT" GHSA-xmrv-pmrh-hhx2)"
+
+echo
+echo "=== more than one page of advisories ==="
+# Case 9. GitHub returns 100 per page. A finding on page two was never read,
+# and nothing said so.
+mkdir -p "$WORK/adv9"; cp "$FIX"/*.json "$WORK/adv9/"
+mv "$WORK/adv9/go-sql-driver-mysql-advisories.json" "$WORK/adv9/go-sql-driver-mysql-advisories.json.page2"
+echo '[]' > "$WORK/adv9/go-sql-driver-mysql-advisories.json"
+t="$(run page2 "$WORK/adv9" deps-ok)"
+check "9  a finding on the second page is reported" "1" "$(rows "$t" "$MYSQL" GHSA-4v5x-9mc8-gr98)"
+# Case 9b. Page two cannot be read: the module is unswept, not clean.
+: > "$WORK/adv9/go-sql-driver-mysql-advisories.json.page2"
+t="$(run page2fail "$WORK/adv9" deps-ok)"
+check "9b an unreadable second page yields no finding" "0" "$(rows "$t" "$MYSQL")"
+check "9c ...and the report says the sweep is incomplete" \
+  "yes" "$(grep -q 'COULD have been swept and were NOT' "$WORK/o-page2fail/report.md" && echo yes || echo no)"
+# Case 9e/9f. The first page is fine but it is not known whether it is the last
+# one: no response headers at all, or a next link in an unquoted form.
+for odd in nohdr unquoted; do
+  rm -rf "$WORK/adv9$odd"; mkdir -p "$WORK/adv9$odd"; cp "$FIX"/*.json "$WORK/adv9$odd/"
+  : > "$WORK/adv9$odd/go-sql-driver-mysql-advisories.json.$odd"
+  run "odd$odd" "$WORK/adv9$odd" deps-ok >/dev/null
+  check "9e $odd: a list that may be cut off is not swept" \
+    "yes" "$(grep -q 'COULD have been swept and were NOT' "$WORK/o-odd$odd/report.md" && echo yes || echo no)"
+done
+check "9d the control run (one page each) does not say that" \
+  "no" "$(grep -q 'COULD have been swept and were NOT' "$WORK/o-main/report.md" && echo yes || echo no)"
+
+echo
+echo "=== the OWASP rule set is asked about at its own repository ==="
+# Case 10. The Go module that embeds the rules has no advisories of its own.
+mkdir -p "$WORK/adv10"; cp "$FIX"/*.json "$WORK/adv10/"
+cat > "$WORK/adv10/coreruleset-coreruleset-advisories.json" <<'JSON'
+[{"ghsa_id":"GHSA-test-crs-named","cve_id":null,"severity":"critical","vulnerabilities":[
+   {"package":{"ecosystem":"other","name":"coreruleset"},"vulnerable_version_range":">= 4.0.0, < 4.25.3","patched_versions":"4.25.3"},
+   {"package":{"ecosystem":"other","name":"coreruleset"},"vulnerable_version_range":">= 4.26.0, < 4.32.0","patched_versions":"4.32.0"}]},
+ {"ghsa_id":"GHSA-test-crs-owasp","cve_id":null,"severity":"high","vulnerabilities":[
+   {"package":{"ecosystem":"other","name":"OWASP CRS"},"vulnerable_version_range":">= 4.26.0, < 4.30.0","patched_versions":"4.30.0"}]}]
+JSON
+CRSREPO=github.com/coreruleset/coreruleset
+cp "$WORK/graph.txt" "$WORK/graph.keep"
+for v in 4.29.0 4.31.0 4.32.0; do
+  { cat "$WORK/graph.keep"; printf 'dep\tgithub.com/corazawaf/coraza-coreruleset/crs/v4\tv%s\th1:fake=\n' "$v"; } > "$WORK/graph.txt"
+  t="$(runbin "crs$v" "$WORK/adv10" "$WORK/caddy-bin")"
+  case $v in 4.29.0) want="1 1" ;; 4.31.0) want="1 0" ;; *) want="0 0" ;; esac
+  check "10 rule set $v: findings by either name, only where they apply" "$want" \
+    "$(rows "$t" "$CRSREPO" GHSA-test-crs-named) $(rows "$t" "$CRSREPO" GHSA-test-crs-owasp)"
+done
+cp "$WORK/graph.keep" "$WORK/graph.txt"
 
 echo
 echo "passed: $pass  failed: $fail"

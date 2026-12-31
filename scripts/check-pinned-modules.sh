@@ -2046,6 +2046,47 @@ fi
 # the ORIGINAL host only (no --location-trusted), so a token cannot leave
 # api.github.com, and the body is still required to be a JSON array.
 GH_REDIRECT_OPTS=(-L --max-redirs 2 --proto-redir "=https")
+
+# Every published advisory of one repository, as a single JSON array, or
+# nothing and a non-zero status.
+#
+# The endpoint returns at most 100 per page (30 when per_page is not given) and
+# names the next page only in the Link header. Reading the first page alone was
+# a silent false clean: corazawaf/coraza passed 100 advisories in December
+# 2026, and some that cover the shipped v3.8.1, two of them rated high, were on
+# page two. So a page that cannot be read, a response without headers, or a
+# next link that cannot be parsed fails the whole list, and the caller counts
+# the module as NOT swept.
+# Only the cursor is taken from the response; the URL is always built here.
+gh_advisory_list() { # $1 = owner/repo (already pattern-checked), $2... = curl auth options
+  local slug="$1" hdr="$OUT_DIR/.gh-list-headers" body all='[]' after="" link next n=0
+  shift
+  while :; do
+    n=$((n+1))
+    [ "$n" -le 20 ] || return 1
+    : > "$hdr"
+    body="$(curl -fsS --max-time 25 -D "$hdr" "${GH_REDIRECT_OPTS[@]}" \
+      -H 'Accept: application/vnd.github+json' \
+      -H 'X-GitHub-Api-Version: 2022-11-28' \
+      "$@" \
+      "https://api.github.com/repos/$slug/security-advisories?per_page=100${after:+&after=$after}" 2>/dev/null)" \
+      || return 1
+    jq -e 'type == "array"' <<<"$body" >/dev/null 2>&1 || return 1
+    all="$(printf '%s\n%s\n' "$all" "$body" | jq -cs 'add')" || return 1
+    grep -q '^HTTP/' "$hdr" || return 1
+    link="$(tr -d '\r' < "$hdr" | grep -i '^link:' | tail -n 1 || true)"
+    next="$(printf '%s' "$link" | grep -oE '<[^>]*>; *rel="next"' || true)"
+    if [ -z "$next" ]; then
+      # No next page, unless the header names one in a form not read above.
+      printf '%s' "$link" | grep -qiE 'rel *= *"?next' && return 1
+      break
+    fi
+    after="$(printf '%s' "$next" | sed -nE 's/^<[^>]*[?&]after=([A-Za-z0-9%=_-]+)[&>].*/\1/p')"
+    [ -n "$after" ] || return 1
+  done
+  rm -f "$hdr"
+  printf '%s' "$all"
+}
 gh_extra="$OUT_DIR/gh-extra.tsv"
 : > "$gh_extra"
 gh_checked=0
@@ -2100,11 +2141,7 @@ if [ -z "$FIXTURE" ] && [ "${PINWATCH_SKIP_GITHUB:-0}" != "1" ]; then
     printf '%s' "$g_owner/$g_repo" | grep -qE '^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$' || continue
     case "$g_owner/$g_repo" in *..*) continue ;; esac
 
-    g_body="$(curl -fsS --max-time 25 "${GH_REDIRECT_OPTS[@]}" \
-      -H 'Accept: application/vnd.github+json' \
-      -H 'X-GitHub-Api-Version: 2022-11-28' \
-      "${gh_auth[@]+"${gh_auth[@]}"}" \
-      "https://api.github.com/repos/$g_owner/$g_repo/security-advisories" 2>/dev/null || true)"
+    g_body="$(gh_advisory_list "$g_owner/$g_repo" "${gh_auth[@]+"${gh_auth[@]}"}" || true)"
     # An array is the only shape that means "this is the advisory list". A
     # rate-limit or error object is a JSON object, and treating it as an empty
     # list would read as "no advisories" — the exact inversion this script
@@ -2572,6 +2609,22 @@ if [ -n "$BINARY" ] && [ -z "$FIXTURE" ]; then
             typ=="=>" && held!="" && mod ~ /^[\/.]/ { print held }
             { held = ((typ=="dep"||typ=="mod") ? mod : "") }' "$graph_raw" \
           | sort -u > "$OUT_DIR/intree-graph.txt"
+        # A module replaced by ANOTHER RELEASE is swept at the version that is
+        # LINKED, which is the `=>` row, not the requirement on the `dep` row
+        # above it. Reading the requirement was wrong in both directions: a
+        # `--replace` that lifts a module past an advisory was still reported
+        # at the old version (grpc-gateway/v2 v2.34.0 => v2.35.0), and one
+        # whose requirement is a pseudo-version was dropped by the semver
+        # filter and never swept (smallstep/certificates). A local-path
+        # replacement keeps its `dep` row, which the in-tree list above skips.
+        graph_linked="$OUT_DIR/module-graph-linked.tsv"
+        awk -F'\t' '
+            function flush() { if (hm != "") printf "%s\t%s\t%s\n", ht, hm, hv; hm="" }
+            { k=1; if ($1=="") k=2; typ=$k; mod=$(k+1); ver=$(k+2) }
+            typ=="=>" { if (hm != "" && mod !~ /^[\/.]/ && ver ~ /^v[0-9]/) { hm=mod; hv=ver }; flush(); next }
+            { flush() }
+            typ=="dep"||typ=="mod" { ht=typ; hm=mod; hv=ver }
+            END { flush() }' "$graph_raw" > "$graph_linked"
         # FILENAME, not NR==FNR: with an EMPTY skip list (every binary
         # without an in-tree module) NR==FNR holds for the whole graph, which
         # would read every graph row as a skip entry and sweep nothing.
@@ -2579,7 +2632,15 @@ if [ -n "$BINARY" ] && [ -z "$FIXTURE" ]; then
              { k=1; if ($1=="") k=2; typ=$k; mod=$(k+1); ver=$(k+2) }
              (typ=="dep"||typ=="mod") && !(mod in skip) && mod ~ /^github\.com\// && ver ~ /^v[0-9]+\.[0-9]+\.[0-9]+$/ \
              { printf "%s\t%s\tmodule graph\n", mod, ver }' \
-          "$OUT_DIR/intree-graph.txt" "$graph_raw" >> "$img_targets"
+          "$OUT_DIR/intree-graph.txt" "$graph_linked" >> "$img_targets"
+        # The OWASP Core Rule Set is embedded through a Go module of another
+        # repository (corazawaf/coraza-coreruleset, same version numbers), and
+        # its advisories are filed under coreruleset/coreruleset. Asking only
+        # the module's own repository read CRS 4.31.0 clean while ten covered
+        # it, one of them critical. So the rule set's repository is asked too.
+        awk -F'\t' '$2 ~ /^github\.com\/corazawaf\/coraza-coreruleset(\/crs)?\/v4$/ && $3 ~ /^v[0-9]+\.[0-9]+\.[0-9]+$/ \
+             { printf "github.com/coreruleset/coreruleset\t%s\tmodule graph\n", $3 }' \
+          "$graph_linked" >> "$img_targets"
         # A locally-replaced module that is NOT a declared in-tree `--with`
         # is not excused: it is reported as an error rather than skipped.
         while IFS= read -r ig_mod; do
@@ -2596,7 +2657,7 @@ if [ -n "$BINARY" ] && [ -z "$FIXTURE" ]; then
         # out of `img_unswept`, which must mean "a defect" to stay readable.
         img_out_of_scope=$(( img_out_of_scope + $(awk '
           ($1=="dep"||$1=="mod") && !($2 ~ /^github\.com\// && $3 ~ /^v[0-9]+\.[0-9]+\.[0-9]+$/) {n++}
-          END{print n+0}' "$graph_raw") ))
+          END{print n+0}' "$graph_linked") ))
         # A flat module<TAB>version index for the `linked` column (T-0752).
         #
         # Deliberately built from a WIDER filter than the advisory sweep just
@@ -2752,11 +2813,7 @@ if [ -s "$img_targets" ] && [ -z "$FIXTURE" ] && [ "${PINWATCH_SKIP_GITHUB:-0}" 
       || { img_out_of_scope=$((img_out_of_scope+1)); continue; }
     case "$i_owner/$i_repo" in *..*) img_out_of_scope=$((img_out_of_scope+1)); continue ;; esac
 
-    i_body="$(curl -fsS --max-time 25 "${GH_REDIRECT_OPTS[@]}" \
-      -H 'Accept: application/vnd.github+json' \
-      -H 'X-GitHub-Api-Version: 2022-11-28' \
-      "${i_gh_auth[@]+"${i_gh_auth[@]}"}" \
-      "https://api.github.com/repos/$i_owner/$i_repo/security-advisories?per_page=100" 2>/dev/null || true)"
+    i_body="$(gh_advisory_list "$i_owner/$i_repo" "${i_gh_auth[@]+"${i_gh_auth[@]}"}" || true)"
     # An array is the only shape that means "this is the advisory list". A
     # rate-limit or error object is a JSON object, and reading it as an empty
     # list would say "no advisories" — the inversion this file exists against.
@@ -2833,7 +2890,10 @@ if [ -s "$img_targets" ] && [ -z "$FIXTURE" ] && [ "${PINWATCH_SKIP_GITHUB:-0}" 
       | (.package.name // "" | pw_norm) as $pname
       | ($mod | pw_norm) as $m
       | select(
-          if ($pname | pw_is_modpath) then
+          # That repository holds one product, named "coreruleset" or
+          # "OWASP CRS" in its advisories: every row in it counts.
+          if ($m == "github.com/coreruleset/coreruleset") then true
+          elif ($pname | pw_is_modpath) then
             ($pname == $m)
             or ((($pname | pw_demaj) == ($m | pw_demaj))
                 and ((($pname | pw_hasmaj) | not) or (($m | pw_hasmaj) | not)))

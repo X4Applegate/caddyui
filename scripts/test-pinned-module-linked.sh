@@ -380,6 +380,39 @@ run "$WORK/D11c" "$WORK/G11c"
 check "11c a versionless replacement does not borrow the requirement version" \
   '**not linked**' "$(cell 'chi')"
 
+# ---------------------------------------------------------------------------
+echo
+echo "=== 12. a replaced module is SWEPT at the version that is linked ==="
+# ---------------------------------------------------------------------------
+# `go version -m` prints the requirement on the `dep` row and the code that is
+# in the binary on the `=>` row below it. The advisory sweep read the first
+# one, so a --replace that lifts a module past an advisory kept being reported
+# at the old version, and a pseudo-version requirement was never swept at all.
+{ mk_graph "$WORK/G12" <<< $'github.com/caddy-dns/route53\tv1.6.2'
+  printf '\tdep\tgithub.com/up/lifted/v2\tv2.34.0\n'
+  printf '\t=>\tgithub.com/up/lifted/v2\tv2.35.0\th1:fake=\n'
+  printf '\tdep\tgithub.com/up/pseudo\tv0.30.3-0.20261105213751-6d5a251fbe01\n'
+  printf '\t=>\tgithub.com/up/pseudo\tv0.31.0\th1:fake=\n'
+  printf '\tdep\tgithub.com/old/name\tv1.0.0\n'
+  printf '\t=>\tgithub.com/new/name\tv1.2.0\th1:fake=\n'
+  printf '\tdep\tgithub.com/up/plain\tv1.1.1\th1:fake=\n'
+} >> "$WORK/G12"
+mk_dockerfile "$WORK/D12" <<'EOF'
+    --with github.com/caddy-dns/route53@v1.6.2 \
+EOF
+run "$WORK/D12" "$WORK/G12"
+swept() { awk -F'\t' -v m="$1" '$3=="module graph" && $1==m { print $2 }' \
+  "$WORK/report/image-targets.tsv"; }
+check "12 a lifted module is swept at the replacement" \
+  "v2.35.0" "$(swept github.com/up/lifted/v2)"
+check "12b a pseudo-version requirement is swept once replaced" \
+  "v0.31.0" "$(swept github.com/up/pseudo)"
+check "12c the replacing module is the one swept" \
+  "v1.2.0" "$(swept github.com/new/name)"
+check "12d the replaced path is not swept" "" "$(swept github.com/old/name)"
+check "12e the module after a replaced one is unaffected" \
+  "v1.1.1" "$(swept github.com/up/plain)"
+
 echo
 printf '%s passed, %s failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

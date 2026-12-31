@@ -138,6 +138,7 @@ var allowed = map[string]bool{
 var reviewOnly = map[string]bool{
 	"LicenseRef-Public-Domain": true, // no classifier template (SQLite's dedication)
 	"OFL-1.1":                  true, // fonts; bundling with software is allowed
+	"Unicode-3.0":              true, // Unicode data tables; no classifier template
 	"WTFPL":                    true,
 }
 

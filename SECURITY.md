@@ -167,6 +167,26 @@ and the preconditions were admin-authored config: a `root` built from `{host}`, 
 the file-matcher remainder. CaddyUI generates none of those, and `file_server`, `templates` and
 `acme_server` are admin-only — see *Roles and Permissions*.
 
+### Caddy image module advisories (fixed in v2.80.2)
+
+`applegater/caddyui-caddy` up to v2.80.1 contains **Coraza 3.8.1**, the **OWASP Core Rule Set 4.25.0**
+and a **smallstep/certificates** build from before 0.31.0. In December 2026 all three projects
+published advisories without a CVE number: 116 cover Coraza 3.8.1 (5 high), 14 cover the rule set
+4.25.0 (1 critical; a few of these are older, and two have a CVE number) and 8 cover
+smallstep/certificates (2 critical). Trivy reports none of them for this image, so a clean scan of an
+older image proves nothing here.
+
+You are affected only if you use the part in question:
+
+- **Coraza and its rules:** a middleware profile with the WAF on, or your own `coraza_waf` route. Some crafted
+  requests get past a rule, and some use too much CPU or memory.
+- **smallstep/certificates:** your own `acme_server` route. CaddyUI never creates one and refuses it
+  in routes from non-admins. Caddy's internal CA (`tls internal`) doesn't use the affected code.
+
+Update the image to v2.80.2 or later. If you use the WAF, read the v2.80.2 notes in
+[CHANGELOG.md](CHANGELOG.md) first: very large requests are now refused, and one old setting format
+makes the new rule set block every request.
+
 ### Why the Caddy image runs as root (Trivy `DS-0002`, acknowledged)
 
 Trivy reports `DS-0002` ("Image user should not be 'root'") on `applegater/caddyui-caddy`. That is a

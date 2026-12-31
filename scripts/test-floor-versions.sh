@@ -309,7 +309,10 @@ echo "=== 17. against the REAL Dockerfile and the REAL measured graph ==="
 # `security` floors on the OTLP exporters (otlptrace/otlpmetric grpc+http at
 # v1.48.0, otlplog grpc+http at v0.24.0; GitHub-only advisories) and raised
 # the x/net pin v0.62.0 -> v0.63.0, which those exporters require, and T-1196
-# raised crowdsec to v1.8.3 and go-openapi jsonpointer/validate to v1.0.4. Because a floor whose module has no
+# raised crowdsec to v1.8.3 and go-openapi jsonpointer/validate to v1.0.4,
+# and in December 2026 the CVE-less Coraza, smallstep and go-openapi
+# advisories added ten more (eight on --with lines, two on --replace lines)
+# and raised x/net, x/crypto and the three go-openapi pins. Because a floor whose module has no
 # row in the graph is a hard error rather than a pass — correctly, that is the
 # fail-open shape assert-floor-versions.sh exists to remove — each drift
 # surfaced as failures here rather than as a silent miscount. Keeping this case
@@ -323,17 +326,27 @@ echo "=== 17. against the REAL Dockerfile and the REAL measured graph ==="
 # publish paths now depend on, asserted here against the real file.
 mk_graph "$WORK/G17" <<EOF
 github.com/crowdsecurity/crowdsec	v1.8.3
-golang.org/x/net	v0.64.0
+golang.org/x/net	v0.65.0
 github.com/go-chi/chi/v5	v5.5.0
 github.com/go-jose/go-jose/v4	v4.1.9
 github.com/aws/aws-sdk-go-v2/service/route53	v1.59.4
 github.com/caddy-dns/route53	v1.6.2
 go.opentelemetry.io/otel/sdk/log	v1.48.0
-golang.org/x/crypto	v0.60.0
+golang.org/x/crypto	v0.61.0
 github.com/corazawaf/libinjection-go	v0.3.7
-github.com/go-openapi/jsonpointer	v1.0.4
-github.com/go-openapi/jsonreference	v1.0.3
-github.com/go-openapi/validate	v1.0.4
+github.com/go-openapi/jsonpointer	v1.0.5
+github.com/go-openapi/jsonreference	v1.0.5
+github.com/go-openapi/validate	v1.2.3
+github.com/go-openapi/swag/yamlutils	v0.31.0
+github.com/corazawaf/coraza/v3	v3.9.0
+github.com/corazawaf/coraza-coreruleset/crs/v4	v4.32.0
+github.com/corazawaf/coraza-coreruleset/coraza/v3	v3.9.0
+github.com/smallstep/pkcs7	v0.3.0
+github.com/dunglas/go-urlpattern	v1.2.1
+github.com/dlclark/regexp2/v2	v2.19.0
+github.com/goccy/go-json	v0.12.0
+github.com/kaptinlin/jsonschema	v0.4.6
+github.com/grpc-ecosystem/grpc-gateway/v2	v2.35.0
 go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc	v1.48.0
 go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp	v1.48.0
 go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc	v1.48.0
@@ -347,8 +360,8 @@ check "no divergence left"        "0" "$(out | grep -c '\[DIVERGED\]')"
 check "no parse error"            "0" "$(err | grep -c 'ERROR')"
 # The coverage assertion. A regression that drops a directive would still
 # exit 0 with a clean-looking report, so the COUNT is checked explicitly.
-check "all 18 declared floors checked" "1" "$(out | grep -c '18 floor(s) checked')"
-check "all 18 are [ok]"                "18" "$(out | grep -c '\[ok\]')"
+check "all 28 declared floors checked" "1" "$(out | grep -c '28 floor(s) checked')"
+check "all 28 are [ok]"                "28" "$(out | grep -c '\[ok\]')"
 # The publish paths pass --strict (T-0753), so the live file must satisfy the
 # strict reading too. If it does not, every release fails — which is a thing to
 # learn here rather than from a red pipeline.
@@ -366,7 +379,7 @@ echo "=== 17b. T-0840's two floors are asserted by directive, not by grep (T-090
 mk_g17() { # $1=dest $2=sdk/log version $3=x/crypto version
   mk_graph "$1" <<EOG
 github.com/crowdsecurity/crowdsec	v1.8.3
-golang.org/x/net	v0.64.0
+golang.org/x/net	v0.65.0
 github.com/go-chi/chi/v5	v5.5.0
 github.com/go-jose/go-jose/v4	v4.1.9
 github.com/aws/aws-sdk-go-v2/service/route53	v1.59.4
@@ -374,9 +387,19 @@ github.com/caddy-dns/route53	v1.6.2
 go.opentelemetry.io/otel/sdk/log	$2
 golang.org/x/crypto	$3
 github.com/corazawaf/libinjection-go	v0.3.7
-github.com/go-openapi/jsonpointer	v1.0.4
-github.com/go-openapi/jsonreference	v1.0.3
-github.com/go-openapi/validate	v1.0.4
+github.com/go-openapi/jsonpointer	v1.0.5
+github.com/go-openapi/jsonreference	v1.0.5
+github.com/go-openapi/validate	v1.2.3
+github.com/go-openapi/swag/yamlutils	v0.31.0
+github.com/corazawaf/coraza/v3	v3.9.0
+github.com/corazawaf/coraza-coreruleset/crs/v4	v4.32.0
+github.com/corazawaf/coraza-coreruleset/coraza/v3	v3.9.0
+github.com/smallstep/pkcs7	v0.3.0
+github.com/dunglas/go-urlpattern	v1.2.1
+github.com/dlclark/regexp2/v2	v2.19.0
+github.com/goccy/go-json	v0.12.0
+github.com/kaptinlin/jsonschema	v0.4.6
+github.com/grpc-ecosystem/grpc-gateway/v2	v2.35.0
 go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc	v1.48.0
 go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp	v1.48.0
 go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc	v1.48.0
@@ -389,7 +412,7 @@ mk_g17 "$WORK/G17b1" v0.22.0 v0.59.0
 run "$REPO/Dockerfile.caddy" "$WORK/G17b1"
 check "17b sdk/log at Caddy's v0.22.0 -> rc=1"       "1" "$(rc)"
 check "17b names sdk/log as [VIOLATED]"              "1" "$(out | grep '\[VIOLATED\]' | grep -c 'otel/sdk/log')"
-mk_g17 "$WORK/G17b2" v1.48.0 v0.58.0
+mk_g17 "$WORK/G17b2" v1.48.0 v0.60.0
 run "$REPO/Dockerfile.caddy" "$WORK/G17b2"
 check "17b x/crypto one minor below -> rc=1"         "1" "$(rc)"
 check "17b names x/crypto/chacha20 as [VIOLATED]"    "1" "$(out | grep '\[VIOLATED\]' | grep -c 'x/crypto/chacha20')"
@@ -419,17 +442,27 @@ echo "=== 17c. T-0973's four floors hold against the PRE-FIX graph (GitHub-only 
 mk_g17c() { # $1=dest $2=libinjection $3=jsonpointer $4=jsonreference $5=validate
   mk_graph "$1" <<EOG
 github.com/crowdsecurity/crowdsec	v1.8.3
-golang.org/x/net	v0.64.0
+golang.org/x/net	v0.65.0
 github.com/go-chi/chi/v5	v5.5.0
 github.com/go-jose/go-jose/v4	v4.1.9
 github.com/aws/aws-sdk-go-v2/service/route53	v1.59.4
 github.com/caddy-dns/route53	v1.6.2
 go.opentelemetry.io/otel/sdk/log	v1.48.0
-golang.org/x/crypto	v0.60.0
+golang.org/x/crypto	v0.61.0
 github.com/corazawaf/libinjection-go	$2
 github.com/go-openapi/jsonpointer	$3
 github.com/go-openapi/jsonreference	$4
 github.com/go-openapi/validate	$5
+github.com/go-openapi/swag/yamlutils	v0.31.0
+github.com/corazawaf/coraza/v3	v3.9.0
+github.com/corazawaf/coraza-coreruleset/crs/v4	v4.32.0
+github.com/corazawaf/coraza-coreruleset/coraza/v3	v3.9.0
+github.com/smallstep/pkcs7	v0.3.0
+github.com/dunglas/go-urlpattern	v1.2.1
+github.com/dlclark/regexp2/v2	v2.19.0
+github.com/goccy/go-json	v0.12.0
+github.com/kaptinlin/jsonschema	v0.4.6
+github.com/grpc-ecosystem/grpc-gateway/v2	v2.35.0
 go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc	v1.48.0
 go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp	v1.48.0
 go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc	v1.48.0
@@ -438,25 +471,25 @@ go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc	v0.24.0
 go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp	v0.24.0
 EOG
 }
-mk_g17c "$WORK/G17c1" v0.3.3 v1.0.4 v1.0.3 v1.0.4
+mk_g17c "$WORK/G17c1" v0.3.3 v1.0.5 v1.0.5 v1.2.3
 run "$REPO/Dockerfile.caddy" "$WORK/G17c1"
 check "17c libinjection-go back at v0.3.3 -> rc=1"     "1" "$(rc)"
 check "17c names libinjection-go as [VIOLATED]"        "1" "$(out | grep '\[VIOLATED\]' | grep -c 'libinjection-go')"
 # One below the pin, not just the old version: v0.3.4 cleared the HIGH but not
 # the IsXSS bypass, so a floor that accepted it would be half a fix.
-mk_g17c "$WORK/G17c2" v0.3.6 v1.0.4 v1.0.3 v1.0.4
+mk_g17c "$WORK/G17c2" v0.3.6 v1.0.5 v1.0.5 v1.2.3
 run "$REPO/Dockerfile.caddy" "$WORK/G17c2"
 check "17c libinjection-go v0.3.6 (XSS bypass still open) -> rc=1" "1" "$(rc)"
 check "17c names libinjection-go v0.3.6 as [VIOLATED]"  "1" "$(out | grep '\[VIOLATED\]' | grep -c 'libinjection-go')"
-mk_g17c "$WORK/G17c3" v0.3.7 v1.0.1 v1.0.3 v1.0.4
+mk_g17c "$WORK/G17c3" v0.3.7 v1.0.1 v1.0.5 v1.2.3
 run "$REPO/Dockerfile.caddy" "$WORK/G17c3"
 check "17c jsonpointer back at v1.0.1 -> rc=1"          "1" "$(rc)"
 check "17c names jsonpointer as [VIOLATED]"             "1" "$(out | grep '\[VIOLATED\]' | grep -c 'go-openapi/jsonpointer')"
-mk_g17c "$WORK/G17c4" v0.3.7 v1.0.4 v1.0.1 v1.0.4
+mk_g17c "$WORK/G17c4" v0.3.7 v1.0.5 v1.0.1 v1.2.3
 run "$REPO/Dockerfile.caddy" "$WORK/G17c4"
 check "17c jsonreference back at v1.0.1 -> rc=1"        "1" "$(rc)"
 check "17c names jsonreference as [VIOLATED]"           "1" "$(out | grep '\[VIOLATED\]' | grep -c 'go-openapi/jsonreference')"
-mk_g17c "$WORK/G17c5" v0.3.7 v1.0.4 v1.0.3 v1.0.0
+mk_g17c "$WORK/G17c5" v0.3.7 v1.0.5 v1.0.5 v1.0.0
 run "$REPO/Dockerfile.caddy" "$WORK/G17c5"
 check "17c validate back at v1.0.0 -> rc=1"             "1" "$(rc)"
 check "17c names validate as [VIOLATED]"                "1" "$(out | grep '\[VIOLATED\]' | grep -c 'go-openapi/validate')"
@@ -466,7 +499,7 @@ check "17c the whole pre-fix graph -> rc=1"            "1" "$(rc)"
 check "17c ...with all four counted, not one"          "4" "$(out | grep -c '\[VIOLATED\]')"
 # Control: the same helper at the pinned versions passes under --strict, so
 # the violations above come from the versions and not from the fixture.
-mk_g17c "$WORK/G17c7" v0.3.7 v1.0.4 v1.0.3 v1.0.4
+mk_g17c "$WORK/G17c7" v0.3.7 v1.0.5 v1.0.5 v1.2.3
 run "$REPO/Dockerfile.caddy" "$WORK/G17c7" --strict
 check "17c control at the pins -> rc=0 under --strict" "0" "$(rc)"
 
@@ -482,17 +515,27 @@ echo "=== 17d. T-1101's six exporter floors hold against the PRE-FIX graph (GitH
 mk_g17d() { # $1=dest $2=tracegrpc $3=tracehttp $4=metricgrpc $5=metrichttp $6=loggrpc $7=loghttp
   mk_graph "$1" <<EOG
 github.com/crowdsecurity/crowdsec	v1.8.3
-golang.org/x/net	v0.64.0
+golang.org/x/net	v0.65.0
 github.com/go-chi/chi/v5	v5.5.0
 github.com/go-jose/go-jose/v4	v4.1.9
 github.com/aws/aws-sdk-go-v2/service/route53	v1.59.4
 github.com/caddy-dns/route53	v1.6.2
 go.opentelemetry.io/otel/sdk/log	v1.48.0
-golang.org/x/crypto	v0.60.0
+golang.org/x/crypto	v0.61.0
 github.com/corazawaf/libinjection-go	v0.3.7
-github.com/go-openapi/jsonpointer	v1.0.4
-github.com/go-openapi/jsonreference	v1.0.3
-github.com/go-openapi/validate	v1.0.4
+github.com/go-openapi/jsonpointer	v1.0.5
+github.com/go-openapi/jsonreference	v1.0.5
+github.com/go-openapi/validate	v1.2.3
+github.com/go-openapi/swag/yamlutils	v0.31.0
+github.com/corazawaf/coraza/v3	v3.9.0
+github.com/corazawaf/coraza-coreruleset/crs/v4	v4.32.0
+github.com/corazawaf/coraza-coreruleset/coraza/v3	v3.9.0
+github.com/smallstep/pkcs7	v0.3.0
+github.com/dunglas/go-urlpattern	v1.2.1
+github.com/dlclark/regexp2/v2	v2.19.0
+github.com/goccy/go-json	v0.12.0
+github.com/kaptinlin/jsonschema	v0.4.6
+github.com/grpc-ecosystem/grpc-gateway/v2	v2.35.0
 go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc	$2
 go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp	$3
 go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc	$4
@@ -527,6 +570,38 @@ run "$REPO/Dockerfile.caddy" "$WORK/G17d4" --strict
 check "17d control at the pins -> rc=0 under --strict" "0" "$(rc)"
 
 echo
+echo "=== 17e. the December 2026 floors hold against the PRE-FIX versions ==="
+# Mostly what applegater/caddyui-caddy:v2.80.1 linked, measured with
+# `go version -m`. Some are not that image's versions: coraza v3.8.2 is what
+# coraza-caddy v2.7.1 would give without the floor (so are the two
+# coraza-coreruleset versions), and go-json (not in that
+# image) v0.11.0 clears only one of its two advisories. OSV has almost none of
+# these, so no scanner in this repo would notice a build that went back. Each
+# one alone must fail and be named.
+while read -r mod now old; do
+  sed "s#^\(.*${mod}\t\)${now}\t#\1${old}\t#" "$WORK/G17" > "$WORK/G17e"
+  run "$REPO/Dockerfile.caddy" "$WORK/G17e"
+  check "17e $mod back at $old -> rc=1" "1" "$(rc)"
+  check "17e ...and only that one is [VIOLATED]" "1 1" \
+    "$(out | grep -c '\[VIOLATED\]') $(out | grep '\[VIOLATED\]' | grep -c "$mod")"
+done <<EOF
+github.com/go-openapi/swag/yamlutils v0.31.0 v0.29.3
+github.com/corazawaf/coraza/v3 v3.9.0 v3.8.2
+github.com/corazawaf/coraza-coreruleset/crs/v4 v4.32.0 v4.31.0
+github.com/corazawaf/coraza-coreruleset/coraza/v3 v3.9.0 v3.8.2
+github.com/smallstep/pkcs7 v0.3.0 v0.2.3
+github.com/dunglas/go-urlpattern v1.2.1 v1.0.0
+github.com/dlclark/regexp2/v2 v2.19.0 v2.8.0
+github.com/goccy/go-json v0.12.0 v0.11.0
+github.com/grpc-ecosystem/grpc-gateway/v2 v2.35.0 v2.34.0
+EOF
+# jsonschema is the other way round: the newer version is the one coraza does
+# not compile against, so moving back UP must stop a publish.
+sed "s#\(kaptinlin/jsonschema\t\)v0.4.6\t#\1v0.7.7\t#" "$WORK/G17" > "$WORK/G17e"
+run "$REPO/Dockerfile.caddy" "$WORK/G17e" --strict
+check "17e jsonschema at v0.7.7 -> --strict refuses" "1" "$(rc)"
+
+echo
 echo "=== 18. the live Dockerfile is readable by the WATCHER too ==="
 # The two scripts parse the same directives. A `security` kind the watcher
 # rejects would turn the weekly run into verdict=error, so the Dockerfile
@@ -540,9 +615,9 @@ check "no unknown-kind error" "0" \
   "$(grep 'unknown .*pin-watch' "$WORK/w18/errors.txt" 2>/dev/null | wc -l | tr -d ' ')"
 # 17 since T-1196 moved crowdsec from a `floor` to a `security` pin (the
 # T-0753 floor expired when upstream tagged v1.8.3, and the pin went there).
-check "17 security pins recorded" "17" \
+check "26 security pins recorded" "26" \
   "$(wc -l < "$WORK/w18/security-pins.tsv" 2>/dev/null | tr -d ' ')"
-check "1 floor recorded (caddy-dns/route53)" "1" \
+check "2 floors recorded (caddy-dns/route53, kaptinlin/jsonschema)" "2" \
   "$(wc -l < "$WORK/w18/floors.tsv" 2>/dev/null | tr -d ' ')"
 # The two `accept` directives (T-1196) parse in the watcher without error and
 # without displacing the `security` directive beside each of them.
@@ -949,7 +1024,11 @@ check "26b stripped, --min-floors 1 -> rc=2" "2" "$(rc)"
 check "26b names the count" "1" "$(err | grep -c 'parsed 0 .*--min-floors requires at least 1')"
 LIVE_MIN_22="$(sed -n 's/^ARG FLOOR_MIN=\([0-9]*\)$/\1/p' "$LIVE_DF" | head -1)"
 check "26c the live FLOOR_MIN is readable" "0" "$( [ -n "$LIVE_MIN_22" ] && echo 0 || echo 1 )"
-check "26c FLOOR_MIN equals the pins in FLOOR_SELFCHECK" "$(echo $LIVE_EXPECT_21 | wc -w | tr -d ' ')" "$LIVE_MIN_22"
+# FLOOR_SELFCHECK names `--with` pins only, so a directive on a `--replace`
+# line is counted from the file.
+REPLACE_FLOORS_26="$(grep -A1 -E '^    # pin-watch: (floor|security) ' "$LIVE_DF" | grep -c '^    --replace ')"
+check "26c FLOOR_MIN equals the pins in FLOOR_SELFCHECK plus the --replace floors" \
+  "$(( $(echo $LIVE_EXPECT_21 | wc -w) + REPLACE_FLOORS_26 ))" "$LIVE_MIN_22"
 run "$LIVE_DF" "$WORK/G17" --expect "$LIVE_EXPECT_21" --min-floors "$LIVE_MIN_22" --strict
 check "26d live file at its own FLOOR_MIN -> rc=0" "0" "$(rc)"
 run "$LIVE_DF" "$WORK/G17" --min-floors "$(( LIVE_MIN_22 + 1 ))"

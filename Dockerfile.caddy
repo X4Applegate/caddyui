@@ -7,8 +7,10 @@
 #   - The FLOOR --with lines (crowdsec/pkg/apiclient, x/net/http2, chi/v5,
 #     go-jose/v4, aws-sdk-go-v2/service/route53, klauspost/compress,
 #     corazawaf/libinjection-go, go-openapi/jsonpointer,
-#     go-openapi/jsonreference, go-openapi/validate -- currently the first
-#     TEN) are version floors. Keep every floor above the plugin lines, and
+#     go-openapi/jsonreference, go-openapi/validate, go-openapi/swag/yamlutils,
+#     corazawaf/coraza/v3, corazawaf/coraza-coreruleset/{crs/v4,coraza/v3},
+#     smallstep/pkcs7, dunglas/go-urlpattern, dlclark/regexp2/v2,
+#     goccy/go-json -- currently the first EIGHTEEN) are version floors. Keep every floor above the plugin lines, and
 #     update this list when one is added. (T-0840's otel/sdk/log and
 #     x/crypto/chacha20 floors sit at the END of the list, after the plugins.
 #     That predates T-0973 and is safe only because no plugin requires more
@@ -264,13 +266,15 @@
 #     and re-taking the decision is the point -- but it is a build break to
 #     expect, not a mystery. Widen the pattern in the same commit as the bump.
 #   - corazawaf/libinjection-go @v0.3.7 and go-openapi/{jsonpointer,
-#     jsonreference,validate} @v1.0.3 (T-0973). FOUR CVE-LESS ADVISORY SETS
+#     jsonreference,validate} (first taken at v1.0.3; since December 2026 at
+#     v1.0.5, v1.0.5 and v1.2.3, see their directives below). FOUR CVE-LESS ADVISORY SETS
 #     that OSV does not hold at all, so Trivy, govulncheck and the image gate
 #     all read these modules clean -- the same blind spot as go-jose (T-0646)
 #     and crowdsec (T-0653). They are visible only in GitHub's per-repository
 #     index: `gh api repos/<owner>/<repo>/security-advisories`. Found by the
 #     T-0951 sweep, measured on the binary from :stable (2026-12-04):
-#       libinjection-go v0.3.3  (coraza v3.8.1 requires exactly this)
+#       libinjection-go v0.3.3  (coraza v3.8.1 required exactly this; v3.9.0
+#                              requires v0.3.7)
 #         GHSA-974q-67pr-5pc2  high    <= 0.3.3  fixed 0.3.4  parseStringCore
 #                              is O(n^2) on a quoted string of backslash
 #                              escapes, ~80 KB pins a core for seconds
@@ -326,7 +330,7 @@
 #     override. So these three are PROPHYLACTIC floors, taken because they
 #     are free: patch-level tags, no API change at the call sites above, no
 #     downgrade, module set unchanged.
-#     All four are pinned at upstream LATEST (v0.3.7, v1.0.3 x3), not at the
+#     All four were pinned at upstream LATEST (v0.3.7, v1.0.3 x3), not at the
 #     minimum fixed version, because latest builds and has no extra finding.
 #     EXPECT THE WEEKLY WATCHER TO KEEP LISTING THREE OF THEM, and do not read
 #     those rows as live: check-pinned-modules.sh (with a GitHub token, run
@@ -391,7 +395,8 @@ RUN have="$(go env GOVERSION | sed 's/^go//')"; \
     if [ -z "$have" ] || [ "$lowest" != "$GO_FLOOR" ]; then \
       echo "builder Go is '${have:-unreadable}', below the floor go$GO_FLOOR; pull a fresh caddy builder image" >&2; exit 1; \
     fi; echo "builder Go $have >= floor $GO_FLOOR"
-#   - The TWO --replace lines below remove github.com/go-jose/go-jose/v3 from
+#   - The FIRST TWO --replace lines below (smallstep/certificates and
+#     go.step.sm/crypto) remove github.com/go-jose/go-jose/v3 from
 #     the binary entirely. That line had EIGHT advisories applying to our v3.0.5
 #     with `first_patched_version: null` on every one -- 1 HIGH
 #     (GHSA-mgcc-cww5-fp2q / CVE-2026-116587), 5 medium, 2 low -- so there was
@@ -409,26 +414,17 @@ RUN have="$(go env GOVERSION | sed 's/^go//')"; \
 #     override needs. Measured: `--with` for these two does not build; the two
 #     lines below do.
 #
-#     WHY BOTH, AND WHY THE PSEUDO-VERSION. go.step.sm/crypto v0.92.0 is the
-#     release that migrates to go-jose v4 and drops v3, but it is an API BREAK:
-#     certificates v0.30.2 -- the version Caddy 2.11.9 pins -- does not compile
-#     against it (jwt.Builder has no CompactSerialize; jose.Expected has no
-#     Audience, in authority/provisioner/{aws,azure,oidc}.go). So certificates
-#     must move forward in the same build. Upstream has done the work but has
-#     NOT TAGGED it: `certificates` @latest is still v0.30.2 (2026-03-19). The
-#     pseudo-version below is upstream merge commit 6d5a251fbe01 (2026-11-05,
-#     "Merge pull request #2848 from smallstep/mariano/crypto"), which is an
-#     ancestor of smallstep/certificates master (behind_by 0) and is the EXACT
-#     commit caddyserver/caddy master pins. So this is not a fork and not our
-#     choice of commit -- it is Caddy's own, adopted ahead of a Caddy release.
-#     UPSTREAM HEAD MOVED (0626075584ac, 21 commits, re-checked by T-1196 for
-#     #272) and this pin DELIBERATELY STAYS: the non-test diff is go.mod/go.sum
-#     dependabot bumps (google api, scep, pgx, x/net, x/sync, safecast,
-#     crypto 0.92.1 -- which this image already pins) and two Dockerfiles, i.e.
-#     no Go source change, and caddyserver/caddy master still pins 6d5a251fbe01.
-#     Moving would only drag unrelated dependency bumps into the graph. The
-#     watcher keeps reporting the row as `moved` (attention, not an alert);
-#     follow Caddy master when it moves.
+#     WHY BOTH. go.step.sm/crypto v0.92.0 is the release that migrates to
+#     go-jose v4 and drops v3, but it is an API BREAK: certificates v0.30.2 --
+#     the version Caddy 2.11.9 pins -- does not compile against it. So
+#     certificates must move forward in the same build. It was held at upstream
+#     commit 6d5a251fbe01 until a tag existed; v0.31.0 (2026-12-16) is that tag.
+#     v0.31.0 also fixes EIGHT CVE-less advisories that covered the commit pin
+#     (2 critical, 2 high, 3 medium, 1 low; GHSA-7hr8-6hv6-mvhw and
+#     GHSA-9x8w-xc4r-m9w3 are the critical ones). They are in the ACME server
+#     and SCEP code: `acme_server` links part of it, `tls internal` uses none of
+#     it, and no fleet host configures either (running config, six hosts,
+#     2026-12-30). go.step.sm/crypto v0.95.0 is what v0.31.0 requires.
 #
 #     RETIRE THESE TWO LINES once a Caddy release ships without a v3 line:
 #       curl -s https://proxy.golang.org/github.com/caddyserver/caddy/v2/@v/<ver>.mod | grep go-jose
@@ -450,7 +446,7 @@ RUN have="$(go env GOVERSION | sed 's/^go//')"; \
 #     comparison and prints nothing. Measured: `go get x@v0.20.0` then
 #     `go mod edit -replace x=x@v0.3.8` leaves the module at v0.3.8 with ZERO
 #     `go: downgraded` lines, so the existing guard passes. It still fully
-#     protects every --with pin; it is blind to the two lines above. The added
+#     protects every --with pin; it is blind to the --replace lines. The added
 #     check asserts the OUTCOME instead of the mechanism -- v3 absent from the
 #     built binary -- which catches a silent lowering, a typo in either pin, and
 #     a future upstream change that reintroduces v3, in one test. It is also the
@@ -477,8 +473,7 @@ RUN have="$(go env GOVERSION | sed 's/^go//')"; \
 #     removed and this step MUST fail. With `grep -q` it did not. A guard that
 #     cannot go red is not a guard.
 #
-#     NOTE FOR THE PIN WATCHER: scripts/check-pinned-modules.sh parses --with
-#     only, so these two lines are NOT watched -- see T-0710.
+#     scripts/check-pinned-modules.sh watches --replace lines as well.
 #
 #     BEFORE ADDING A --with UNDER EITHER REPLACED MODULE PATH: xcaddy SILENTLY
 #     SKIPS IT. environment.go:226-230 (v0.4.7) tests each plugin package path
@@ -487,9 +482,10 @@ RUN have="$(go env GOVERSION | sed 's/^go//')"; \
 #     -- no error, no log line, and the requested version is simply not applied.
 #     That makes a pin look present in this file while having no effect, which
 #     is the same shape as the vacuous-grep defect described above. Checked at
-#     the time of writing: all 24 --with paths below (re-checked when T-0973
-#     added four), and none is prefixed by
-#     `github.com/smallstep/certificates/` or `go.step.sm/crypto/`. Re-run that
+#     the time of writing: every --with path below (re-checked 2026-12-31), and
+#     none is prefixed by `github.com/smallstep/certificates/`,
+#     `go.step.sm/crypto/`, `github.com/kaptinlin/jsonschema/` or
+#     `github.com/grpc-ecosystem/grpc-gateway/v2/`. Re-run that
 #     comparison when adding a --with; e.g. `--with go.step.sm/crypto/foo@vX`
 #     would be accepted here and then ignored.
 # CaddyUI's own reverse_proxy transport, caddyui_guarded (T-0976): the stock
@@ -500,17 +496,21 @@ RUN have="$(go env GOVERSION | sed 's/^go//')"; \
 # fetched, so it is copied in and handed to xcaddy as a local replacement. It
 # is the LAST --with on purpose: like a plugin it may raise a module the
 # floors set but never lower one, and the `go: downgraded` check below still
-# covers it. Its go.mod requires exactly what caddy v2.11.9 requires (go mod
-# tidy against that version), so it moves no module by itself -- re-tidy it
-# against the new version whenever the caddy base image is bumped.
+# covers it. Its go.mod may list newer versions than caddy v2.11.9 does; keep
+# them at or below the floors in this file, and re-tidy it whenever the caddy
+# base image is bumped.
 COPY caddymodules/guardedtransport /src/caddymodules/guardedtransport
 RUN set -o pipefail && GOOS=${TARGETOS} GOARCH=${TARGETARCH} xcaddy build \
-    --replace github.com/smallstep/certificates=github.com/smallstep/certificates@v0.30.3-0.20261105213751-6d5a251fbe01 \
-    --replace go.step.sm/crypto=go.step.sm/crypto@v0.92.1 \
+    --replace github.com/smallstep/certificates=github.com/smallstep/certificates@v0.31.0 \
+    --replace go.step.sm/crypto=go.step.sm/crypto@v0.95.0 \
+    # pin-watch: floor pin=v0.4.6 against=v0.9.15 ref=image-advisories-2026-12 reason=coraza v3.8.2 and later call jsonschema GetUnresolvedReferenceURIs, which v0.7.0 renamed, and crowdsec v1.8.3 lists v0.7.7 in its go.mod, so MVS picks a version coraza does not compile against. v0.4.6 is exactly what coraza v3.9.0 requires and tests with. Coraza is the ONLY importer in this image (go list -deps; crowdsec has no import of it at all). No advisory on v0.4.6 in OSV or in GitHub's per-repository index (2026-12-31). Drop this line when coraza moves off kaptinlin/jsonschema (corazawaf/coraza#1886).
+    --replace github.com/kaptinlin/jsonschema=github.com/kaptinlin/jsonschema@v0.4.6 \
+    # pin-watch: security pin=v2.35.0 ref=image-advisories-2026-12 reason=PROPHYLACTIC: lifts grpc-gateway/v2 past GHSA-q7q4-65hp-vgv3 (medium, memory use from a crafted Content-Type in runtime.MarshalerForRequest, fixed v2.35.0), CVE-less and absent from OSV. Linked by the OTLP exporters, which are clients; Caddy runs no grpc-gateway server. A --replace and not a --with, because xcaddy appends /v2 to the package path of a --with at v2 or later (it asks for grpc-gateway/v2/runtime/v2), and the module root is not an importable package.
+    --replace github.com/grpc-ecosystem/grpc-gateway/v2=github.com/grpc-ecosystem/grpc-gateway/v2@v2.35.0 \
     # pin-watch: security pin=v1.8.3 ref=T-1196 reason=RAISED v1.8.1 -> v1.8.3 BY T-1196 (upstream latest, tagged 2026-12-04), and no longer a floor: the T-0753 floor was decided against v1.8.2 and EXPIRED when v1.8.3 was tagged (#272). Re-taken with the GitHub-only advisory check from T-0753 (OSV is blind to CrowdSec's CVE-less records): GHSA-g9hc-g4w6-4mfx (low, InsecureSkipVerify in the notification-splunk plugin) is `<= 1.8.1` with no patched_versions, so v1.8.1 sat inside it and every weekly image sweep reported it; v1.8.3 is outside it. GHSA-273h-gvwr-c3qj (`>= 1.7.0`, patched 1.7.8) stays a GitHub-only free-text row and is cleared by its own patched_versions. None of the crowdsec advisories is in the 6-package closure of pkg/apiclient + the bouncer, so this clears a report row rather than a reachable bug; it is taken because it is now free (the bouncer v0.15.1 requires v1.8.1, MVS takes the pin, and the module set and every other --with stay as measured in T-1196) and because holding a floor below a tagged upstream re-arms the watcher every week. v1.7.8 remains the CVE-bearing boundary (CVE-2026-44982, CVE-2026-44981), and this pin keeps a future bouncer from dropping below it.
     --with github.com/crowdsecurity/crowdsec/pkg/apiclient@v1.8.3 \
-    # pin-watch: security pin=v0.64.0 ref=T-1265 reason=lifts golang.org/x/net past GO-2026-7051 (IDNA CPU) and GO-2026-7052 (httputil ReverseProxy trailers CPU), both fixed v0.64.0 (T-1265), and past CVE-2026-78669, CVE-2026-78661 and CVE-2026-97045 (fixed v0.62.0, T-0667). Before T-1265: RAISED v0.62.0 -> v0.63.0 BY T-1101, which is not a security change to x/net: the OTLP exporter floors below (v1.48.0 / v0.24.0) require x/net v0.63.0, so MVS ships it and --strict needs the pin to say so. Asserted against the built binary by scripts/assert-floor-versions.sh: a later plugin raising this via MVS is a change to a reviewed security decision and must be seen, not absorbed.
-    --with golang.org/x/net/http2@v0.64.0 \
+    # pin-watch: security pin=v0.65.0 ref=image-advisories-2026-12 reason=RAISED v0.64.0 -> v0.65.0, which is not a security change to x/net: smallstep/certificates v0.31.0 and go-openapi/validate v1.2.3 require it, so MVS ships it and --strict needs the pin to say so. Lifts golang.org/x/net past GO-2026-7051 (IDNA CPU) and GO-2026-7052 (httputil ReverseProxy trailers CPU), both fixed v0.64.0 (T-1265), and past CVE-2026-78669, CVE-2026-78661 and CVE-2026-97045 (fixed v0.62.0, T-0667). Before T-1265: RAISED v0.62.0 -> v0.63.0 BY T-1101, which is not a security change to x/net: the OTLP exporter floors below (v1.48.0 / v0.24.0) require x/net v0.63.0, so MVS ships it and --strict needs the pin to say so. Asserted against the built binary by scripts/assert-floor-versions.sh: a later plugin raising this via MVS is a change to a reviewed security decision and must be seen, not absorbed.
+    --with golang.org/x/net/http2@v0.65.0 \
     # pin-watch: security pin=v5.5.0 ref=T-0652 reason=lifts go-chi past CVE-2026-114437 and CVE-2026-118681; CVE-2026-122132 has no fixed tag yet. chi itself IS linked (caddypki/acmeserver, smallstep acme/api) but chi/v5/middleware is not, so this floor is prophylactic -- kept because smallstep ca/ca.go already imports that package.
     # pin-watch: accept advisory=CVE-2026-122132 pin=v5.5.0 range=01a5ba6b0c5c fixed=none ref=T-1196 reason=GHSA-mqqf-5wvp-8fh8 / GO-2026-4316 (CVE-2025-69725): open redirect in chi/v5/middleware RedirectSlashes, GIT range introduced 5.2.2 last_affected 5.5.0, no fixed tag (go-chi/chi#1238 open). NOT REACHABLE: chi/v5/middleware is not linked into this image (0 strings; only the core router is, via caddypki/acmeserver and smallstep acme/api) and no Caddy config path mounts chi middleware -- the chi block in the header above, triaged on #212 (T-0655) and re-confirmed on #272. Re-arms on any new chi tag, because fixed=none.
     --with github.com/go-chi/chi/v5@v5.5.0 \
@@ -520,14 +520,30 @@ RUN set -o pipefail && GOOS=${TARGETOS} GOARCH=${TARGETARCH} xcaddy build \
     # pin-watch: accept advisory=CVE-2026-89090 pin=v1.59.4 range=e839b98afffe fixed=v1.62.5 ref=T-1196 reason=GO-2026-5764 / GHSA-xmrv-pmrh-hhx2: a GIT range over the WHOLE aws-sdk-go-v2 monorepo (introduced 0, fixed ef3322b8, 2026-03-23), so OSV's commit-scoped query matches every SDK module tagged before that date. Its only vulnerable package is aws/protocol/eventstream, absent from the module graph and from the binary (0 strings); the package+version query for service/route53 is clean at v1.58.3, v1.59.4 and v1.73.x. First route53 tag past the fix is v1.62.5 and was DECLINED (about 4.8k lines of generated SDK churn for a scanner-only row) -- see the security directive above and #212 (closed 2026-12-05), re-raised on #272. route53 is configured on no fleet host.
     --with github.com/aws/aws-sdk-go-v2/service/route53@v1.59.4 \
     --with github.com/klauspost/compress@v1.20.5 \
-    # pin-watch: security pin=v0.3.7 ref=T-0973 reason=lifts corazawaf/libinjection-go v0.3.3 past GHSA-974q-67pr-5pc2 (high, quadratic parseStringCore on a quoted run of backslash escapes, fixed 0.3.4) and GHSA-3xx6-w25q-cx8h (medium, IsXSS misses a javascript: URL split by TAB, CR or the Tab and NewLine HTML entities, fixed 0.3.7). Both are CVE-less and absent from OSV, so Trivy and the image gate read this module clean. coraza v3.8.1 requires exactly v0.3.3, so without this floor MVS ships the vulnerable version. REACHABLE from any HTTP client, but only where an operator enables the Coraza WAF with detectSQLi or detectXSS rules, which the OWASP CRS uses. No fleet host configures Coraza (running config, all six hosts, 2026-12-04). v0.3.7 is upstream latest and has no dependencies. Full reasoning in the header.
+    # pin-watch: security pin=v0.3.7 ref=T-0973 reason=lifts corazawaf/libinjection-go v0.3.3 past GHSA-974q-67pr-5pc2 (high, quadratic parseStringCore on a quoted run of backslash escapes, fixed 0.3.4) and GHSA-3xx6-w25q-cx8h (medium, IsXSS misses a javascript: URL split by TAB, CR or the Tab and NewLine HTML entities, fixed 0.3.7). Both are CVE-less and absent from OSV, so Trivy and the image gate read this module clean. coraza v3.9.0 requires v0.3.7 itself, so this floor only keeps a later change from lowering it. REACHABLE from any HTTP client, but only where an operator enables the Coraza WAF with detectSQLi or detectXSS rules, which the OWASP CRS uses. No fleet host configures Coraza (running config, all six hosts, 2026-12-04). v0.3.7 is upstream latest and has no dependencies. Full reasoning in the header.
     --with github.com/corazawaf/libinjection-go@v0.3.7 \
-    # pin-watch: security pin=v1.0.4 ref=T-0973 reason=PROPHYLACTIC: RAISED v1.0.3 -> v1.0.4 BY T-1196 (upstream latest; one fix, array index tokens with a leading zero or sign are rejected, plus CI bumps). Lifts go-openapi/jsonpointer v1.0.1 past GHSA-cqr7-r6x2-9cqf (high, panic in the default name provider on an embedded pointer field) and GHSA-m8w9-vj7g-gxgg (medium, panic on Set with a nil value), both fixed v1.0.2, CVE-less and absent from OSV. Linked via crowdsec pkg/models into go-openapi/validate into spec, but nothing in this image resolves a JSON pointer taken from a request. v1.0.3 is upstream latest. The watcher still lists both GHSAs against v1.0.3 because GitHub gives their range as the bare version v1.0.0 with no comparator. That row is conservative, not live. Full reasoning in the header.
-    --with github.com/go-openapi/jsonpointer@v1.0.4 \
-    # pin-watch: security pin=v1.0.3 ref=T-0973 reason=PROPHYLACTIC: lifts go-openapi/jsonreference v1.0.1 past GHSA-5x36-4ggc-m9g9 (low, quadratic removeDefaultPort on a crafted ref host, fixed v1.0.3), CVE-less and absent from OSV. Same route and same verdict as jsonpointer: linked, but no ref string from a request reaches it. v1.0.3 is upstream latest. The watcher still lists this GHSA against v1.0.3 because GitHub gives its range as the bare version v1.0.1 with no comparator. That row is conservative, not live. Full reasoning in the header.
-    --with github.com/go-openapi/jsonreference@v1.0.3 \
-    # pin-watch: security pin=v1.0.4 ref=T-0973 reason=PROPHYLACTIC: RAISED v1.0.3 -> v1.0.4 BY T-1196 (upstream latest; spec-validation bug fixes only, no API change; its go.mod raises go-openapi errors/loads/spec/strfmt/swag by patch levels). Lifts go-openapi/validate v1.0.0 past GHSA-57xm-4xm7-hqm3 (medium, unbounded recursion in validate.Spec and AgainstSchema on deeply nested schemas, fixed v1.0.1), CVE-less and absent from OSV. Not reachable: crowdsec models use only the field helpers, and validate.Spec and validate.AgainstSchema have 0 strings in the shipped binary. v1.0.3 is upstream latest. It raises go-openapi analysis, loads and spec and go.yaml.in/yaml/v3 by MVS, all patch-level. Full reasoning in the header.
-    --with github.com/go-openapi/validate@v1.0.4 \
+    # pin-watch: security pin=v1.0.5 ref=image-advisories-2026-12 reason=PROPHYLACTIC: RAISED v1.0.4 -> v1.0.5 because go-openapi/validate v1.2.3 requires it. Lifts go-openapi/jsonpointer v1.0.1 past GHSA-cqr7-r6x2-9cqf (high, panic in the default name provider on an embedded pointer field) and GHSA-m8w9-vj7g-gxgg (medium, panic on Set with a nil value), both fixed v1.0.2, CVE-less and absent from OSV. Linked via crowdsec pkg/models into go-openapi/validate into spec, but nothing in this image resolves a JSON pointer taken from a request. The watcher still lists both GHSAs because GitHub gives their range as the bare version v1.0.0 with no comparator. That row is conservative, not live. Full reasoning in the header.
+    --with github.com/go-openapi/jsonpointer@v1.0.5 \
+    # pin-watch: security pin=v1.0.5 ref=image-advisories-2026-12 reason=PROPHYLACTIC: RAISED v1.0.3 -> v1.0.5 because go-openapi/validate v1.2.3 requires it. Lifts go-openapi/jsonreference v1.0.1 past GHSA-5x36-4ggc-m9g9 (low, quadratic removeDefaultPort on a crafted ref host, fixed v1.0.3), CVE-less and absent from OSV. Same route and same verdict as jsonpointer: linked, but no ref string from a request reaches it. The watcher still lists this GHSA because GitHub gives its range as the bare version v1.0.1 with no comparator. That row is conservative, not live. Full reasoning in the header.
+    --with github.com/go-openapi/jsonreference@v1.0.5 \
+    # pin-watch: security pin=v1.2.3 ref=image-advisories-2026-12 reason=PROPHYLACTIC: lifts go-openapi/validate past GHSA-cc8g-chxg-23qr (high, quadratic uniqueItems check, fixed v1.1.0) and GHSA-57xm-4xm7-hqm3 (medium, unbounded recursion in validate.Spec and AgainstSchema, fixed v1.0.1), both CVE-less and absent from OSV. Linked through crowdsec pkg/models, which uses only its field helpers, and nothing in this image validates a document sent by a client. v1.1.0 would be enough for those two, but it brings in go-openapi/go-yaml v0.0.7, which has GHSA-5wfm-grr8-f66h (high, fixed v0.1.0, published 2026-12-28); v1.2.3 is the first tag that requires go-yaml v0.1.0, so this pin clears that one as well.
+    --with github.com/go-openapi/validate@v1.2.3 \
+    # pin-watch: security pin=v0.31.0 ref=image-advisories-2026-12 reason=PROPHYLACTIC: lifts go-openapi/swag/yamlutils past GHSA-p2c3-8rx7-9grg (high, YAMLToJSON memory and CPU use) and GHSA-c493-jf4v-gxgj (medium), both fixed v0.30.1, CVE-less and absent from OSV. Written at v0.31.0 because validate v1.2.3 requires it. No YAML from a client reaches it.
+    --with github.com/go-openapi/swag/yamlutils@v0.31.0 \
+    # pin-watch: security pin=v3.9.0 ref=image-advisories-2026-12 reason=lifts corazawaf/coraza past the CVE-less advisories published in December 2026: 116 cover v3.8.1 (5 high, 110 medium, 1 low), 99 of them fixed in v3.8.2 and 17 in v3.9.0. OSV has none of them, so Trivy, govulncheck and the image gate read v3.8.1 clean. The high ones are denial of service (GHSA-9833-hx75-8r3x, GHSA-h6jr-ffqg-x3gx, GHSA-w2wg-wch9-gm79, GHSA-269p-8pf3-v476, GHSA-3v33-7v5w-rmcf); most others let a crafted request past a rule. REACHABLE from any HTTP client, but only where an operator enables the Coraza WAF. coraza-caddy v2.7.1 requires only v3.8.2, so without this floor the ones fixed in v3.9.0 stay. v3.9.0 changes what some tuned rules match (REQUEST_URI decoding, @rx anchoring), see the CHANGELOG.
+    --with github.com/corazawaf/coraza/v3@v3.9.0 \
+    # pin-watch: security pin=v4.32.0 ref=image-advisories-2026-12 reason=the OWASP Core Rule Set that coraza-caddy embeds; coraza-caddy v2.7.1 requires only v4.31.0. v4.31.0 is covered by 10 advisories published 2026-12-22 (1 critical, GHSA-xgw6-x86j-693f, 1 high, 8 medium), all fixed in v4.32.0 and none with a CVE id. They are filed under coreruleset/coreruleset and not under the Go module, so check-pinned-modules.sh asks that repository as well.
+    --with github.com/corazawaf/coraza-coreruleset/crs/v4@v4.32.0 \
+    # pin-watch: security pin=v3.9.0 ref=image-advisories-2026-12 reason=the coraza.conf-recommended file that every CaddyUI WAF profile includes. coraza-caddy v2.7.1 requires v3.8.2, the file from before coraza v3.9.0: it lacks rule 200016 (a filename parameter hidden inside a quoted multipart part name). Keep it at the version of corazawaf/coraza/v3 above.
+    --with github.com/corazawaf/coraza-coreruleset/coraza/v3@v3.9.0 \
+    # pin-watch: security pin=v0.3.0 ref=image-advisories-2026-12 reason=lifts smallstep/pkcs7 past GHSA-9f87-c3c5-p4qp (medium, panic on malformed CBC ciphertext, fixed v0.3.0), CVE-less and absent from OSV. Used by the SCEP code of smallstep/certificates, which Caddy does not expose.
+    --with github.com/smallstep/pkcs7@v0.3.0 \
+    # pin-watch: security pin=v1.2.1 ref=image-advisories-2026-12 reason=lifts dunglas/go-urlpattern past GHSA-xhpr-qccw-9627 (medium, panic on a relative pathname with a dot segment, >= 1.0.0, fixed v1.2.1), CVE-less and absent from OSV. Caddy v2.11.9 requires v1.0.0. The two other advisories listed for this module affect v1.2.0 only.
+    --with github.com/dunglas/go-urlpattern@v1.2.1 \
+    # pin-watch: security pin=v2.19.0 ref=image-advisories-2026-12 reason=lifts dlclark/regexp2/v2 v2.8.0 past GHSA-v7h7-2qgc-qrhh (high, published 2026-12-28, fixed v2.19.0), CVE-less and absent from OSV. Linked through alecthomas/chroma/v2, the syntax highlighter behind the Caddy templates handler, which CaddyUI does not configure by itself.
+    --with github.com/dlclark/regexp2/v2@v2.19.0 \
+    # pin-watch: security pin=v0.12.0 ref=image-advisories-2026-12 reason=lifts goccy/go-json v0.10.6 past GHSA-289v-428m-xfp2 (medium, out-of-bounds read on a dangling escape in an object key, fixed v0.11.0, CVE-less) and CVE-2026-158876 (panic in the JSON Path Get methods on a null value, fixed v0.12.0). Its only importer in this image is kaptinlin/jsonschema, which only coraza uses, and jsonschema calls no JSON Path method. v0.11.0 clears only the first one.
+    --with github.com/goccy/go-json@v0.12.0 \
     --with github.com/caddy-dns/cloudflare@v0.2.4 \
     --with github.com/caddy-dns/porkbun@v0.3.1 \
     --with github.com/caddy-dns/namecheap@v1.0.0 \
@@ -558,7 +574,7 @@ RUN set -o pipefail && GOOS=${TARGETOS} GOARCH=${TARGETARCH} xcaddy build \
     # on the pre-fix image establishes nothing, and this harness caught itself
     # passing on the buggy image twice while being built (T-0631, T-0714).
     --with github.com/mholt/caddy-l4@v0.1.3 \
-    --with github.com/corazawaf/coraza-caddy/v2@v2.6.2 \
+    --with github.com/corazawaf/coraza-caddy/v2@v2.7.1 \
     # SECURITY FLOOR (T-0840): lifts go.opentelemetry.io/otel/sdk/log past GO-2026-6974 /
     # CVE-2026-128085 (AttributeValueLengthLimit bypass via U+FFFD runes) -- at the time the only
     # REACHABLE advisory left on this image. Caddy 2.11.9 requires sdk/log@v0.22.0, so without a
@@ -631,7 +647,7 @@ RUN set -o pipefail && GOOS=${TARGETOS} GOARCH=${TARGETARCH} xcaddy build \
     # against working positive controls in the SAME module, which is what makes a zero mean
     # anything: x/crypto/ssh 226, chacha20 64, bcrypt 20, argon2 20, hkdf 4.
     # The module ships; the vulnerable package is not compiled in.
-    # Pinned anyway because the floor is FREE: v0.60.0 (v0.59.0 before T-1112) is a plain TAG above the advisory's
+    # Pinned anyway because the floor is FREE: v0.61.0 is a plain TAG above the advisory's
     # pseudo-version fix, OSV-clean, needs no --replace, and holds the module set at 199 with no
     # downgrade. It also removes a standing UNKNOWN-severity row from the gate's Trivy view.
     # Spelled as the importable subpackage `x/crypto/chacha20` because xcaddy adds a blank import
@@ -640,8 +656,8 @@ RUN set -o pipefail && GOOS=${TARGETOS} GOARCH=${TARGETARCH} xcaddy build \
     # with "no required module provides package golang.org/x/crypto" (measured).
     # assert-floor-versions.sh walks the package path up to its module, exactly as it does for
     # x/net/http2, so the floor is asserted against golang.org/x/crypto in the built binary (T-0905).
-    # pin-watch: security pin=v0.60.0 ref=T-0840 reason=RAISED v0.59.0 -> v0.60.0 BY T-1112 (upstream latest 2026-12-04; OSV lists nothing at either version, so this changes no security claim). PROPHYLACTIC: lifts golang.org/x/crypto past GO-2026-5932 (openpgp, unmaintained and unsafe by design). Buys no reachable fix -- all seven openpgp package paths are absent from the shipped binary against working positive controls in the same module -- but the floor is free: a plain tag above the advisory's pseudo-version fix, OSV-clean, no --replace, module set held at 199 with no downgrade, and it removes a standing UNKNOWN-severity Trivy row. Full reasoning in the comment above.
-    --with golang.org/x/crypto/chacha20@v0.60.0 \
+    # pin-watch: security pin=v0.61.0 ref=image-advisories-2026-12 reason=RAISED v0.60.0 -> v0.61.0 because smallstep/certificates v0.31.0 requires it (no security change to x/crypto). PROPHYLACTIC: lifts golang.org/x/crypto past GO-2026-5932 (openpgp, unmaintained and unsafe by design). Buys no reachable fix -- all seven openpgp package paths are absent from the shipped binary against working positive controls in the same module -- but the floor is free: a plain tag above the advisory's pseudo-version fix, OSV-clean, no --replace, module set held at 199 with no downgrade, and it removes a standing UNKNOWN-severity Trivy row. Full reasoning in the comment above.
+    --with golang.org/x/crypto/chacha20@v0.61.0 \
     --with github.com/X4Applegate/caddyui/caddymodules/guardedtransport@v0.0.0=/src/caddymodules/guardedtransport \
     2>&1 | tee /tmp/xcaddy.log \
     && if grep 'go: downgraded' /tmp/xcaddy.log; then echo 'a pin downgraded a module' >&2; exit 1; fi \
@@ -698,7 +714,7 @@ RUN set -o pipefail && GOOS=${TARGETOS} GOARCH=${TARGETARCH} xcaddy build \
 # the build if they drift, which is the point.
 COPY scripts/assert-floor-versions.sh /tmp/assert-floor-versions.sh
 COPY Dockerfile.caddy /tmp/Dockerfile.caddy
-ARG FLOOR_SELFCHECK="github.com/crowdsecurity/crowdsec/pkg/apiclient@v1.8.3 golang.org/x/net/http2@v0.64.0 github.com/go-chi/chi/v5@v5.5.0 github.com/go-jose/go-jose/v4@v4.1.9 github.com/aws/aws-sdk-go-v2/service/route53@v1.59.4 github.com/corazawaf/libinjection-go@v0.3.7 github.com/go-openapi/jsonpointer@v1.0.4 github.com/go-openapi/jsonreference@v1.0.3 github.com/go-openapi/validate@v1.0.4 github.com/caddy-dns/route53@v1.6.2 go.opentelemetry.io/otel/sdk/log@v1.48.0 go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc@v1.48.0 go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp@v1.48.0 go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc@v1.48.0 go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp@v1.48.0 go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc@v0.24.0 go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp@v0.24.0 golang.org/x/crypto/chacha20@v0.60.0"
+ARG FLOOR_SELFCHECK="github.com/crowdsecurity/crowdsec/pkg/apiclient@v1.8.3 golang.org/x/net/http2@v0.65.0 github.com/go-chi/chi/v5@v5.5.0 github.com/go-jose/go-jose/v4@v4.1.9 github.com/aws/aws-sdk-go-v2/service/route53@v1.59.4 github.com/corazawaf/libinjection-go@v0.3.7 github.com/go-openapi/jsonpointer@v1.0.5 github.com/go-openapi/jsonreference@v1.0.5 github.com/go-openapi/validate@v1.2.3 github.com/go-openapi/swag/yamlutils@v0.31.0 github.com/corazawaf/coraza/v3@v3.9.0 github.com/corazawaf/coraza-coreruleset/crs/v4@v4.32.0 github.com/corazawaf/coraza-coreruleset/coraza/v3@v3.9.0 github.com/smallstep/pkcs7@v0.3.0 github.com/dunglas/go-urlpattern@v1.2.1 github.com/dlclark/regexp2/v2@v2.19.0 github.com/goccy/go-json@v0.12.0 github.com/caddy-dns/route53@v1.6.2 go.opentelemetry.io/otel/sdk/log@v1.48.0 go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc@v1.48.0 go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp@v1.48.0 go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc@v1.48.0 go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp@v1.48.0 go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc@v0.24.0 go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp@v0.24.0 golang.org/x/crypto/chacha20@v0.61.0"
 
 # STRICT ON THE PUBLISH PATHS, REPORTING EVERYWHERE ELSE (T-0753).
 #
@@ -728,7 +744,7 @@ ARG FLOOR_SELFCHECK="github.com/crowdsecurity/crowdsec/pkg/apiclient@v1.8.3 gola
 # Hand-kept count of `# pin-watch: floor|security` directives above (T-0906).
 # Fewer parsed directives than this fails the build even if --expect were
 # dropped. Keep it in step with FLOOR_SELFCHECK.
-ARG FLOOR_MIN=18
+ARG FLOOR_MIN=28
 ARG FLOOR_STRICT=0
 RUN set -e; \
     case "$FLOOR_STRICT" in \

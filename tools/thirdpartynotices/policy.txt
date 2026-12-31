@@ -11,11 +11,11 @@
 #   license-file <module> <file> sha256:<hex> <SPDX>[,<SPDX>...] <reason>
 #       A person read this exact file. The ids are what it grants; they are
 #       shown in the notices and admitted for this file only, and must be on
-#       the allowed list or one of the review-only grants (OFL-1.1, WTFPL,
-#       LicenseRef-Public-Domain). GPL, AGPL, LGPL, SSPL, BUSL and every other
-#       license are refused here. Use it when the classifier cannot read the
-#       text, when the file has text beyond a known license, or when it
-#       mentions a restriction or copyleft code.
+#       the allowed list or one of the review-only grants (OFL-1.1,
+#       Unicode-3.0, WTFPL, LicenseRef-Public-Domain). GPL, AGPL, LGPL, SSPL,
+#       BUSL and every other license are refused here. Use it when the
+#       classifier cannot read the text, when the file has text beyond a known
+#       license, or when it mentions a restriction or copyleft code.
 #   ignore-file <module> <file> sha256:<hex> <reason>
 #       The file covers something that is never linked (a logo, a prebuilt
 #       Windows DLL). It is still checked for denied licenses.
@@ -47,3 +47,4 @@ ignore-file github.com/quic-go/quic-go assets/LICENSE.md sha256:2c8d4ff4244edf09
 ignore-file github.com/slackhq/nebula dist/windows/wintun/LICENSE.txt sha256:9aaf948856ce8845a762121306039ef09d0eeb4d9e4f4c355647d4081e818087 License for a prebuilt Windows wintun.dll in dist/; never linked into a Go binary.
 license-file github.com/klauspost/compress LICENSE sha256:0d9e582ee4bff57bf1189c9e514e6da7ce277f9cd3bc2d488b22fbb39a6d87cf Apache-2.0,BSD-3-Clause,MIT The extra text is only "Files: <dir>/*" headings and rule lines separating each vendored part's own license.
 license-file github.com/shirou/gopsutil/v4 LICENSE sha256:ad1e64b82c04fb2ee6bfe521bff01266971ffaa70500024d4ac767c6033aafb9 BSD-3-Clause The extra text says gopsutil is BSD and that internal/common/binary.go is adapted from Go's encoding/binary (BSD-3-Clause, reproduced below it).
+license-file github.com/dlclark/regexp2/v2 internal/unicodegen/UNICODE-LICENSE.txt sha256:e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96 Unicode-3.0 Unicode License V3, a permissive license for the Unicode data that syntax/ecma_unicode_tables.go is generated from (linked). It asks only that the notice travels with copies, which THIRD_PARTY_NOTICES does.
