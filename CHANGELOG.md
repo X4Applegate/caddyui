@@ -7,6 +7,42 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versi
 
 ## [Unreleased]
 
+## [2.80.2] - 2027-01-01 - Security: Coraza WAF and certificate modules in the Caddy image
+
+Security release for **`applegater/caddyui-caddy`**. **Update that image if you use the WAF** (a middleware profile with the WAF on), or if you added an `acme_server` yourself. The CaddyUI app has no change of its own. No database change and no change to generated Caddy config; Caddy stays at 2.11.9 and the other plugins keep their versions. Rollback: `applegater/caddyui-caddy:v2.80.1`.
+
+**Read this before you update if you use the WAF.** You can make the changes now: the new settings also work on the image you run today.
+
+- **Requests with more than 1000 values or more than 100 files are now refused with 400** when the WAF is set to block. It counts form fields, query arguments and every single value in a JSON body, so 600 rows with 4 columns are too many. If your app sends that much, add these lines under **Custom directives** in the middleware profile:
+
+  ```
+  SecArgumentsLimit 5000
+  SecUploadFileLimit 500
+  ```
+
+- **If you set `tx.allowed_methods` or `tx.allowed_http_versions` yourself, put each entry between pipes.** With the old format, the new OWASP rules answer 403 to every request.
+
+  ```
+  old: setvar:'tx.allowed_methods=GET HEAD POST OPTIONS'
+  new: setvar:'tx.allowed_methods=|GET| |HEAD| |POST| |OPTIONS|'
+  new: setvar:'tx.allowed_http_versions=|HTTP/1.1| |HTTP/2| |HTTP/2.0|'
+  ```
+
+- **If you wrote rules with `REQUEST_URI`:** the address is now decoded once. A rule that looks for `/a%20b` no longer matches; look for `/a b`, or use `REQUEST_URI_RAW` for the address as it was sent.
+- **If you wrote rules with `@rx`:** `^` and `$` now mean the start and end of the whole value, not of each line. Put `(?m)` in front of the pattern for the old meaning.
+- With the Core Rule Set off, a request with an unusual charset (for example `windows-1251` or `utf-16`) or with two `Content-Type` headers is now refused as well. With it on, those charsets were already refused.
+
+### Security
+
+- **Coraza 3.9.0** (from 3.8.1), with coraza-caddy 2.7.1. 116 published advisories cover 3.8.1: 5 high, 110 medium, 1 low. The high ones let a request use too much CPU or memory; most of the others let a crafted request get past a rule. None has a CVE number, so Trivy and other scanners show nothing. They only matter where the WAF is on.
+- **OWASP Core Rule Set 4.32.0** (from 4.25.0). 14 published advisories cover 4.25.0, 1 of them critical: a crafted request could get past the SQL injection rules of paranoia level 2.
+- **smallstep/certificates 0.31.0.** Fixes 8 advisories, 2 of them critical, most of them in its ACME server and SCEP code. Caddy uses the ACME part only for `acme_server`, which CaddyUI never turns on by itself, and has no SCEP.
+- Fixed versions of six more modules: regexp2 2.19.0, go-urlpattern 1.2.1, pkcs7 0.3.0, grpc-gateway 2.35.0, go-openapi/validate 1.2.3 and go-openapi/swag/yamlutils 0.31.0. None is known to be reachable with a configuration that CaddyUI writes.
+
+### Changed
+
+- **The weekly advisory check reads every page.** GitHub returns at most 100 advisories at a time, and the check stopped after the first page, so some of the Coraza ones were missing. It also looks up the OWASP rule set where its advisories are published, and compares a replaced module by the version that is really in the image.
+
 ## [2.80.1] - 2026-12-30 - Saves survive a dropped Caddy connection
 
 Patch release. No database change and no change to generated Caddy config. `applegater/caddyui-caddy` is rebuilt with the same Caddy, plugins and plugin versions, and with the current Alpine packages; it fixes nothing that `:v2.79.0-p1` doesn't already fix, so there is no hurry to update it. The `:cache-tester` image is not rebuilt. Rollback: `applegater/caddyui:v2.80.0`.
