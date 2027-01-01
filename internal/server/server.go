@@ -3017,7 +3017,7 @@ func buildDashboardRecommendations(in dashboardRecommendationInput) []dashboardR
 	if len(in.P256CAHosts) > 0 {
 		add("warning", "Certificates with a P-256 CA chain",
 			fmt.Sprintf("%s. Affected: %s.", p256CAWarning, summarizeNames(in.P256CAHosts, 5)),
-			"/certificates", "Review certs")
+			"/certificates", "dashboard.recommendation.action.review_certs")
 	}
 	unusedFingerprint := unusedCertificateFingerprint(in.Certificates, referencedCerts)
 	if in.IsAdmin && len(unusedCustomCerts) > 0 && unusedFingerprint != in.DismissedUnused {
