@@ -127,18 +127,29 @@ func (c *Client) applyAuth(req *http.Request) {
 // Used by the health poller so it goes through the same transport + auth as
 // the rest of the client (works for unix sockets and basic-auth-wrapped endpoints).
 func (c *Client) Ping(ctx context.Context) (int, error) {
+	code, _, err := c.PingConfig(ctx)
+	return code, err
+}
+
+// PingConfig reuses the health check's bounded response for route detection.
+// The status still determines health even if the body cannot be compared.
+func (c *Client) PingConfig(ctx context.Context) (int, []byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.AdminURL+"/config/", nil)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	c.applyAuth(req)
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
-	return resp.StatusCode, nil
+	const limit = 1 << 20
+	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil || len(body) > limit || resp.StatusCode != http.StatusOK {
+		body = nil
+	}
+	return resp.StatusCode, body, nil
 }
 
 // AdminBindProbe reports how the admin endpoint is bound (T-1004 review

@@ -314,7 +314,7 @@ func (s *Server) verifyAppliedConfig(serverID int64, serverName string, client *
 		s.storeExpectationResults(serverID, results, false)
 		return fmt.Errorf("post-apply checks failed and no previous config was available to roll back to: %s", strings.Join(failures, "; "))
 	}
-	if err := restoreConfigVersion(client, previous, applied); err != nil {
+	if err := s.restoreConfigVersion(serverID, client, previous, applied); err != nil {
 		hold.Detail = detail + " — rollback FAILED: " + err.Error()
 		s.setSyncHold(hold)
 		s.storeExpectationResults(serverID, results, false)

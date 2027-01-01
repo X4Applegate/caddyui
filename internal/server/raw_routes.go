@@ -534,7 +534,7 @@ func (s *Server) validateProposedConfigProfiles(serverID int64, proxies []models
 		applyErrorPages(proposed)
 		s.scrubGuardedTransport(serverID, caddyCl, proposed) // T-1011
 		// Applies the config when Caddy accepts it (T-0965).
-		if err := applyConfigVersion(caddyCl, proposed, tag); err != nil {
+		if err := s.applyConfigVersion(serverID, caddyCl, current, proposed, tag); err != nil {
 			if err == caddy.ErrConfigChanged {
 				return err
 			}
@@ -1333,7 +1333,7 @@ func (s *Server) syncPrometheusMetricsOnly(serverID int64, metricsCfg prometheus
 	// the config, so autosave.json loads on a stock Caddy.
 	s.scrubGuardedTransport(serverID, s.caddyClient(), proposed)
 	_, beforeJSON := s.syncBefore(serverID, current, currentJSON)
-	if err := applyConfigVersion(s.caddyClient(), proposed, tag); err != nil {
+	if err := s.applyConfigVersion(serverID, s.caddyClient(), current, proposed, tag); err != nil {
 		return fmt.Errorf("caddy rejected Prometheus metrics config: %w", err)
 	}
 	s.clearPreviewBefore(serverID)
@@ -1383,7 +1383,7 @@ func (s *Server) syncLayer4Only(serverID int64, srv *models.CaddyServer, proxies
 	}
 	s.scrubGuardedTransport(serverID, s.caddyClient(), proposed)  // T-1011
 	_, beforeJSON := s.syncBefore(serverID, current, currentJSON) // issue #293
-	if err := applyConfigVersion(s.caddyClient(), proposed, tag); err != nil {
+	if err := s.applyConfigVersion(serverID, s.caddyClient(), current, proposed, tag); err != nil {
 		return fmt.Errorf("caddy rejected layer4 config: %w", err)
 	}
 	s.clearPreviewBefore(serverID)
@@ -1748,7 +1748,7 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool, iso *
 
 	// Both POST /config/ and /load replace the entire configuration. A
 	// failed precondition is a conflict, not a row to isolate or retry.
-	if err := applyConfigVersion(s.caddyClient(), proposed, tag); err != nil {
+	if err := s.applyConfigVersion(serverID, s.caddyClient(), current, proposed, tag); err != nil {
 		if iso != nil {
 			iso.notLoaded = true // T-1084
 		}

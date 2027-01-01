@@ -14,6 +14,39 @@
 </div>
 {{end}}
 
+{{with .RouteReport}}
+{{if .Waiting}}
+<p class="mb-6 text-sm text-ink-500">{{t $ "page.import.routes.waiting"}}</p>
+{{else if or .Live .Previous}}
+<section class="bg-white border border-ink-200 rounded-xl shadow-card p-5 mb-6" aria-labelledby="route-report">
+  {{$changes := .Live}}
+  {{if .Live}}
+  <h2 id="route-report" class="text-sm font-semibold text-amber-900">{{t $ "page.import.routes.live"}}</h2>
+  <p class="text-sm text-ink-600 mt-1">{{t $ "page.import.routes.risk"}}</p>
+  {{else}}
+  {{$changes = .Previous}}
+  <h2 id="route-report" class="text-sm font-semibold text-ink-900">{{t $ "page.import.routes.previous"}} · <time datetime="{{.SeenAt.Format "2006-01-02T15:04:05Z07:00"}}">{{fmtIn .SeenAt "2006-01-02 15:04:05 MST"}}</time></h2>
+  <p class="text-sm text-ink-600 mt-1">{{t $ "page.import.routes.history"}}</p>
+  {{end}}
+  <ul class="mt-4 text-sm">
+    {{range $changes}}
+    <li class="flex flex-wrap items-center gap-2 py-2 border-t border-ink-100">
+      <span class="font-medium text-ink-900">
+        {{if eq .Kind "added"}}{{t $ "page.import.routes.added"}}
+        {{else if eq .Kind "removed"}}{{t $ "page.import.routes.removed"}}
+        {{else if eq .Kind "reordered"}}{{t $ "page.import.routes.reordered"}}
+        {{else}}{{t $ "page.import.routes.changed"}}{{end}}
+      </span>
+      <code class="text-xs text-ink-500 break-all">{{.Listener}}</code>
+      {{if .Hosts}}<code class="text-xs text-ink-800 break-all">{{.Hosts}}</code>
+      {{else if ne .Kind "reordered"}}<span class="text-xs text-ink-500">{{t $ "page.import.routes.hostless"}}</span>{{end}}
+    </li>
+    {{end}}
+  </ul>
+</section>
+{{end}}
+{{end}}
+
 {{with .Result}}
 <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
   <div class="bg-white border border-ink-200 rounded-xl shadow-card p-5">
@@ -37,7 +70,7 @@
 
 {{if .Proxies}}
 <h2 class="text-sm font-semibold uppercase tracking-wider text-ink-500 mb-3">{{t $ "dashboard.proxies.heading"}}</h2>
-<div class="bg-white border border-ink-200 rounded-xl shadow-card overflow-hidden mb-6">
+<div class="bg-white border border-ink-200 rounded-xl shadow-card overflow-x-auto mb-6">
   <table class="w-full text-sm">
     <thead class="bg-ink-50/50 text-left">
       <tr class="text-xs uppercase tracking-wider text-ink-500">
@@ -48,8 +81,8 @@
     <tbody>
       {{range .Proxies}}
       <tr class="border-t border-ink-100">
-        <td class="px-5 py-3 font-mono text-xs text-ink-800">{{.Domains}}</td>
-        <td class="px-5 py-3 font-mono text-xs text-ink-600">{{.ForwardScheme}}://{{.ForwardHost}}:{{.ForwardPort}}</td>
+        <td class="px-5 py-3 font-mono text-xs text-ink-800 [overflow-wrap:anywhere]">{{.Domains}}</td>
+        <td class="px-5 py-3 font-mono text-xs text-ink-600 [overflow-wrap:anywhere]">{{.ForwardScheme}}://{{.ForwardHost}}:{{.ForwardPort}}</td>
       </tr>
       {{end}}
     </tbody>
@@ -58,8 +91,8 @@
 {{end}}
 
 {{if .Redirect}}
-<h2 class="text-sm font-semibold uppercase tracking-wider text-ink-500 mb-3">Redirections</h2>
-<div class="bg-white border border-ink-200 rounded-xl shadow-card overflow-hidden mb-6">
+<h2 class="text-sm font-semibold uppercase tracking-wider text-ink-500 mb-3">{{t $ "page.import.redirects"}}</h2>
+<div class="bg-white border border-ink-200 rounded-xl shadow-card overflow-x-auto mb-6">
   <table class="w-full text-sm">
     <thead class="bg-ink-50/50 text-left">
       <tr class="text-xs uppercase tracking-wider text-ink-500">
@@ -71,8 +104,8 @@
     <tbody>
       {{range .Redirect}}
       <tr class="border-t border-ink-100">
-        <td class="px-5 py-3 font-mono text-xs text-ink-800">{{.Domains}}</td>
-        <td class="px-5 py-3 font-mono text-xs text-ink-600">{{.ForwardScheme}}://{{.ForwardDomain}}</td>
+        <td class="px-5 py-3 font-mono text-xs text-ink-800 [overflow-wrap:anywhere]">{{.Domains}}</td>
+        <td class="px-5 py-3 font-mono text-xs text-ink-600 [overflow-wrap:anywhere]">{{.ForwardScheme}}://{{.ForwardDomain}}</td>
         <td class="px-5 py-3 text-xs">
           <span title="{{httpCodeDesc .ForwardHTTPCode}}" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-blue-50 text-blue-700 cursor-help">
             <span class="font-mono font-semibold">{{.ForwardHTTPCode}}</span>
@@ -88,7 +121,7 @@
 
 {{if .Passthrough}}
 <h2 class="text-sm font-semibold uppercase tracking-wider text-ink-500 mb-3">{{t $ "dashboard.raw.heading"}} <span class="normal-case tracking-normal text-ink-400 font-normal">{{t $ "page.import.raw_json_imported_verbatim"}}</span></h2>
-<div class="bg-white border border-ink-200 rounded-xl shadow-card overflow-hidden mb-6">
+<div class="bg-white border border-ink-200 rounded-xl shadow-card overflow-x-auto mb-6">
   <table class="w-full text-sm">
     <thead class="bg-ink-50/50 text-left">
       <tr class="text-xs uppercase tracking-wider text-ink-500">
@@ -99,7 +132,7 @@
     <tbody>
       {{range .Passthrough}}
       <tr class="border-t border-ink-100">
-        <td class="px-5 py-3 font-mono text-xs text-ink-800">{{.Label}}</td>
+        <td class="px-5 py-3 font-mono text-xs text-ink-800 [overflow-wrap:anywhere]">{{.Label}}</td>
         <td class="px-5 py-3 text-xs text-ink-500">{{t $ "page.import.complex_route_per_path_multi_upstream_custom_han"}}</td>
       </tr>
       {{end}}
@@ -117,7 +150,7 @@
 </div>
 {{end}}
 
-<div class="bg-white border border-ink-200 rounded-xl shadow-card p-5 flex items-center justify-between gap-4">
+<div class="bg-white border border-ink-200 rounded-xl shadow-card p-5 flex flex-wrap items-center justify-between gap-4">
   <div class="text-sm text-ink-600">
     {{t $ "page.import.clicking"}} <strong class="text-ink-900">{{t $ "ui.import"}}</strong> {{t $ "page.import.adds_these_entries_to_caddyui_s_database"}}<br/>
     {{t $ "page.import.your_live_caddy_config_is"}} <strong class="text-ink-900">{{t $ "page.import.not"}}</strong> {{t $ "page.import.modified_until_you_create_edit_delete_an_entry_a"}}<br/>
@@ -132,7 +165,7 @@
 </div>
 
 <details class="mt-8">
-  <summary class="cursor-pointer text-xs text-ink-500 hover:text-ink-700 transition">{{t $ "page.admin.raw_caddy_config_json"}}</summary>
+  <summary class="cursor-pointer text-xs text-ink-500 hover:text-ink-700 transition">{{t $ "page.import.routes.redacted"}}</summary>
   <pre class="mt-2 bg-ink-900 text-ink-100 text-xs p-4 rounded-lg overflow-x-auto">{{.RawJSON}}</pre>
 </details>
 {{end}}

@@ -191,4 +191,12 @@ func TestIsolationRestoresOnFinalFailure(t *testing.T) {
 	if !strings.Contains(f.lastLoad, "original.marker.test") || strings.Contains(f.lastLoad, "admin.example.test") {
 		t.Fatalf("original config not restored; last accepted load: %.200s", f.lastLoad)
 	}
+	srv, err := models.GetCaddyServer(f.s.DB, f.sid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref, err := f.s.routeReference(f.sid, srv.AdminURL)
+	if err != nil || len(ref.Written["srv0"]) != 1 || ref.Written["srv0"][0].Hosts != "original.marker.test" {
+		t.Fatalf("route reference did not follow the rollback: %+v, %v", ref.Written, err)
+	}
 }

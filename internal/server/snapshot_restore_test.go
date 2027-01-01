@@ -123,6 +123,10 @@ func TestRestoreSnapshotPreservesPreviousConfig(t *testing.T) {
 			}
 			a := acts[0]
 			wantSuccess := tc.wantAction == "snapshot_restored"
+			ref, err := s.routeReference(s.currentServerID(r), admin.URL)
+			if err != nil || (ref.Written != nil) != wantSuccess || len(ref.Last) != 0 {
+				t.Fatalf("only a successful restore should reset the route reference: %+v, %v", ref, err)
+			}
 			if a.Action != tc.wantAction || a.Success != wantSuccess || a.Target != "snapshot:"+strconv.FormatInt(id, 10) {
 				t.Errorf("activity=%+v, want action=%s success=%v", a, tc.wantAction, wantSuccess)
 			}
@@ -130,5 +134,67 @@ func TestRestoreSnapshotPreservesPreviousConfig(t *testing.T) {
 				t.Errorf("activity detail=%q, want it to contain %q", a.Detail, tc.wantDetail)
 			}
 		})
+	}
+}
+
+// A GET can see the restored routes before /load has answered. Only that
+// server's comparison should be suspended during this interval.
+func TestExternalRouteRestoreDuringPoll(t *testing.T) {
+	f := newSnap293Fixture(t)
+	f.s.healthFailures = map[int64]int{}
+	srv, err := models.GetCaddyServer(f.s.DB, f.sid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, snap293Live)
+	}))
+	defer peer.Close()
+	peerID, err := models.CreateCaddyServer(f.s.DB, &models.CaddyServer{Name: "peer", AdminURL: peer.URL, Type: models.CaddyServerTypeManaged})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := models.GetCaddyServer(f.s.DB, peerID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.s.recordRouteWrite(peerID, peer.URL, nil, map[string]any{})
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			_, _ = io.WriteString(w, snap293Live)
+			return
+		}
+		f.s.pollOneServer(r.Context(), *srv)
+		f.s.pollOneServer(r.Context(), *other)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer api.Close()
+	srv.AdminURL = api.URL
+	if err := models.UpdateCaddyServer(f.s.DB, srv); err != nil {
+		t.Fatal(err)
+	}
+	f.s.recordRouteWrite(f.sid, api.URL, nil, map[string]any{})
+	if err := models.SetSetting(f.s.DB, settingAutoSnapshots, "0"); err != nil {
+		t.Fatal(err)
+	}
+	id, err := models.CreateSnapshot(f.s.DB, f.sid, models.SnapshotSourceManual, "restore", snap293Live)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sid := strconv.FormatInt(id, 10)
+	r := asUser(httptest.NewRequest(http.MethodPost, "/snapshots/"+sid+"/restore", nil), f.sid, f.admin, nil)
+	rc := chi.NewRouteContext()
+	rc.URLParams.Add("id", sid)
+	w := httptest.NewRecorder()
+	f.s.restoreSnapshot(w, r.WithContext(context.WithValue(r.Context(), chi.RouteCtxKey, rc)))
+	if w.Code != http.StatusSeeOther {
+		t.Fatalf("restore failed: %d", w.Code)
+	}
+	f.s.pollOneServer(t.Context(), *srv)
+	if ref := readRouteRef(t, f); len(ref.Last) > 0 || ref.Active || len(ref.Written["srv0"]) != 1 {
+		t.Fatal("restore was reported as an outside change")
+	}
+	if ref, err := f.s.routeReference(other.ID, peer.URL); err != nil || !ref.Active || len(ref.Last) != 1 {
+		t.Fatal("the other server's change was missed")
 	}
 }

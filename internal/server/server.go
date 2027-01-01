@@ -60,10 +60,11 @@ type Server struct {
 	// volume, guaranteed writable by our UID) — `os.TempDir()` → /tmp doesn't
 	// exist in the scratch final image, and creating it at runtime as a
 	// non-root UID isn't allowed. v2.7.5.
-	DBPath      string
-	pendingTOTP sync.Map   // token → userID (int64), auto-deleted after 5 min
-	setupMu     sync.Mutex // serializes first-run setup (see postSetup)
-	syncMu      sync.Mutex // serializes syncCaddy: it swaps the shared s.Caddy client
+	DBPath        string
+	pendingTOTP   sync.Map      // token → userID (int64), auto-deleted after 5 min
+	setupMu       sync.Mutex    // serializes first-run setup (see postSetup)
+	syncMu        sync.Mutex    // serializes syncCaddy: it swaps the shared s.Caddy client
+	routeRestores map[int64]int // under syncMu, restores waiting for a Caddy response
 	// previewBefore is, per server, the live config a save preview replaced
 	// with its /load, for the next sync's auto snapshot (issue #293,
 	// preview_before.go).
@@ -3271,6 +3272,18 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 		dnsProfileIDs[p.ID] = true
 	}
 	currentServer, _ := models.GetCaddyServer(s.DB, sid)
+	routeNotice := false
+	var lastRouteChange *time.Time
+	if isAdmin && currentServer != nil && currentServer.Type != models.CaddyServerTypeExternal {
+		if ref, err := s.routeReference(sid, currentServer.AdminURL); err == nil {
+			routeNotice = ref.Active
+			// A save can replace the edit before the first health poll.
+			// Keep a dated link to the report without repeating the warning.
+			if !ref.Active && len(ref.Last) > 0 {
+				lastRouteChange = &ref.SeenAt
+			}
+		}
+	}
 	serverReady := currentServer != nil && currentServer.Status == models.CaddyServerStatusOnline
 	readinessSteps := requiredReadinessSteps(serverReady, len(hosts) > 0)
 	// v2.64.2 (issue #138): the banner clears once the required foundations
@@ -3306,6 +3319,8 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 	})
 
 	s.render(w, r, "dashboard.html", map[string]any{
+		"RouteNotice":          routeNotice,
+		"LastRouteChange":      lastRouteChange,
 		"User":                 s.currentUser(r),
 		"ProxyHosts":           hosts,
 		"RedirectionHosts":     redirs,
@@ -3914,15 +3929,62 @@ func (s *Server) reloadCaddy(w http.ResponseWriter, r *http.Request) {
 
 // --- Import from live Caddy ---
 
+// Mask "key" on TLS certificate entries, where it holds a private key or
+// its path. Elsewhere it can be a rate limit key or a query parameter name.
+func redactImportPreview(cfg map[string]any) {
+	redactProxyRoutePreview(cfg)
+	apps, _ := cfg["apps"].(map[string]any)
+	tlsApp, _ := apps["tls"].(map[string]any)
+	certs, _ := tlsApp["certificates"].(map[string]any)
+	for _, loader := range []string{"load_pem", "load_files"} {
+		entries, _ := certs[loader].([]any)
+		for _, entry := range entries {
+			cert, _ := entry.(map[string]any)
+			if _, ok := cert["key"]; ok {
+				cert["key"] = previewRedacted
+			}
+		}
+	}
+}
+
 func (s *Server) getImport(w http.ResponseWriter, r *http.Request) {
-	result, err := s.caddyForRequest(r).Import()
 	data := map[string]any{
 		"User":    s.currentUser(r),
 		"Section": "import",
 	}
+	id := s.currentServerID(r)
+	srv, err := models.GetCaddyServer(s.DB, id)
 	if err != nil {
 		data["Error"] = err.Error()
+		s.render(w, r, "import.html", data)
+		return
+	}
+	cl := caddy.New(srv.AdminURL, srv.AdminUsername, srv.AdminPassword)
+	// Use a single live read for both the report and the existing importer.
+	// Never hold syncMu while waiting for an admin endpoint.
+	prior, readErr := models.GetSetting(s.DB, routeReferenceKey(id))
+	cfg, _, err := cl.FetchConfig()
+	if err != nil {
+		// Keep the transport error but omit the admin URL and its credentials.
+		if e, ok := err.(*url.Error); ok {
+			err = e.Err
+		}
+		data["Error"] = err.Error()
 	} else {
+		if srv.Type != models.CaddyServerTypeExternal && readErr == nil {
+			data["RouteReport"] = s.importRouteReport(id, cl.EndpointKey(), prior, cfg)
+		}
+		// Redact this request's display copy only. POST still imports the
+		// unmodified configuration from Caddy.
+		redactImportPreview(cfg)
+		result := caddy.ClassifyConfig(cfg)
+		var b strings.Builder
+		enc := json.NewEncoder(&b)
+		enc.SetIndent("", "  ")
+		enc.SetEscapeHTML(false) // html/template escapes the text in <pre>.
+		if err := enc.Encode(cfg); err == nil {
+			result.RawJSON = strings.TrimSuffix(b.String(), "\n")
+		}
 		data["Result"] = result
 	}
 	s.render(w, r, "import.html", data)
@@ -5470,7 +5532,7 @@ func (s *Server) restoreSnapshot(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = models.PruneAutoSnapshots(s.DB, s.currentServerID(r), 20)
 	}
-	if err := caddyCl.Load(cfg); err != nil {
+	if err := s.loadRestoredConfig(s.currentServerID(r), caddyCl, cfg); err != nil {
 		_ = models.LogActivity(s.DB, s.currentServerID(r), s.currentUserEmail(r), "snapshot_restore_failed",
 			fmt.Sprintf("snapshot:%d", id), err.Error(), false)
 		http.Error(w, err.Error(), http.StatusBadGateway)

@@ -167,14 +167,22 @@ var noETagLogged sync.Map
 
 // Preserve the legacy path for endpoints that never advertise an ETag.
 // A rejected conditional request must never fall back to /load.
-func applyConfigVersion(cl *caddy.Client, proposed map[string]any, tag string) error {
+func (s *Server) applyConfigVersion(serverID int64, cl *caddy.Client, current, proposed map[string]any, tag string) error {
+	var err error
 	if tag == "" {
 		if _, logged := noETagLogged.LoadOrStore(cl.EndpointKey(), true); !logged {
 			log.Printf("caddy sync: %s returns no usable ETag for /config/, so changes made at the same time outside CaddyUI are not detected", redactAdminURL(cl.EndpointKey()))
 		}
-		return cl.LoadConfig(proposed)
+		err = cl.LoadConfig(proposed)
+	} else {
+		err = cl.ReplaceConfigIfMatch(proposed, tag)
 	}
-	return cl.ReplaceConfigIfMatch(proposed, tag)
+	if err == nil {
+		// Even a preview or an isolation trial is live until another write
+		// succeeds. The sync may fail or CaddyUI may restart in between.
+		s.recordRouteWrite(serverID, cl.EndpointKey(), current, proposed)
+	}
+	return err
 }
 
 func configVersionError(err error) bool {
@@ -219,9 +227,9 @@ func checkExpectedConfig(expected, live map[string]any, tag string) error {
 	return nil
 }
 
-func restoreConfigVersion(cl *caddy.Client, previous, expected map[string]any) error {
+func (s *Server) restoreConfigVersion(serverID int64, cl *caddy.Client, previous, expected map[string]any) error {
 	if expected == nil {
-		return cl.LoadConfig(previous)
+		return s.applyConfigVersion(serverID, cl, nil, previous, "")
 	}
 	live, _, tag, err := cl.FetchConfigVersion()
 	if err != nil {
@@ -230,7 +238,7 @@ func restoreConfigVersion(cl *caddy.Client, previous, expected map[string]any) e
 	if err := checkExpectedConfig(expected, live, tag); err != nil {
 		return err
 	}
-	return cl.ReplaceConfigIfMatch(previous, tag)
+	return s.applyConfigVersion(serverID, cl, nil, previous, tag)
 }
 
 var errConfigRead = errors.New("CaddyUI could not read the live configuration. Check the server before trying again.")

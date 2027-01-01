@@ -97,13 +97,9 @@ func TestConditionalConfigWriteWithRealCaddy(t *testing.T) {
 	}
 }
 
-func TestETagRealCaddyRefusedTenant(t *testing.T) {
+func localSyncCaddy(t *testing.T) (*caddy.Client, string) {
+	t.Helper()
 	client, _, live, _ := startETagCaddy(t)
-	f := newGuardedFixture(t, true)
-	srv, err := models.GetCaddyServer(f.conn, f.sid)
-	if err != nil {
-		t.Fatal(err)
-	}
 	// Full sync normally binds :80 and :443. Keep real Caddy on unprivileged
 	// loopback listeners and leave the routes and conditional headers intact.
 	target, err := url.Parse(client.AdminURL)
@@ -146,11 +142,7 @@ func TestETagRealCaddyRefusedTenant(t *testing.T) {
 		}
 		proxy.ServeHTTP(w, r)
 	}))
-	defer api.Close()
-	srv.AdminURL = api.URL
-	if err := models.UpdateCaddyServer(f.conn, srv); err != nil {
-		t.Fatal(err)
-	}
+	t.Cleanup(api.Close)
 	// Automatic HTTPS opens its own redirect listener, independent of
 	// the explicit listen addresses rewritten by the proxy above.
 	redirect, err := netip.ParseAddrPort(freeLocalAddr(t))
@@ -161,7 +153,20 @@ func TestETagRealCaddyRefusedTenant(t *testing.T) {
 	if err := client.LoadConfig(live); err != nil {
 		t.Fatal(err)
 	}
+	return client, api.URL
+}
 
+func TestETagRealCaddyRefusedTenant(t *testing.T) {
+	client, endpoint := localSyncCaddy(t)
+	f := newGuardedFixture(t, true)
+	srv, err := models.GetCaddyServer(f.conn, f.sid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.AdminURL = endpoint
+	if err := models.UpdateCaddyServer(f.conn, srv); err != nil {
+		t.Fatal(err)
+	}
 	addHost(t, f, f.adminID, "admin.example.test")
 	bad := models.RawRoute{Label: "invalid regexp", Enabled: true, JSONData: `{"match":[{"host":["tenant.example.test"],"path_regexp":{"pattern":"["}}],"handle":[{"handler":"static_response","body":"bad"}]}`}
 	if _, err := models.CreateRawRoute(f.conn, f.sid, f.tenantID, &bad); err != nil {
