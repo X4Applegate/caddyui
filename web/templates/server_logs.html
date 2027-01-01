@@ -9,7 +9,7 @@
   </div>
   <div class="flex items-center gap-2 flex-wrap">
     <span id="capture-status" class="ui-status ui-status--neutral">{{t $ "page.server_logs.checking"}}</span>
-    <span id="stream-status" class="ui-status ui-status--neutral">{{t $ "js.server_logs.stream_connecting"}}</span>
+    <span id="stream-status" class="ui-status ui-status--neutral">{{t $ "page.server_logs.connecting"}}</span>
     <button id="refresh-logs" type="button" class="ui-button ui-button--quiet">{{t $ "page.observe.refresh_reconnect"}}</button>
     <button id="clear-logs" type="button" class="ui-button ui-button--quiet" title="{{t $ "page.server_logs.title.empties_the_table_and_discards_caddyui_s_buffere"}}">{{t $ "page.observe.clear_logs"}}</button>
   </div>
@@ -48,7 +48,7 @@
     <button id="enable-capture" type="button" class="ui-button ui-button--primary" {{if or (not .HubAvailable) (not .Servers)}}disabled{{end}}>{{t $ "page.observe.start_full_capture"}}</button>
     <button id="disable-capture" type="button" class="ui-button ui-button--secondary" {{if or (not .HubAvailable) (not .Servers)}}disabled{{end}}>{{t $ "page.observe.stop_full_capture"}}</button>
   </div>
-  <p id="capture-detail" class="text-xs text-ink-500 mt-3">{{t $ "js.server_logs.certificate_issuance_and_renewal_events_remain_m"}}</p>
+  <p id="capture-detail" class="text-xs text-ink-500 mt-3">{{t $ "page.server_logs.capture_off_detail"}}</p>
 </div>
 
 <div class="flex flex-wrap items-center gap-3 mb-3">
