@@ -6,6 +6,11 @@ import (
 	"github.com/X4Applegate/caddyui/internal/models"
 )
 
+const (
+	snapshotSyncFormat    = "auto: before sync — %d proxies, %d redirects, %d passthrough, %d certs"
+	snapshotRestoreFormat = "auto: before restoring snapshot #%d"
+)
+
 var (
 	snapshotSyncNote    = regexp.MustCompile(`^auto: before sync — ([0-9]+) proxies, ([0-9]+) redirects, ([0-9]+) passthrough, ([0-9]+) certs$`)
 	snapshotRestoreNote = regexp.MustCompile(`^auto: before restoring snapshot #([0-9]+)$`)

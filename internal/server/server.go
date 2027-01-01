@@ -5462,7 +5462,7 @@ func (s *Server) restoreSnapshot(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if _, err := models.CreateSnapshot(s.DB, s.currentServerID(r), models.SnapshotSourceAuto,
-			fmt.Sprintf("auto: before restoring snapshot #%d", id), cur); err != nil {
+			fmt.Sprintf(snapshotRestoreFormat, id), cur); err != nil {
 			_ = models.LogActivity(s.DB, s.currentServerID(r), s.currentUserEmail(r), "snapshot_restore_failed",
 				fmt.Sprintf("snapshot:%d", id), "cannot save recovery snapshot; restore aborted: "+err.Error(), false)
 			http.Error(w, "cannot save recovery snapshot; restore aborted", http.StatusInternalServerError)
