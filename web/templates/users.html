@@ -130,7 +130,7 @@
                     data-sso-linked title="{{t $ "page.users.sso_linked_title"}}">{{t $ "page.users.sso_linked_badge"}}</span>
             {{end}}
             {{if .CanPasswordLogin}}
-              <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-ink-100 text-ink-600" title="Can sign in with an email and password">{{t $ "js.proxy_host_form.password"}}</span>
+              <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-ink-100 text-ink-600" title="Can sign in with an email and password">{{t $ "page.users.password_badge"}}</span>
             {{else if .UsesSSO}}
               <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-amber-50 text-amber-700"
                     title="No password is set for this account. It can only sign in through the identity provider — if SSO is turned off or the account is removed there, it loses access until an administrator sets a password.">SSO only</span>

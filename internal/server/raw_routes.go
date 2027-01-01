@@ -1788,7 +1788,7 @@ func (s *Server) syncCaddyInner(serverID int64, forceTLS, allowEmpty bool, iso *
 
 	// Snapshot current state so we can roll back if anything goes wrong later.
 	if s.autoSnapshotsEnabled() && snapCurrentJSON != "" && snapCurrentJSON != "null" {
-		note := fmt.Sprintf("auto: before sync — %d proxies, %d redirects, %d passthrough, %d certs",
+		note := fmt.Sprintf(snapshotSyncFormat,
 			len(proxies), len(redirs), len(raws), len(certs))
 		if _, err := models.CreateSnapshot(s.DB, serverID, models.SnapshotSourceAuto, note, snapCurrentJSON); err != nil {
 			log.Printf("snapshot failed (non-fatal): %v", err)

@@ -15,6 +15,36 @@ import (
 	"github.com/X4Applegate/caddyui/internal/models"
 )
 
+func TestDashboardRecommendationActionKeys(t *testing.T) {
+	// The template translates .Action dynamically, so the template scan can't
+	// check these keys. Keep each case below the six-recommendation limit.
+	en := translations().Catalog("en")
+	now := time.Date(2026, 7, 21, 12, 0, 0, 0, time.UTC)
+	oldSync := now.Add(-8 * 24 * time.Hour)
+	host := models.ProxyHost{Enabled: true, DNSProvider: "cloudflare", DNSProfileID: "missing"}
+	cert := models.Certificate{ID: 1, Source: models.CertSourcePEM}
+	for _, input := range []dashboardRecommendationInput{
+		{GlobalMaintenance: true, DownCount: 1},
+		{MaintenanceCount: 1, ProxyHosts: []models.ProxyHost{host}},
+		{ProxyHosts: []models.ProxyHost{host}, LastSync: &oldSync},
+		{IsAdmin: true, Snapshots: []models.ConfigSnapshot{{}}},
+		{IsAdmin: true, Certificates: []models.Certificate{cert}, CertificateExpiry: map[int64]time.Time{1: now.Add(-time.Hour)}},
+		{Certificates: []models.Certificate{cert}, CertificateExpiry: map[int64]time.Time{1: now.Add(time.Hour)}},
+		{P256CAHosts: []string{"example.test"}},
+	} {
+		input.Now = now
+		recs := buildDashboardRecommendations(input)
+		if len(recs) == 0 {
+			t.Errorf("no recommendations for %+v", input)
+		}
+		for _, rec := range recs {
+			if en[rec.Action] == "" {
+				t.Errorf("%q uses unknown English action key %q", rec.Title, rec.Action)
+			}
+		}
+	}
+}
+
 func TestBuildDashboardRecommendationsOperationalRisks(t *testing.T) {
 	now := time.Date(2026, 7, 21, 12, 0, 0, 0, time.UTC)
 	lastSync := now.Add(-10 * 24 * time.Hour)
